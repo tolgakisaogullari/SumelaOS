@@ -29,7 +29,7 @@ run: bash "{SRC}/scripts/update.sh" --source "{SRC}" --plan
 run.ps1: powershell -NoProfile -File "{SRC}/scripts/update.ps1" -SourceDir "{SRC}" -Plan
 verify: bash "{SRC}/scripts/update.sh" --source "{SRC}" --plan-check
 expect: match:^plan ok
-agent: Show the summary and every row that is not add/apply. Forks show as keep, merge, conflict or carry; none is overwritten. For each merged CORE instruction file, show its diff against LOCAL and against THEIRS and ask per file. If any row says otherwise, or the base already has this release (exit 5: merge the base instead), STOP and report it.
+agent: Show the summary and every row that is not add/apply; rows and files the summary elides ("... and N more row(s)", "(+N more)") are in `.sumela/.upgrade/plan.tsv`, its warnings in `.sumela/.upgrade/notes.txt`. Forks show as keep, merge, conflict or carry; none is overwritten. For each merged CORE instruction file, show its diff against LOCAL and against THEIRS and ask per file. A `Memory:` line names the Qdrant collection migration, which `--apply-plan` never runs: offer it as its own step after upgrade-03. If any row says otherwise, or the base already has this release (exit 5: merge the base instead), STOP and report it.
 ```
 
 ```sumela-step
@@ -45,7 +45,7 @@ verify: bash scripts/update.sh --verify-applied
 verify.ps1: powershell -NoProfile -File scripts/update.ps1 -VerifyApplied
 expect: match:^verified: upgrade complete {TARGET};
 rollback: bash "{SRC}/scripts/update.sh" --source "{SRC}" --undo-plan
-agent: Ask once for the whole plan, quoting its summary. Exit 3 = undecided files: for each, show `.sumela/.upgrade/<path>.merge`, `.theirs` or `.carry`; let the user choose merged (after resolving markers), local, theirs (the path typed back), or keep/drop for a carry; run `--resolve <path> --take <choice>` and re-verify. A `schema` row (the live `_SCHEMA.md`) is shown with its own diff and asked about separately; a decline is `--apply-plan --without schema`.
+agent: Ask once for the whole plan, quoting its summary. Exit 3 = undecided files: for each, show `.sumela/.upgrade/<path>.merge`, `.theirs` or `.carry`; let the user choose merged (after resolving markers), local, theirs (the path typed back), or keep/drop for a carry (drop: the path typed back); run `bash "{SRC}/scripts/update.sh" --source "{SRC}" --resolve <path> --take <choice>`, adding `--confirm-path <path>` for theirs and drop, and re-verify. Exit 2 from `--resolve` names why nothing was decided (files the run wrote were reverted, or another plan replaced this one): follow it, then re-verify. A `schema` row (the live `_SCHEMA.md`) is shown with its own diff and asked about separately; a decline is `--apply-plan --without schema`.
 ```
 
 ```sumela-step
@@ -102,5 +102,5 @@ run: -
 verify: git -C "{ROOT}" log -1 --format=%s
 expect: match:upgrade to v{TARGET}
 rollback: git -C "{ROOT}" reset --soft HEAD~1
-agent: Run `bash scripts/update.sh --stage` (it stages exactly the applied rows, deletions included), then `git add -- .sumela/migrations-applied/` and the files the version steps changed; show `git status`; commit with a subject containing `upgrade to v{TARGET}` (keep any prefix the repository's commit-message hook requires); push it by an explicit refspec, `git push -u origin HEAD:refs/heads/<prefix>upgrade-{TARGET}`, never a bare `git push`; open the PR with the plan summary and every step's verify output. Never push to the base branch.
+agent: Run `bash scripts/update.sh --stage` (it stages exactly the rows the update runs wrote, deletions included, and nothing else), then `git add -- .sumela/migrations-applied/`, the registry upgrade-04 synced (`.sumela/SKILL_REGISTRY.md`), the IDE mirror files upgrade-05 re-synced (those `.sumela/mirrors.conf` lists) and the files the version steps changed; show `git status`; commit with a subject containing `upgrade to v{TARGET}` (keep any prefix the repository's commit-message hook requires); push it by an explicit refspec, `git push -u origin HEAD:refs/heads/<prefix>upgrade-{TARGET}`, never a bare `git push`; open the PR with the plan summary and every step's verify output. Never push to the base branch.
 ```

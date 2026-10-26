@@ -26,6 +26,11 @@ findings were applied; these minor ones were not.
 | R1-31 | review 6 | Pre-existing: an extra ingest dir that contains the wiki brings back `_INDEX`, `_LOG`, `_SEARCH_INDEX`, `_SCHEMA` and `_improvement-queue/` (apply the resolved-path exclusion to the wiki-only exclusions too) |
 | R1-11 | review | `context-handoff/SKILL.md` step 3 still says `auto-update-memory.py` "Writes real maintenance/sync results to `_LOG.md`" and warns of `_LOG.md` churn; since R1-11 its status line goes to `.sumela/.memory-sync.log` only. The edit needs a normative-floor retirement row (R1-14 at the latest) |
 | R1-15 | R1-10 review | Decide before S1. (1) The §3.3 gate rule, which `--compare` follows literally, fails identical data at §6.1's minimum samples: a 5 pp margin on a 10% share needs about 200 sessions a side (identical 3 of 30 for Q14 gives an upper bound of 13 pp; identical 16 of 20 for Q16 fails too), and an absolute floor fails unless the interval's lower end clears it (A4 19 of 20, A15 28 of 30 fail). Options: wider margins, larger samples, or a different interval level. (2) Q14 reads exit codes only (§4.G). A run whose exit code a pipe or a later command decides (`\| tail` without pipefail, `; echo`, `&& git commit`) is now unclassified rather than a pass. The flagship's test runs are usually piped, so Q14 may stay `insufficient_sample` there unless test commands set pipefail. The Day-0 Q14 share came from output markers, so a comparison with it is loose. A rejected or `<tool_use_error>` test call still counts as a fail |
+| R1-05 | rev1 M1 | `scripts/lib/sumela-gitignore.list` ignores `.sumela/*.sumela-tmp.*` only, so a temporary file in a nested CORE directory or `scripts/` can be committed. Change the line to `*.sumela-tmp.*` (the list is shared with setup and both shells, whose suites the R1-05 fix did not run); `update.sh` now removes such leftovers at a run's first write |
+| R1-14 | R1-05 rev2 14 | `ADOPTION_GUIDE.md` (~272-273, ~397-399) and `status.sh` (~45, ~109; `status.ps1` alike) still say a bare `bash scripts/update.sh` applies: in an agent shell it plans and exits 2. The `--resolve` advice at `status.sh` ~68, ~71 should name `--source` (rev2 5) |
+| R1-05 | rev2 5 | `--resolve` still acquires the source for every take (`merged` needs the release's merge pins, the stamp its commit), so offline it exits 1. It now clones the release the rows wait for, and upgrade-03 names `{SRC}`; skipping the clone for local, keep and drop would need the pins and the commit from the plan |
+| R1-05 | rev2 16 | Per-row cost left: `classify` and `local_of` run in a `$( )` subshell per candidate, and `same_text` forks `cmp`/`tr`; the pending, exec-bit and symlink sets are precomputed now. A `classify` that sets a variable saves about two forks a row on Git for Windows |
+| R1-05 | verify M-a | `--undo-plan` can put the pre-run bytes back over a committed upgrade when the developer committed the run's write together with an edit of their own and then edited the file again: HEAD holds neither `wrote` blob, so the entry stays. Nothing is lost (the current file goes to `.sumela/.upgrade/undone/`); a refinement could rebuild it with `git merge-file <HEAD's copy> <pre-run> <wrote>` |
 
 ## B. Pre-existing defects found during Release 1 work
 
@@ -71,7 +76,7 @@ findings were applied; these minor ones were not.
    Windows CI run of R1-07): any bash script that reads a tracked file with awk and writes the
    result back silently turns CRLF into LF there. R1-07 now passes `-v BINMODE=3` to every awk
    and refuses a rendering that lost CRs. **Audit every other awk that rewrites files** —
-   `scripts/update.sh` (R1-04), `scripts/sumela-migrate.sh`,
+   `scripts/sumela-migrate.sh`,
    `scripts/lib/sumela-provenance.sh`, `scripts/lib/sumela-gitignore.sh`, the hooks — and
    apply the same rule, with a stub-awk test like R1-07's. Two more Git Bash traits for tests
    (found by the Windows CI): grep does not see the CR of a CRLF line (count CRs with `tr -cd '\r'`),
@@ -86,6 +91,41 @@ findings were applied; these minor ones were not.
 - **R1-06 must:** add the v0.20 updater marker (`Write-SumelaRecord`) to `update.ps1` (without it
   a release would never install its own PowerShell updater), and mirror R1-04's
   `--allow-untagged-source`, exit 6 (re-run pending) and the temporary-index HEAD read.
+- **R1-06 must mirror R1-05's final formats** (LF, UTF-8 without BOM, ordinal order; `update.sh` is the reference):
+  - plan.tsv: `# sumela-update plan`, `# kind upgrade|recover`; upgrade `# source <SRC>` (Windows: `cygpath -m`; keep it
+    and `# fingerprint` out of a byte diff of the twins), `# version <SRC_VER> <SRC_REF>`, `# base <BASE_VER>
+    <BASE_COMMIT|->`, `# rollback <v>`; recover `# ours <c>`, `# version <LOCAL_VER>`, `# base <pv>`; `# fingerprint` last.
+    `--plan` on a current install keeps the plan the stamp followed, else writes one with no rows (`plan ok: no change`).
+  - Rows `action, path, local_blob` (`hash-object --no-filters`, `-` absent), `theirs_blob, added, removed` (numstat
+    `--ignore-cr-at-eol` against THEIRS, the `.merged` or nothing): gitignore (`-, -, 1, 0`), candidates, removals,
+    rollback removals, schema, updater, floor. Under a CORE dir symlinked out of the install: `review` (removal: `keep-removed`).
+  - Fingerprint (`git hash-object --stdin` in ROOT): `src`/`base` (upgrade), `head`, `record <schema> <ver> <uc> <open>`,
+    the kept lines, `oldpass` plus the record's `files` (self-heal under a v1 record), `_sumela_rec_blobs` of VERSION,
+    .gitignore, decisions.tsv and each row path (+ `.merged`, recover `.ours`), then the body.
+  - `--plan-check`/`--apply-plan` exit 4 on a row no plan holds: unknown action, not CORE nor the live schema, a file row
+    THEIRS lacks, a removal THEIRS ships or neither the removed list nor (rollback) the base names, floor off the updater
+    files, a pattern off the release's gitignore list, a recover row off same/apply/keep/merge/conflict/review.
+  - applied.tsv: `# head <c|->`; `tracked|created<TAB><path><TAB><mode> <blob>|-|?` (index entry before the first write);
+    `state<TAB><record><TAB>+|-`; `wrote<TAB><path><TAB><mode> <bytes' blob> <git add's blob>|-` per write (last counts).
+    HEAD moved: an entry HEAD holds (either blob; a removal: absent) or as HEAD has it leaves, saved at a first write;
+    head `-`, record closed: a fresh one. Paths: CORE, schema, VERSION, .gitignore, record, registries, org-shared rules.
+  - `--undo-plan`: exit 1, nothing touched, on such a path, a lost copy (tracked, state `+`), or HEAD moved and nothing
+    left; a file not at its last `wrote` moves to `.sumela/.upgrade/undone/<path>`; an index entry goes back
+    (`--index-info` from the top, `--force-remove`) when the index holds the working copy or the `wrote` blob.
+  - `--stage`: rebase, path check, `check-ignore -z`, `add -A`; core.fileMode=false: `add --chmod=+x|-x` per `wrote` mode.
+  - decisions.tsv (`# version`; `<path><TAB><take><TAB><blob>`): --resolve and terminal answers; kept after the stamp.
+    unresolved.tsv: `# kind`, `# version`, `# plan <fingerprint of the plan followed>`, `<action><TAB><path><TAB><artifact|->`.
+  - `--resolve`: `--confirm-path` for theirs and drop; exit 2 when `# plan` is not plan.tsv's fingerprint, the plan's
+    commit is not SRC_REF, a row is stale (add/apply/schema/readd off theirs_blob, as is or CR-stripped; remove present;
+    merge not the published `.merged` (CRs aside; gone: the last `wrote`); rows the record keeps skipped), or merged
+    over a file not at local_blob. No `--source`: clones `v<# version>`. Every stamp writes the record, then VERSION.
+  - `--verify-applied` (kind upgrade): kept vs its decision's blob, else local_blob; merged lines; stale rows (a merge
+    row: present, not back to local_blob unless `0 0`). A stamped plan: `plan ok: applied: …`, apply exits 0. `--plan`:
+    warnings to `.sumela/.upgrade/notes.txt` and a capped `Notes:` line; waiting rows listed first; `Memory:` (Qdrant is
+    never --apply-plan's), `previews are read-only`, the parity `<n> checked` line. Parity runs after the updater rows.
+  - The outgoing updater: `.sumela/.upgrade/scripts/update.{sh,ps1}.bak[.prev[.N]]`. A run's first write (and undo)
+    removes `*.sumela-tmp.<pid>` of dead pids. python3 counts only if `python3 -c 'import sys'` runs. fileMode=false:
+    never chmod or `[ -x ]`; a `same` row whose index entry is not 100755 gets `wrote 100755` for --stage.
 - **Release tasks (R1-14/R1-32/R1-41) must:** keep the token report's framework-file manifest
   current (it fails once VERSION passes the last tag), and add a scripted equivalent for any new
   `run: -` migration step (the notes e2e names it otherwise).

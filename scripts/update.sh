@@ -64,21 +64,64 @@
 #   bash scripts/update.sh --dry-run       # show what would happen; write nothing anywhere
 #   bash scripts/update.sh --yes           # apply what needs no decision, without prompts
 #   bash scripts/update.sh --force         # run even if versions match
+#   --rollback-to <X.Y.Z>                  # install that older release, BASE being the installed
+#                                          # one; an updater older than v0.20.0 is never installed
 #   --allow-dirty-source                   # maintainer tests only: accept a --source with
 #                                          # uncommitted CORE changes (they are never installed)
 #   --allow-untagged-source                # maintainer tests only: accept a --source whose HEAD
 #                                          # is not a release tag (that commit is then installed)
 #
-# Exit: 0 updated, already current, or --dry-run;
+# Agent mode (an agent's shell has no terminal). A run without a terminal, --yes or --dry-run is
+# --plan, and exits 2.
+#   --plan                 a dry run: writes .sumela/.upgrade/plan.tsv and the previews, prints a
+#                          summary of at most 2 KB. Refused (exit 5) when the first configured base
+#                          (git config sumela.baseRefs, else origin/HEAD) already has this release
+#   --plan-check           "plan ok: <counts>" while the plan still holds for this tree and source
+#   --apply-plan [--without schema,gitignore,readd]
+#                          applies exactly the plan; --without declines whole classes
+#   --resolve <path> --take merged|local|theirs|keep|drop [--confirm-path <path>]
+#                          settles one row that waits: theirs and drop need --confirm-path <path>,
+#                          keep and drop settle a carry row. The last one stamps VERSION. Refused
+#                          (exit 2) when the files the run wrote no longer hold the upgrade
+#   --status               upgrade complete <v> | partial upgrade <v>: <n> unresolved | no v2 record
+#   --verify-applied       kept files are as they were (or as you decided), merged files still hold
+#                          your lines, and every file the plan installed or removed still is
+#   --stage                git add -A exactly the paths the runs since the last commit wrote
+#   --undo-plan            before that commit: puts each of those paths, and its index entry, back
+#                          as it was; a file you changed after the run goes to .sumela/.upgrade/undone/
+#   --recover-forks [--from <commit>]
+#                          forks an older updater overwrote and committed: a plan that merges them
+#                          back from the parent of the commit that changed VERSION (or <commit>)
+# .sumela/.upgrade/ ignores itself (its .gitignore holds "*"). plan.tsv: "# <key> <value>" lines,
+# one row per file "action<TAB>path<TAB>local_blob<TAB>theirs_blob<TAB>added<TAB>removed" in apply
+# order (added/removed: the lines the row changes in your file; for a row that waits, against
+# upstream's copy), then "# fingerprint <hash>". The previews (.merged, .theirs, .head) are
+# read-only: a re-plan rewrites them; edit only a .merge. local-lines.tsv: the lines of yours each
+# merge keeps. applied.tsv: every path written since the last commit (outside git: since the last
+# finished run), "tracked" (its bytes before are in undo/), "created", or "state" (the record, never
+# staged), each with its index entry before the run, and a "wrote" row with what each write left.
+# unresolved.tsv: the rows that wait, tied to the plan they came from; decisions.tsv: what you
+# decided. The outgoing scripts/update.{sh,ps1} is kept as .sumela/.upgrade/scripts/update.*.bak.
+# --apply-plan writes nothing outside the install: it never migrates the Qdrant memory collections
+# (an interactive or --yes run does); the plan names the command when that plugin is installed.
+#
+# Exit: 0 updated, already current, --dry-run, or a check that passed;
 #       1 error (usage, no install, bad, dirty, untagged or older source, clone failure, a tree
 #         that cannot be read in full, a failed write);
-#       3 partial upgrade: file(s) wait for a decision and VERSION is unchanged;
+#       2 no terminal: only the plan was written; --resolve refused the decision;
+#       3 partial upgrade: file(s) wait for a decision and VERSION is unchanged; --verify-applied
+#         or --recover-forks found rows that need you;
+#       4 --plan-check or --apply-plan: no plan, or the tree or the source changed since --plan;
+#       5 --plan: the base already has this release (merge it instead);
 #       6 re-run pending: this run installed a new scripts/update.sh, which must finish the
 #         upgrade (VERSION is unchanged; run the command printed last).
 # -----------------------------------------------------------------------------
 set -uo pipefail
 # A hook's git layout is not this install's: every git call below names its repository.
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_PREFIX
+# The release's scripts/lib/sumela-gitignore.sh hands a pre-0.20 updater's run to the release's
+# own updater; this updater says what it is before it sources that library [RU-C2].
+export SUMELA_UPDATER_SCHEMA=2
 
 REPO_URL_DEFAULT="https://github.com/tolgakisaogullari/SumelaOS.git"
 SOURCE_DIR=""
@@ -89,8 +132,11 @@ ASSUME_YES=false
 FORCE=false
 ALLOW_DIRTY_SOURCE=false
 ALLOW_UNTAGGED_SOURCE=false
+MODE="" NO_TTY=false WITHOUT="" RESOLVE_PATH="" TAKE="" CONFIRM_PATH="" ROLLBACK_TO="" FROM_COMMIT=""
 
-need_value() { [ "$2" -ge 2 ] || { echo "$1 needs a value" >&2; exit 1; }; }
+usage_err() { echo "$1" >&2; exit 1; }
+need_value() { [ "$2" -ge 2 ] || usage_err "$1 needs a value"; }
+set_mode() { [ -z "$MODE" ] || [ "$MODE" = "$1" ] || usage_err "--$MODE and --$1 exclude each other"; MODE="$1"; }
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --source) need_value "$1" $#; SOURCE_DIR="$2"; shift 2 ;;
@@ -98,11 +144,38 @@ while [[ $# -gt 0 ]]; do
     --dry-run) DRY_RUN=true; shift ;;
     --yes|-y)  ASSUME_YES=true; shift ;;
     --force)  FORCE=true; shift ;;
+    --plan|--plan-check|--apply-plan|--status|--undo-plan|--verify-applied|--stage|--recover-forks)
+      set_mode "${1#--}"; shift ;;
+    --resolve) need_value "$1" $#; set_mode resolve; RESOLVE_PATH="$2"; shift 2 ;;
+    --take)    need_value "$1" $#; TAKE="$2"; shift 2 ;;
+    --confirm-path) need_value "$1" $#; CONFIRM_PATH="$2"; shift 2 ;;
+    --without) need_value "$1" $#; WITHOUT="$2"; shift 2 ;;
+    --rollback-to) need_value "$1" $#; ROLLBACK_TO="$2"; shift 2 ;;
+    --from)    need_value "$1" $#; FROM_COMMIT="$2"; shift 2 ;;
     --allow-dirty-source) ALLOW_DIRTY_SOURCE=true; shift ;;         # maintainer tests only [RU-I8]
     --allow-untagged-source) ALLOW_UNTAGGED_SOURCE=true; shift ;;   # maintainer tests only [RU-I6]
-    *) echo "Unknown option: $1" >&2; exit 1 ;;
+    *) usage_err "Unknown option: $1" ;;
   esac
 done
+[ -z "$WITHOUT" ] || [ "$MODE" = apply-plan ] || usage_err "--without goes with --apply-plan"
+WITHOUT="$(printf '%s' "$WITHOUT" | tr ',' ' ')"
+for _w in $WITHOUT; do
+  case "$_w" in schema|gitignore|readd) ;; *) usage_err "--without takes schema, gitignore and readd, not '$_w'" ;; esac
+done
+if [ "$MODE" = resolve ]; then
+  case "$TAKE" in merged|local|theirs|keep|drop) ;; *) usage_err "--resolve <path> needs --take merged|local|theirs|keep|drop" ;; esac
+elif [ -n "$TAKE$CONFIRM_PATH" ]; then usage_err "--take and --confirm-path go with --resolve"; fi
+[ -z "$FROM_COMMIT" ] || [ "$MODE" = recover-forks ] || usage_err "--from goes with --recover-forks"
+if [ -n "$ROLLBACK_TO" ]; then
+  [[ "$ROLLBACK_TO" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || usage_err "--rollback-to takes a release version (X.Y.Z), not '$ROLLBACK_TO'"
+  case "$MODE" in ''|plan|plan-check|apply-plan) ;; *) usage_err "--rollback-to does not go with --$MODE" ;; esac
+fi
+if [ -n "$MODE" ]; then
+  [ "$DRY_RUN" != true ] || usage_err "--dry-run does not go with --$MODE (--plan is agent mode's dry run)"
+  [ "$ASSUME_YES" != true ] || usage_err "--yes does not go with --$MODE"
+fi
+# An agent's shell has no terminal: every read returns EOF, and EOF used to mean "apply all".
+if [ -z "$MODE" ] && [ "$ASSUME_YES" != true ] && [ "$DRY_RUN" != true ] && [ ! -t 0 ]; then MODE=plan; NO_TTY=true; fi
 
 if command -v tput &>/dev/null && [ -t 1 ]; then
   GREEN=$(tput setaf 2) RED=$(tput setaf 1) YELLOW=$(tput setaf 3) CYAN=$(tput setaf 6) RESET=$(tput sgr0) BOLD=$(tput bold)
@@ -113,7 +186,7 @@ info() { echo "${CYAN}[INFO]${RESET} $1"; }
 ok()   { echo "${GREEN}[OK]${RESET} $1"; }
 warn() { echo "${YELLOW}[WARN]${RESET} $1"; }
 err()  { echo "${RED}[ERROR]${RESET} $1"; }
-TAB="$(printf '\t')"
+TAB="$(printf '\t')" NL=$'\n'
 
 # The libraries come from the running updater's own release (resolved before any cd), never
 # from the install or the source: their functions must match this file.
@@ -136,6 +209,10 @@ if [ ! -d "$ROOT/.sumela" ]; then
   err "No .sumela/ found from $(pwd) upward — run update.sh inside a SumelaOS project."
   exit 1
 fi
+# Git for Windows: native git reads a /c/... path only through MSYS's argument conversion, which
+# skips an argument holding a quote or a backtick (C:\Users\O'Neil). A mixed path (C:/...) needs none.
+native_path() { if command -v cygpath >/dev/null 2>&1; then cygpath -m -- "$1" 2>/dev/null || printf '%s' "$1"; else printf '%s' "$1"; fi; }
+ROOT="$(native_path "$ROOT")"
 cd "$ROOT" || { err "Cannot cd to project root"; exit 1; }
 
 # Single source for the upstream URL (fork-overridable, shared with the pull-time
@@ -291,7 +368,9 @@ same_text() {  # equal once CR bytes are dropped: a CRLF checkout of an unmodifi
 }
 # git's own test (numstat "-"), against an empty file: on Windows a /dev/null argument reaches
 # the native git.exe through MSYS path conversion.
-is_binary() { : > "$WORK/empty" && [ "$(git diff --no-index --numstat -- "$WORK/empty" "$1" | cut -f1)" = "-" ]; }
+is_binary() {
+  : > "$WORK/empty" && [ "$(git -c core.autocrlf=false -c core.safecrlf=false diff --no-index --numstat -- "$WORK/empty" "$1" | cut -f1)" = "-" ]
+}
 ver_gt() {  # ver_gt <a> <b>: a > b for X.Y.Z versions; anything else is false
   LC_ALL=C awk -v a="$1" -v b="$2" 'BEGIN {
     if (a !~ /^[0-9]+\.[0-9]+\.[0-9]+$/ || b !~ /^[0-9]+\.[0-9]+\.[0-9]+$/) exit 1
@@ -314,15 +393,513 @@ udiff() {
   chmod 644 "$d/$a" "$d/$b"
   git -C "$d" -c core.quotepath=off -c diff.noprefix=false -c diff.mnemonicPrefix=false \
     -c diff.suppressBlankEmpty=false -c diff.algorithm=myers -c diff.interHunkContext=0 -c color.diff=never \
+    -c core.autocrlf=false -c core.safecrlf=false \
     diff --no-index --no-color --no-ext-diff --no-textconv --no-prefix -U3 -- "$a" "$b"
   return 0
 }
+
+# --- The provenance record -------------------------------------------------------------
+REC_OK=false
+if [ -f "$REC" ]; then
+  _rc=0; sumela_record_get version "$REC" >/dev/null || _rc=$?
+  if [ "$_rc" -eq 3 ]; then warn "$REC is unreadable (the reason is above): treated as absent."; else REC_OK=true; fi
+fi
+rec_get() { [ "$REC_OK" = true ] || return 0; sumela_record_get "$1" "$REC" || true; }   # <key> -> value or nothing
+REC_SCHEMA="$(rec_get updater_schema)"; REC_VER="$(rec_get version)"
+REC_OPEN=false   # an unfinished run (partial, or waiting for its re-run) wrote the record
+[ "$(rec_get partial_upgrade)" = true ] || [ "$(rec_get pending_rerun)" = true ] && REC_OPEN=true
+
+# --- .sumela/.upgrade/: the plan, the manifest, the decisions -----------------------------------
+: > "$WORK/gi.missing"   # the .gitignore lines this release adds: a plan row each
+: > "$WORK/empty"
+upg_dir() {  # [<dir under .sumela/.upgrade/>]: creates it; .sumela/.upgrade/ ignores itself [RU-M8]
+  mkdir -p "$UPG/${1:-.}" || return 1
+  [ -f "$UPG/.gitignore" ] || printf '*\n' > "$UPG/.gitignore"
+}
+head_commit() { git -C "$ROOT" rev-parse -q --verify HEAD 2>/dev/null || echo -; }
+blob_of() { if [ -f "$1" ]; then git hash-object --no-filters -- "$1"; else echo -; fi; }   # <file> -> its blob, the bytes as they are
+root_blobs() {  # <list of paths under the install> -> "<path><TAB><blob>" each, "-" when no regular file
+  mkdir -p "$WORK/hb" && _sumela_rec_blobs "$ROOT" "$WORK/hb" "$1" ||
+    { err "git cannot hash the install's files: $(_sumela_rec_errline "$WORK/hb/git.err")"; return 1; }
+}
+plan_get() { sed -n "s/^# $1 //p" "$UPG/plan.tsv" 2>/dev/null | head -1; }   # <key>: a header value of plan.tsv
+plan_field() {  # <path> <n> -> field <n> of plan.tsv's row for <path>
+  p="$1" LC_ALL=C awk -F '\t' -v n="$2" 'BEGIN { p = ENVIRON["p"] } !/^#/ && $1 != "gitignore" && $2 == p { print $n; exit }' "$UPG/plan.tsv"
+}
+free_prev() {  # <file> -> <file>.prev, else <file>.prev.2, ...: the first free name, so no earlier copy is lost
+  local c="$1.prev" n=2
+  while [ -e "$c" ]; do c="$1.prev.$n"; n=$((n + 1)); done
+  printf '%s' "$c"
+}
+is_core_path() {  # <rel>: a CORE file path, relative and without "." or ".." segments
+  local d
+  case "/$1/" in */../*|*/./*|//*) return 1 ;; esac
+  for d in "${CORE_FILES[@]}"; do [ "$1" = "$d" ] && return 0; done
+  for d in "${CORE_DIRS[@]}"; do case "$1" in "$d"/?*) return 0 ;; esac; done
+  return 1
+}
+shared_rule() {  # <name>: the nearest .sumela-shared/rules/ above the install has it (as sync-shared-rules.py looks)
+  local d="$ROOT" up
+  while :; do
+    if [ -d "$d/.sumela-shared/rules" ]; then [ -f "$d/.sumela-shared/rules/$1" ]; return; fi
+    up="$(dirname "$d")"; [ "$up" != "$d" ] || return 1; d="$up"
+  done
+}
+manifest_path_ok() {  # <rel>: a path some run of this updater writes (a forged applied.tsv names another) [I4]
+  case "/$1/" in */../*|*/./*|//*) return 1 ;; esac
+  case "$1" in
+    .sumela/VERSION|.gitignore|.sumela/.last-update.json|.sumela/SKILL_REGISTRY.md|.sumela/RULE_REGISTRY.md|"$SCHEMA_LIVE") return 0 ;;
+    .sumela/rules/*/*) ;;
+    # an org-shared rule sync-shared-rules.py copies in; never a stack rule of the overlay [N7]
+    .sumela/rules/?*) shared_rule "${1#.sumela/rules/}" && return 0 ;;
+  esac
+  is_core_path "$1"
+}
+# The manifest, .sumela/.upgrade/applied.tsv [RU-M4]: "# head <commit|->", then a row per path the
+# runs since the last commit wrote: "<kind><TAB><path><TAB><index>", kind tracked (its bytes before
+# are in undo/), created, or state (the record: "+" when it existed, else "-"); <index> is the path's
+# index entry before the first write, "<mode> <blob>", "-" (none) or "?" (no git, or unmerged).
+# Each write appends "wrote<TAB><path><TAB><mode> <blob> <git blob>" ("-" for a removal): the bytes
+# as written, and the blob git add would store (EOL conversion applied); the last one counts.
+MANIFEST_OK=false MAN_SET=""
+index_entry() {  # <rel> -> its stage-0 index entry "<mode> <blob>", "-" when none, "?" without git or when unmerged
+  local l rest
+  l="$(git --literal-pathspecs -C "$ROOT" ls-files -s -- "$1" 2>/dev/null)" || { echo '?'; return 0; }
+  [ -n "$l" ] || { echo -; return 0; }
+  case "$l" in *"$TAB$1") ;; *) echo '?'; return 0 ;; esac
+  rest="${l#* }"
+  case "${rest#* }" in "0$TAB"*) printf '%s %s\n' "${l%% *}" "${rest%% *}" ;; *) echo '?' ;; esac
+}
+manifest_view() {  # [<manifest>]: "<kind><TAB><path><TAB><index><TAB><after>" per entry; <after> "?" when no write was recorded
+  LC_ALL=C awk -F '\t' -v OFS='\t' '/^#/ { next } $1 == "wrote" { a[$2] = $3; next }
+    ($1 == "tracked" || $1 == "created" || $1 == "state") && !($2 in k) { o[++n] = $2; k[$2] = $1; x[$2] = $3 }
+    END { for (i = 1; i <= n; i++) { p = o[i]; print k[p], p, x[p], ((p in a) ? a[p] : "?") } }' "${1:-$UPG/applied.tsv}"
+}
+tops_of() { LC_ALL=C awk -F/ 'length($1) { print $1 }' "$1" | LC_ALL=C sort -u; }   # <list>: the paths' top-level names
+# uncommitted_paths <list>: the listed paths whose working copy is not HEAD's (changed, added,
+# deleted, untracked or ignored). Pathspecs: the top-level names only (Windows' 32K line limit).
+uncommitted_paths() {
+  local list="$1" pre t
+  pre="$(git -C "$ROOT" rev-parse --show-prefix)" || return 1
+  set --
+  while IFS= read -r t; do if [ -n "$t" ]; then set -- "$@" "$t"; fi; done <<EOF
+$(tops_of "$list")
+EOF
+  [ $# -gt 0 ] || return 0
+  git -C "$ROOT" --no-optional-locks --literal-pathspecs status --porcelain=v1 -z --no-renames \
+    --untracked-files=all --ignored=matching -- "$@" > "$WORK/st.z" || return 1
+  [ -s "$WORK/st.z" ] || return 0
+  tr '\n\000' '\001\n' < "$WORK/st.z" | pre="$pre" LC_ALL=C awk 'FNR == NR { want[$0] = 1; next }
+    { p = substr($0, 4); pre = ENVIRON["pre"]; if (pre != "" && substr(p, 1, length(pre)) == pre) p = substr(p, length(pre) + 1)
+      if (p in want) print p }' "$list" -
+}
+# manifest_rebase: HEAD moved since applied.tsv was written. An entry whose write HEAD now holds
+# (HEAD's blob is its last "wrote" blob; for a removal, HEAD has no such file), or whose working
+# copy is HEAD's, leaves the manifest; every other entry stays with its undo copy, so neither an
+# unrelated commit nor a merge that touched a written file strands an uncommitted upgrade
+# [rev2-2][N3]. It writes $WORK/man.tsv, the manifest as it now stands, and $WORK/man.dropped;
+# only a run's first write saves them (manifest_rebase_save): --stage and --undo-plan read
+# man.tsv, so a refused --undo-plan changes nothing [N6].
+manifest_rebase() {
+  local old new pre top t
+  cp "$UPG/applied.tsv" "$WORK/man.tsv" && : > "$WORK/man.dropped" || return 1
+  old="$(sed -n 's/^# head //p' "$WORK/man.tsv")"; new="$(head_commit)"
+  [ "$old" != "$new" ] || return 0
+  manifest_view "$WORK/man.tsv" > "$WORK/rb.view" || return 1
+  LC_ALL=C awk -F '\t' '$1 == "tracked" || $1 == "created" { print $2 }' "$WORK/rb.view" > "$WORK/rb.paths"
+  : > "$WORK/rb.dirty"; : > "$WORK/rb.head"
+  if [ "$new" = - ]; then cp "$WORK/rb.paths" "$WORK/rb.dirty"   # no HEAD now: nothing can have been committed
+  elif [ -s "$WORK/rb.paths" ]; then
+    uncommitted_paths "$WORK/rb.paths" > "$WORK/rb.dirty" || { err "git cannot read the status of the install"; return 1; }
+    pre="$(git -C "$ROOT" rev-parse --show-prefix)" && top="$(git -C "$ROOT" rev-parse --show-toplevel)" || return 1
+    set --
+    while IFS= read -r t; do if [ -n "$t" ]; then set -- "$@" "$t"; fi; done <<EOF
+$(tops_of "$WORK/rb.paths")
+EOF
+    # HEAD's blob of each path (none when HEAD's tree lacks the install's directory)
+    if git -C "$top" ls-tree -r -z "$new:$pre" -- "$@" > "$WORK/rb.head.z" 2>/dev/null; then
+      tr '\000' '\n' < "$WORK/rb.head.z" | LC_ALL=C awk -F '\t' '{ split($1, m, " "); print $2 "\t" m[3] }' > "$WORK/rb.head"
+    fi
+  fi
+  dropf="$WORK/man.dropped" LC_ALL=C awk -F '\t' -v OFS='\t' -v new="$new" 'BEGIN { df = ENVIRON["dropf"] }
+    FILENAME == ARGV[1] { d[$0] = 1; next } FILENAME == ARGV[2] { h[$1] = $2; next }
+    FILENAME == ARGV[3] { if ($1 == "tracked" || $1 == "created") {
+                            split($4, w, " "); held = ($4 == "-") ? !($2 in h) : ($4 != "?" && ($2 in h) && (h[$2] == w[2] || h[$2] == w[3]))
+                            if (($2 in d) && !held) { keep[$2] = 1; any = 1 } }
+                          if ($1 == "state") st[$2] = 1; next }
+    FNR == 1 { print "# head " new }
+    /^#/ { next }
+    ($2 in keep) || (any && ($2 in st)) { print; next }
+    $1 != "wrote" { print $2 > df }' \
+    "$WORK/rb.dirty" "$WORK/rb.head" "$WORK/rb.view" "$WORK/man.tsv" > "$WORK/rb.new" || return 1
+  mv -f "$WORK/rb.new" "$WORK/man.tsv"
+}
+manifest_rebase_save() {  # applied.tsv becomes $WORK/man.tsv; the undo copies of the entries that left go
+  local p n=0
+  while IFS= read -r p; do
+    manifest_path_ok "$p" || continue
+    rm -f -- "$UPG/undo/$p"; n=$((n + 1))
+  done < "$WORK/man.dropped"
+  mv -f "$WORK/man.tsv" "$UPG/applied.tsv" || return 1
+  [ "$n" -eq 0 ] || info "HEAD moved since the upgrade wrote its files: $n of them HEAD holds now (committed) and leave .sumela/.upgrade/applied.tsv."
+}
+man_set_load() { MAN_SET="$NL$(LC_ALL=C awk -F '\t' '$1 == "tracked" || $1 == "created" || $1 == "state" { print $2 }' "$UPG/applied.tsv")$NL"; }
+manifested() { case "$MAN_SET" in *"$NL$1$NL"*) return 0 ;; esac; return 1; }   # <rel>
+manifest_open() {  # this run's first write
+  local h
+  upg_dir "" || return 1
+  h="$(head_commit)"
+  if [ -f "$UPG/applied.tsv" ] && [ "$h" = - ] && [ "$REC_OPEN" != true ]; then
+    # No commit to tell runs apart (outside git, or before the first commit): a finished run
+    # closes the manifest, so --undo-plan never reaches past it [I3].
+    rm -rf "$UPG/undo" && rm -f "$UPG/applied.tsv" || return 1
+  fi
+  if [ -f "$UPG/applied.tsv" ]; then manifest_rebase && manifest_rebase_save || return 1
+  else printf '# head %s\n' "$h" > "$UPG/applied.tsv" || return 1; fi
+  man_set_load
+  sweep_tmp
+  MANIFEST_OK=true
+}
+manifest() {  # <rel> [state]: before this run first writes or removes <rel>, its bytes go to undo/ [RU-M4]
+  local kind="${2:-}" idx
+  if [ "$MANIFEST_OK" != true ]; then manifest_open || return 1; fi
+  manifested "$1" && return 0
+  if [ "$kind" = state ]; then idx=-; [ ! -f "$ROOT/$1" ] || idx=+; else idx="$(index_entry "$1")"; fi
+  if [ -f "$ROOT/$1" ]; then
+    mkdir -p "$(dirname "$UPG/undo/$1")" && cp -p "$ROOT/$1" "$UPG/undo/$1" ||
+      { err "cannot keep a copy of $1 for --undo-plan: nothing written to it"; return 1; }
+    kind="${kind:-tracked}"
+  else
+    kind="${kind:-created}"
+  fi
+  printf '%s\t%s\t%s\n' "$kind" "$1" "$idx" >> "$UPG/applied.tsv" || return 1
+  MAN_SET="$MAN_SET$1$NL"
+}
+manifest_wrote() {  # <rel> <git mode>|-: what this write left, so a later change is told apart from it
+  local a=- g
+  if [ "$2" != - ]; then
+    g="$(git -C "$ROOT" hash-object -- "$1" 2>/dev/null)" || g=-
+    a="$2 $(blob_of "$ROOT/$1") ${g:--}"
+  fi
+  printf 'wrote\t%s\t%s\n' "$1" "$a" >> "$UPG/applied.tsv"
+}
+same_xbit() { if [ -x "$1" ]; then [ -x "$2" ]; else [ ! -x "$2" ]; fi; }   # <a> <b>
+# A tool that may leave a file as it was (a registry sync): manifest_try before it, manifest_settle
+# after it. A path that run first manifests and the tool leaves as it was leaves the manifest
+# again, so --stage never stages it [M5]; every other one gets its "wrote" row.
+: > "$WORK/try.paths"
+manifest_try() {  # <rel>...
+  local p new
+  for p in "$@"; do
+    if [ "$MANIFEST_OK" != true ]; then manifest_open || return 1; fi
+    new=old; manifested "$p" || new=new
+    manifest "$p" || return 1
+    printf '%s\t%s\n' "$new" "$p" >> "$WORK/try.paths"
+  done
+}
+manifest_settle() {
+  local new p u m
+  while IFS="$TAB" read -r new p; do
+    u="$UPG/undo/$p"
+    if [ "$new" = new ] && { if [ -f "$u" ]; then same "$u" "$ROOT/$p" && same_xbit "$u" "$ROOT/$p"; else [ ! -e "$ROOT/$p" ]; fi; }; then
+      p="$p" LC_ALL=C awk -F '\t' 'BEGIN { p = ENVIRON["p"] } $2 != p' "$UPG/applied.tsv" > "$UPG/applied.tsv.tmp" &&
+        mv -f "$UPG/applied.tsv.tmp" "$UPG/applied.tsv" && rm -f "$u" || return 1
+    elif [ -f "$ROOT/$p" ]; then
+      m=100644; [ ! -x "$ROOT/$p" ] || m=100755
+      manifest_wrote "$p" "$m"
+    else
+      manifest_wrote "$p" -
+    fi
+  done < "$WORK/try.paths"
+  : > "$WORK/try.paths"
+  man_set_load
+}
+# A write cut short (a signal) leaves <file>.sumela-tmp.<pid> beside its target, which git add -A
+# would commit: a run's first write removes those whose process is gone [M1].
+# core_find <find-expression>...: under the directories a run writes (the CORE directories, .sumela/
+# itself and the live schema's), never the runtime caches beside them.
+core_find() {
+  { find "$ROOT/.sumela" "$ROOT/docs/second-brain/wiki" -maxdepth 1 "$@"
+    find "$ROOT/.sumela/skills" "$ROOT/.sumela/git-hooks" "$ROOT/.sumela/memory-plugins" "$ROOT/.sumela/rules" \
+      "$ROOT/scripts" "$ROOT/docs/second-brain/template" "$@"; } 2>/dev/null
+}
+sweep_tmp() {
+  local f pid
+  core_find -name '*.sumela-tmp.*' -type f > "$WORK/tmp.found"
+  while IFS= read -r f; do
+    pid="${f##*.sumela-tmp.}"
+    case "$pid" in ''|*[!0-9]*) continue ;; esac
+    if [ "$pid" = "$$" ] || kill -0 "$pid" 2>/dev/null; then continue; fi
+    rm -f -- "$f" && info "removed ${f#"$ROOT/"} (an interrupted write left it)"
+  done < "$WORK/tmp.found"
+}
+
+# --- Modes that need no source -------------------------------------------------------------------
+status_line() {  # upgrade complete <v> | partial upgrade <v>: <n> unresolved | no v2 record
+  local v="$REC_VER" n="?"
+  [ "$REC_SCHEMA" = 2 ] || { echo "no v2 record"; return 0; }
+  [ "$REC_OPEN" = true ] || { echo "upgrade complete $REC_VER"; return 0; }
+  if [ -f "$UPG/unresolved.tsv" ]; then
+    n="$(LC_ALL=C awk '!/^#/ { n++ } END { print n + 0 }' "$UPG/unresolved.tsv")"
+    v="$(sed -n 's/^# version //p' "$UPG/unresolved.tsv")"; [ -n "$v" ] || v="$REC_VER"
+  elif [ "$(rec_get partial_upgrade)" != true ]; then n=0; fi
+  echo "partial upgrade $v: $n unresolved"
+  [ "$(rec_get pending_rerun)" != true ] || echo "(a re-run of the new scripts/update.sh is pending: it stamps VERSION)"
+}
+# stale_rows [strict]: the plan's rows that installed or removed a file, whose file no longer holds
+# what the upgrade put there [C1]: add, apply, schema and readd hold upstream's copy (as is, or with
+# its CRs dropped: theirs_blob is git's), remove left none. A merge row: for --resolve (strict),
+# before VERSION is stamped, the file must be the merge the plan published (merged_held) [R1]; for
+# --verify-applied, whose merged-lines check sees your lines too, it must not be back to the copy
+# before the upgrade, unless the merge changed nothing there (0 added, 0 removed) [N1]. A row the
+# record keeps (declined) is left out. Prints "<action><TAB><path>".
+merged_held() {  # <rel> <its blob>: the file is the .merged the plan published, CRs aside; if that
+                 # preview is gone, what the install of it left (the manifest's last "wrote")
+  local m="$UPG/$1.merged" mb
+  [ "$2" != - ] || return 1
+  if [ -f "$m" ]; then
+    mb="$(blob_of "$m")"; [ "$2" = "$mb" ] && return 0
+    tr -d '\r' < "$m" > "$WORK/st.mm" && mb="$(git hash-object --no-filters -- "$WORK/st.mm")" || return 1
+  else
+    mb="$(p="$1" LC_ALL=C awk -F '\t' 'BEGIN { p = ENVIRON["p"] } $1 == "wrote" && $2 == p { split($3, w, " "); b = w[2] } END { print b }' \
+      "$UPG/applied.tsv" 2>/dev/null)"
+    [ -n "$mb" ] || return 1
+    [ "$2" = "$mb" ] && return 0
+  fi
+  tr -d '\r' < "$ROOT/$1" > "$WORK/st.mf" && [ "$(git hash-object --no-filters -- "$WORK/st.mf")" = "$mb" ]
+}
+stale_rows() {
+  local a p lb tb ad rm cur
+  rec_get kept | cut -f1 > "$WORK/st.kept"
+  LC_ALL=C awk -F '\t' -v OFS='\t' 'FILENAME == ARGV[1] { k[$0] = 1; next } /^#/ || ($2 in k) { next }
+    $1 == "add" || $1 == "apply" || $1 == "schema" || $1 == "readd" || $1 == "remove" || $1 == "merge" { print $1, $2, $3, $4, $5, $6 }' \
+    "$WORK/st.kept" "$UPG/plan.tsv" > "$WORK/st.rows"
+  cut -f2 "$WORK/st.rows" > "$WORK/st.paths"
+  root_blobs "$WORK/st.paths" > "$WORK/st.blobs" || return 1
+  LC_ALL=C awk -F '\t' -v OFS='\t' 'FILENAME == ARGV[1] { b[$1] = $2; next } { print $1, $2, $3, $4, $5, $6, b[$2] }' \
+    "$WORK/st.blobs" "$WORK/st.rows" > "$WORK/st.j"
+  while IFS="$TAB" read -r a p lb tb ad rm cur <&3; do
+    case "$a" in
+      remove) [ "$cur" = - ] && continue ;;
+      merge)  if [ "${1:-}" = strict ]; then merged_held "$p" "$cur" && continue
+              else [ "$cur" != - ] && { [ "$cur" != "$lb" ] || [ "$ad:$rm" = 0:0 ]; } && continue; fi ;;
+      *)      [ "$cur" = "$tb" ] && continue
+              if [ "$cur" != - ] && tr -d '\r' < "$ROOT/$p" > "$WORK/st.x" &&
+                 [ "$(git hash-object --no-filters -- "$WORK/st.x")" = "$tb" ]; then continue; fi ;;
+    esac
+    printf '%s\t%s\n' "$a" "$p"
+  done 3< "$WORK/st.j"
+}
+verify_applied() {  # the result, not an exit code [RU-M4]
+  local p why lb db n_kept=0 n_merged=0 miss a
+  if [ "$REC_SCHEMA" != 2 ] || [ "$REC_OPEN" = true ]; then echo "not verified: $(status_line | head -1)"; exit 3; fi
+  if [ "$(read_ver "$ROOT")" != "$REC_VER" ]; then echo "not verified: .sumela/VERSION says $(read_ver "$ROOT"), the record $REC_VER"; exit 3; fi
+  if [ ! -f "$UPG/plan.tsv" ] || [ ! -f "$UPG/local-lines.tsv" ] || [ "$(plan_get kind)" != upgrade ] ||
+     [ "$(plan_get version | cut -d' ' -f1)" != "$REC_VER" ]; then
+    echo "not verified: .sumela/.upgrade/ holds no plan of the upgrade to $REC_VER to check the files against"; exit 3
+  fi
+  : > "$WORK/v.bad"
+  # A kept file you decided on (--resolve, or an answer in a terminal) is checked against the file
+  # as that decision left it: you may have combined both versions into it first [rev2-1].
+  : > "$WORK/v.dec"
+  if [ -f "$UPG/decisions.tsv" ] && [ "$(sed -n 's/^# version //p' "$UPG/decisions.tsv")" = "$REC_VER" ]; then
+    LC_ALL=C awk -F '\t' '!/^#/ && ($2 == "local" || $2 == "keep") { print $1 "\t" $3 }' "$UPG/decisions.tsv" > "$WORK/v.dec"
+  fi
+  rec_get kept > "$WORK/v.kept"
+  while IFS="$TAB" read -r p why; do
+    [ -n "$p" ] || continue
+    lb="$(plan_field "$p" 3)"
+    [ -n "$lb" ] || continue                                   # kept by an earlier pass, not by this plan
+    db="$(p="$p" LC_ALL=C awk -F '\t' 'BEGIN { p = ENVIRON["p"] } $1 == p { b = $2 } END { print b }' "$WORK/v.dec")"
+    [ -z "$db" ] || lb="$db"
+    n_kept=$((n_kept + 1))
+    [ "$(blob_of "$ROOT/$p")" = "$lb" ] || { echo "  changed since the upgrade: $p (kept: $why)"; printf '%s\n' "$p" >> "$WORK/v.bad"; }
+  done < "$WORK/v.kept"
+  rec_get merged > "$WORK/v.merged"
+  while IFS= read -r p; do
+    [ -n "$p" ] && [ "$(plan_field "$p" 1)" = merge ] || continue   # a merge you edited yourself is yours
+    n_merged=$((n_merged + 1))
+    if [ -f "$ROOT/$p" ]; then tr -d '\r' < "$ROOT/$p" > "$WORK/v.file"; else : > "$WORK/v.file"; fi
+    miss="$(p="$p" LC_ALL=C awk 'BEGIN { p = ENVIRON["p"] } FILENAME == ARGV[1] { have[$0] = 1; next }
+      { i = index($0, "\t"); if (substr($0, 1, i - 1) != p) next; l = substr($0, i + 1)
+        if (l != "" && !(l in have)) { n++; if (n == 1) f = l } }
+      END { if (n) printf "%d line(s) gone, the first: %s", n, f }' "$WORK/v.file" "$UPG/local-lines.tsv")"
+    [ -z "$miss" ] || { echo "  merged without your lines: $p ($miss)"; printf '%s\n' "$p" >> "$WORK/v.bad"; }
+  done < "$WORK/v.merged"
+  stale_rows > "$WORK/v.stale" || { echo "not verified: git cannot hash the install's files"; exit 3; }
+  while IFS="$TAB" read -r a p; do
+    echo "  no longer as the upgrade left it: $p ($a)"; printf '%s\n' "$p" >> "$WORK/v.bad"
+  done < "$WORK/v.stale"
+  if [ -s "$WORK/v.bad" ]; then
+    echo "not verified: the $(LC_ALL=C sort -u "$WORK/v.bad" | wc -l | tr -d ' ') file(s) above no longer hold what the upgrade left"; exit 3
+  fi
+  echo "verified: upgrade complete $REC_VER; $n_kept kept unchanged; $n_merged merged keep their local lines"
+  exit 0
+}
+# exist_filter <list>: the listed paths that are files in the install
+exist_filter() { while IFS= read -r p; do if [ -f "$ROOT/$p" ]; then printf '%s\n' "$p"; fi; done < "$1"; }
+stage_applied() {  # exactly the paths of applied.tsv, deletions included [RU-M4]
+  local p n=0 m
+  git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1 || { err "--stage needs the install inside a git repository"; exit 1; }
+  [ -f "$UPG/applied.tsv" ] || { info "Nothing to stage: no run wrote a file since the last commit (.sumela/.upgrade/applied.tsv)."; exit 0; }
+  manifest_rebase || { err "could not bring .sumela/.upgrade/applied.tsv up to HEAD: nothing was staged"; exit 1; }
+  manifest_view "$WORK/man.tsv" > "$WORK/stage.view" || exit 1
+  LC_ALL=C awk -F '\t' '$1 == "tracked" || $1 == "created" { print $2 }' "$WORK/stage.view" > "$WORK/stage.all"
+  while IFS= read -r p; do
+    manifest_path_ok "$p" || { err "applied.tsv names $p, which no run of this updater writes (edited by hand?): nothing was staged"; exit 1; }
+  done < "$WORK/stage.all"
+  # git add refuses a whole call that names a gitignored file it does not track: such a path is left
+  # out. -z, as check-ignore quotes a path with a non-ASCII byte otherwise [rev2-12].
+  tr '\n' '\000' < "$WORK/stage.all" | git -C "$ROOT" check-ignore -z --stdin 2>/dev/null | tr '\000' '\n' > "$WORK/stage.ignored"
+  : > "$WORK/stage.paths"
+  while IFS= read -r p; do
+    LC_ALL=C grep -qxF -- "$p" "$WORK/stage.ignored" && continue
+    if [ ! -e "$ROOT/$p" ] && [ -z "$(git --literal-pathspecs -C "$ROOT" ls-files -- "$p")" ]; then continue; fi
+    printf '%s\n' "$p" >> "$WORK/stage.paths"; n=$((n + 1))
+  done < "$WORK/stage.all"
+  if [ "$n" -gt 0 ]; then
+    tr '\n' '\000' < "$WORK/stage.paths" | git --literal-pathspecs -C "$ROOT" add -A --pathspec-from-file=- --pathspec-file-nul ||
+      { err "git add failed (above)"; exit 1; }
+    # Git for Windows keeps the executable bit in the index only (core.fileMode=false), and git add
+    # never sets it there: each path gets the mode the run installed [rev2-4].
+    if [ "$(git -C "$ROOT" config --bool core.fileMode 2>/dev/null)" = false ]; then
+      for m in 100755:+x 100644:-x; do
+        m="${m%%:*}" LC_ALL=C awk -F '\t' 'BEGIN { m = ENVIRON["m"] } FILENAME == ARGV[1] { s[$0] = 1; next }
+          ($2 in s) && substr($4, 1, length(m) + 1) == m " " { print $2 }' "$WORK/stage.paths" "$WORK/stage.view" > "$WORK/stage.m"
+        exist_filter "$WORK/stage.m" | tr '\n' '\000' > "$WORK/stage.mz"
+        [ -s "$WORK/stage.mz" ] || continue
+        git --literal-pathspecs -C "$ROOT" add --chmod="${m#*:}" --pathspec-from-file="$WORK/stage.mz" --pathspec-file-nul ||
+          { err "git add --chmod=${m#*:} failed (above)"; exit 1; }
+      done
+    fi
+  fi
+  ok "Staged $n path(s) the upgrade wrote (git diff --cached lists them)."
+  if [ -s "$WORK/stage.ignored" ]; then warn "Not staged, as gitignored here: $(tr '\n' ' ' < "$WORK/stage.ignored")"; fi
+  exit 0
+}
+undo_applied() {  # before the commit: every path the runs since the last commit wrote, back as it was [RU-M4]
+  local kind p idx after cur d top pre old moved=false n_back=0 n_gone=0 n_idx=0
+  [ -f "$UPG/applied.tsv" ] || { info "Nothing to undo: no run wrote a file since the last commit (.sumela/.upgrade/applied.tsv)."; exit 0; }
+  sweep_tmp
+  old="$(sed -n 's/^# head //p' "$UPG/applied.tsv")"; [ "$old" = "$(head_commit)" ] || moved=true
+  manifest_rebase || { err "could not bring .sumela/.upgrade/applied.tsv up to HEAD: nothing was undone"; exit 1; }
+  manifest_view "$WORK/man.tsv" > "$WORK/u.view" || exit 1
+  if [ "$moved" = true ] && ! LC_ALL=C awk -F '\t' '$1 == "tracked" || $1 == "created" { f = 1 } END { exit !f }' "$WORK/u.view"; then
+    err "HEAD moved since these files were written, and it holds them now (or they are as HEAD has them): --undo-plan undoes an uncommitted upgrade only; revert the commit instead. Nothing was changed."
+    exit 1
+  fi
+  if [ -s "$WORK/man.dropped" ]; then
+    info "HEAD holds $(LC_ALL=C awk 'END { print NR }' "$WORK/man.dropped") of the files the upgrade wrote now (committed): they stay as they are; revert that commit for them."
+  fi
+  # Nothing is touched while a row names a path no run writes, or a copy from before the run is gone [I4][I5].
+  while IFS="$TAB" read -r kind p idx after; do
+    manifest_path_ok "$p" || { err "applied.tsv names $p, which no run of this updater writes (edited by hand?): nothing was undone."; exit 1; }
+    case "$kind:$idx" in
+      tracked:*|state:+)
+        [ -f "$UPG/undo/$p" ] || {
+          err "The copy of $p from before the run (.sumela/.upgrade/undo/$p) is gone: nothing was undone."
+          err "  To put the upgrade's files back as HEAD has them instead: git checkout HEAD -- <each path in .sumela/.upgrade/applied.tsv>"
+          exit 1; } ;;
+    esac
+  done < "$WORK/u.view"
+  # A file changed after the run wrote it (or whose write was cut short) goes aside, never lost [I2].
+  LC_ALL=C awk -F '\t' '$1 != "state" { print $2 }' "$WORK/u.view" > "$WORK/u.paths"
+  root_blobs "$WORK/u.paths" > "$WORK/u.blobs" || exit 1
+  LC_ALL=C awk -F '\t' -v OFS='\t' 'FILENAME == ARGV[1] { b[$1] = $2; next } $1 != "state" { print $1, $2, $3, $4, b[$2] }' \
+    "$WORK/u.blobs" "$WORK/u.view" > "$WORK/u.rows"
+  : > "$WORK/u.aside"
+  while IFS="$TAB" read -r kind p idx after cur; do
+    [ "$cur" != - ] || continue                          # gone: nothing of anyone's left to keep
+    case "$after" in
+      -)  ;;                                             # the run removed it: someone made it again
+      '?') [ "$kind" = tracked ] && same "$UPG/undo/$p" "$ROOT/$p" && continue ;;   # not written (cut short)
+      *)  after="${after#* }"; [ "${after%% *}" = "$cur" ] && continue ;;
+    esac
+    printf '%s\n' "$p" >> "$WORK/u.aside"
+  done < "$WORK/u.rows"
+  # The index entries, read before the working tree changes [I1]: an entry --stage (or git add) left
+  # goes back to the one before the run; any other is yours, left as it is and named.
+  : > "$WORK/u.iset"; : > "$WORK/u.irm"; : > "$WORK/u.ikeep"
+  if top="$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null)" && pre="$(git -C "$ROOT" rev-parse --show-prefix)"; then
+    git -C "$ROOT" diff --name-only -z --relative -- . 2>/dev/null | tr '\000' '\n' > "$WORK/u.idiff"
+    git -C "$ROOT" ls-files -s -z -- . 2>/dev/null | tr '\000' '\n' > "$WORK/u.ls"
+    pre="$pre" kf="$WORK/u.ikeep" rf="$WORK/u.irm" sf="$WORK/u.iset" LC_ALL=C awk -F '\t' -v OFS='\t' '
+      BEGIN { pre = ENVIRON["pre"]; kf = ENVIRON["kf"]; rf = ENVIRON["rf"]; sf = ENVIRON["sf"] }
+      FILENAME == ARGV[1] { d[$0] = 1; next }
+      FILENAME == ARGV[2] { split($1, e, " "); i[$2] = (e[3] == "0" && !($2 in i)) ? e[1] " " e[2] : "?"; next }
+      ($1 != "tracked" && $1 != "created") || $3 == "?" { next }
+      { now = (($2 in i) ? i[$2] : "-"); if (now == $3) next
+        if (now == "?") { print $2 > kf; next }
+        split(now, e, " "); split($4, w, " ")
+        if (($2 in d) && !(now != "-" && (e[2] == w[2] || e[2] == w[3]))) { print $2 > kf; next }
+        if ($3 == "-") print $2 > rf; else print $3, pre $2 > sf }' \
+      "$WORK/u.idiff" "$WORK/u.ls" "$WORK/u.view" || { err "could not read the index: nothing was undone"; exit 1; }
+  fi
+  # The changes: the files kept aside, the working tree, then the index.
+  while IFS= read -r p; do
+    d="$UPG/undone/$p"; [ ! -e "$d" ] || d="$(free_prev "$d")"
+    mkdir -p "$(dirname "$d")" && mv -f "$ROOT/$p" "$d" || { err "could not move $p aside to ${d#"$ROOT/"}: nothing was undone"; exit 1; }
+  done < "$WORK/u.aside"
+  while IFS="$TAB" read -r kind p idx after <&3; do
+    if [ -f "$UPG/undo/$p" ]; then
+      CUR_TMP="$ROOT/$p.sumela-tmp.$$"
+      if mkdir -p "$(dirname "$ROOT/$p")" && cp -p "$UPG/undo/$p" "$CUR_TMP" && mv -f "$CUR_TMP" "$ROOT/$p"; then CUR_TMP=""
+      else rm -f "$CUR_TMP"; CUR_TMP=""; err "could not put $p back (its copy stays in .sumela/.upgrade/undo/)"; exit 1; fi
+      n_back=$((n_back + 1))
+    elif [ -e "$ROOT/$p" ] || [ -L "$ROOT/$p" ]; then
+      rm -f -- "$ROOT/$p" && [ ! -e "$ROOT/$p" ] || { err "could not remove $p"; exit 1; }
+      d="$(dirname "$p")"
+      while [ "$d" != . ] && [ "$d" != / ] && rmdir -- "$ROOT/$d" 2>/dev/null; do d="$(dirname "$d")"; done
+      n_gone=$((n_gone + 1))
+    fi
+  done 3< "$WORK/u.view"
+  if [ -s "$WORK/u.iset" ]; then
+    tr '\n' '\000' < "$WORK/u.iset" | git -C "$top" update-index -z --index-info || { err "could not put the index entries back (above)"; exit 1; }
+    n_idx=$((n_idx + $(LC_ALL=C awk 'END { print NR }' "$WORK/u.iset")))
+  fi
+  if [ -s "$WORK/u.irm" ]; then
+    tr '\n' '\000' < "$WORK/u.irm" | git --literal-pathspecs -C "$ROOT" update-index --force-remove -z --stdin ||
+      { err "could not take the upgrade's files out of the index (above)"; exit 1; }
+    n_idx=$((n_idx + $(LC_ALL=C awk 'END { print NR }' "$WORK/u.irm")))
+  fi
+  rm -rf "$UPG/undo"; rm -f "$UPG/applied.tsv" "$UPG/unresolved.tsv" "$UPG/decisions.tsv"
+  ok "Undone: $n_back path(s) put back as they were, $n_gone removed, $n_idx index entr$([ "$n_idx" -eq 1 ] && echo y || echo ies) as before the run. The plan stays: .sumela/.upgrade/plan.tsv"
+  if [ -s "$WORK/u.aside" ]; then
+    warn "Changed after the run wrote them, so moved to .sumela/.upgrade/undone/ (nothing is lost):"
+    sed 's/^/  /' "$WORK/u.aside"
+  fi
+  if [ -s "$WORK/u.ikeep" ]; then
+    warn "The index holds another copy of these (staged after the run?), left as it is; git restore --staged -- <path> unstages one:"
+    sed 's/^/  /' "$WORK/u.ikeep"
+  fi
+  exit 0
+}
+case "$MODE" in
+  status) status_line; exit 0 ;;
+  verify-applied) verify_applied ;;
+  stage) stage_applied ;;
+  undo-plan) undo_applied ;;
+esac
+# --plan-check and --apply-plan: the plan says what it installs.
+PLAN_KIND=""
+if [ "$MODE" = plan-check ] || [ "$MODE" = apply-plan ]; then
+  [ -f "$UPG/plan.tsv" ] || { err "No plan: run --plan first (.sumela/.upgrade/plan.tsv is missing). Nothing was written."; exit 4; }
+  PLAN_KIND="$(plan_get kind)"
+  case "$PLAN_KIND" in upgrade|recover) ;; *) err "$UPG/plan.tsv is no plan of this updater: re-run --plan. Nothing was written."; exit 4 ;; esac
+  _rb="$(plan_get rollback)"
+  if [ -n "$ROLLBACK_TO" ] && [ "$ROLLBACK_TO" != "$_rb" ]; then
+    if [ -n "$_rb" ]; then _rb_is="a rollback to v$_rb"; else _rb_is="no rollback"; fi
+    err "The plan is $_rb_is, not --rollback-to $ROLLBACK_TO: re-run --plan. Nothing was written."; exit 4
+  fi
+  ROLLBACK_TO="$_rb"
+fi
 
 # --- Acquire the framework source -------------------------------------------
 # The source is a git checkout: THEIRS is its release tag's tree, never its working tree.
 SRC_FROM_CLONE=false SRC_TAG=""
 if [ -n "$SOURCE_DIR" ]; then
   SRC="$(cd "$SOURCE_DIR" 2>/dev/null && pwd)" || { err "--source '$SOURCE_DIR' is not a directory"; exit 1; }
+  SRC="$(native_path "$SRC")"
   [ -d "$SRC/.sumela" ] || { err "--source '$SRC' is not a SumelaOS checkout (.sumela/ missing)"; exit 1; }
   if ! git -C "$SRC" rev-parse --git-dir >/dev/null; then
     err "--source '$SRC' is not a git checkout: the updater installs a release tag's tree, never a working tree."
@@ -334,12 +911,19 @@ if [ -n "$SOURCE_DIR" ]; then
   fi
 else
   CLONE_TMP="$(mktemp -d)" || { err "cannot create a temporary directory"; exit 1; }
-  info "Finding the newest release of $REPO_URL ..."
-  # Restrict transports so a poisoned .sumela/upstream.conf can't run code via git's
-  # ext::/file:: transport (the framework is only ever fetched over https/ssh/git).
-  _tags="$(GIT_ALLOW_PROTOCOL=https:ssh:git git ls-remote --tags --refs "$REPO_URL")" || { err "could not list the tags of $REPO_URL"; exit 1; }
-  SRC_TAG="$(printf '%s\n' "$_tags" | newest_release_tag)"
-  [ -n "$SRC_TAG" ] || { err "no release tag (vX.Y.Z) at $REPO_URL"; exit 1; }
+  _target="$(sed -n 's/^# version //p' "$UPG/unresolved.tsv" 2>/dev/null | head -1)"
+  if [ -n "$ROLLBACK_TO" ]; then
+    SRC_TAG="v$ROLLBACK_TO"
+  elif [ "$MODE" = resolve ] && [[ "$_target" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+    SRC_TAG="v$_target"   # the release the rows wait for, never a newer one [rev2-5]
+  else
+    info "Finding the newest release of $REPO_URL ..."
+    # Restrict transports so a poisoned .sumela/upstream.conf can't run code via git's
+    # ext::/file:: transport (the framework is only ever fetched over https/ssh/git).
+    _tags="$(GIT_ALLOW_PROTOCOL=https:ssh:git git ls-remote --tags --refs "$REPO_URL")" || { err "could not list the tags of $REPO_URL"; exit 1; }
+    SRC_TAG="$(printf '%s\n' "$_tags" | newest_release_tag)"
+    [ -n "$SRC_TAG" ] || { err "no release tag (vX.Y.Z) at $REPO_URL"; exit 1; }
+  fi
   info "Cloning $REPO_URL at $SRC_TAG ..."
   GIT_ALLOW_PROTOCOL=https:ssh:git git clone --quiet --depth 1 --branch "$SRC_TAG" "$REPO_URL" "$CLONE_TMP" || { err "clone failed"; exit 1; }
   SRC="$CLONE_TMP"; SRC_FROM_CLONE=true
@@ -367,10 +951,16 @@ if [ "$SRC_FROM_CLONE" = true ]; then
 else
   _v="$(git -C "$SRC" show HEAD:.sumela/VERSION | tr -d '[:space:]')"
   [ -n "$_v" ] || { err "the source's HEAD commit has no .sumela/VERSION"; exit 1; }
+  # A rollback installs the older release's tag, which the source's history must hold.
+  [ -z "$ROLLBACK_TO" ] || _v="$ROLLBACK_TO"
   have_rev "refs/tags/v$_v" || fetch_into_src "tag v$_v" "refs/tags/v$_v:refs/tags/v$_v" || true
+  if [ -n "$ROLLBACK_TO" ] && ! have_rev "refs/tags/v$_v"; then
+    err "The source has no tag v$_v: --rollback-to needs a source that holds that release (git fetch --tags)."
+    exit 1
+  fi
   if have_rev "refs/tags/v$_v"; then
     SRC_REF="$(rev_of "refs/tags/v$_v")"; SRC_LABEL="v$_v"
-    [ "$SRC_REF" = "$(rev_of HEAD)" ] || info "The source's HEAD is not v$_v: installing the tag's tree, not HEAD's."
+    [ "$SRC_REF" = "$(rev_of HEAD)" ] || [ -n "$ROLLBACK_TO" ] || info "The source's HEAD is not v$_v: installing the tag's tree, not HEAD's."
   elif [ "$SRC_SHALLOW" = true ] && git -C "$SRC" remote get-url origin >/dev/null 2>&1; then
     if [ "$DRY_RUN" = true ]; then
       err "The source is a shallow clone whose HEAD (v$_v) is not a release, and --dry-run fetches nothing into it."
@@ -412,25 +1002,20 @@ materialize "$SRC" "$SRC_REF" "$THEIRS_DIR" $CORE_PATHS || { err "cannot read $S
 SRC_VER="$(read_ver "$THEIRS_DIR")"
 LOCAL_VER="$(read_ver "$ROOT")"
 [ "$SRC_VER" != unknown ] || { err "$SRC_LABEL of the source has no .sumela/VERSION"; exit 1; }
+[ -z "$ROLLBACK_TO" ] || [ "$SRC_VER" = "$ROLLBACK_TO" ] || { err "v$ROLLBACK_TO's tree says it is v$SRC_VER: nothing was changed"; exit 1; }
 info "Local core version: ${LOCAL_VER}    Upstream: ${SRC_VER} ($SRC_LABEL, ${SRC_REF:0:12})"
-# The running updater knows the new CORE list exactly when it is the release's own updater.
+# The running updater knows the new CORE list exactly when it is the release's own updater, or
+# runs from the source itself.
 RUNNING_IS_THEIRS=false
-same_text "$WORK/running-updater" "$THEIRS_DIR/scripts/update.sh" && RUNNING_IS_THEIRS=true
+if same_text "$WORK/running-updater" "$THEIRS_DIR/scripts/update.sh" ||
+   [ "$(cd "$UPDATER_DIR" && pwd -P)" = "$(cd "$SRC/scripts" 2>/dev/null && pwd -P)" ]; then RUNNING_IS_THEIRS=true; fi
 
-# --- The provenance record and the self-heal check ---------------------------------
-REC_OK=false
-if [ -f "$REC" ]; then
-  _rc=0; sumela_record_get version "$REC" >/dev/null || _rc=$?
-  if [ "$_rc" -eq 3 ]; then warn "$REC is unreadable (the reason is above): treated as absent."; else REC_OK=true; fi
-fi
-rec_get() { [ "$REC_OK" = true ] || return 0; sumela_record_get "$1" "$REC" || true; }   # <key> -> value or nothing
-REC_SCHEMA="$(rec_get updater_schema)"; REC_VER="$(rec_get version)"
-REC_OPEN=false   # an unfinished run (partial, or waiting for its re-run) wrote the record
-[ "$(rec_get partial_upgrade)" = true ] || [ "$(rec_get pending_rerun)" = true ] && REC_OPEN=true
-
+# --- The self-heal check -----------------------------------------------------------------
 IN_GIT=false PREFIX=""
 # Expected to fail for an install outside git: the self-heal and the HEAD probes are then off.
 if PREFIX="$(git -C "$ROOT" rev-parse --show-prefix 2>/dev/null)"; then IN_GIT=true; else PREFIX=""; fi
+FILEMODE=true   # false: Git for Windows, where only the index holds an executable bit
+if [ "$IN_GIT" = true ] && [ "$(git -C "$ROOT" config --bool core.fileMode 2>/dev/null)" = false ]; then FILEMODE=false; fi
 HEAD_VER=""
 [ "$IN_GIT" = true ] && HEAD_VER="$(git -C "$ROOT" show "HEAD:./.sumela/VERSION" 2>/dev/null | tr -d '[:space:]')"
 # Self-heal: HEAD's VERSION differs from the working tree's and no v2 record vouches for the
@@ -444,11 +1029,29 @@ BASE_VER="$LOCAL_VER"
 [ "$SELF_HEAL" = true ] && BASE_VER="$HEAD_VER"
 
 # Never downgrade by accident: an older --source is refused before anything is written.
-if ver_gt "$BASE_VER" "$SRC_VER"; then
+if [ -n "$ROLLBACK_TO" ]; then
+  ver_gt "$BASE_VER" "$SRC_VER" || { err "--rollback-to $SRC_VER: this install is v$BASE_VER, not newer. Nothing was changed."; exit 1; }
+elif ver_gt "$BASE_VER" "$SRC_VER"; then
   err "The source is v$SRC_VER, older than this install (v$BASE_VER): refusing to downgrade."
-  err "  Point --source at a release checkout of v$BASE_VER or newer. Nothing was changed."
+  err "  Point --source at a release checkout of v$BASE_VER or newer (--rollback-to $SRC_VER installs it on purpose). Nothing was changed."
   exit 1
 fi
+
+# A branch cut before the upgrade landed must merge its base, not upgrade a second time [RU-C2].
+base_has_release() {  # the first configured base (sumela.baseRefs, else origin/HEAD) at or above the source's version
+  local base rest bv
+  [ "$IN_GIT" = true ] || return 1
+  read -r base rest <<EOF
+$(git -C "$ROOT" config --local --get sumela.baseRefs 2>/dev/null | tr -d '\r')
+EOF
+  [ -n "$base" ] || base=origin/HEAD
+  git -C "$ROOT" rev-parse -q --verify "$base^{commit}" >/dev/null 2>&1 || return 1
+  bv="$(git -C "$ROOT" show "$base:${PREFIX}.sumela/VERSION" 2>/dev/null | tr -d '[:space:]')"
+  [ -n "$bv" ] && { [ "$bv" = "$SRC_VER" ] || ver_gt "$bv" "$SRC_VER"; } || return 1
+  err "$base already has SumelaOS v$bv (this release is v$SRC_VER): merge the base instead (git merge $base);"
+  err "  a second upgrade on this branch would diverge from it. Nothing was written."
+}
+if [ "$MODE" = plan ] && [ -z "$ROLLBACK_TO" ] && ver_gt "$SRC_VER" "$BASE_VER" && base_has_release; then exit 5; fi
 
 # --- Reconcile the SumelaOS-managed .gitignore patterns ----------------------
 # Runs BEFORE the version gate, so even an already-current install backfills any
@@ -459,6 +1062,17 @@ fi
 # also uses (scripts/lib/sumela-gitignore.sh, taken from the release's tree). Idempotent:
 # only ADDS patterns absent anywhere in .gitignore; never duplicates an existing
 # entry and never touches the user's own lines. An unanswered prompt adds nothing.
+# --plan only lists them (a plan row each), and --apply-plan adds them.
+append_gitignore() {  # <file of patterns>: appended to the install's .gitignore under the SumelaOS heading
+  local gi="$ROOT/.gitignore"
+  manifest .gitignore || return 1
+  {
+    [ -s "$gi" ] && echo ""
+    echo "# SumelaOS — runtime artifacts (reconciled by update.sh)"
+    cat "$1"
+  } >> "$gi" || return 1
+  manifest_wrote .gitignore 100644   # [N5]
+}
 reconcile_gitignore() {
   local lib="$THEIRS_DIR/scripts/lib/sumela-gitignore.sh"
   [ -f "$lib" ] || return 0
@@ -468,15 +1082,18 @@ reconcile_gitignore() {
 
   local gi="$ROOT/.gitignore" ln yn=""
   local -a missing=()
+  if [ -f "$gi" ]; then tr -d '\r' < "$gi" > "$WORK/gi.now"; else : > "$WORK/gi.now"; fi
   while IFS= read -r ln; do
     [ -n "$ln" ] || continue
-    if [ -f "$gi" ] && grep -qxF "$ln" "$gi" 2>/dev/null; then continue; fi
+    LC_ALL=C grep -qxF -- "$ln" "$WORK/gi.now" && continue
     missing+=( "$ln" )
   done <<EOF
 $(sumela_gitignore_lines)
 EOF
 
   [ "${#missing[@]}" -gt 0 ] || return 0
+  printf '%s\n' "${missing[@]}" > "$WORK/gi.missing"
+  [ "$MODE" != plan ] || return 0
 
   echo ""
   info ".gitignore is missing ${#missing[@]} SumelaOS runtime-artifact pattern(s):"
@@ -489,14 +1106,16 @@ EOF
     case "$yn" in n|N) info "skipped .gitignore reconcile"; return 0 ;; esac
   fi
 
-  {
-    [ -s "$gi" ] && echo ""
-    echo "# SumelaOS — runtime artifacts (reconciled by update.sh)"
-    for ln in ${missing[@]+"${missing[@]}"}; do echo "$ln"; done
-  } >> "$gi"
+  append_gitignore "$WORK/gi.missing" || { err "could not write $gi"; return 0; }
   ok ".gitignore reconciled (+${#missing[@]} entr$([ "${#missing[@]}" -eq 1 ] && echo y || echo ies))"
 }
-reconcile_gitignore
+case "$MODE" in ''|plan) reconcile_gitignore ;; esac
+managed_gitignore_lines() {  # every line the release's list manages (a plan's gitignore row must be one)
+  local lib="$THEIRS_DIR/scripts/lib/sumela-gitignore.sh"
+  [ -f "$lib" ] || return 0
+  # shellcheck disable=SC1090
+  ( . "$lib" && command -v sumela_gitignore_lines >/dev/null 2>&1 && sumela_gitignore_lines ) || true
+}
 
 # --- Migrate Qdrant memory collections to per-project namespacing ------------
 # Runs BEFORE the version gate so an already-current install still migrates (the
@@ -504,10 +1123,18 @@ reconcile_gitignore
 # skip). Best-effort + idempotent: the script records its per-(instance,slug)
 # decisions and no-ops on re-run; it does NOTHING unless the qdrant-session-memory
 # plugin is installed AND a local Qdrant is reachable. Honors --dry-run.
+HAVE_PY=""
+have_python() {  # a python3 that runs: the Windows Store alias passes command -v and runs nothing [rev2-14]
+  if [ -z "$HAVE_PY" ]; then
+    if python3 -c 'import sys' < /dev/null > /dev/null 2>&1; then HAVE_PY=true; else HAVE_PY=false; fi
+  fi
+  [ "$HAVE_PY" = true ]
+}
+QDRANT_MIG=".sumela/memory-plugins/qdrant-session-memory/scripts/migrate-collections.py"
 migrate_qdrant_collections() {
-  local mig="$ROOT/.sumela/memory-plugins/qdrant-session-memory/scripts/migrate-collections.py"
+  local mig="$ROOT/$QDRANT_MIG"
   [ -f "$mig" ] || return 0
-  command -v python3 >/dev/null 2>&1 || return 0
+  have_python || return 0
   local qhost="${QDRANT_HOST:-localhost}" qport="${QDRANT_PORT:-6333}"
   command -v curl >/dev/null 2>&1 || return 0
   curl -fsS --max-time 2 "http://${qhost}:${qport}/readyz" >/dev/null 2>&1 || return 0
@@ -517,13 +1144,35 @@ migrate_qdrant_collections() {
   info "Checking Qdrant memory collections for per-project namespacing…"
   python3 "$mig" ${margs[@]+"${margs[@]}"} 2>&1 | sed 's/^/  /'
 }
-migrate_qdrant_collections
+# Never in agent mode: --apply-plan writes only what its plan lists and --undo-plan can put back,
+# and Qdrant's collections live outside the install. The plan names the command instead [M9].
+[ -n "$MODE" ] || migrate_qdrant_collections
 
 # --- Version gate ------------------------------------------------------------
-if [ "$SRC_VER" = "$LOCAL_VER" ] && [ "$FORCE" != true ] && [ "$SELF_HEAL" != true ]; then
-  ok "Already on core version ${LOCAL_VER}. (Use --force to re-check files anyway.)"
-  exit 0
-fi
+# A partial record passes it: a plain re-run resumes the upgrade. --apply-plan and --plan-check
+# follow the plan, and --resolve and --recover-forks need no newer release. --plan on a current
+# install writes a plan with no change, so --plan-check and --apply-plan still answer [rev2-8].
+NOCHANGE=false
+plan_stamped() {  # plan.tsv is the plan whose upgrade to this source's release the record stamped
+  [ "$REC_SCHEMA" = 2 ] && [ "$REC_OPEN" != true ] && [ "$REC_VER" = "$SRC_VER" ] && [ "$(plan_get kind)" = upgrade ] &&
+    [ "$(plan_get version)" = "$SRC_VER $SRC_REF" ] && [ "$(rec_get upstream_commit)" = "$SRC_REF" ]
+}
+case "$MODE" in ''|plan)
+  if [ "$SRC_VER" = "$LOCAL_VER" ] && [ "$FORCE" != true ] && [ "$SELF_HEAL" != true ] && [ "$REC_OPEN" != true ]; then
+    ok "Already on core version ${LOCAL_VER}. (Use --force to re-check files anyway.)"
+    if [ "$MODE" = plan ] && [ -s "$WORK/gi.missing" ]; then
+      info "  .gitignore lacks $(LC_ALL=C awk 'END { print NR }' "$WORK/gi.missing") SumelaOS pattern(s): --plan --force plans them."
+    fi
+    [ "$MODE" = plan ] || exit 0
+    # The plan this version's stamp followed stays: --verify-applied checks the files against it,
+    # and a plan with no change would make that check empty [N2].
+    if plan_stamped; then
+      info "  The plan of that upgrade stays in .sumela/.upgrade/plan.tsv: --verify-applied checks the files against it."
+      exit 0
+    fi
+    NOCHANGE=true; : > "$WORK/gi.missing"
+  fi ;;
+esac
 
 : > "$WORK/oldpass"; : > "$WORK/head.ls"; : > "$WORK/heal"
 OLDPASS_KNOWN=false
@@ -569,27 +1218,52 @@ plugin_absent() {
   return 1
 }
 is_updater() { case " $UPDATER_FILES " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
-is_core_path() {  # <rel>: a CORE file path, relative and without "." or ".." segments
-  local d
-  case "/$1/" in */../*|*/./*|//*) return 1 ;; esac
-  for d in "${CORE_FILES[@]}"; do [ "$1" = "$d" ] && return 0; done
-  for d in "${CORE_DIRS[@]}"; do case "$1" in "$d"/?*) return 0 ;; esac; done
-  return 1
-}
+# A warning per row: --plan gathers them into one capped line of its summary, so the output stays
+# within 2 KB however many rows warn [rev2-9]; every other run prints them.
+: > "$WORK/notes"
+note() { if [ "$MODE" = plan ]; then printf '%s\n' "$1" >> "$WORK/notes"; else warn "$1"; fi; }
 git -C "$SRC" ls-tree -r -z "$SRC_REF" -- "${CORE_FILES[@]}" "${CORE_DIRS[@]}" > "$WORK/cand.lsz" ||
   { err "git cannot list $SRC_LABEL's tree"; exit 1; }
 # A path the record could not hold (a quote, a backslash, a control character) is named and
 # skipped, and so is a symlink or submodule.
-tr '\000' '\n' < "$WORK/cand.lsz" | LC_ALL=C awk -F '\t' '
+tr '\000' '\n' < "$WORK/cand.lsz" | skipf="$WORK/cand.skipped" LC_ALL=C awk -F '\t' '
+  BEGIN { sf = ENVIRON["skipf"]; printf "" > sf }
   { split($1, m, " ") }
-  m[2] != "blob" || (m[1] != "100644" && m[1] != "100755") { print "skipped (not a regular file): " $2 > "/dev/stderr"; next }
-  NF != 2 || $2 ~ /[[:cntrl:]"\\]/ { print "skipped (unsupported characters in the path): " $0 > "/dev/stderr"; next }
+  m[2] != "blob" || (m[1] != "100644" && m[1] != "100755") { print "skipped (not a regular file): " $2 > sf; next }
+  NF != 2 || $2 ~ /[[:cntrl:]"\\]/ { print "skipped (unsupported characters in the path): " $0 > sf; next }
   { print $2 }' > "$WORK/cand.all"
+while IFS= read -r _l; do note "$_l"; done < "$WORK/cand.skipped"
 : > "$WORK/cand"; : > "$WORK/cand.updater"
 while IFS= read -r f; do
   plugin_absent "$f" && continue
   if is_updater "$f"; then printf '%s\n' "$f" >> "$WORK/cand.updater"; else printf '%s\n' "$f" >> "$WORK/cand"; fi
 done < "$WORK/cand.all"
+# Lookups the rows need, read once: a newline-delimited set and a bash case test, no process per row [rev2-16].
+in_set() { case "$1" in *"$NL$2$NL"*) return 0 ;; esac; return 1; }   # <set> <item>
+PENDING_SET="$NL$(cat "$WORK/pending")$NL"
+THEIRS_X="$NL$(LC_ALL=C awk -F '\t' '$1 == "100755" { print $2 }' "$THEIRS_DIR.ls")$NL"
+# A CORE directory that is a symlink out of the install: a write through it would change a file
+# somewhere else (a directory shared with other checkouts). Such a row is never written [M3].
+: > "$WORK/outside"
+ROOT_REAL="$(cd "$ROOT" && pwd -P)"
+{ for _l in .sumela docs docs/second-brain docs/second-brain/wiki; do if [ -L "$ROOT/$_l" ]; then printf '%s\n' "$ROOT/$_l"; fi; done
+  core_find -type l; } | LC_ALL=C sort -u > "$WORK/links"
+while IFS= read -r _l; do
+  [ -d "$_l" ] || continue
+  _r="$(cd "$_l" 2>/dev/null && pwd -P)" || continue
+  case "$_r/" in "$ROOT_REAL"/*) continue ;; esac
+  printf '%s\n' "${_l#"$ROOT/"}" >> "$WORK/outside"
+done < "$WORK/links"
+OUTSIDE_SET="$NL$(cat "$WORK/outside")$NL"
+outside_install() {  # <rel>: under a directory symlinked out of the install
+  local d="$1"
+  [ "$OUTSIDE_SET" != "$NL$NL" ] || return 1
+  while [ "$d" != . ] && [ "$d" != / ] && [ -n "$d" ]; do
+    in_set "$OUTSIDE_SET" "$d" && return 0
+    d="$(dirname "$d")"
+  done
+  return 1
+}
 
 # --- BASE: selection and validation [RU-C1] ---------------------------------------------------
 BASE_REF="" BASE_LABEL="" BASE_COMMIT="" BASE_NOTE="" BASE_FROM="" HAVE_BASE=false
@@ -680,7 +1354,7 @@ local_of() {  # <rel> [<tree-rel>] -> the file that is LOCAL: the working copy, 
 waits_for_you() {
   local w="$ROOT/$1"
   if [ "$SELF_HEAL" = true ] && [ "$(heal_class "$1" "$2")" = afterpass ]; then return 0; fi
-  [ -f "$UPG/$1.head" ] || LC_ALL=C grep -qxF -- "$1" "$WORK/pending" || return 1
+  [ -f "$UPG/$1.head" ] || in_set "$PENDING_SET" "$1" || return 1
   [ -f "$w" ] || return 1
   if [ -f "$WORK/pend/$1" ] && same_text "$w" "$WORK/pend/$1"; then return 1; fi
   if [ -f "$UPG/$1.head" ] && same_text "$w" "$UPG/$1.head"; then return 1; fi
@@ -749,7 +1423,9 @@ setup_ambiguity
 # --- Classification and merge ------------------------------------------------------------
 classify() {  # classify <rel> [<tree-rel>] -> "<action>[<TAB><note>]" on stdout
   local f="$1" tf="${2:-$1}" L T B
-  T="$THEIRS_DIR/$tf"; B="$WORK/base/$tf"; L="$(local_of "$f" "$tf")"
+  T="$THEIRS_DIR/$tf"; B="$WORK/base/$tf"
+  if outside_install "$f"; then printf 'review\ta directory on its path is a symlink out of the install\n'; return; fi
+  L="$(local_of "$f" "$tf")"
   if waits_for_you "$f" "$tf"; then
     printf 'review\tchanged after an older updater wrote it; HEAD'"'"'s copy (your fork) is .head\n'; return
   fi
@@ -810,10 +1486,13 @@ row_of() {  # row_of <rel> <tree-rel> -> appends "<action><TAB><rel><TAB><tree-r
   a="${r%%"$TAB"*}"; [ "$a" = "$r" ] || note="${r#*"$TAB"}"
   printf '%s\t%s\t%s\t%s\n' "$a" "$1" "$2" "$note" >> "$WORK/rows"
 }
-floored() {  # <rel>: the release's copy of an updater twin predates v0.20.0 [updater-floor]
+floored() {  # <rel>: the release's copy of an updater twin predates v0.20.0, or it has none [updater-floor]
   case "$1" in
-    scripts/update.sh)  [ -f "$THEIRS_DIR/$1" ] && ! LC_ALL=C grep -qF "$UPDATER_MARK_SH" "$THEIRS_DIR/$1" ;;
-    scripts/update.ps1) [ -f "$THEIRS_DIR/$1" ] && ! LC_ALL=C grep -qF "$UPDATER_MARK_PS1" "$THEIRS_DIR/$1" ;;
+    scripts/update.sh)  ! LC_ALL=C grep -qF "$UPDATER_MARK_SH" "$THEIRS_DIR/$1" 2>/dev/null ;;
+    scripts/update.ps1) ! LC_ALL=C grep -qF "$UPDATER_MARK_PS1" "$THEIRS_DIR/$1" 2>/dev/null ;;
+    # A rollback keeps the library the kept updater sources.
+    scripts/lib/sumela-provenance.sh)  [ -n "$ROLLBACK_TO" ] && floored scripts/update.sh ;;
+    scripts/lib/sumela-provenance.ps1) [ -n "$ROLLBACK_TO" ] && floored scripts/update.ps1 ;;
     *) return 1 ;;
   esac
 }
@@ -829,13 +1508,14 @@ removal_rows() {  # rows for the paths scripts/lib/sumela-removed-files.list ret
   while IFS="$TAB" read -r v p s <&3; do
     if [ -z "$p" ] || [ -z "$s" ] || ! printf '%s\n' "$p" | LC_ALL=C grep -qv '[[:cntrl:]"\\]' ||
        ! is_core_path "$p" || { [ "$s" != "-" ] && ! is_core_path "$s"; }; then
-      warn "sumela-removed-files.list: row skipped (not a CORE path, or unreadable): $v $p $s"; continue
+      note "sumela-removed-files.list: row skipped (not a CORE path, or unreadable): $v $p $s"; continue
     fi
     ver_gt "$v" "$BASE_VER" && ! ver_gt "$v" "$SRC_VER" || continue
     [ -e "$THEIRS_DIR/$p" ] && continue          # shipped again by this release: an ordinary row
     plugin_absent "$p" && continue
     L="$(local_of "$p")"; B="$WORK/base/$p"
     [ -f "$L" ] || continue                      # nothing (or no regular file) left to remove
+    if outside_install "$p"; then printf 'keep-removed\t%s\t%s\t\n' "$p" "$p" >> "$WORK/rows"; continue; fi
     if waits_for_you "$p" "$p"; then carry_row "$p" "$s" "$ROOT/$p"; continue; fi   # whose change? you decide
     if [ "$HAVE_BASE" = true ] && [ -f "$B" ] && same_text "$L" "$B"; then
       printf 'remove\t%s\t%s\t\n' "$p" "$p" >> "$WORK/rows"
@@ -846,69 +1526,35 @@ removal_rows() {  # rows for the paths scripts/lib/sumela-removed-files.list ret
     fi
   done 3< "$WORK/removed.rows"
 }
-
-# Rows in apply order: files, removals, the live schema, then the updater files last.
-: > "$WORK/rows"
-while IFS= read -r f <&3; do row_of "$f" "$f"; done 3< "$WORK/cand"
-removal_rows
-if [ -f "$ROOT/$SCHEMA_LIVE" ] && [ -f "$THEIRS_DIR/$SCHEMA_SRC" ]; then
-  row_of "$SCHEMA_LIVE" "$SCHEMA_SRC"
-  # Its own consent class: the copy of a still-unmodified template is the "schema" action.
-  LC_ALL=C awk -F '\t' -v OFS='\t' -v p="$SCHEMA_LIVE" '$2 == p && $1 == "apply" { $1 = "schema" } { print }' "$WORK/rows" > "$WORK/rows.t" &&
-    mv -f "$WORK/rows.t" "$WORK/rows"
-fi
-while IFS= read -r f <&3; do
-  row_of "$f" "$f"
-  # A pre-0.20 updater is never installed, whatever the row: it would overwrite forks again.
-  if floored "$f"; then
-    LC_ALL=C awk -F '\t' -v OFS='\t' -v p="$f" '$2 == p && $1 != "same" && $1 != "keep" { $1 = "floor"; $4 = "the release'"'"'s copy predates v0.20.0" } { print }' \
-      "$WORK/rows" > "$WORK/rows.t" && mv -f "$WORK/rows.t" "$WORK/rows"
-  fi
-done 3< "$WORK/cand.updater"
-
-# --- Summary -------------------------------------------------------------------------------
-waits() { case "$1" in conflict|collision|review|carry) return 0 ;; *) return 1 ;; esac; }
-artifact_of() {  # artifact_of <action> <rel> -> the file under .sumela/.upgrade/ that row offers
-  case "$1" in
-    conflict) printf '.sumela/.upgrade/%s.merge' "$2" ;;
-    collision|review) printf '.sumela/.upgrade/%s.theirs' "$2" ;;
-    carry) printf '.sumela/.upgrade/%s.carry' "$2" ;;
-  esac
+# rollback_rows: what the installed release ships and v<ROLLBACK_TO> does not goes, only where it is
+# still the installed release's copy; the updater files stay (floor), whatever they are.
+rollback_rows() {
+  local m p L
+  [ -n "$ROLLBACK_TO" ] && [ "$HAVE_BASE" = true ] || return 0
+  while IFS="$TAB" read -r m p <&3; do
+    is_core_path "$p" && [ ! -e "$THEIRS_DIR/$p" ] || continue
+    plugin_absent "$p" && continue
+    L="$(local_of "$p")"
+    [ -f "$L" ] || continue
+    if is_updater "$p"; then printf 'floor\t%s\t%s\tv%s has no such file\n' "$p" "$p" "$SRC_VER" >> "$WORK/rows.updater"
+    elif ! outside_install "$p" && ! waits_for_you "$p" "$p" && same_text "$L" "$WORK/base/$p"; then printf 'remove\t%s\t%s\t\n' "$p" "$p" >> "$WORK/rows"
+    else printf 'keep-removed\t%s\t%s\t\n' "$p" "$p" >> "$WORK/rows"; fi
+  done 3< "$WORK/base.ls"
 }
-echo ""
-echo "${BOLD}=== SumelaOS core update: ${BASE_VER} → ${SRC_VER} ===${RESET}"
-if [ "$HAVE_BASE" = true ]; then echo "  Base:     $BASE_LABEL (${BASE_COMMIT:0:12})"; else warn "Base: $BASE_NOTE"; fi
-echo "  Overlay (AGENTS.md, RULE/SKILL_REGISTRY, stack rules, wiki, governance/CI): left untouched"
-echo "  Files:    $(LC_ALL=C awk -F '\t' '$1 != "same" { n[$1]++; if (!($1 in o)) { o[$1] = ++k; w[k] = $1 } }
-  END { for (i = 1; i <= k; i++) s = s (i > 1 ? " · " : "") n[w[i]] " " w[i]; print (k ? s : "no change") }' "$WORK/rows")"
-LC_ALL=C awk -F '\t' -v all="$DRY_RUN" '$1 == "same" { next } all != "true" && ($1 == "add" || $1 == "apply") { next }
-  { printf "    %-12s %s%s\n", $1, $2, ($4 != "" ? "  (" $4 ")" : "") }' "$WORK/rows"
-N_WAIT="$(LC_ALL=C awk -F '\t' '$1 == "conflict" || $1 == "collision" || $1 == "review" || $1 == "carry"' "$WORK/rows" | wc -l | tr -d ' ')"
-
-if [ "$DRY_RUN" = true ]; then
-  echo ""; info "--dry-run: nothing written."
-  [ "$N_WAIT" -gt 0 ] && info "  $N_WAIT file(s) would wait for your decision; their merges and previews would go to .sumela/.upgrade/."
-  exit 0
-fi
 
 # --- Publish what a decision needs ------------------------------------------------------------
 has_markers() { tr -d '\r' < "$1" | LC_ALL=C grep -nE '^(<<<<<<< |=======$|>>>>>>> |\|\|\|\|\|\|\| )' | head -1 | cut -d: -f1; }
-free_prev() {  # <file> -> <file>.prev, else <file>.prev.2, ...: the first free name, so no earlier copy is lost
-  local c="$1.prev" n=2
-  while [ -e "$c" ]; do c="$1.prev.$n"; n=$((n + 1)); done
-  printf '%s' "$c"
-}
 # publish <src> <artifact>: into .sumela/.upgrade/. What differs and may be yours (a .merge you
 # resolved, an earlier .head) first moves to a free .prev name; an untouched .merge (its conflict
 # markers still in it) is simply replaced.
 publish() {
   local dst="$UPG/$2" keep
-  mkdir -p "$(dirname "$dst")" || return 1
+  upg_dir "$(dirname "$2")" || return 1
   if [ -f "$dst" ] && ! same "$1" "$dst"; then
     case "$2" in
       *.merge) if [ -z "$(has_markers "$dst")" ]; then
                  keep="$(free_prev "$dst")"; mv -f "$dst" "$keep" || return 1
-                 warn "  your earlier edit of .sumela/.upgrade/$2 is now ${keep#"$UPG/"}"
+                 note "your earlier edit of .sumela/.upgrade/$2 is now ${keep#"$UPG/"}"
                fi ;;
       *.head|*.working) keep="$(free_prev "$dst")"; mv -f "$dst" "$keep" || return 1 ;;
     esac
@@ -921,69 +1567,47 @@ retire() {  # retire <artifact>: a preview this run does not offer is never offe
   case "$1" in
     *.merge) if [ -n "$(has_markers "$dst")" ]; then rm -f "$dst"
              else keep="$(free_prev "$dst")"; mv -f "$dst" "$keep" || return 1
-                  warn "  a .merge you edited in an earlier run is now ${keep#"$UPG/"} (never offered as [m]erged)"; fi ;;
+                  note "a .merge you edited in an earlier run is now ${keep#"$UPG/"} (never offered as [m]erged)"; fi ;;
     *) rm -f "$dst" ;;
   esac
 }
-FAILED=false
-if [ "$N_WAIT" -gt 0 ]; then
-  while IFS="$TAB" read -r a f tf note; do
-    case "$a" in
-      conflict)
-        publish "$STAGE/$f.merge" "$f.merge" || FAILED=true
-        if [ -f "$STAGE/$f.pin" ]; then publish "$STAGE/$f.pin" "$f.pin" || FAILED=true; else retire "$f.pin" || FAILED=true; fi
-        retire "$f.theirs" && retire "$f.carry" || FAILED=true ;;
-      collision|review)
-        publish "$THEIRS_DIR/$tf" "$f.theirs" || FAILED=true
-        retire "$f.merge" && retire "$f.pin" && retire "$f.carry" || FAILED=true ;;
-      carry)
-        publish "$STAGE/$f.carry" "$f.carry" || FAILED=true
-        retire "$f.merge" && retire "$f.pin" && retire "$f.theirs" || FAILED=true ;;
-    esac
-    # A row still waiting from an earlier run gets HEAD's copy offered again, if it was cleaned away.
-    case "$a" in review|carry)
-      if [ ! -f "$UPG/$f.head" ] && [ -f "$WORK/pend/$f" ] && LC_ALL=C grep -qxF -- "$f" "$WORK/pending"; then
-        publish "$WORK/pend/$f" "$f.head" || FAILED=true
-      fi ;;
-    esac
-  done < "$WORK/rows"
-  [ "$FAILED" = true ] && { err "could not write the previews under .sumela/.upgrade/; no CORE file was changed"; exit 1; }
-fi
 
 # --- Install helpers ---------------------------------------------------------------------------
-theirs_mode() {  # <tree-rel> -> 755 or 644, from THEIRS' git mode [RU-I7]
-  local m
-  m="$(p="$1" LC_ALL=C awk -F '\t' 'BEGIN { p = ENVIRON["p"] } $2 == p { print $1; exit }' "$THEIRS_DIR.ls")"
-  if [ "$m" = 100755 ]; then echo 755; else echo 644; fi
-}
+theirs_mode() { if in_set "$THEIRS_X" "$1"; then echo 755; else echo 644; fi; }   # <tree-rel> -> THEIRS' git mode [RU-I7]
+HEAD_X=""
 head_mode() {  # <rel> -> 755 or 644, from HEAD's git mode of the install's file
-  local m
-  m="$(p="$1" LC_ALL=C awk -F '\t' 'BEGIN { p = ENVIRON["p"] } $2 == p { print $1; exit }' "$WORK/head.ls")"
-  if [ "$m" = 100755 ]; then echo 755; else echo 644; fi
+  [ -n "$HEAD_X" ] || HEAD_X="$NL$(LC_ALL=C awk -F '\t' '$1 == "100755" { print $2 }' "$WORK/head.ls")$NL"
+  if in_set "$HEAD_X" "$1"; then echo 755; else echo 644; fi
 }
 install_file() {  # install_file <src-file> <rel> <mode>: a temp file beside the target, then a rename; re-read
-  local dst="$ROOT/$2"
+  local dst="$ROOT/$2" b
   [ -d "$dst" ] && { err "$2 is a directory: not replaced"; return 1; }
+  outside_install "$2" && { err "$2: a directory on its path is a symlink out of the install: not written"; return 1; }
+  manifest "$2" || return 1
   mkdir -p "$(dirname "$dst")" || { err "cannot create the directory of $2"; return 1; }
-  case "$2" in   # the one file you cannot diff during the run: keep the outgoing copy (gitignored)
+  case "$2" in   # the one file you cannot diff during the run: its outgoing copy goes to .sumela/.upgrade/ [M2]
     scripts/update.sh|scripts/update.ps1)
       if [ -f "$dst" ]; then
-        # The backup of an earlier run moves into .sumela/.upgrade/ instead of being overwritten.
-        if [ -f "$dst.bak" ] && ! same "$dst" "$dst.bak"; then
-          mkdir -p "$UPG/scripts" && mv -f "$dst.bak" "$UPG/$2.bak.prev" || warn "could not keep the earlier $2.bak"
+        b="$UPG/$2.bak"
+        if upg_dir scripts; then
+          if [ -f "$b" ] && ! same "$dst" "$b"; then mv -f "$b" "$(free_prev "$b")" || warn "could not keep the earlier ${b#"$ROOT/"}"; fi
+          cp "$dst" "$b" || warn "could not keep the outgoing $2 as ${b#"$ROOT/"}"
         fi
-        cp "$dst" "$dst.bak" || warn "could not keep $2.bak"
       fi ;;
   esac
   CUR_TMP="$dst.sumela-tmp.$$"
   if cp "$1" "$CUR_TMP" && chmod "$3" "$CUR_TMP" && mv -f "$CUR_TMP" "$dst"; then CUR_TMP=""
   else rm -f "$CUR_TMP"; CUR_TMP=""; err "could not write $2"; return 1; fi
   same "$1" "$dst" || { err "$2 does not hold what was written"; return 1; }
+  manifest_wrote "$2" "100$3"
 }
 remove_file() {  # <rel>, then the directories it leaves empty
   local d
+  outside_install "$1" && { err "$1: a directory on its path is a symlink out of the install: not removed"; return 1; }
+  manifest "$1" || return 1
   rm -f -- "$ROOT/$1"
   [ ! -e "$ROOT/$1" ] || { err "could not remove $1"; return 1; }
+  manifest_wrote "$1" -
   d="$(dirname "$1")"
   while [ "$d" != . ] && [ "$d" != / ] && rmdir -- "$ROOT/$d" 2>/dev/null; do d="$(dirname "$d")"; done
   return 0
@@ -1001,15 +1625,18 @@ restore_local() {  # <rel> <tree-rel>: put LOCAL back in the working tree (self-
 # Self-heal, before any question: HEAD's copy goes back wherever an older updater wrote upstream's
 # bytes over it (a row that installs upstream's file or a merge writes it anyway). Where the working
 # copy may hold both that updater's write and changes of yours, it stays, and HEAD's copy is
-# offered as .head: the questions and [d]iff then show both.
-heal_working_tree() {
+# offered as .head: the questions and [d]iff then show both. --plan only offers the .head files.
+heal_working_tree() {  # [previews]
   local a f tf note
   while IFS="$TAB" read -r a f tf note <&3; do
     case "$(heal_class "$f" "$tf")" in
       afterpass)
         publish "$OURS/$f" "$f.head" || return 1
-        warn "  $f changed after an older updater wrote it: your working copy stays; HEAD's copy (your fork) is .sumela/.upgrade/$f.head" ;;
+        # --plan's summary lists the row with the same note: no line of its own there [rev2-9].
+        [ "${1:-}" = previews ] ||
+          warn "  $f changed after an older updater wrote it: your working copy stays; HEAD's copy (your fork) is .sumela/.upgrade/$f.head" ;;
       written)
+        [ "${1:-}" != previews ] || continue
         # The bytes this replaces are upstream's, yet maybe nowhere else on this machine: kept.
         publish "$ROOT/$f" "$f.working" || return 1
         case "$a" in add|readd|apply|schema|merge|remove) ;; *)
@@ -1019,15 +1646,12 @@ heal_working_tree() {
     esac
   done 3< "$WORK/rows"
 }
-if [ "$SELF_HEAL" = true ]; then
-  heal_working_tree || { err "could not restore HEAD's copies (above); fix the cause and re-run"; exit 1; }
-fi
 
 # --- Decisions (conflict, collision, review, carry) -----------------------------------------
 : > "$WORK/decisions"   # "<rel><TAB>keep|merged|theirs|drop|skip"
 decide() { printf '%s\t%s\n' "$1" "$2" >> "$WORK/decisions"; }
 decision_of() { p="$1" LC_ALL=C awk -F '\t' 'BEGIN { p = ENVIRON["p"] } $1 == p { d = $2 } END { print d }' "$WORK/decisions"; }
-merged_ok() {  # merged_ok <rel>: the .merge this run published, edited, may be installed
+merged_ok() {  # merged_ok <rel> [nopins]: the .merge this run published, edited, may be installed
   local m="$UPG/$1.merge" line v
   [ -f "$m" ] || { echo "  There is no .merge file for this row: edit $1 itself and choose [k]eep, or choose [t]heirs."; return 1; }
   line="$(has_markers "$m")"
@@ -1037,10 +1661,618 @@ merged_ok() {  # merged_ok <rel>: the .merge this run published, edited, may be 
       echo "  Your earlier edit is in .sumela/.upgrade/$1.merge.prev: copy it over the .merge file to use it."
     return 1
   fi
+  [ "${2:-}" != nopins ] || return 0
   v="$(tr -d '\r' < "$m" > "$WORK/merge.check" && pins_ok "$1" "$WORK/merge.check")" ||
     { echo "  .sumela/.upgrade/$1.merge breaks a merge pin of v$SRC_VER ($v): edit it, or keep yours."; return 1; }
   return 0
 }
+# A --resolve decision stands while its file is as that decision left it, and settles the row in
+# later runs too. decisions.tsv: "# version <release>", then "<rel><TAB><take><TAB><blob>" rows.
+standing() {  # <rel> -> keep | merged
+  local t="" b=""
+  [ -f "$UPG/decisions.tsv" ] && [ "$(sed -n 's/^# version //p' "$UPG/decisions.tsv")" = "$SRC_VER" ] || return 1
+  IFS="$TAB" read -r t b <<EOF
+$(p="$1" LC_ALL=C awk -F '\t' 'BEGIN { p = ENVIRON["p"] } !/^#/ && $1 == p { t = $2; b = $3 } END { if (t != "") print t "\t" b }' "$UPG/decisions.tsv")
+EOF
+  [ -n "$t" ] && [ "$(blob_of "$ROOT/$1")" = "$b" ] || return 1
+  case "$t" in local|keep) echo keep ;; merged) echo merged ;; *) return 1 ;; esac
+}
+save_decision() {  # <rel> <take>
+  upg_dir "" || return 1
+  { if [ -f "$UPG/decisions.tsv" ] && [ "$(sed -n 's/^# version //p' "$UPG/decisions.tsv")" = "$SRC_VER" ]; then
+      p="$1" LC_ALL=C awk -F '\t' 'BEGIN { p = ENVIRON["p"] } $1 != p' "$UPG/decisions.tsv"
+    else printf '# version %s\n' "$SRC_VER"; fi
+    printf '%s\t%s\t%s\n' "$1" "$2" "$(blob_of "$ROOT/$1")"; } > "$UPG/decisions.tsv.tmp" &&
+    mv -f "$UPG/decisions.tsv.tmp" "$UPG/decisions.tsv"
+}
+
+: > "$WORK/cls.files"; : > "$WORK/cls.merged"; : > "$WORK/cls.kept"; : > "$WORK/cls.theirs"; : > "$WORK/cls.removed"; : > "$WORK/unresolved"
+cls() { if [ $# -ge 3 ]; then printf '%s\t%s\n' "$2" "$3" >> "$WORK/cls.$1"; else printf '%s\n' "$2" >> "$WORK/cls.$1"; fi; }
+waits() { case "$1" in conflict|collision|review|carry) return 0 ;; *) return 1 ;; esac; }
+artifact_of() {  # artifact_of <action> <rel> -> the file under .sumela/.upgrade/ that row offers
+  case "$1" in
+    conflict) printf '.sumela/.upgrade/%s.merge' "$2" ;;
+    collision|review) printf '.sumela/.upgrade/%s.theirs' "$2" ;;
+    carry) printf '.sumela/.upgrade/%s.carry' "$2" ;;
+  esac
+}
+
+write_version() {  # <version>: temp-then-rename, then re-read; a VERSION that holds it already stays as it is
+  local v="$ROOT/.sumela/VERSION"
+  [ "$(read_ver "$ROOT")" != "$1" ] || return 0
+  manifest .sumela/VERSION || return 1
+  CUR_TMP="$v.sumela-tmp.$$"
+  if printf '%s\n' "$1" > "$CUR_TMP" && mv -f "$CUR_TMP" "$v"; then CUR_TMP=""; else rm -f "$CUR_TMP"; CUR_TMP=""; fi
+  [ "$(read_ver "$ROOT")" = "$1" ] || { err "could not write .sumela/VERSION ($1)"; return 1; }
+  manifest_wrote .sumela/VERSION 100644
+}
+write_record() {  # write_record <version> complete|partial [--pending-rerun]
+  local ver="$1" state="$2" uc
+  shift 2
+  if [ "$ver" = "$SRC_VER" ] && [ "$state" = complete ]; then uc="$SRC_REF"; else uc="$BASE_COMMIT"; fi
+  manifest .sumela/.last-update.json state || return 1
+  sumela_record_write "$ver" "$state" "$@" --record "$REC" --base-version "$BASE_VER" --upstream-commit "$uc" \
+    --files "$(cat "$WORK/cls.files")" --merged "$(cat "$WORK/cls.merged")" --kept "$(cat "$WORK/cls.kept")" \
+    --theirs-over-fork "$(cat "$WORK/cls.theirs")" --removed "$(cat "$WORK/cls.removed")" ||
+    { err "could not write the provenance record $REC (the reason is above)"; return 1; }
+}
+# write_unresolved <kind> <version>: $WORK/unresolved as .sumela/.upgrade/unresolved.tsv (none when
+# empty), tied to the plan this run followed: --resolve refuses once another plan replaced it [C1].
+write_unresolved() {
+  if [ ! -s "$WORK/unresolved" ]; then rm -f "$UPG/unresolved.tsv"; return 0; fi
+  upg_dir "" || return 1
+  { printf '# kind %s\n# version %s\n# plan %s\n' "$1" "$2" "$(plan_get fingerprint)"; cat "$WORK/unresolved"; } > "$UPG/unresolved.tsv.tmp" &&
+    mv -f "$UPG/unresolved.tsv.tmp" "$UPG/unresolved.tsv"
+}
+updater_cmd() {  # <updater> -> the command that runs it again, from the install root, on this source
+  local a=""
+  if [ -n "$SOURCE_DIR" ]; then a=" --source $(printf '%q' "$SRC")"
+  elif [ "$REPO_GIVEN" = true ]; then a=" --repo $(printf '%q' "$REPO_URL")"; fi
+  printf 'cd %s && bash %s%s' "$(printf '%q' "$ROOT")" "$(printf '%q' "$1")" "$a"
+}
+
+# --- The plan ------------------------------------------------------------------------------------
+numstat() {  # <from> <to> -> "<added><TAB><removed>": the lines the change adds and removes; a missing file is empty
+  local a="$1" b="$2" r
+  [ -f "$a" ] || a="$WORK/empty"
+  [ -f "$b" ] || b="$WORK/empty"
+  # No EOL conversion: core.autocrlf would print a warning per file and change nothing counted.
+  r="$(git -c core.autocrlf=false -c core.safecrlf=false diff --no-index --numstat --ignore-cr-at-eol --no-ext-diff --no-textconv \
+    -- "$a" "$b" | cut -f1,2)"
+  printf '%s\n' "${r:-0${TAB}0}"
+}
+publish_previews() {  # what each row offers under .sumela/.upgrade/; a preview a row no longer offers is retired
+  local a f tf note okp=true
+  while IFS="$TAB" read -r a f tf note <&3; do
+    case "$a" in
+      conflict)
+        publish "$STAGE/$f.merge" "$f.merge" || okp=false
+        if [ -f "$STAGE/$f.pin" ]; then publish "$STAGE/$f.pin" "$f.pin" || okp=false; else retire "$f.pin" || okp=false; fi
+        retire "$f.theirs" && retire "$f.carry" && retire "$f.merged" || okp=false ;;
+      collision|review)
+        publish "$THEIRS_DIR/$tf" "$f.theirs" || okp=false
+        retire "$f.merge" && retire "$f.pin" && retire "$f.carry" && retire "$f.merged" || okp=false ;;
+      carry)
+        publish "$STAGE/$f.carry" "$f.carry" || okp=false
+        retire "$f.merge" && retire "$f.pin" && retire "$f.theirs" && retire "$f.merged" || okp=false ;;
+      merge) publish "$STAGE/$f.merged" "$f.merged" || okp=false ;;
+      *) retire "$f.merged" || okp=false ;;
+    esac
+    # A row still waiting from an earlier run gets HEAD's copy offered again, if it was cleaned away.
+    case "$a" in review|carry)
+      if [ ! -f "$UPG/$f.head" ] && [ -f "$WORK/pend/$f" ] && LC_ALL=C grep -qxF -- "$f" "$WORK/pending"; then
+        publish "$WORK/pend/$f" "$f.head" || okp=false
+      fi ;;
+    esac
+  done 3< "$WORK/rows"
+  [ "$okp" = true ]
+}
+local_lines() {  # "<path><TAB><line>": the lines LOCAL adds to BASE, for each merge row (--verify-applied)
+  local a f tf note
+  while IFS="$TAB" read -r a f tf note <&3; do
+    [ "$a" = merge ] || continue
+    udiff "v$BASE_VER" "$WORK/base/$tf" yours "$(local_of "$f" "$tf")" "$f" |
+      p="$f" LC_ALL=C awk 'BEGIN { p = ENVIRON["p"] } /^@@/ { h = 1; next } h && /^\+/ { print p "\t" substr($0, 2) }'
+  done 3< "$WORK/rows"
+}
+upgrade_plan_rows() {  # $WORK/rows -> plan rows: action, path, local_blob, theirs_blob, added, removed
+  local a f tf lb tb L ns
+  cut -f2 "$WORK/rows" > "$WORK/rows.paths"
+  root_blobs "$WORK/rows.paths" > "$WORK/rows.blobs" || return 1
+  tr '\000' '\n' < "$THEIRS_DIR.ls.z" | LC_ALL=C awk -F '\t' '{ split($1, m, " "); print $2 "\t" m[3] }' > "$WORK/theirs.blobs"
+  LC_ALL=C awk -F '\t' -v OFS='\t' 'FILENAME == ARGV[1] { lb[$1] = $2; next } FILENAME == ARGV[2] { tb[$1] = $2; next }
+    { print $1, $2, $3, (($2 in lb) ? lb[$2] : "-"), (($3 in tb) ? tb[$3] : "-") }' \
+    "$WORK/rows.blobs" "$WORK/theirs.blobs" "$WORK/rows" > "$WORK/rows.j" || return 1
+  while IFS="$TAB" read -r a f tf lb tb <&3; do
+    L="$ROOT/$f"
+    if [ "$SELF_HEAL" = true ]; then L="$(local_of "$f" "$tf")"; [ "$L" = "$ROOT/$f" ] || lb="$(blob_of "$L")"; fi
+    case "$a" in
+      same|keep|keep-removed|floor) ns="0${TAB}0" ;;
+      merge)        ns="$(numstat "$L" "$STAGE/$f.merged")" ;;
+      remove|carry) ns="$(numstat "$L" "$WORK/empty")" ;;
+      *)            ns="$(numstat "$L" "$THEIRS_DIR/$tf")" ;;
+    esac
+    printf '%s\t%s\t%s\t%s\t%s\n' "$a" "$f" "$lb" "$tb" "$ns"
+  done 3< "$WORK/rows.j"
+}
+# fingerprint <plan-body>: the plan holds for exactly this tree, this source and this body. The
+# record counts by what decides the rows, not by "files", which tools (the migration ledgers) add to;
+# except in a self-heal under an older updater's record, whose "files" decide the rows.
+fingerprint() {
+  local kind
+  kind="$(sed -n 's/^# kind //p' "$1")"
+  { printf '%s\n' .sumela/VERSION .gitignore .sumela/.upgrade/decisions.tsv
+    k="$kind" LC_ALL=C awk -F '\t' 'BEGIN { k = ENVIRON["k"] } /^#/ || $1 == "gitignore" { next } { print $2 }
+      $1 == "merge" { print ".sumela/.upgrade/" $2 ".merged" }
+      k == "recover" && $1 == "keep" { print ".sumela/.upgrade/" $2 ".ours" }' "$1"; } > "$WORK/fp.paths"
+  root_blobs "$WORK/fp.paths" > "$WORK/fp.blobs" || return 1
+  { [ "$kind" = recover ] || printf 'src %s\nbase %s\n' "$SRC_REF" "${BASE_REF:--}"
+    printf 'head %s\nrecord %s %s %s %s\n' "$(head_commit)" "$REC_SCHEMA" "$REC_VER" "$(rec_get upstream_commit)" "$REC_OPEN"
+    rec_get kept
+    [ "$OLDPASS_KNOWN" != true ] || { echo oldpass; cat "$WORK/oldpass"; }
+    cat "$WORK/fp.blobs" "$1"; } | git hash-object --stdin
+}
+write_plan() {  # <kind> <rows> [<header>...]: .sumela/.upgrade/plan.tsv; the previews it names are published already
+  local kind="$1" rows="$2" h fp
+  shift 2
+  upg_dir "" || return 1
+  { printf '# sumela-update plan\n# kind %s\n' "$kind"
+    for h in "$@"; do printf '# %s\n' "$h"; done
+    LC_ALL=C awk '{ print "gitignore\t" $0 "\t-\t-\t1\t0" }' "$WORK/gi.missing"
+    cat "$rows"; } > "$WORK/plan.body" || return 1
+  fp="$(fingerprint "$WORK/plan.body")" && [ -n "$fp" ] || return 1
+  { cat "$WORK/plan.body"; printf '# fingerprint %s\n' "$fp"; } > "$UPG/plan.tsv.tmp" && mv -f "$UPG/plan.tsv.tmp" "$UPG/plan.tsv"
+}
+check_plan() {  # exit 4 unless plan.tsv still holds for this tree and this source
+  local want
+  LC_ALL=C sed '/^# fingerprint /d' "$UPG/plan.tsv" > "$WORK/plan.body"
+  want="$(plan_get fingerprint)"
+  if [ -z "$want" ] || [ "$(fingerprint "$WORK/plan.body")" != "$want" ]; then
+    # The plan of an upgrade that is complete: the tree changed because the plan was applied [M-b].
+    if plan_stamped; then
+      _done="the upgrade to v$SRC_VER this plan describes is complete (--verify-applied checks the files)"
+      if [ "$MODE" = plan-check ]; then echo "plan ok: applied: $_done"; else ok "Nothing to apply: $_done."; fi
+      exit 0
+    fi
+    err "The tree or the source changed since --plan (or the plan was edited): re-run --plan. Nothing was written."
+    exit 4
+  fi
+}
+plan_counts() {  # <plan or rows> -> "3 apply, 1 merge, ..." in the order of first appearance
+  LC_ALL=C awk -F '\t' '/^#/ || $1 == "same" { next } { n[$1]++; if (!($1 in o)) { o[$1] = ++k; w[k] = $1 } }
+    END { for (i = 1; i <= k; i++) s = s (i > 1 ? ", " : "") n[w[i]] " " w[i]; print (k ? s : "no change") }' "$1"
+}
+plan_artifacts() {  # the previews, local-lines.tsv and plan.tsv of the rows (the plan this run follows)
+  publish_previews || return 1
+  if [ "$MODE" = plan ] && [ "$SELF_HEAL" = true ]; then heal_working_tree previews || return 1; fi
+  upg_dir "" && local_lines > "$UPG/local-lines.tsv" || return 1
+  upgrade_plan_rows > "$WORK/plan.rows" || return 1
+  write_plan upgrade "$WORK/plan.rows" "source $SRC" "version $SRC_VER $SRC_REF" "base $BASE_VER ${BASE_COMMIT:--}" \
+    ${ROLLBACK_TO:+"rollback $ROLLBACK_TO"} || return 1
+  if [ "$MODE" = plan ] && [ -s "$WORK/notes" ]; then cp "$WORK/notes" "$UPG/notes.txt"; else rm -f "$UPG/notes.txt"; fi
+}
+cap_list() {  # <cap> < lines -> "a, b, c" within about <cap> bytes, then "(+N more)"
+  LC_ALL=C awk -v cap="$1" '{ if (length(s) + length($0) + 2 <= cap) s = s (s != "" ? ", " : "") $0; else more++ }
+    END { printf "%s%s\n", s, (more ? (s != "" ? " " : "") "(+" more " more)" : "") }'
+}
+plan_sections() {  # <list cap>: the summary's lines after the rows (each list within about <cap> bytes)
+  local a n l
+  LC_ALL=C awk -F '\t' '$1 == "merge" && $2 ~ /\.md(\.template)?$/ { print $2 }' "$WORK/rows" > "$WORK/sum.instr"
+  if [ -s "$WORK/sum.instr" ]; then
+    # [RQ-21] a clean merge can still contradict itself: each one is reviewed.
+    echo "  Merged instruction files: review each .merged against yours and upstream's, one by one: $(cap_list $(($1 * 2)) < "$WORK/sum.instr")"
+  fi
+  if [ -s "$WORK/gi.missing" ]; then
+    echo "  .gitignore gains $(LC_ALL=C awk 'END { print NR }' "$WORK/gi.missing") line(s) (--without gitignore declines them): $(cap_list "$1" < "$WORK/gi.missing")"
+  fi
+  a="$(p="$SCHEMA_LIVE" LC_ALL=C awk -F '\t' 'BEGIN { p = ENVIRON["p"] } $2 == p && $1 != "same" { print $1 }' "$WORK/rows")"
+  [ -z "$a" ] || echo "  Schema:   $SCHEMA_LIVE is a $a row (--without schema declines it)"
+  n="$(LC_ALL=C awk -F '\t' '$1 == "readd" { n++ } END { print n + 0 }' "$WORK/rows")"
+  [ "$n" -eq 0 ] || echo "  $n file(s) you deleted come back (readd; --without readd keeps them deleted)"
+  if [ -f "$THEIRS_DIR/scripts/sumela-registry-parity.sh" ] && [ -f "$ROOT/.sumela/SKILL_REGISTRY.md" ]; then
+    echo "  Registry parity now: $(parity_status "$THEIRS_DIR/scripts/sumela-registry-parity.sh"). --apply-plan never syncs: bash scripts/sumela-registry-parity.sh --sync"
+  fi
+  [ ! -f "$ROOT/$QDRANT_MIG" ] ||
+    echo "  Memory:   --apply-plan never migrates the Qdrant collections; to do it: python3 $QDRANT_MIG (--dry-run first)"
+  if [ -s "$WORK/notes" ]; then
+    echo "  Notes:    $(LC_ALL=C awk 'END { print NR }' "$WORK/notes") warning(s), all in .sumela/.upgrade/notes.txt: $(cap_list "$1" < "$WORK/notes")"
+  fi
+  # The IDE mirrors carry the prompt verbatim: a changed prompt leaves them behind [RU-I11].
+  a="$(p=.sumela/sumela-prompt.md LC_ALL=C awk -F '\t' 'BEGIN { p = ENVIRON["p"] } $2 == p { print $1 }' "$WORK/rows")"
+  case "$a" in ''|same|keep) return 0 ;; esac
+  [ -f "$ROOT/.sumela/mirrors.conf" ] || return 0
+  sed 's/#.*//' "$ROOT/.sumela/mirrors.conf" | tr -d '\r' | LC_ALL=C awk '{ gsub(/^[ \t]+|[ \t]+$/, "") } $0 != ""' > "$WORK/sum.mirrors"
+  [ -s "$WORK/sum.mirrors" ] || return 0
+  echo "  IDE mirrors of the prompt to re-sync (bash scripts/sync-mirrors.sh): $(cap_list "$1" < "$WORK/sum.mirrors")"
+  have_python ||
+    echo "  ${YELLOW}[WARN]${RESET} python3 is not installed: sync-mirrors.sh cannot re-sync them, and its --check passes anyway"
+}
+parity_status() {  # <parity script> -> its summary line ("<n> checked, <m> out of parity ..."), else its last line [rev2-6]
+  bash "$1" --check < /dev/null > "$WORK/parity.out" 2>&1
+  { LC_ALL=C grep -E '^sumela-registry-parity: [0-9]+ checked' "$WORK/parity.out" || tail -1 "$WORK/parity.out"; } |
+    tail -1 | sed 's/^sumela-registry-parity: //' | cut -c1-140
+}
+# plan_summary: about 1.4 KB at most, however many rows: with the run's other lines, under 2 KB.
+# The header, the sections and the command come first; the rows get the bytes that are left.
+plan_summary() {
+  local s="$WORK/sum" left
+  { echo ""
+    echo "${BOLD}=== SumelaOS core update plan: ${BASE_VER} → ${SRC_VER} ===${RESET}"
+    if [ "$HAVE_BASE" = true ]; then echo "  Base:     $BASE_LABEL (${BASE_COMMIT:0:12})"; else warn "Base: $(printf '%s' "$BASE_NOTE" | cut -c1-160)"; fi
+    echo "  Files:    $(plan_counts "$WORK/plan.body")"; } > "$s.head"
+  echo "Plan: .sumela/.upgrade/plan.tsv (previews are read-only; edit only a .merge). Apply it: $(updater_cmd "$UPDATER_DIR/$UPDATER_NAME") --apply-plan" > "$s.foot"
+  plan_sections 120 > "$s.fixed"
+  [ $(($(cat "$s.head" "$s.fixed" "$s.foot" | wc -c))) -le 1280 ] || plan_sections 40 > "$s.fixed"
+  left=$((1400 - $(cat "$s.head" "$s.fixed" "$s.foot" | wc -c)))
+  [ "$left" -ge 120 ] || left=120
+  cat "$s.head"
+  # The rows that wait for a decision first: a cut never hides one behind kept forks [N8].
+  p="$WORK/standing" LC_ALL=C awk -F '\t' -v cap="$left" '
+    BEGIN { f = ENVIRON["p"]; while ((getline l < f) > 0) { split(l, s, "\t"); d[s[1]] = s[2] } }
+    $1 == "same" || $1 == "add" || $1 == "apply" || ($1 == "merge" && $2 ~ /\.md(\.template)?$/) { next }
+    { line = sprintf("    %-12s %s%s%s", $1, $2, ($4 != "" ? "  (" $4 ")" : ""), (($2 in d) ? "  (decided: " d[$2] ")" : ""))
+      if (length(line) > 160) line = substr(line, 1, 157) "..."
+      if ($1 == "conflict" || $1 == "collision" || $1 == "review" || $1 == "carry") w[++nw] = line; else o[++no] = line }
+    function put(line) { if (used + length(line) + 1 > cap) { more++; return } used += length(line) + 1; print line }
+    END { for (i = 1; i <= nw; i++) put(w[i]); for (i = 1; i <= no; i++) put(o[i])
+          if (more) printf "    ... and %d more row(s) in .sumela/.upgrade/plan.tsv\n", more }' "$WORK/rows"
+  cat "$s.fixed" "$s.foot"
+}
+
+# --- --resolve: one row that waits ---------------------------------------------------------------
+index_mode() {  # <rel> -> 755 or 644, from the install's git index
+  case "$(git --literal-pathspecs -C "$ROOT" ls-files -s -- "$1" 2>/dev/null | cut -d' ' -f1)" in 100755) echo 755 ;; *) echo 644 ;; esac
+}
+drop_unresolved() {  # <rel>: settled, so it no longer waits
+  p="$1" LC_ALL=C awk -F '\t' 'BEGIN { p = ENVIRON["p"] } $2 != p' "$UPG/unresolved.tsv" > "$UPG/unresolved.tsv.tmp" &&
+    mv -f "$UPG/unresolved.tsv.tmp" "$UPG/unresolved.tsv" || { err "could not update .sumela/.upgrade/unresolved.tsv"; exit 1; }
+}
+n_unresolved() { LC_ALL=C awk '!/^#/ { n++ } END { print n + 0 }' "$UPG/unresolved.tsv"; }
+list_unresolved() { LC_ALL=C awk -F '\t' '!/^#/ { printf "  %-10s %s   (%s)\n", $1, $2, $3 }' "$UPG/unresolved.tsv"; }
+resolve_row() {
+  local f="$RESOLVE_PATH" a kind target tf n pend="" lb
+  [ -f "$UPG/unresolved.tsv" ] || { err "Nothing waits for a decision (no .sumela/.upgrade/unresolved.tsv): run --apply-plan first."; exit 2; }
+  kind="$(sed -n 's/^# kind //p' "$UPG/unresolved.tsv")"; target="$(sed -n 's/^# version //p' "$UPG/unresolved.tsv")"
+  a="$(p="$f" LC_ALL=C awk -F '\t' 'BEGIN { p = ENVIRON["p"] } !/^#/ && $2 == p { print $1; exit }' "$UPG/unresolved.tsv")"
+  [ -n "$a" ] || { err "$f does not wait for a decision. These do:"; list_unresolved; exit 2; }
+  case "$a:$TAKE" in
+    carry:keep|carry:drop) ;;
+    carry:*) err "$f is a carry row: --take keep (the orphan stays) or --take drop (once you moved its hunks)"; exit 2 ;;
+    *:keep|*:drop) err "--take keep and drop settle a carry row; $f is a $a row: --take merged, local or theirs"; exit 2 ;;
+    conflict:*|collision:*|review:*) ;;
+    *) err "$f could not be written in the last run ($a): fix the cause, then re-run --plan and --apply-plan"; exit 2 ;;
+  esac
+  case "$TAKE" in
+    theirs) [ "$CONFIRM_PATH" = "$f" ] || { err "--take theirs replaces your copy of $f with upstream's: confirm it with --confirm-path $f"; exit 2; } ;;
+    drop)   [ "$CONFIRM_PATH" = "$f" ] || { err "--take drop deletes $f: confirm it with --confirm-path $f"; exit 2; } ;;   # [M7]
+  esac
+  # The rows wait from the run that followed the plan in plan.tsv; a later --plan replaced it [C1].
+  if [ "$(sed -n 's/^# plan //p' "$UPG/unresolved.tsv")" != "$(plan_get fingerprint)" ]; then
+    err "These rows wait from a run that followed another plan (--plan ran since): nothing was decided."
+    err "  Apply the plan in .sumela/.upgrade/plan.tsv first ($(updater_cmd "$UPDATER_DIR/$UPDATER_NAME") --apply-plan); decisions you took stand."
+    exit 2
+  fi
+  [ "$kind" != recover ] || resolve_recovered "$f"
+  [ "$target" = "$SRC_VER" ] || { err "These rows wait for the upgrade to v$target; this source is v$SRC_VER."; exit 2; }
+  [ "$SELF_HEAL" != true ] || { err "VERSION and HEAD disagree again (did an older updater run?): re-run --plan."; exit 2; }
+  # A re-tagged release would install bytes nobody reviewed [M7].
+  [ "$(plan_get version | cut -d' ' -f2)" = "$SRC_REF" ] ||
+    { err "The source's v$SRC_VER is commit ${SRC_REF:0:12}, not the one the plan was made from: re-run --plan. Nothing was decided."; exit 2; }
+  # VERSION is stamped only over a tree that holds the upgrade: a file the run installed, merged or
+  # removed that is back to its old copy (git checkout, git stash) refuses every decision [C1].
+  stale_rows strict > "$WORK/stale" || exit 1
+  if [ -s "$WORK/stale" ]; then
+    err "These files no longer hold what the upgrade wrote (reverted, stashed, or changed since?): nothing was decided."
+    LC_ALL=C awk -F '\t' '{ printf "  %-10s %s\n", $1, $2 }' "$WORK/stale"
+    err "  Re-run --plan, then --apply-plan (they take a change of yours in as yours); decisions you already took stand:"
+    err "    $(updater_cmd "$UPDATER_DIR/$UPDATER_NAME") --plan"
+    err "    $(updater_cmd "$UPDATER_DIR/$UPDATER_NAME") --apply-plan"
+    exit 2
+  fi
+  tf="$f"; [ "$f" != "$SCHEMA_LIVE" ] || tf="$SCHEMA_SRC"
+  if [ "$TAKE" = merged ]; then
+    # .merge was made from the file as the plan saw it: a later edit of the file would be lost [M7].
+    lb="$(plan_field "$f" 3)"
+    if [ -n "$lb" ] && [ "$(blob_of "$ROOT/$f")" != "$lb" ]; then
+      err "$f changed since --plan: installing .merge would drop that change. Put it into $(artifact_of conflict "$f"), or keep yours (--take local), or re-run --plan."
+      exit 2
+    fi
+  fi
+  case "$TAKE" in
+    merged) merged_ok "$f" || exit 2
+            install_file "$UPG/$f.merge" "$f" "$(theirs_mode "$tf")" || exit 1
+            cls merged "$f"; ok "merged  $f (your edited merge)" ;;
+    local)  cls kept "$f" conflict:local; ok "kept    $f (your decision)" ;;
+    theirs) install_file "$THEIRS_DIR/$tf" "$f" "$(theirs_mode "$tf")" || exit 1
+            cls theirs "$f"; ok "replaced $f with upstream's copy (your decision)" ;;
+    keep)   cls kept "$f" removed-upstream; ok "kept    $f (retired upstream; your decision)" ;;
+    drop)   remove_file "$f" || exit 1
+            cls removed "$f"; ok "removed $f (your decision; its hunks stay in $(artifact_of carry "$f"))" ;;
+  esac
+  rm -f "$UPG/$f.head"
+  save_decision "$f" "$TAKE" || warn "could not record the decision in .sumela/.upgrade/decisions.tsv"
+  drop_unresolved "$f"
+  n="$(n_unresolved)"
+  # A record that waits for a new updater's re-run keeps waiting, unless this run is that updater.
+  if [ "$(rec_get pending_rerun)" = true ] && [ "$RUNNING_IS_THEIRS" != true ] &&
+     ! same_text "$WORK/running-updater" "$ROOT/scripts/update.sh"; then pend=--pending-rerun; fi
+  if [ "$n" -gt 0 ]; then
+    # shellcheck disable=SC2086
+    write_record "$BASE_VER" partial $pend || exit 1
+    warn "Partial upgrade: $n file(s) still wait for a decision (VERSION stays $BASE_VER):"
+    list_unresolved
+    exit 3
+  fi
+  rm -f "$UPG/unresolved.tsv"
+  if [ -n "$pend" ]; then
+    write_record "$BASE_VER" complete --pending-rerun || exit 1
+    warn "Every row is decided; the new updater finishes the upgrade (VERSION stays $BASE_VER): $(updater_cmd "$ROOT/scripts/update.sh")"
+    exit 3
+  fi
+  # The record first: a cut before VERSION then leaves a record of this version, never the sign of
+  # an older updater's pass (VERSION ahead of a record that does not vouch for it) [M6].
+  # decisions.tsv stays: --verify-applied checks each decided file as the decision left it [rev2-1].
+  write_record "$SRC_VER" complete && write_version "$SRC_VER" || exit 1
+  rm -f "$ROOT/.sumela/.update-check"
+  ok "Core updated to ${SRC_VER}: every row is decided."
+  exit 0
+}
+resolve_recovered() {  # <rel>: a row of a --recover-forks plan (VERSION and the record are not its business)
+  local f="$1"
+  case "$TAKE" in
+    merged) merged_ok "$f" nopins || exit 2
+            install_file "$UPG/$f.merge" "$f" "$(index_mode "$f")" || exit 1; ok "merged  $f (your edited merge)" ;;
+    local)  [ -f "$UPG/$f.ours" ] || { err ".sumela/.upgrade/$f.ours is gone: re-run --recover-forks"; exit 2; }
+            install_file "$UPG/$f.ours" "$f" "$(index_mode "$f")" || exit 1; ok "restored $f (your fork, as it was)" ;;
+    theirs) ok "kept    $f as it is now (your decision)" ;;
+  esac
+  drop_unresolved "$f"
+  if [ "$(n_unresolved)" -gt 0 ]; then warn "$(n_unresolved) recovered file(s) still wait for a decision:"; list_unresolved; exit 3; fi
+  rm -f "$UPG/unresolved.tsv"
+  ok "Every recovered fork is decided: review git diff, then commit."
+  exit 0
+}
+
+# --- --recover-forks: forks an older updater overwrote and committed [RU-C2] -----------------------
+# OURS is the parent of the newest commit that changed .sumela/VERSION (or --from), BASE the release
+# OURS was on, THEIRS each file as it is now. The paths: those the older updater's (pre-0.20) record
+# lists, else every CORE path that changed since OURS. Its plan restores (keep) or merges the forks;
+# VERSION and the record stay.
+recover_forks() {
+  local ours bump pv from p O B T a note rc have_b=false d="$WORK/rm" okp=true ns
+  [ "$IN_GIT" = true ] || { err "--recover-forks needs the install inside a git repository"; exit 1; }
+  if [ -n "$FROM_COMMIT" ]; then
+    ours="$(git -C "$ROOT" rev-parse -q --verify "$FROM_COMMIT^{commit}")" || { err "--from $FROM_COMMIT: no such commit here"; exit 1; }
+  else
+    bump="$(git -C "$ROOT" log -1 --format=%H -- .sumela/VERSION)"
+    [ -n "$bump" ] || { err "No commit changed .sumela/VERSION: nothing to recover."; exit 1; }
+    ours="$(git -C "$ROOT" rev-parse -q --verify "$bump^")" ||
+      { err "The commit that changed .sumela/VERSION (${bump:0:12}) has no parent: pass --from <the commit that held your forks>."; exit 1; }
+  fi
+  pv="$(git -C "$ROOT" show "$ours:./.sumela/VERSION" 2>/dev/null | tr -d '[:space:]')"
+  [ -n "$pv" ] || { err "${ours:0:12} has no .sumela/VERSION: pass --from <the commit that held your forks>."; exit 1; }
+  if [ "$REC_OK" = true ] && [ "$REC_SCHEMA" != 2 ] && [ "$REC_VER" = "$LOCAL_VER" ]; then
+    sumela_record_files "$REC" > "$WORK/rf.paths"; from="the paths the older updater's record lists"
+  else
+    # shellcheck disable=SC2086
+    git -C "$ROOT" -c core.quotepath=off diff --no-renames --name-only --relative "$ours" HEAD -- $CORE_PATHS > "$WORK/rf.paths" ||
+      { err "git cannot compare ${ours:0:12} with HEAD"; exit 1; }
+    from="the CORE paths changed since ${ours:0:12}"
+  fi
+  LC_ALL=C sort -u "$WORK/rf.paths" > "$WORK/rf.sorted"
+  # A fork you replaced with upstream's copy on purpose (--take theirs) is never merged back [M8].
+  rec_get theirs_over_fork > "$WORK/rf.theirs"
+  if [ -s "$WORK/rf.theirs" ]; then
+    LC_ALL=C awk 'FILENAME == ARGV[1] { t[$0] = 1; next } ($0 in t) { print > "/dev/stderr"; next } { print }' \
+      "$WORK/rf.theirs" "$WORK/rf.sorted" > "$WORK/rf.left" 2> "$WORK/rf.out" && mv -f "$WORK/rf.left" "$WORK/rf.sorted"
+    [ ! -s "$WORK/rf.out" ] || info "Left out, as you took upstream's copy on purpose (theirs_over_fork): $(tr '\n' ' ' < "$WORK/rf.out")"
+  fi
+  # shellcheck disable=SC2086
+  materialize_index "$ROOT" "$ours:$PREFIX" "$WORK/rours" $CORE_PATHS || { err "cannot read ${ours:0:12}'s copy of the install in full"; exit 1; }
+  have_rev "refs/tags/v$pv" || fetch_into_src "tag v$pv" "refs/tags/v$pv:refs/tags/v$pv" || true
+  # shellcheck disable=SC2086
+  if have_rev "refs/tags/v$pv" && materialize "$SRC" "refs/tags/v$pv" "$WORK/rbase" $CORE_PATHS && [ "$(read_ver "$WORK/rbase")" = "$pv" ]; then
+    have_b=true
+  else
+    warn "The source has no full v$pv tree: every overwritten fork waits for your review."
+  fi
+  : > "$WORK/rows"; mkdir -p "$d"
+  while IFS= read -r p <&3; do
+    [ -n "$p" ] && is_core_path "$p" || continue
+    O="$WORK/rours/$p" B="$WORK/rbase/$p" T="$ROOT/$p" note=""
+    [ -f "$O" ] && [ -f "$T" ] && [ ! -L "$T" ] || continue     # added by that updater, or gone since
+    if same_text "$O" "$T"; then a=same
+    elif [ "$have_b" != true ]; then a=review; note="no base v$pv"
+    elif [ ! -f "$B" ]; then a=review; note="v$pv did not ship it"
+    elif same_text "$O" "$B"; then a=apply                       # never forked: it stays as it is
+    elif same_text "$T" "$B"; then a=keep                        # the fork comes back
+    elif is_binary "$O" || is_binary "$T"; then a=review; note="binary file"
+    else
+      mkdir -p "$(dirname "$STAGE/$p")"
+      tr -d '\r' < "$O" > "$d/local"; tr -d '\r' < "$B" > "$d/base"; tr -d '\r' < "$T" > "$d/theirs"
+      git merge-file -L yours -L "base v$pv" -L "now v$LOCAL_VER" "$d/local" "$d/base" "$d/theirs" >&2; rc=$?
+      if [ "$rc" -eq 0 ]; then mv -f "$d/local" "$STAGE/$p.merged"; a=merge
+      elif [ "$rc" -lt 128 ]; then mv -f "$d/local" "$STAGE/$p.merge"; a=conflict
+      else a=review; note="git merge-file failed (exit $rc)"; fi
+    fi
+    printf '%s\t%s\t%s\t%s\n' "$a" "$p" "$p" "$note" >> "$WORK/rows"
+  done 3< "$WORK/rf.sorted"
+  if ! LC_ALL=C awk -F '\t' '$1 != "same" && $1 != "apply" { f = 1 } END { exit !f }' "$WORK/rows"; then
+    ok "Nothing to recover: no fork among $from was overwritten since ${ours:0:12} (v$pv)."
+    exit 0
+  fi
+  while IFS="$TAB" read -r a p _tf note <&3; do
+    case "$a" in
+      keep|review) publish "$WORK/rours/$p" "$p.ours" || okp=false ;;
+      merge)       publish "$STAGE/$p.merged" "$p.merged" || okp=false ;;
+      conflict)    publish "$WORK/rours/$p" "$p.ours" && publish "$STAGE/$p.merge" "$p.merge" || okp=false ;;
+    esac
+  done 3< "$WORK/rows"
+  [ "$okp" = true ] || { err "could not write the previews under .sumela/.upgrade/; nothing else was written"; exit 1; }
+  while IFS="$TAB" read -r a p _tf note <&3; do
+    O="$WORK/rours/$p" T="$ROOT/$p"
+    case "$a" in same|apply) ns="0${TAB}0" ;; merge) ns="$(numstat "$T" "$STAGE/$p.merged")" ;; *) ns="$(numstat "$T" "$O")" ;; esac
+    printf '%s\t%s\t%s\t%s\t%s\n' "$a" "$p" "$(blob_of "$O")" "$(blob_of "$T")" "$ns"
+  done 3< "$WORK/rows" > "$WORK/plan.rows"
+  : > "$WORK/gi.missing"
+  write_plan recover "$WORK/plan.rows" "ours $ours" "version $LOCAL_VER" "base $pv" ||
+    { err "could not write .sumela/.upgrade/plan.tsv"; exit 1; }
+  echo ""
+  echo "${BOLD}=== SumelaOS fork recovery: your forks at ${ours:0:12} (v$pv) → the files as committed (v$LOCAL_VER) ===${RESET}"
+  echo "  Paths:    $from"
+  echo "  Files:    $(plan_counts "$WORK/rows")"
+  LC_ALL=C awk -F '\t' '$1 == "same" || $1 == "apply" { next } { printf "    %-12s %s%s\n", $1, $2, ($4 != "" ? "  (" $4 ")" : "") }' "$WORK/rows"
+  echo "Plan: .sumela/.upgrade/plan.tsv (a fork that comes back: <path>.ours; a merge: <path>.merged). Apply it: $(updater_cmd "$UPDATER_DIR/$UPDATER_NAME") --apply-plan"
+  if LC_ALL=C awk -F '\t' '$1 == "conflict" || $1 == "review" { f = 1 } END { exit !f }' "$WORK/rows"; then exit 3; fi
+  exit 0
+}
+apply_recover_plan() {  # exactly the --recover-forks plan: its previews go in; VERSION and the record stay
+  local a f lb tb rest n=0
+  : > "$WORK/unresolved"
+  while IFS="$TAB" read -r a f lb tb rest <&3; do
+    case "$a" in
+      '#'*|same|apply) ;;
+      keep)  if install_file "$UPG/$f.ours" "$f" "$(index_mode "$f")"; then ok "restored $f (your fork)"; n=$((n + 1)); else FAILED=true; fi ;;
+      merge) if install_file "$UPG/$f.merged" "$f" "$(index_mode "$f")"; then ok "merged  $f (your fork's lines are back)"; n=$((n + 1)); else FAILED=true; fi ;;
+      conflict) printf '%s\t%s\t.sumela/.upgrade/%s.merge\n' "$a" "$f" "$f" >> "$WORK/unresolved" ;;
+      *)        printf '%s\t%s\t.sumela/.upgrade/%s.ours\n' "$a" "$f" "$f" >> "$WORK/unresolved" ;;
+    esac
+  done 3< "$WORK/plan.body"
+  write_unresolved recover "$LOCAL_VER" || warn "could not write .sumela/.upgrade/unresolved.tsv"
+  [ "$FAILED" != true ] || { err "Some files could not be written (above): fix the cause, then re-run --recover-forks."; exit 1; }
+  if [ -s "$WORK/unresolved" ]; then
+    warn "Recovered $n fork(s); $(LC_ALL=C awk 'END { print NR }' "$WORK/unresolved") file(s) wait for your decision:"
+    LC_ALL=C awk -F '\t' '{ printf "  %-10s %s   (%s)\n", $1, $2, $3 }' "$WORK/unresolved"
+    warn "  Decide each: $(updater_cmd "$UPDATER_DIR/$UPDATER_NAME") --resolve <path> --take merged|local|theirs (theirs: --confirm-path <path>)"
+    exit 3
+  fi
+  ok "Recovered $n fork(s); VERSION and the record are unchanged. Review git diff, then commit."
+  exit 0
+}
+
+# plan_rows_ok: every row of plan.tsv is one a plan of this updater holds: a known action on a CORE
+# path (or the live schema) that fits the release (a removal only of a path it retires), a .gitignore
+# line from the release's list. The fingerprint is a plain hash, so a hand-made row with a fresh one
+# passes it; this does not [I4].
+plan_rows_ok() {
+  local a p tf bad="" theirs_all removed_set base_set="$NL" gi_set list="$THEIRS_DIR/scripts/lib/sumela-removed-files.list"
+  theirs_all="$NL$(cut -f2 "$THEIRS_DIR.ls")$NL"
+  removed_set="$NL$(if [ -f "$list" ]; then LC_ALL=C awk -F '\t' '{ sub(/\r$/, "") } !/^[ \t]*(#|$)/ { print $2 }' "$list"; fi)$NL"
+  if [ -n "$ROLLBACK_TO" ] && [ -f "$WORK/base.ls" ]; then base_set="$NL$(cut -f2 "$WORK/base.ls")$NL"; fi
+  gi_set="$NL$(managed_gitignore_lines | tr -d '\r')$NL"
+  while IFS="$TAB" read -r a p _rest <&3; do
+    case "$a" in '#'*|'') continue ;; esac
+    if [ "$a" = gitignore ]; then in_set "$gi_set" "$p" || bad="$a $p"
+    elif [ "$PLAN_KIND" = recover ]; then
+      case "$a" in same|apply|keep|merge|conflict|review) is_core_path "$p" || bad="$a $p" ;; *) bad="$a $p" ;; esac
+    elif [ "$p" != "$SCHEMA_LIVE" ] && ! is_core_path "$p"; then bad="$a $p"
+    else
+      tf="$p"; [ "$p" != "$SCHEMA_LIVE" ] || tf="$SCHEMA_SRC"
+      case "$a" in
+        same|add|readd|apply|merge|keep|conflict|collision|review) in_set "$theirs_all" "$tf" || bad="$a $p" ;;
+        schema) { [ "$p" = "$SCHEMA_LIVE" ] && in_set "$theirs_all" "$tf"; } || bad="$a $p" ;;
+        remove|keep-removed|carry)
+          { [ "$p" != "$SCHEMA_LIVE" ] && ! in_set "$theirs_all" "$p" && { in_set "$removed_set" "$p" || in_set "$base_set" "$p"; }; } || bad="$a $p" ;;
+        floor) is_updater "$p" || bad="$a $p" ;;
+        *) bad="$a $p" ;;
+      esac
+    fi
+    [ -z "$bad" ] || break
+  done 3< "$WORK/plan.body"
+  [ -n "$bad" ] || return 0
+  err "plan.tsv holds a row no plan of this updater holds (edited by hand?): $bad. Nothing was written: re-run --plan."
+  return 1
+}
+
+# --- One dispatch point: everything above is defined ------------------------------------------------
+FAILED=false
+case "$MODE" in
+  resolve) resolve_row ;;
+  recover-forks) recover_forks ;;
+  plan-check|apply-plan)
+    check_plan
+    plan_rows_ok || exit 4
+    if [ "$MODE" = plan-check ]; then echo "plan ok: $(plan_counts "$WORK/plan.body")"; exit 0; fi
+    [ "$PLAN_KIND" != recover ] || apply_recover_plan ;;
+esac
+
+# Rows in apply order: files, removals, the live schema, then the updater files last.
+: > "$WORK/rows"; : > "$WORK/rows.updater"
+if [ "$MODE" = apply-plan ]; then
+  # Exactly the plan's rows; its .gitignore lines apart.
+  : > "$WORK/gi.missing"
+  gi="$WORK/gi.missing" s="$SCHEMA_LIVE" t="$SCHEMA_SRC" LC_ALL=C awk -F '\t' -v OFS='\t' '
+    BEGIN { gi = ENVIRON["gi"]; s = ENVIRON["s"]; t = ENVIRON["t"] }
+    /^#/ { next }
+    $1 == "gitignore" { print $2 > gi; next }
+    { print $1, $2, ($2 == s ? t : $2), "" }' "$WORK/plan.body" > "$WORK/rows"
+elif [ "$NOCHANGE" != true ]; then
+  while IFS= read -r f <&3; do row_of "$f" "$f"; done 3< "$WORK/cand"
+  removal_rows
+  rollback_rows
+  if [ -f "$ROOT/$SCHEMA_LIVE" ] && [ -f "$THEIRS_DIR/$SCHEMA_SRC" ]; then
+    row_of "$SCHEMA_LIVE" "$SCHEMA_SRC"
+    # Its own consent class: the copy of a still-unmodified template is the "schema" action.
+    LC_ALL=C awk -F '\t' -v OFS='\t' -v p="$SCHEMA_LIVE" '$2 == p && $1 == "apply" { $1 = "schema" } { print }' "$WORK/rows" > "$WORK/rows.t" &&
+      mv -f "$WORK/rows.t" "$WORK/rows"
+  fi
+  while IFS= read -r f <&3; do
+    row_of "$f" "$f"
+    # A pre-0.20 updater is never installed, whatever the row: it would overwrite forks again.
+    if floored "$f"; then
+      LC_ALL=C awk -F '\t' -v OFS='\t' -v p="$f" '$2 == p && $1 != "same" && $1 != "keep" { $1 = "floor"; $4 = "the release'"'"'s copy predates v0.20.0" } { print }' \
+        "$WORK/rows" > "$WORK/rows.t" && mv -f "$WORK/rows.t" "$WORK/rows"
+    fi
+  done 3< "$WORK/cand.updater"
+  cat "$WORK/rows.updater" >> "$WORK/rows"
+fi
+# The rows a --resolve decision already settles.
+: > "$WORK/standing"
+while IFS="$TAB" read -r a f tf note <&3; do
+  waits "$a" || continue
+  _s="$(standing "$f")" && printf '%s\t%s\n' "$f" "$_s" >> "$WORK/standing"
+done 3< "$WORK/rows"
+standing_take() { p="$1" LC_ALL=C awk -F '\t' 'BEGIN { p = ENVIRON["p"] } $1 == p { print $2; exit }' "$WORK/standing"; }
+
+if [ "$MODE" = plan ]; then
+  plan_artifacts || { err "could not write the plan and its previews under .sumela/.upgrade/; nothing else was written"; exit 1; }
+  if [ "$NOCHANGE" = true ]; then echo "Plan: no change (.sumela/.upgrade/plan.tsv); --plan-check says so."; exit 0; fi
+  plan_summary
+  if [ "$NO_TTY" = true ]; then
+    echo ""; warn "No terminal: review the plan, then run --apply-plan. Only .sumela/.upgrade/ was written."
+    exit 2
+  fi
+  exit 0
+fi
+
+# --- Summary -------------------------------------------------------------------------------
+echo ""
+echo "${BOLD}=== SumelaOS core update: ${BASE_VER} → ${SRC_VER} ===${RESET}"
+if [ "$HAVE_BASE" = true ]; then echo "  Base:     $BASE_LABEL (${BASE_COMMIT:0:12})"; else warn "Base: $BASE_NOTE"; fi
+echo "  Overlay (AGENTS.md, RULE/SKILL_REGISTRY, stack rules, wiki, governance/CI): left untouched"
+echo "  Files:    $(LC_ALL=C awk -F '\t' '$1 != "same" { n[$1]++; if (!($1 in o)) { o[$1] = ++k; w[k] = $1 } }
+  END { for (i = 1; i <= k; i++) s = s (i > 1 ? " · " : "") n[w[i]] " " w[i]; print (k ? s : "no change") }' "$WORK/rows")"
+LC_ALL=C awk -F '\t' -v all="$DRY_RUN" '$1 == "same" { next } all != "true" && ($1 == "add" || $1 == "apply") { next }
+  { printf "    %-12s %s%s\n", $1, $2, ($4 != "" ? "  (" $4 ")" : "") }' "$WORK/rows"
+N_WAIT="$(LC_ALL=C awk -F '\t' '$1 == "conflict" || $1 == "collision" || $1 == "review" || $1 == "carry"' "$WORK/rows" | wc -l | tr -d ' ')"
+N_WAIT=$((N_WAIT - $(LC_ALL=C awk 'END { print NR }' "$WORK/standing")))
+
+if [ "$DRY_RUN" = true ]; then
+  echo ""; info "--dry-run: nothing written."
+  [ "$N_WAIT" -gt 0 ] && info "  $N_WAIT file(s) would wait for your decision; their merges and previews would go to .sumela/.upgrade/."
+  exit 0
+fi
+
+# An applying run follows a plan too: --apply-plan the one it was given, this run the one it writes.
+if [ "$MODE" != apply-plan ]; then
+  plan_artifacts || { err "could not write the previews under .sumela/.upgrade/; no CORE file was changed"; exit 1; }
+fi
+
+if [ "$SELF_HEAL" = true ]; then
+  heal_working_tree || { err "could not restore HEAD's copies (above); fix the cause and re-run"; exit 1; }
+fi
+
+# --- Decisions (conflict, collision, review, carry) -----------------------------------------
 show_diff() {  # show_diff <rel> <tree-rel>: yours against upstream's, and HEAD's copy (.head) against yours
   udiff yours "$ROOT/$1" "upstream-v$SRC_VER" "$THEIRS_DIR/$2" "$1" | sed 's/^/  /'
   if [ -f "$UPG/$1.head" ]; then
@@ -1106,7 +2338,9 @@ invalid_answer() {
   return 1
 }
 if [ "$N_WAIT" -gt 0 ]; then
-  if [ "$ASSUME_YES" = true ]; then
+  if [ "$MODE" = apply-plan ]; then
+    :   # asks nothing: --resolve settles each row afterwards
+  elif [ "$ASSUME_YES" = true ]; then
     echo ""; warn "--yes never decides these $N_WAIT file(s): each keeps your copy and waits for a decision."
   else
     echo ""
@@ -1123,6 +2357,7 @@ if [ "$N_WAIT" -gt 0 ]; then
     if [ "$EOF_SEEN" != true ] && [ "$_ans" != s ] && [ "$_ans" != S ]; then
       while IFS="$TAB" read -r a f tf note <&3; do
         waits "$a" || continue
+        [ -z "$(standing_take "$f")" ] || continue
         [ "$EOF_SEEN" = true ] && { decide "$f" skip; continue; }
         ask_row "$a" "$f" "$tf" "$note"
       done 3< "$WORK/rows"
@@ -1139,7 +2374,11 @@ ask_readd() {  # <rel>
   case "${ans%$'\r'}" in y|Y|yes|Yes|YES) return 0 ;; esac
   return 1
 }
-if [ "$ASSUME_YES" != true ] && [ "$EOF_SEEN" != true ] && [ "${_ans:-}" != s ] && [ "${_ans:-}" != S ]; then
+without() { case " $WITHOUT " in *" $1 "*) return 0 ;; esac; return 1; }   # <class>: --apply-plan --without declines it
+if [ "$MODE" = apply-plan ]; then
+  # The plan listed every readd row, and you consented to the plan.
+  if ! without readd; then LC_ALL=C awk -F '\t' '$1 == "readd" { print $2 "\treadd" }' "$WORK/rows" >> "$WORK/decisions"; fi
+elif [ "$ASSUME_YES" != true ] && [ "$EOF_SEEN" != true ] && [ "${_ans:-}" != s ] && [ "${_ans:-}" != S ]; then
   while IFS="$TAB" read -r a f tf note <&3; do
     [ "$a" = readd ] || continue
     [ "$EOF_SEEN" = true ] && break
@@ -1148,8 +2387,6 @@ if [ "$ASSUME_YES" != true ] && [ "$EOF_SEEN" != true ] && [ "${_ans:-}" != s ] 
 fi
 
 # --- Apply -------------------------------------------------------------------------------
-: > "$WORK/cls.files"; : > "$WORK/cls.merged"; : > "$WORK/cls.kept"; : > "$WORK/cls.theirs"; : > "$WORK/cls.removed"; : > "$WORK/unresolved"
-cls() { if [ $# -ge 3 ]; then printf '%s\t%s\n' "$2" "$3" >> "$WORK/cls.$1"; else printf '%s\n' "$2" >> "$WORK/cls.$1"; fi; }
 # Paths an earlier pass of this upgrade vendored (a re-run is pending), or the run that installed
 # the release being re-checked (--force) did: still upstream's bytes, so still vouched for.
 PRIOR=""
@@ -1157,19 +2394,35 @@ if [ "$(rec_get pending_rerun)" = true ] || { [ "$REC_SCHEMA" = 2 ] && [ "$REC_V
   PRIOR="$(sumela_record_files "$REC")"
 fi
 in_prior() { [ -n "$PRIOR" ] && printf '%s\n' "$PRIOR" | LC_ALL=C grep -qxF -- "$1"; }
+MERGED_SRC="$STAGE"; [ "$MODE" != apply-plan ] || MERGED_SRC="$UPG"   # where a merge row's result is
 apply_row() {  # apply_row <action> <rel> <tree-rel> <note>
-  local a="$1" f="$2" tf="$3" d settled=true
+  local a="$1" f="$2" tf="$3" d settled=true asked=false ie
+  # --apply-plan --without schema: the live schema stays as it is, whatever its row.
+  if [ "$f" = "$SCHEMA_LIVE" ] && without schema && [ "$a" != same ] && [ "$a" != keep ]; then
+    restore_local "$f" "$tf" || return 1
+    cls kept "$f" declined; info "kept    $f (--without schema)"; rm -f "$UPG/$f.head"; return 0
+  fi
   case "$a" in
     same)
       if in_prior "$f"; then cls files "$f"
       # ...and it gets back the executable bit the release's file has: git ignores a hook that
       # lost it [RU-I7]. The file is then upstream's in content and mode, so it is vouched for.
+      elif [ "$(theirs_mode "$tf")" = 755 ] && [ "$FILEMODE" = false ]; then
+        # Git for Windows (core.fileMode=false): chmod sets no bit there and [ -x ] reads the
+        # shebang. The bit lives in the index, where --stage sets it [rev2-11].
+        ie="$(index_entry "$f")"
+        case "$ie" in -|'?'|100755\ *) ;; *)
+          manifest "$f" && manifest_wrote "$f" 100755 || return 1
+          cls files "$f"; ok "marked  $f executable for --stage (as the release ships it)" ;;
+        esac
       elif [ "$(theirs_mode "$tf")" = 755 ] && [ ! -x "$ROOT/$f" ]; then
+        manifest "$f" || return 1
         chmod 755 "$ROOT/$f" && [ -x "$ROOT/$f" ] || { err "could not make $f executable"; return 1; }
+        manifest_wrote "$f" 100755
         cls files "$f"; ok "made    $f executable again (as the release ships it)"
       fi ;;
     readd)
-      # You deleted it: it comes back only on your yes, in a terminal.
+      # You deleted it: it comes back only on your yes, in a terminal, or with the plan you applied.
       if [ "$(decision_of "$f")" = readd ]; then
         install_file "$THEIRS_DIR/$tf" "$f" "$(theirs_mode "$tf")" || return 1
         cls files "$f"; ok "re-added $f (your decision)"
@@ -1182,7 +2435,7 @@ apply_row() {  # apply_row <action> <rel> <tree-rel> <note>
       cls files "$f"
       case "$a" in add) ok "added   $f" ;; *) ok "updated $f" ;; esac ;;
     merge)
-      install_file "$STAGE/$f.merged" "$f" "$(theirs_mode "$tf")" || return 1
+      install_file "$MERGED_SRC/$f.merged" "$f" "$(theirs_mode "$tf")" || return 1
       cls merged "$f"; ok "merged  $f (your lines kept)" ;;
     keep)         restore_local "$f" "$tf" || return 1; cls kept "$f" fork ;;
     keep-removed) restore_local "$f" "$tf" || return 1; cls kept "$f" removed-upstream; info "kept    $f (retired upstream; you changed it)" ;;
@@ -1191,7 +2444,12 @@ apply_row() {  # apply_row <action> <rel> <tree-rel> <note>
     remove)       remove_file "$f" || return 1; cls removed "$f"; ok "removed $f (retired upstream)" ;;
     conflict|collision|review|carry)
       d="$(decision_of "$f")"
+      if [ -z "$d" ]; then
+        case "$(standing_take "$f")" in keep) d=keep ;; merged) d=resolved-merge ;; esac
+      else asked=true; fi
       case "$d" in
+        resolved-merge)   # --resolve installed your merge; the file still holds it
+          cls merged "$f"; ok "merged  $f (as --resolve left it)" ;;
         keep)
           restore_local "$f" "$tf" || return 1
           if [ "$a" = carry ]; then cls kept "$f" removed-upstream; else cls kept "$f" conflict:local; fi
@@ -1216,6 +2474,12 @@ apply_row() {  # apply_row <action> <rel> <tree-rel> <note>
   esac
   # A row settled now no longer waits: HEAD's copy offered for it earlier is not needed again.
   if [ "$settled" = true ]; then rm -f "$UPG/$f.head"; fi
+  # An answer in a terminal is a decision like --resolve's: it stands in later runs, and
+  # --verify-applied checks the file as it left it (you may have combined both versions) [rev2-1].
+  if [ "$asked" = true ] && [ "$settled" = true ]; then
+    case "$a:$d" in carry:keep) d=keep ;; *:keep) d=local ;; esac
+    save_decision "$f" "$d" || warn "could not record the decision in .sumela/.upgrade/decisions.tsv"
+  fi
   return 0
 }
 apply_rows() {  # apply_rows updater|other
@@ -1226,12 +2490,19 @@ apply_rows() {  # apply_rows updater|other
   done 3< "$WORK/rows"
 }
 echo ""
+# --apply-plan's order: .gitignore, files, removals, schema, then the updater files.
+if [ "$MODE" = apply-plan ] && [ -s "$WORK/gi.missing" ]; then
+  if without gitignore; then info ".gitignore: $(LC_ALL=C awk 'END { print NR }' "$WORK/gi.missing") line(s) declined (--without gitignore)"
+  elif append_gitignore "$WORK/gi.missing"; then ok ".gitignore reconciled (+$(LC_ALL=C awk 'END { print NR }' "$WORK/gi.missing"))"
+  else err "could not write .gitignore"; FAILED=true; fi
+fi
 apply_rows other
 
 # Skill registry: auto-register any newly-added on-disk skills (with consent);
 # orphans are reported, not deleted. Rules are NOT auto-reconciled (they need
 # phase/stack metadata) — handled by the reminder below. An unanswered prompt changes nothing.
-if [ -f "$ROOT/scripts/reconcile-registry.py" ] && command -v python3 >/dev/null 2>&1; then
+# --apply-plan never syncs: it applies the plan only.
+if [ "$MODE" != apply-plan ] && [ -f "$ROOT/scripts/reconcile-registry.py" ] && have_python; then
   reg_out="$(python3 "$ROOT/scripts/reconcile-registry.py" --check 2>&1)"; reg_rc=$?
   if [ "$reg_rc" -ne 0 ]; then
     echo ""; printf '%s\n' "$reg_out" | sed 's/^/  /'
@@ -1241,13 +2512,16 @@ if [ -f "$ROOT/scripts/reconcile-registry.py" ] && command -v python3 >/dev/null
       if read -r yn; then case "$yn" in n|N) do_reg=false ;; esac
       else do_reg=false; info "no answer (end of input): SKILL_REGISTRY.md left as it is"; fi
     fi
-    [ "$do_reg" = true ] && python3 "$ROOT/scripts/reconcile-registry.py" | sed 's/^/  /'
+    if [ "$do_reg" = true ] && manifest_try .sumela/SKILL_REGISTRY.md; then
+      python3 "$ROOT/scripts/reconcile-registry.py" | sed 's/^/  /'
+      manifest_settle || warn "could not record SKILL_REGISTRY.md in .sumela/.upgrade/applied.tsv"
+    fi
   fi
 fi
 
 # Org-shared rules (monorepo): if .sumela-shared/rules/ exists above this install,
 # refresh the synced copies + register new ones (universal). No-op otherwise.
-if [ -f "$ROOT/scripts/sync-shared-rules.py" ] && command -v python3 >/dev/null 2>&1; then
+if [ "$MODE" != apply-plan ] && [ -f "$ROOT/scripts/sync-shared-rules.py" ] && have_python; then
   shr_out="$(python3 "$ROOT/scripts/sync-shared-rules.py" --check 2>&1)"; shr_rc=$?
   if [ "$shr_rc" -ne 0 ]; then
     echo ""; printf '%s\n' "$shr_out" | sed 's/^/  /'
@@ -1257,7 +2531,30 @@ if [ -f "$ROOT/scripts/sync-shared-rules.py" ] && command -v python3 >/dev/null 
       if read -r yn; then case "$yn" in n|N) do_shr=false ;; esac
       else do_shr=false; info "no answer (end of input): org-shared rules left as they are"; fi
     fi
-    [ "$do_shr" = true ] && python3 "$ROOT/scripts/sync-shared-rules.py" | sed 's/^/  /'
+    # The files it rewrites go to the manifest first, so --undo-plan puts a synced rule you had
+    # edited back, and --stage stages them [M4]: the rules its --check names, and the registry.
+    _shr_paths=""
+    if [ "$do_shr" = true ]; then
+      while IFS= read -r _l; do
+        case "$_l" in
+          "  shared rule out of date: "*) _n="${_l#  shared rule out of date: }"
+            case "$_n" in ''|*/*|.|..) do_shr=false ;; *) _shr_paths="$_shr_paths$NL.sumela/rules/$_n" ;; esac ;;
+          "  shared rule not registered: "*) _shr_paths="$_shr_paths$NL.sumela/RULE_REGISTRY.md" ;;
+        esac
+      done <<EOF
+$shr_out
+EOF
+      [ "$do_shr" = true ] || warn "sync-shared-rules.py names a rule this updater cannot record for --undo-plan: not synced"
+    fi
+    if [ "$do_shr" = true ]; then
+      while IFS= read -r _p; do
+        [ -z "$_p" ] || manifest_try "$_p" || { do_shr=false; break; }
+      done <<EOF
+$_shr_paths
+EOF
+      if [ "$do_shr" = true ]; then python3 "$ROOT/scripts/sync-shared-rules.py" | sed 's/^/  /'; fi
+      manifest_settle || warn "could not record the org-shared rules in .sumela/.upgrade/applied.tsv"
+    fi
   fi
 fi
 
@@ -1275,37 +2572,35 @@ if [ -f "$_inst" ] && [ "$RUNNING_IS_THEIRS" != true ] && ! same_text "$WORK/run
   if ! same "$WORK/installed-updater.before" "$_inst" || [ "$(rec_get pending_rerun)" = true ]; then UPDATER_CHANGED=true; fi
 fi
 
+# Registry parity: a release that changed a skill's description leaves the registry (overlay)
+# behind. A run in a terminal, or --yes, syncs with consent per entry; --apply-plan only reports,
+# because the migration step asks first. After the updater rows: the release's parity script
+# sources the library they install [N4].
+if [ -f "$ROOT/scripts/sumela-registry-parity.sh" ] && [ -f "$ROOT/.sumela/SKILL_REGISTRY.md" ]; then
+  echo ""
+  if [ "$MODE" = apply-plan ]; then
+    info "Registry parity: $(parity_status "$ROOT/scripts/sumela-registry-parity.sh")"
+    info "  --apply-plan never syncs it: bash scripts/sumela-registry-parity.sh --sync"
+  elif manifest_try .sumela/SKILL_REGISTRY.md && manifest .sumela/.last-update.json state; then
+    bash "$ROOT/scripts/sumela-registry-parity.sh" --sync || true
+    manifest_settle || warn "could not record SKILL_REGISTRY.md in .sumela/.upgrade/applied.tsv"
+  fi
+fi
+
 # --- Finalize: the stamp rule ------------------------------------------------------------------
 # VERSION moves only when every CORE file is current, merged, or kept by decision. A new
 # scripts/update.sh defers the stamp too (exit 6) unless this run IS the release's updater: an
 # older one used its own CORE list, so files that became CORE since may be missing; the re-run
 # with the new updater (VERSION unchanged) does a real pass.
-write_version() {  # <version>: temp-then-rename, then re-read
-  local v="$ROOT/.sumela/VERSION"
-  CUR_TMP="$v.sumela-tmp.$$"
-  if printf '%s\n' "$1" > "$CUR_TMP" && mv -f "$CUR_TMP" "$v"; then CUR_TMP=""; else rm -f "$CUR_TMP"; CUR_TMP=""; fi
-  [ "$(read_ver "$ROOT")" = "$1" ] || { err "could not write .sumela/VERSION ($1)"; return 1; }
-}
-write_record() {  # write_record <version> complete|partial [--pending-rerun]
-  local ver="$1" state="$2" uc
-  shift 2
-  if [ "$ver" = "$SRC_VER" ] && [ "$state" = complete ]; then uc="$SRC_REF"; else uc="$BASE_COMMIT"; fi
-  sumela_record_write "$ver" "$state" "$@" --record "$REC" --base-version "$BASE_VER" --upstream-commit "$uc" \
-    --files "$(cat "$WORK/cls.files")" --merged "$(cat "$WORK/cls.merged")" --kept "$(cat "$WORK/cls.kept")" \
-    --theirs-over-fork "$(cat "$WORK/cls.theirs")" --removed "$(cat "$WORK/cls.removed")" ||
-    { err "could not write the provenance record $REC (the reason is above)"; return 1; }
-}
 N_UNRES="$(LC_ALL=C awk 'END { print NR }' "$WORK/unresolved")"
 EXIT=0 NOTHING=false
 _pend=""; [ "$UPDATER_CHANGED" = true ] && _pend="--pending-rerun"
 # How to run an updater again, by absolute path from the install root. Never a bare
 # "bash scripts/update.sh" when another updater ran: until its row is settled, the install's own
 # copy may still be a pre-0.20 updater, which overwrites forks on an empty answer.
-_args=""
-if [ -n "$SOURCE_DIR" ]; then _args=" --source $(printf '%q' "$SRC")"
-elif [ "$REPO_GIVEN" = true ]; then _args=" --repo $(printf '%q' "$REPO_URL")"; fi
-RERUN="cd $(printf '%q' "$ROOT") && bash $(printf '%q' "$UPDATER_DIR/$UPDATER_NAME")$_args"
-RERUN_NEW="cd $(printf '%q' "$ROOT") && bash $(printf '%q' "$ROOT/scripts/update.sh")$_args"
+RERUN="$(updater_cmd "$UPDATER_DIR/$UPDATER_NAME")"
+RERUN_NEW="$(updater_cmd "$ROOT/scripts/update.sh")"
+write_unresolved upgrade "$SRC_VER" || warn "could not write .sumela/.upgrade/unresolved.tsv: --resolve cannot see the rows that wait"
 if [ "$FAILED" = true ] || [ "$N_UNRES" -gt 0 ]; then
   # An older updater's stamp is withdrawn too: the upgrade is not done.
   [ "$SELF_HEAL" = true ] && { write_version "$BASE_VER" || EXIT=1; }
@@ -1321,8 +2616,11 @@ elif [ "$(LC_ALL=C awk -F '\t' '$1 != "same"' "$WORK/rows" | wc -l | tr -d ' ')"
      [ "$LOCAL_VER" = "$SRC_VER" ] && [ "$REC_SCHEMA" = 2 ] && [ "$REC_VER" = "$SRC_VER" ] && [ "$REC_OPEN" != true ]; then
   NOTHING=true   # a forced re-check that found nothing: the record of the run that installed this version stays
 else
-  write_version "$SRC_VER" || EXIT=1
-  [ "$EXIT" -eq 0 ] && { write_record "$SRC_VER" complete || EXIT=1; }
+  # The record first: a cut before VERSION then leaves a record of this version, never the sign of
+  # an older updater's pass (VERSION ahead of a record that does not vouch for it) [M6].
+  # decisions.tsv stays: --verify-applied checks each decided file as the decision left it [rev2-1].
+  write_record "$SRC_VER" complete || EXIT=1
+  [ "$EXIT" -eq 0 ] && { write_version "$SRC_VER" || EXIT=1; }
   # The update-check cache still holds the version we were BEFORE this run, so the next pull
   # would announce an upgrade that already happened. Delete rather than rewrite: _lib.sh owns
   # the "<epoch>\t<remote_ver>" format and re-probes whenever the file is missing.
@@ -1342,7 +2640,9 @@ elif [ "$N_UNRES" -gt 0 ]; then
   warn "Partial upgrade: $N_UNRES file(s) wait for your decision; VERSION stays $BASE_VER:"
   LC_ALL=C awk -F '\t' '{ printf "  %-10s %s   (%s)\n", $1, $2, $3 }' "$WORK/unresolved"
   warn "  Each keeps your copy until you decide. To decide them, re-run in a terminal:"
-  if [ "$UPDATER_CHANGED" = true ]; then warn "    $RERUN_NEW   (the new updater this run installed)"; else warn "    $RERUN"; fi
+  if [ "$UPDATER_CHANGED" = true ]; then warn "    $RERUN_NEW   (the new updater this run installed)"; _r="$RERUN_NEW"
+  else warn "    $RERUN"; _r="$RERUN"; fi
+  warn "  or decide each one: $_r --resolve <path> --take merged|local|theirs (a carry row: keep|drop; theirs and drop: --confirm-path <path>)"
 elif [ "$UPDATER_CHANGED" = true ]; then
   warn "The updater itself changed upstream, and the NEW scripts/update.sh is installed. This run used an"
   warn "  older one, which cannot know about files that became CORE since. VERSION stays $BASE_VER until the"

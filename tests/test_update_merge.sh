@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # -----------------------------------------------------------------------------
-# tests/test_update_merge.sh — scripts/update.sh never overwrites a fork (R1-04).
+# tests/test_update_merge.sh — scripts/update.sh never overwrites a fork (R1-04, R1-05).
 #
 # The updater classifies every CORE file three ways (LOCAL, BASE = upstream at the installed
 # version, THEIRS = the new release's tag) and keeps local lines through `git merge-file`. This
@@ -53,7 +53,8 @@
 #   t13b interactive: Enter, then end of input, decides nothing (pty)
 #   t13c interactive: [t]heirs without the typed path replaces nothing (pty)
 #   t13d interactive: [m]erged refuses a .merge that still has conflict markers (pty)
-#   t13e `yes | update.sh` ends: three non-answers to a question (the first, or a row's) are no answer
+#   t13e `yes | update.sh` ends (no terminal: a plan); in a terminal, three non-answers to a question
+#        (the first, or a row's) are no answer (pty)
 #   t14  files that changed between a tag's version bump and the tag merge only when LOCAL is
 #        one of the two copies, otherwise review
 #   t15  the CORE list is the v0.19 one (both templates included)
@@ -75,8 +76,67 @@
 #   t30b removed-files rows outside the CORE paths are ignored
 #   t31  the live _SCHEMA.md is merged against the template, keeping a local edit
 #   t32  a release candidate tag is never the release a clone picks
-# R1-05 extends this file with t17-t26 and t33-t37. The pty cases need python3 and a Unix pty:
-# skipped otherwise. t28b's shallow part and t32 are skipped on Windows (file:// to an MSYS path).
+# Agent mode, the stamp rule, undo and rollback (R1-05):
+#   t17  no terminal, no --yes: exit 2, only .sumela/.upgrade/ is written (a forked hook included)
+#   t18  --plan then --apply-plan leaves the tree and the record an interactive run (and --yes) leaves
+#   t19  the --plan summary stays under 2 KB however many rows
+#   t20  a plan the tree, HEAD, a preview or a hand edit changed since is refused (exit 4)
+#   t21  --resolve: merged refuses markers, theirs needs --confirm-path, the last decision stamps
+#   t22  --yes applies add, apply, merge, remove, .gitignore and schema only (exit 3)
+#   t23  a partial upgrade resumes: a --resolve decision stands in later runs; the gate admits it
+#   t24  --undo-plan puts the tree back as it was before the run, uncommitted edits included
+#   t25  --rollback-to installs the older release and keeps the v0.20.0+ updater (updater-floor)
+#   t26  a v0.19-shaped consumer (an old updater, 11 forks, a v1 record or none) stamps 0.20.0, 0 overwrites
+#   t33  --plan refuses when the base already has the release (exit 5)
+#   t34  --recover-forks merges back forks an older updater overwrote and committed
+#   t35  --verify-applied checks the result (a tampered kept or merged file fails); --stage stages it
+#   t36  .sumela/.upgrade/ ignores itself, without the .gitignore reconcile
+#   t37  --plan lists the merged instruction files and the IDE mirrors (and says when Python is absent)
+#   t38  a text-mode awk (Git for Windows' gawk without BINMODE) changes no result
+# The R1-05 review (data safety, contract, portability):
+#   t39  --resolve never stamps a tree that lost the upgrade, nor rows of a replaced plan; verify sees it
+#   t40  --undo-plan after --stage puts the index back too, a change you staged before included
+#   t41  --undo-plan keeps a file you changed after the run in .sumela/.upgrade/undone/
+#   t42  outside git, --undo-plan reaches back to the last finished run only
+#   t43  a hand-made plan row with a fresh fingerprint, or applied.tsv row, outside what a run writes: refused
+#   t44  --undo-plan refuses, touching nothing, when a copy from before the run is gone
+#   t45  a temporary file an interrupted write left in a CORE directory is removed
+#   t46  a CORE directory symlinked out of the install is never written through
+#   t47  an org-shared rule the sync rewrote comes back with --undo-plan
+#   t48  --stage leaves a file the registry sync left as it was (your work in progress) unstaged
+#   t49  a run cut before its stamp never looks like an older updater's pass
+#   t50  --resolve: merged over a file changed since --plan, drop without --confirm-path, a re-tagged release
+#   t51  --recover-forks leaves a fork you replaced with upstream's copy on purpose
+#   t52  --verify-applied checks a decided file as the decision left it
+#   t53  an unrelated commit mid-upgrade strands nothing: --stage and --undo-plan still see every file
+#   t54  core.fileMode=false: --stage stages a release script executable
+#   t55  --resolve without --source clones the release the rows wait for, not a newer one
+#   t56  registry parity per mode: --plan and --apply-plan report its summary, --yes syncs and stages it
+#   t57  a rollback through --plan and --apply-plan, and a --rollback-to the plan does not hold
+#   t58  --plan on a current install writes a plan with no change, which checks, applies and verifies
+#   t19b --plan stays under 2 KB with many self-heal rows and warnings (all in notes.txt)
+#   t59  an install path holding a quote (Git Bash: through cygpath -m)
+#   t60  core.fileMode=false and a chmod that sets nothing: the bit goes to the index at --stage
+#   t61  --stage leaves out a gitignored path with a non-ASCII byte
+#   t62  --apply-plan never migrates the Qdrant collections; the plan names the command
+#   t63  --resolve settles a carry row with keep, or drop
+#   t64  --apply-plan --without schema,readd declines both, and the result verifies
+#   t65  a plain re-run in a terminal resumes a partial upgrade (pty)
+# The R1-05 verification:
+#   t66  a clean merge that equals your file (it held upstream's change already) is never stale
+#   t67  --plan after the stamp keeps the upgrade's plan, so --verify-applied still checks every row
+#   t68  a base merged in mid-upgrade that touched a written file never drops it from --stage
+#   t69  registry parity runs after the updater rows, whose library the release's parity script sources
+#   t70  --undo-plan after a .gitignore reconcile takes the line back, and moves nothing aside
+#   t71  a refused --undo-plan changes nothing; once the commit is rolled back (reset --soft), it works
+#   t72  an applied.tsv naming an overlay stack rule is refused
+#   t73  the --plan summary lists the rows that wait for a decision first
+#   t74  --undo-plan refuses an upgrade HEAD holds, a file edited since included (with core.autocrlf too)
+#   t75  --resolve refuses while a merged file is back to its base (git checkout, git stash), 0 0 rows too
+#   t76  a merged file edited before --resolve needs one re-plan and re-apply, and no more
+#   t77  --plan-check and --apply-plan of a complete upgrade's plan say so (exit 0); a newer release's: exit 4
+# The pty cases need python3 and a Unix pty: skipped otherwise. t28b's shallow part and t32 are
+# skipped on Windows (file:// to an MSYS path), and so is t37's run without Python (a PATH of links).
 #
 # Run from anywhere:  bash tests/test_update_merge.sh [<case-prefix>...]
 # Exit 0 = all assertions passed, 1 = a failure (printed above).
@@ -93,7 +153,7 @@ PTY="$SCRIPT_DIR/lib/pty_run.py"
 # shellcheck source=../scripts/lib/sumela-provenance.sh
 . "$REPO_ROOT/scripts/lib/sumela-provenance.sh"
 
-WORK="$(mktemp -d)"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/test_update_merge.XXXXXX")"   # a template: macOS mktemp ignores TMPDIR without one
 trap 'cd / 2>/dev/null; rm -rf "$WORK"' EXIT
 WORK="$(cd "$WORK" && pwd -P)"
 # Every case runs the updater inside its own fixture. The suite itself stands in an empty scratch
@@ -526,7 +586,8 @@ t16b_updater_change_defers_stamp_until_rerun() {
   fx_update "$c" "$up" "$log" --yes; rc=$?
   expect_rc "t16b: the first pass exits 6 (re-run pending)" 6 "$rc" "$log"
   same_text "t16b: the new updater is installed" "$c/$U" "$up/$U"
-  has_line "t16b: the outgoing one is kept as .bak" "$c/$U.bak" 'echo "updater stub 0.19"'
+  has_line "t16b: the outgoing one is kept as .bak, under .sumela/.upgrade/" "$(upg "$c" "$U.bak")" 'echo "updater stub 0.19"'
+  absent "t16b: ... never beside the updater, where only a gitignore line would keep it out of a commit" "$c/$U.bak"
   same "t16b: VERSION waits for the re-run" 0.19.0 "$(ver_of "$c")"
   same "t16b: the record says a re-run is pending" "true 0.19.0" "$(rec "$c" pending_rerun) $(rec "$c" version)"
   log_has "t16b: the run names the new updater, by absolute path" "$log" "bash $c/scripts/update.sh --source $up"
@@ -584,9 +645,11 @@ t16h_partial_pass_names_the_new_updater() {
       --expect '\[k\]eep / \[m\]erged' --send k -- "${BASH:-bash}" "$UPDATER" --source "$up"; rc=$?
     expect_rc "t16h: deciding with the older updater still defers (exit 6)" 6 "$rc" "$d/log2"
     same "t16h: ... and leaves VERSION" 0.19.0 "$(ver_of "$c")"
-    fx_env python3 -I "$PTY" --cwd "$c" --log "$d/log3" --expect 'need your decision' --send r \
-      --expect '\[k\]eep / \[m\]erged' --send k -- "${BASH:-bash}" "$c/$U" --source "$up"; rc=$?
+    # The [k]eep answered to the older updater is a decision: it stands, and nothing is asked again.
+    fx_env python3 -I "$PTY" --cwd "$c" --log "$d/log3" -- "${BASH:-bash}" "$c/$U" --source "$up"; rc=$?
     expect_rc "t16h: the new updater finishes (exit 0)" 0 "$rc" "$d/log3"
+    log_lacks "t16h: ... asking nothing again" "$d/log3" "need your decision"
+    log_has "t16h: ... the earlier answer stands" "$d/log3" "kept    $A (your decision)"
     same "t16h: VERSION is stamped" 0.20.0 "$(ver_of "$c")"
     same "t16h: the deferral is cleared" false "$(rec "$c" pending_rerun)"
   else
@@ -1382,14 +1445,22 @@ yes_into_updater() {
 t13e_piped_yes_never_loops() {
   local d="$WORK/t13e" rc
   conflict_fixture "$d"
+  # A pipe is no terminal (R1-05): the run plans, asks nothing and exits 2.
   yes_into_updater "$d/c" "$d/up" "$d/log"; rc=$?
-  rc_in "t13e: yes | update.sh ends: three non-answers decide nothing (exit 3; from R1-05 on, 2)" "$rc" "$d/log" 2 3
-  same "t13e: it asks no more than three times" 2 "$(LC_ALL=C grep -c 'Answer r or s' "$d/log")"
+  expect_rc "t13e: yes | update.sh ends: no terminal, so only the plan is written (exit 2)" 2 "$rc" "$d/log"
+  same "t13e: it asks nothing" 0 "$(LC_ALL=C grep -c 'Answer r or s' "$d/log")"
   same_bytes "t13e: the fork is unchanged" "$d/alpha.before" "$d/c/$A"
   same "t13e: VERSION is unchanged" 0.19.0 "$(ver_of "$d/c")"
-  yes_into_updater "$d/c" "$d/up" "$d/log2" r; rc=$?
-  rc_in "t13e: [r]eview, then yes: the row's question ends the same way (exit 3; from R1-05 on, 2)" "$rc" "$d/log2" 2 3
-  same "t13e: ... after three asks" 2 "$(LC_ALL=C grep -c 'Answer k, m, t, d or s' "$d/log2")"
+  if ! pty_available; then skip "t13e: three non-answers in a terminal need python3 and a Unix pty"; return 0; fi
+  fx_env python3 -I "$PTY" --cwd "$d/c" --log "$d/log2" --expect 'need your decision' --send y --expect 'Answer r or s' --send y \
+    --expect 'Answer r or s' --send y -- "${BASH:-bash}" "$UPDATER" --source "$d/up"; rc=$?
+  expect_rc "t13e: in a terminal, three non-answers to the first question decide nothing (exit 3)" 3 "$rc" "$d/log2"
+  same "t13e: ... after three asks" 2 "$(LC_ALL=C grep -c 'Answer r or s' "$d/log2")"
+  fx_env python3 -I "$PTY" --cwd "$d/c" --log "$d/log3" --expect 'need your decision' --send r \
+    --expect '\[k\]eep / \[m\]erged' --send y --expect 'Answer k, m, t, d or s' --send y --expect 'Answer k, m, t, d or s' --send y \
+    -- "${BASH:-bash}" "$UPDATER" --source "$d/up"; rc=$?
+  expect_rc "t13e: [r]eview, then three non-answers to the row's question: the same (exit 3)" 3 "$rc" "$d/log3"
+  same "t13e: ... after three asks" 2 "$(LC_ALL=C grep -c 'Answer k, m, t, d or s' "$d/log3")"
   same_bytes "t13e: ... and the fork is unchanged" "$d/alpha.before" "$d/c/$A"
   same "t13e: ... and VERSION too" 0.19.0 "$(ver_of "$d/c")"
 }
@@ -1443,6 +1514,1530 @@ t30b_removed_list_ignores_non_core_paths() {
   absent "t30b: a CORE row still applies" "$c/$G"
 }
 
+# =============================================================================================
+# R1-05: agent mode, the stamp rule, undo and rollback
+# =============================================================================================
+D=.sumela/skills/delta/SKILL.md E=.sumela/skills/epsilon/SKILL.md X=.sumela/skills/xi/SKILL.md
+R=.sumela/rules/security_protocol.md S_LIVE=docs/second-brain/wiki/_SCHEMA.md S_TPL=docs/second-brain/template/wiki/_SCHEMA.md
+
+ship_gitignore_lib() {  # <upstream> <pattern>...: the release ships the managed .gitignore list and its reader
+  local up="$1"; shift
+  mkdir -p "$up/scripts/lib"
+  LC_ALL=C grep -qxF '*.sh text eol=lf' "$up/.gitattributes" 2>/dev/null || printf '*.sh text eol=lf\n' >> "$up/.gitattributes"
+  printf '%s\n' "$@" > "$up/scripts/lib/sumela-gitignore.list"
+  cat > "$up/scripts/lib/sumela-gitignore.sh" <<'EOF'
+_GI_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]:-$0}")" && pwd)"
+sumela_gitignore_lines() { tr -d '\r' < "$_GI_DIR/sumela-gitignore.list" | grep -vE '^[[:space:]]*(#|$)'; }
+EOF
+}
+worktree_id() {  # <repo>: the tree git would commit from the working copy, ignored files left out
+  local idx="$WORK/worktree.index"
+  rm -f "$idx"
+  GIT_INDEX_FILE="$idx" git -C "$1" read-tree HEAD && GIT_INDEX_FILE="$idx" git -C "$1" add -A &&
+    GIT_INDEX_FILE="$idx" git -C "$1" write-tree
+  rm -f "$idx"
+}
+plan_rows() { LC_ALL=C grep -v '^#' "$(upg "$1" plan.tsv)"; }      # <install>: the rows of plan.tsv
+plan_action() { plan_rows "$1" | LC_ALL=C awk -F '\t' -v p="$2" '$2 == p { print $1; exit }'; }   # <install> <path>
+count_action() { plan_rows "$1" | LC_ALL=C awk -F '\t' -v a="$2" '$1 == a { n++ } END { print n + 0 }'; }
+waiting() { LC_ALL=C grep -v '^#' "$(upg "$1" unresolved.tsv)" 2>/dev/null | cut -f2; }   # <install>: the paths that wait
+
+# wide_upstream <up> [conflict] [collision] [readd]: v0.20.0 has a row of each kind that needs no
+# decision (apply G, merge A, keep B, add D, remove E, the live schema, a .gitignore line) and, on
+# request, a conflict on the prompt, a collision at X, a re-add of R. wide_consumer builds the
+# matching consumer at v0.19.0, its forks committed.
+wide_upstream() {
+  local up="$1" opts=" $* "
+  fx_upstream "$up"; mkdir -p "$up/.sumela/skills/epsilon"; fx_lines epsilon 30 > "$up/$E"
+  ship_gitignore_lib "$up" .sumela/.upgrade/ .sumela/local.md
+  fx_release "$up" 0.19.0
+  fx_set_line "$up/$A" 25 "alpha upstream twenty-five"; fx_set_line "$up/$G" 25 "gamma upstream twenty-five"
+  fx_set_line "$up/$S_TPL" 25 "schema upstream twenty-five"
+  mkdir -p "$up/.sumela/skills/delta"; fx_lines delta 30 > "$up/$D"
+  rm -rf "$up/.sumela/skills/epsilon"; printf '0.20.0\t%s\t-\n' "$E" > "$up/scripts/lib/sumela-removed-files.list"
+  case "$opts" in *" conflict "*) fx_set_line "$up/$P" 10 "prompt upstream ten" ;; esac
+  case "$opts" in *" collision "*) mkdir -p "$up/.sumela/skills/xi"; fx_lines xi 30 > "$up/$X" ;; esac
+  case "$opts" in *" readd "*) fx_set_line "$up/$R" 25 "security upstream twenty-five" ;; esac
+  fx_release "$up" 0.20.0
+}
+wide_consumer() {  # <c> <up> [conflict] [collision] [readd]
+  local c="$1" up="$2" opts=" $* "
+  fx_consumer "$c" "$up" v0.19.0
+  mkdir -p "$c/docs/second-brain/wiki"; cp "$c/$S_TPL" "$c/$S_LIVE"
+  fx_set_line "$c/$A" 3 "alpha local three"; fx_set_line "$c/$B" 3 "beta local three"
+  case "$opts" in *" conflict "*) fx_set_line "$c/$P" 10 "prompt local ten" ;; esac
+  case "$opts" in *" collision "*) mkdir -p "$c/.sumela/skills/xi"; echo "a host file" > "$c/$X" ;; esac
+  case "$opts" in *" readd "*) rm -f "$c/$R" ;; esac
+  fx_commit "$c" "forks, and the live schema"
+}
+
+# --- t17 ---------------------------------------------------------------------------------
+t17_no_tty_refuses_exit2_changes_nothing() {
+  local d="$WORK/t17" rc; local up="$d/up" c="$d/c" log="$d/log"
+  fx_upstream "$up"; ship_gitignore_lib "$up" .sumela/.upgrade/ .sumela/local.md; fx_release "$up" 0.19.0
+  fx_set_line "$up/$A" 10 "alpha upstream ten"; fx_set_line "$up/$H" 27 "# hook upstream twenty-seven"
+  fx_set_line "$up/$G" 25 "gamma upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  fx_set_line "$c/$A" 10 "alpha local ten"; fx_set_line "$c/$H" 4 "# hook local secret scan"; chmod 755 "$c/$H"
+  git -C "$c" update-index --chmod=+x -- "$H"; fx_commit "$c" "forks, the pre-commit hook among them"
+  cp -p "$c/$A" "$d/alpha.before"; cp -p "$c/$H" "$d/hook.before"; cp -p "$c/$G" "$d/gamma.before"; cp "$c/.gitignore" "$d/gi.before"
+  fx_update "$c" "$up" "$log"; rc=$?                                 # stdin is /dev/null: no terminal
+  expect_rc "t17: no terminal and no --yes: exit 2" 2 "$rc" "$log"
+  log_has "t17: it says what to do" "$log" "No terminal: review the plan, then run --apply-plan"
+  log_has "t17: ... and that the previews are read-only" "$log" "previews are read-only; edit only a .merge"
+  log_has "t17: the plan names the conflict" "$log" "conflict     $A"
+  same_bytes "t17: the forked file is unchanged" "$d/alpha.before" "$c/$A"
+  same_bytes "t17: the forked pre-commit is unchanged" "$d/hook.before" "$c/$H"
+  if [ -x "$c/$H" ]; then ok "t17: ... and still executable"; else bad "t17: ... and still executable"; fi
+  same_bytes "t17: an unmodified file is not applied either" "$d/gamma.before" "$c/$G"
+  same_bytes "t17: .gitignore is not reconciled" "$d/gi.before" "$c/.gitignore"
+  same "t17: VERSION is unchanged" 0.19.0 "$(ver_of "$c")"
+  absent "t17: no record is written" "$c/.sumela/.last-update.json"
+  same "t17: git status lists nothing" "" "$(git -C "$c" status --porcelain --untracked-files=all)"
+  exists "t17: the plan is written" "$(upg "$c" plan.tsv)"
+  absent "t17: no file was written, so nothing to undo" "$(upg "$c" applied.tsv)"
+  fx_update "$c" "$up" "$d/log2" --plan-check; rc=$?
+  expect_rc "t17: the plan checks (exit 0)" 0 "$rc" "$d/log2"
+  log_has "t17: ... with its counts" "$d/log2" "plan ok: 1 gitignore, "
+}
+
+# --- t18 ---------------------------------------------------------------------------------
+t18_plan_then_apply_equals_interactive() {
+  local d="$WORK/t18" rc c k; local up="$d/up"
+  wide_upstream "$up"
+  for c in c1 c2 c3; do wide_consumer "$d/$c" "$up"; done
+  fx_update "$d/c1" "$up" "$d/plan.log" --plan; rc=$?
+  expect_rc "t18: --plan exits 0" 0 "$rc" "$d/plan.log"
+  fx_update "$d/c1" "$up" "$d/apply.log" --apply-plan; rc=$?
+  expect_rc "t18: --apply-plan exits 0" 0 "$rc" "$d/apply.log"
+  # apply: G and the template; add: D and the release's new removed-files list
+  same "t18: (setup) every kind of row is in the plan" "1 2 1 1 2 1 1" \
+    "$(for k in gitignore apply merge keep add remove schema; do printf '%s ' "$(count_action "$d/c1" "$k")"; done | sed 's/ $//')"
+  fx_update "$d/c2" "$up" "$d/yes.log" --yes; rc=$?
+  expect_rc "t18: --yes exits 0" 0 "$rc" "$d/yes.log"
+  same "t18: the plan leaves the tree a --yes run leaves" "$(worktree_id "$d/c2")" "$(worktree_id "$d/c1")"
+  for k in version base_version files merged kept removed theirs_over_fork; do
+    same "t18: ... and the same record $k" "$(rec "$d/c2" "$k")" "$(rec "$d/c1" "$k")"
+  done
+  has_line "t18: the merge kept the local line" "$d/c1/$A" "alpha local three"
+  same "t18: VERSION is stamped" 0.20.0 "$(ver_of "$d/c1")"
+  if pty_available; then
+    fx_env python3 -I "$PTY" --cwd "$d/c3" --log "$d/tty.log" --expect 'Add these to .gitignore\? \[Y/n\]: ' --send y \
+      -- "${BASH:-bash}" "$UPDATER" --source "$up"; rc=$?
+    expect_rc "t18: the interactive run exits 0" 0 "$rc" "$d/tty.log"
+    same "t18: the plan leaves the tree the interactive run leaves" "$(worktree_id "$d/c3")" "$(worktree_id "$d/c1")"
+    for k in version files merged kept removed; do
+      same "t18: ... and the same record $k" "$(rec "$d/c3" "$k")" "$(rec "$d/c1" "$k")"
+    done
+  else
+    skip "t18: the interactive run needs python3 and a Unix pty"
+  fi
+}
+
+# --- t19 ---------------------------------------------------------------------------------
+t19_plan_summary_under_2k() {
+  local d="$WORK/t19" rc i n s; local up="$d/up" c="$d/c" log="$d/log"
+  fx_upstream "$up"
+  i=1; while [ "$i" -le 90 ]; do
+    mkdir -p "$up/.sumela/skills/a-skill-with-a-rather-long-name-$i"; fx_lines "s$i" 30 > "$up/.sumela/skills/a-skill-with-a-rather-long-name-$i/SKILL.md"
+    i=$((i + 1))
+  done
+  # shellcheck disable=SC2046
+  ship_gitignore_lib "$up" $(i=1; while [ "$i" -le 30 ]; do printf '.sumela/a-runtime-artifact-pattern-%s/\n' "$i"; i=$((i + 1)); done)
+  fx_release "$up" 0.19.0
+  i=1; while [ "$i" -le 90 ]; do
+    s="$up/.sumela/skills/a-skill-with-a-rather-long-name-$i/SKILL.md"
+    if [ "$i" -le 30 ]; then fx_set_line "$s" 25 "s$i upstream twenty-five"; elif [ "$i" -gt 60 ]; then fx_set_line "$s" 10 "s$i upstream ten"; fi
+    i=$((i + 1))
+  done
+  fx_set_line "$up/$P" 25 "prompt upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  i=1; while [ "$i" -le 90 ]; do
+    s="$c/.sumela/skills/a-skill-with-a-rather-long-name-$i/SKILL.md"
+    if [ "$i" -le 60 ]; then fx_set_line "$s" 3 "s$i local three"; else fx_set_line "$s" 10 "s$i local ten"; fi
+    i=$((i + 1))
+  done
+  { echo "# IDE mirrors"; i=1; while [ "$i" -le 20 ]; do echo ".ide/a-mirror-of-the-prompt-$i/instructions.md"; i=$((i + 1)); done; } > "$c/.sumela/mirrors.conf"
+  fx_commit "$c" "ninety forks, twenty mirrors"
+  fx_update "$c" "$up" "$log" --plan; rc=$?
+  expect_rc "t19: --plan exits 0" 0 "$rc" "$log"
+  n="$(wc -c < "$log" | tr -d ' ')"
+  if [ "$n" -le 2048 ]; then ok "t19: the whole output is $n bytes, at most 2048"; else bad "t19: the whole output is $n bytes, over 2048"; tail_log "$log"; fi
+  log_has "t19: the rows left out are in plan.tsv" "$log" "more row(s) in .sumela/.upgrade/plan.tsv"
+  log_has "t19: the counts name every class" "$log" "Files:    30 gitignore, 30 merge, 30 keep, 30 conflict, 1 apply"
+  same "t19: plan.tsv holds every keep row" 30 "$(count_action "$c" keep)"
+  same "t19: ... and every conflict" 30 "$(count_action "$c" conflict)"
+  fx_update "$c" "$up" "$d/log2"; rc=$?
+  expect_rc "t19: without a terminal: exit 2" 2 "$rc" "$d/log2"
+  n="$(wc -c < "$d/log2" | tr -d ' ')"
+  if [ "$n" -le 2048 ]; then ok "t19: ... still at most 2048 bytes ($n)"; else bad "t19: ... $n bytes, over 2048"; tail_log "$d/log2"; fi
+}
+
+# --- t20 ---------------------------------------------------------------------------------
+t20_stale_plan_exit4() {
+  local d="$WORK/t20" rc; local up="$d/up" c="$d/c"
+  base_upstream "$up"
+  fx_set_line "$up/$A" 10 "alpha upstream ten"; fx_set_line "$up/$B" 25 "beta upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  fx_set_line "$c/$A" 10 "alpha local ten"; fx_set_line "$c/$B" 3 "beta local three"; fx_commit "$c" forks
+  cp "$c/$B" "$d/beta.before"
+  fx_update "$c" "$up" "$d/l0" --apply-plan; rc=$?
+  expect_rc "t20: --apply-plan without a plan: exit 4" 4 "$rc" "$d/l0"
+  log_has "t20: ... it says so" "$d/l0" "No plan: run --plan first"
+  fx_update "$c" "$up" "$d/l1" --plan-check; rc=$?
+  expect_rc "t20: --plan-check without a plan: exit 4" 4 "$rc" "$d/l1"
+  fx_update "$c" "$up" "$d/l2" --plan; fx_update "$c" "$up" "$d/l3" --plan-check; rc=$?
+  expect_rc "t20: a fresh plan checks (exit 0)" 0 "$rc" "$d/l3"
+  log_has "t20: ... with its counts" "$d/l3" "plan ok: 1 conflict, 1 merge"
+  fx_set_line "$c/$G" 7 "gamma edited after the plan"; cp "$c/$G" "$d/gamma.edited"
+  fx_update "$c" "$up" "$d/l4" --plan-check; rc=$?
+  expect_rc "t20: a file edited since --plan: --plan-check exits 4" 4 "$rc" "$d/l4"
+  log_has "t20: ... and says why" "$d/l4" "changed since --plan"
+  fx_update "$c" "$up" "$d/l5" --apply-plan; rc=$?
+  expect_rc "t20: ... --apply-plan exits 4" 4 "$rc" "$d/l5"
+  same_bytes "t20: ... and writes nothing: the merge is not installed" "$d/beta.before" "$c/$B"
+  same_bytes "t20: ... your edit stays" "$d/gamma.edited" "$c/$G"
+  same "t20: ... VERSION unchanged, no record" "0.19.0 no" "$(ver_of "$c") $([ -f "$c/.sumela/.last-update.json" ] && echo yes || echo no)"
+  absent "t20: ... nothing to undo" "$(upg "$c" applied.tsv)"
+  fx_update "$c" "$up" "$d/l6" --plan; echo "a hand edit of the preview" >> "$(upg "$c" "$B.merged")"
+  fx_update "$c" "$up" "$d/l7" --apply-plan; rc=$?
+  expect_rc "t20: an edited .merged preview: exit 4" 4 "$rc" "$d/l7"
+  same_bytes "t20: ... the merge is not installed" "$d/beta.before" "$c/$B"
+  fx_update "$c" "$up" "$d/l8" --plan; echo "a note" > "$c/NOTES.md"; fx_commit "$c" "an unrelated commit"
+  fx_update "$c" "$up" "$d/l9" --plan-check; rc=$?
+  expect_rc "t20: HEAD moved since --plan: exit 4" 4 "$rc" "$d/l9"
+  fx_update "$c" "$up" "$d/l10" --plan
+  LC_ALL=C awk -F '\t' -v OFS='\t' '$1 == "merge" { $1 = "keep" } { print }' "$(upg "$c" plan.tsv)" > "$d/plan.edited" &&
+    cp "$d/plan.edited" "$(upg "$c" plan.tsv)"
+  fx_update "$c" "$up" "$d/l11" --plan-check; rc=$?
+  expect_rc "t20: a hand-edited plan row: exit 4" 4 "$rc" "$d/l11"
+  fx_update "$c" "$up" "$d/l12" --plan; fx_update "$c" "$up" "$d/l13" --plan-check; rc=$?
+  expect_rc "t20: a new plan checks again (exit 0)" 0 "$rc" "$d/l13"
+}
+
+# --- t21 ---------------------------------------------------------------------------------
+t21_resolve_three_modes() {
+  local d="$WORK/t21" rc m; local up="$d/up" c="$d/c"
+  base_upstream "$up"
+  fx_set_line "$up/$A" 10 "alpha upstream ten"; fx_set_line "$up/$B" 10 "beta upstream ten"; fx_set_line "$up/$G" 10 "gamma upstream ten"
+  mkdir -p "$up/.sumela/skills/delta"; fx_lines delta 30 > "$up/$D"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  fx_set_line "$c/$A" 10 "alpha local ten"; fx_set_line "$c/$B" 10 "beta local ten"; fx_set_line "$c/$G" 10 "gamma local ten"
+  mkdir -p "$c/.sumela/skills/delta"; echo "a host file" > "$c/$D"; fx_commit "$c" "forks, and a host file"
+  cp "$c/$A" "$d/alpha.before"; cp "$c/$B" "$d/beta.before"; cp "$c/$D" "$d/delta.before"
+  fx_update "$c" "$up" "$d/l1" --plan; fx_update "$c" "$up" "$d/l2" --apply-plan; rc=$?
+  expect_rc "t21: four rows wait (exit 3)" 3 "$rc" "$d/l2"
+  same "t21: (setup) unresolved.tsv lists them" 4 "$(waiting "$c" | wc -l | tr -d ' ')"
+  fx_update "$c" "$up" "$d/l3" --resolve "$P" --take local; rc=$?
+  expect_rc "t21: a row that does not wait is refused (exit 2)" 2 "$rc" "$d/l3"
+  m="$(upg "$c" "$A.merge")"
+  fx_update "$c" "$up" "$d/l4" --resolve "$A" --take merged; rc=$?
+  expect_rc "t21: merged refuses a .merge with conflict markers (exit 2)" 2 "$rc" "$d/l4"
+  log_has "t21: ... and says where" "$d/l4" "still has a conflict marker at line"
+  same_bytes "t21: ... A is unchanged" "$d/alpha.before" "$c/$A"
+  fx_update "$c" "$up" "$d/l5" --resolve "$A" --take keep; rc=$?
+  expect_rc "t21: keep settles a carry row only (exit 2)" 2 "$rc" "$d/l5"
+  cp "$up/$A" "$m"; fx_set_line "$m" 10 "alpha both ten"                         # you resolve the conflict
+  fx_update "$c" "$up" "$d/l6" --resolve "$A" --take merged; rc=$?
+  expect_rc "t21: merged installs the resolved .merge; three rows still wait (exit 3)" 3 "$rc" "$d/l6"
+  has_line "t21: ... A holds the resolution" "$c/$A" "alpha both ten"
+  in_list "t21: ... recorded as merged" "$(rec "$c" merged)" "$A"
+  same "t21: ... the record stays partial, and VERSION" "true 0.19.0" "$(rec "$c" partial_upgrade) $(ver_of "$c")"
+  fx_update "$c" "$up" "$d/l7" --resolve "$B" --take theirs; rc=$?
+  expect_rc "t21: theirs without --confirm-path is refused (exit 2)" 2 "$rc" "$d/l7"
+  fx_update "$c" "$up" "$d/l8" --resolve "$B" --take theirs --confirm-path .sumela/skills/beta; rc=$?
+  expect_rc "t21: ... and with another path (exit 2)" 2 "$rc" "$d/l8"
+  same_bytes "t21: ... B is unchanged" "$d/beta.before" "$c/$B"
+  fx_update "$c" "$up" "$d/l9" --resolve "$B" --take theirs --confirm-path "$B"; rc=$?
+  expect_rc "t21: theirs with the path typed back (exit 3)" 3 "$rc" "$d/l9"
+  same_text "t21: ... B is upstream's" "$c/$B" "$up/$B"
+  in_list "t21: ... recorded in theirs_over_fork" "$(rec "$c" theirs_over_fork)" "$B"
+  fx_update "$c" "$up" "$d/l10" --resolve "$D" --take local; rc=$?
+  expect_rc "t21: local keeps the host file (exit 3)" 3 "$rc" "$d/l10"
+  same_bytes "t21: ... unchanged" "$d/delta.before" "$c/$D"
+  fx_update "$c" "$up" "$d/l11" --resolve "$G" --take local; rc=$?
+  expect_rc "t21: the last decision stamps (exit 0)" 0 "$rc" "$d/l11"
+  same "t21: VERSION is 0.20.0, the record complete" "0.20.0 false 0.20.0" "$(ver_of "$c") $(rec "$c" partial_upgrade) $(rec "$c" version)"
+  in_list "t21: ... A merged" "$(rec "$c" merged)" "$A"
+  in_list "t21: ... B taken from upstream" "$(rec "$c" theirs_over_fork)" "$B"
+  in_list "t21: ... D kept" "$(rec "$c" kept)" "$D${TAB}conflict:local"
+  in_list "t21: ... G kept" "$(rec "$c" kept)" "$G${TAB}conflict:local"
+  absent "t21: nothing waits any more" "$(upg "$c" unresolved.tsv)"
+  fx_update "$c" "$up" "$d/l12" --status
+  same "t21: --status says so" "upgrade complete 0.20.0" "$(cat "$d/l12")"
+}
+
+# --- t22 ---------------------------------------------------------------------------------
+t22_yes_applies_only_safe_rows_exit3() {
+  local d="$WORK/t22" rc; local up="$d/up" c="$d/c"
+  wide_upstream "$up" conflict collision readd; wide_consumer "$c" "$up" conflict collision readd
+  cp "$c/$P" "$d/prompt.before"; cp "$c/$X" "$d/xi.before"
+  fx_update "$c" "$up" "$d/log" --yes; rc=$?
+  expect_rc "t22: --yes leaves the decisions waiting (exit 3)" 3 "$rc" "$d/log"
+  exists "t22: add: the new file is there" "$c/$D"
+  same_text "t22: apply: upstream's copy" "$c/$G" "$up/$G"
+  has_line "t22: merge: the local line" "$c/$A" "alpha local three"
+  has_line "t22: merge: and upstream's" "$c/$A" "alpha upstream twenty-five"
+  absent "t22: remove: the retired file is gone" "$c/$E"
+  has_line "t22: schema: the live schema takes the new template" "$c/$S_LIVE" "schema upstream twenty-five"
+  has_line "t22: .gitignore: the missing line is added" "$c/.gitignore" ".sumela/local.md"
+  same_bytes "t22: a conflict keeps yours" "$d/prompt.before" "$c/$P"
+  same_bytes "t22: a collision keeps yours" "$d/xi.before" "$c/$X"
+  absent "t22: a file you deleted is not re-added" "$c/$R"
+  in_list "t22: ... kept: declined" "$(rec "$c" kept)" "$R${TAB}declined"
+  same "t22: theirs is never taken" "" "$(rec "$c" theirs_over_fork)"
+  same "t22: the record is partial, VERSION unchanged" "true 0.19.0" "$(rec "$c" partial_upgrade) $(ver_of "$c")"
+  in_list "t22: the conflict waits" "$(waiting "$c")" "$P"
+  in_list "t22: the collision waits" "$(waiting "$c")" "$X"
+}
+
+# --- t23 ---------------------------------------------------------------------------------
+t23_partial_then_rerun_resumes() {
+  local d="$WORK/t23" rc m; local up="$d/up" c="$d/c" c2="$d/c2"
+  base_upstream "$up"
+  fx_set_line "$up/$A" 10 "alpha upstream ten"; fx_set_line "$up/$B" 10 "beta upstream ten"; fx_set_line "$up/$G" 25 "gamma upstream twenty-five"
+  fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  fx_set_line "$c/$A" 10 "alpha local ten"; fx_set_line "$c/$B" 10 "beta local ten"; fx_commit "$c" forks
+  cp "$c/$A" "$d/alpha.before"
+  fx_update "$c" "$up" "$d/l1" --plan; fx_update "$c" "$up" "$d/l2" --apply-plan; rc=$?
+  expect_rc "t23: two conflicts wait (exit 3)" 3 "$rc" "$d/l2"
+  fx_update "$c" "$up" "$d/l3" --resolve "$A" --take local; rc=$?
+  expect_rc "t23: one decided, one waits (exit 3)" 3 "$rc" "$d/l3"
+  fx_update "$c" "$up" "$d/l4" --status
+  same "t23: --status counts what waits" "partial upgrade 0.20.0: 1 unresolved" "$(cat "$d/l4")"
+  # A plain re-run resumes: your decision on A stands, B still waits.
+  fx_update "$c" "$up" "$d/l5" --yes; rc=$?
+  expect_rc "t23: the re-run is partial again (exit 3)" 3 "$rc" "$d/l5"
+  not_in_list "t23: ... A no longer waits" "$(waiting "$c")" "$A"
+  in_list "t23: ... B does" "$(waiting "$c")" "$B"
+  in_list "t23: ... A stays kept by your decision" "$(rec "$c" kept)" "$A${TAB}conflict:local"
+  same_bytes "t23: ... and unchanged" "$d/alpha.before" "$c/$A"
+  fx_update "$c" "$up" "$d/l6" --plan
+  log_has "t23: a new plan shows the decision" "$d/l6" "conflict     $A  (decided: keep)"
+  fx_update "$c" "$up" "$d/l7" --apply-plan; rc=$?
+  expect_rc "t23: ... and applies it: B still waits (exit 3)" 3 "$rc" "$d/l7"
+  m="$(upg "$c" "$B.merge")"; cp "$up/$B" "$m"; fx_set_line "$m" 10 "beta both ten"
+  fx_update "$c" "$up" "$d/l8" --resolve "$B" --take merged; rc=$?
+  expect_rc "t23: the last decision stamps (exit 0)" 0 "$rc" "$d/l8"
+  same "t23: VERSION is 0.20.0" 0.20.0 "$(ver_of "$c")"
+  in_list "t23: A kept" "$(rec "$c" kept)" "$A${TAB}conflict:local"
+  in_list "t23: B merged" "$(rec "$c" merged)" "$B"
+  in_list "t23: the first pass's applied file is still vouched for" "$(rec_files "$c")" "$G"
+  # A partial record at the release's own version: the version gate lets the re-run in.
+  fx_consumer "$c2" "$up" v0.20.0
+  fx_record_v2 "$c2" 0.20.0 "$(git -C "$up" rev-parse v0.20.0)" "$G"
+  sed 's/"partial_upgrade": false/"partial_upgrade": true/' "$c2/.sumela/.last-update.json" > "$d/rec" && cp "$d/rec" "$c2/.sumela/.last-update.json"
+  fx_update "$c2" "$up" "$d/l9" --yes; rc=$?
+  expect_rc "t23: a partial record at v0.20.0 resumes (exit 0)" 0 "$rc" "$d/l9"
+  log_lacks "t23: ... past the version gate" "$d/l9" "Already on core version"
+  same "t23: ... and completes" false "$(rec "$c2" partial_upgrade)"
+}
+
+# --- t24 ---------------------------------------------------------------------------------
+t24_undo_plan_restores_tree() {
+  local d="$WORK/t24" rc; local up="$d/up" c="$d/c"
+  wide_upstream "$up" conflict; wide_consumer "$c" "$up" conflict
+  fx_set_line "$c/$G" 7 "gamma uncommitted edit"            # the run merges this file: undo keeps your edit
+  echo "an untracked note" > "$c/NOTES.txt"
+  git -C "$c" status --porcelain --untracked-files=all > "$d/status.before"
+  cp -pR "$c" "$d/before"; rm -rf "$d/before/.git" "$d/before/.sumela/.upgrade"
+  fx_update "$c" "$up" "$d/l1" --plan; fx_update "$c" "$up" "$d/l2" --apply-plan; rc=$?
+  expect_rc "t24: the conflict waits (exit 3)" 3 "$rc" "$d/l2"
+  fx_update "$c" "$up" "$d/l3" --resolve "$P" --take theirs --confirm-path "$P"; rc=$?
+  expect_rc "t24: the upgrade completes (exit 0)" 0 "$rc" "$d/l3"
+  has_line "t24: (setup) the merge kept the uncommitted edit" "$c/$G" "gamma uncommitted edit"
+  fx_update "$c" "$up" "$d/l4" --undo-plan; rc=$?
+  expect_rc "t24: --undo-plan exits 0" 0 "$rc" "$d/l4"
+  git -C "$c" status --porcelain --untracked-files=all > "$d/status.after"
+  same_bytes "t24: git status is what it was before the run" "$d/status.before" "$d/status.after"
+  cp -pR "$c" "$d/after"; rm -rf "$d/after/.git" "$d/after/.sumela/.upgrade"
+  if diff -r "$d/before" "$d/after" > "$d/diff" 2>&1; then ok "t24: every file is as it was, the uncommitted edit included"
+  else bad "t24: every file is as it was, the uncommitted edit included"; sed 's/^/      | /' "$d/diff" | head -20; fi
+  absent "t24: the record the run wrote is gone too" "$c/.sumela/.last-update.json"
+  fx_update "$c" "$up" "$d/l5" --undo-plan; rc=$?
+  expect_rc "t24: a second --undo-plan has nothing to undo (exit 0)" 0 "$rc" "$d/l5"
+  log_has "t24: ... and says so" "$d/l5" "Nothing to undo"
+  fx_update "$c" "$up" "$d/l6" --plan-check; rc=$?
+  expect_rc "t24: the plan holds again for the restored tree (exit 0)" 0 "$rc" "$d/l6"
+  fx_update "$c" "$up" "$d/l7" --apply-plan; fx_commit "$c" "the upgrade, committed"
+  fx_update "$c" "$up" "$d/l8" --undo-plan; rc=$?
+  expect_rc "t24: after a commit --undo-plan refuses (exit 1)" 1 "$rc" "$d/l8"
+  log_has "t24: ... and names the way back" "$d/l8" "revert the commit"
+}
+
+# --- t25 ---------------------------------------------------------------------------------
+t25_rollback_to_keeps_updater_floor() {
+  local d="$WORK/t25" rc; local up="$d/up" c="$d/c" U=scripts/update.sh L=scripts/lib/sumela-provenance.sh
+  fx_upstream "$up"; fx_updater_stub "$up/$U" 0.19; fx_release "$up" 0.19.0
+  release_updater "$up" 0.20.0
+  fx_set_line "$up/$A" 25 "alpha upstream twenty-five"; mkdir -p "$up/.sumela/skills/delta"; fx_lines delta 30 > "$up/$D"
+  fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.20.0
+  fx_set_line "$c/$A" 3 "alpha local three"; fx_set_line "$c/$B" 3 "beta local three"; fx_commit "$c" forks
+  fx_record_v2 "$c" 0.20.0 "$(git -C "$up" rev-parse v0.20.0)" "$D" "$G"
+  cp "$c/$U" "$d/updater.before"; cp "$c/$L" "$d/lib.before"; cp "$c/$B" "$d/beta.before"
+  fx_update "$c" "$up" "$d/l0" --rollback-to 0.20.0 --yes; rc=$?
+  expect_rc "t25: the installed version is no rollback (exit 1)" 1 "$rc" "$d/l0"
+  fx_update "$c" "$up" "$d/l1" --rollback-to 0.18.0 --yes; rc=$?
+  expect_rc "t25: a release the source has no tag for (exit 1)" 1 "$rc" "$d/l1"
+  log_has "t25: ... it says so" "$d/l1" "The source has no tag v0.18.0"
+  fx_update "$c" "$up" "$d/log" --rollback-to 0.19.0 --yes; rc=$?
+  expect_rc "t25: the rollback exits 0" 0 "$rc" "$d/log"
+  same "t25: VERSION is 0.19.0" 0.19.0 "$(ver_of "$c")"
+  has_line "t25: the fork keeps its local line" "$c/$A" "alpha local three"
+  lacks_line "t25: ... and drops v0.20.0's" "$c/$A" "alpha upstream twenty-five"
+  in_list "t25: ... recorded as merged" "$(rec "$c" merged)" "$A"
+  same_bytes "t25: a fork v0.19.0 left alone stays" "$d/beta.before" "$c/$B"
+  absent "t25: a file only v0.20.0 ships goes (it was still v0.20.0's copy)" "$c/$D"
+  in_list "t25: ... recorded as removed" "$(rec "$c" removed)" "$D"
+  same_bytes "t25: the v0.20.0 updater stays" "$d/updater.before" "$c/$U"
+  in_list "t25: ... kept: updater-floor" "$(rec "$c" kept)" "$U${TAB}updater-floor"
+  same_bytes "t25: ... and the library it sources" "$d/lib.before" "$c/$L"
+  in_list "t25: ... kept: updater-floor too" "$(rec "$c" kept)" "$L${TAB}updater-floor"
+  same "t25: the record: v0.19.0 over base 0.20.0" "0.19.0 0.20.0" "$(rec "$c" version) $(rec "$c" base_version)"
+  same "t25: upstream_commit is v0.19.0's" "$(git -C "$up" rev-parse v0.19.0)" "$(rec "$c" upstream_commit)"
+}
+
+# --- t26 ---------------------------------------------------------------------------------
+t26_transition_from_v019_shaped_consumer() {
+  local d="$WORK/t26" rc c f i n; local up="$d/up" U=scripts/update.sh
+  local forks=".sumela/sumela-prompt.md $R $A $B $G $H scripts/tool.sh"
+  fx_upstream "$up"; fx_updater_stub "$up/$U" 0.19                                   # the old updater
+  i=1; while [ "$i" -le 4 ]; do
+    mkdir -p "$up/.sumela/skills/s$i"; fx_lines "s$i" 30 > "$up/.sumela/skills/s$i/SKILL.md"; forks="$forks .sumela/skills/s$i/SKILL.md"; i=$((i + 1))
+  done
+  fx_release "$up" 0.19.0
+  release_updater "$up" 0.20.0                                                       # the merge-capable one
+  fx_set_line "$up/$S_TPL" 25 "schema upstream twenty-five"; mkdir -p "$up/.sumela/skills/delta"; fx_lines delta 30 > "$up/$D"
+  fx_release "$up" 0.20.0
+  for c in "$d/c" "$d/c2"; do
+    fx_consumer "$c" "$up" v0.19.0
+    for f in $forks; do fx_set_line "$c/$f" 3 "a fork of line three"; done
+    fx_commit "$c" "upgrade to v0.19.0, every fork re-applied by hand"
+    for f in $forks; do mkdir -p "$(dirname "$c.before/$f")"; cp -p "$c/$f" "$c.before/$f"; done
+  done
+  # shellcheck disable=SC2086
+  fx_record_v1 "$d/c" 0.19.0 $forks                                                   # the v1 record lists all 11; c2 has none
+  for c in "$d/c" "$d/c2"; do
+    n="$(basename "$c")"
+    (cd "$c" && fx_env "${BASH:-bash}" "$up/$U" --source "$up" --plan) < /dev/null > "$c.plan.log" 2>&1; rc=$?
+    expect_rc "t26 ($n): --plan exits 0" 0 "$rc" "$c.plan.log"
+    log_lacks "t26 ($n): ... merging stays on" "$c.plan.log" "merging disabled"
+    same "t26 ($n): ... all 11 forks are keep rows" 11 "$(for f in $forks; do plan_action "$c" "$f"; done | LC_ALL=C grep -cx keep)"
+    (cd "$c" && fx_env "${BASH:-bash}" "$up/$U" --source "$up" --apply-plan) < /dev/null > "$c.apply.log" 2>&1; rc=$?
+    expect_rc "t26 ($n): --apply-plan exits 0" 0 "$rc" "$c.apply.log"
+    same "t26 ($n): ... VERSION is 0.20.0" 0.20.0 "$(ver_of "$c")"
+    i=0; for f in $forks; do cmp -s "$c.before/$f" "$c/$f" || i=$((i + 1)); done
+    same "t26 ($n): ... zero forks overwritten" 0 "$i"
+    same "t26 ($n): ... 11 kept as forks" 11 "$(rec "$c" kept | LC_ALL=C grep -c "${TAB}fork\$")"
+    same_text "t26 ($n): ... the old updater is now the release's" "$c/$U" "$up/$U"
+  done
+}
+
+# --- t33 ---------------------------------------------------------------------------------
+t33_plan_refuses_when_base_has_release_exit5() {
+  local d="$WORK/t33" rc; local up="$d/up" c="$d/c" r="$d/remote"
+  base_upstream "$up"; fx_set_line "$up/$A" 25 "alpha upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  git clone -q "$c" "$r" && git -C "$r" config user.email fixture@example.com && git -C "$r" config user.name Fixture
+  git -C "$r" branch old
+  echo 0.20.0 > "$r/.sumela/VERSION"; git -C "$r" commit -qam "upgrade to v0.20.0, merged"
+  git -C "$c" remote add origin "$r" && git -C "$c" fetch -q origin && git -C "$c" remote set-head origin main >/dev/null
+  fx_update "$c" "$up" "$d/l1" --plan; rc=$?
+  expect_rc "t33: origin/HEAD already has v0.20.0: --plan refuses (exit 5)" 5 "$rc" "$d/l1"
+  log_has "t33: ... and says what to do" "$d/l1" "merge the base instead"
+  absent "t33: ... writing nothing" "$c/.sumela/.upgrade"
+  same "t33: ... VERSION unchanged, git status clean" "0.19.0 " "$(ver_of "$c") $(git -C "$c" status --porcelain)"
+  fx_update "$c" "$up" "$d/l2"; rc=$?
+  expect_rc "t33: a run without a terminal refuses the same way (exit 5)" 5 "$rc" "$d/l2"
+  git -C "$c" config sumela.baseRefs "origin/old origin/main"
+  fx_update "$c" "$up" "$d/l3" --plan; rc=$?
+  expect_rc "t33: the first configured base, still at v0.19.0, wins: --plan proceeds (exit 0)" 0 "$rc" "$d/l3"
+  git -C "$c" config sumela.baseRefs "origin/main"
+  fx_update "$c" "$up" "$d/l4" --plan; rc=$?
+  expect_rc "t33: a configured base that has the release: exit 5" 5 "$rc" "$d/l4"
+}
+
+# --- t34 ---------------------------------------------------------------------------------
+t34_recover_forks_after_committed_overwrite() {
+  local d="$WORK/t34" rc; local up="$d/up" c="$d/c"
+  base_upstream "$up"
+  fx_set_line "$up/$A" 25 "alpha upstream twenty-five"; fx_set_line "$up/$G" 10 "gamma upstream ten"
+  fx_set_line "$up/$P" 25 "prompt upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  fx_set_line "$c/$A" 3 "alpha local three"; fx_set_line "$c/$B" 3 "beta local three"; fx_set_line "$c/$G" 10 "gamma local ten"
+  fx_commit "$c" forks
+  fx_old_updater_pass "$c" "$up" v0.20.0 "$A" "$B" "$G" "$P"; fx_commit "$c" "upgrade to v0.20.0 (an older updater)"
+  lacks_line "t34: (setup) the fork was overwritten and committed" "$c/$A" "alpha local three"
+  fx_update "$c" "$up" "$d/l1" --recover-forks; rc=$?
+  expect_rc "t34: one recovered fork waits for a decision (exit 3)" 3 "$rc" "$d/l1"
+  same "t34: A is merged back" merge "$(plan_action "$c" "$A")"
+  same "t34: B comes back whole (keep)" keep "$(plan_action "$c" "$B")"
+  same "t34: G conflicts" conflict "$(plan_action "$c" "$G")"
+  same "t34: the unforked P stays (apply)" apply "$(plan_action "$c" "$P")"
+  same "t34: --recover-forks writes nothing but its plan" "" "$(git -C "$c" status --porcelain)"
+  fx_update "$c" "$up" "$d/l2" --plan-check; rc=$?
+  expect_rc "t34: the plan checks (exit 0)" 0 "$rc" "$d/l2"
+  fx_update "$c" "$up" "$d/l3" --apply-plan; rc=$?
+  expect_rc "t34: --apply-plan restores and merges; G waits (exit 3)" 3 "$rc" "$d/l3"
+  has_line "t34: A has its local line back" "$c/$A" "alpha local three"
+  has_line "t34: ... and keeps upstream's" "$c/$A" "alpha upstream twenty-five"
+  has_line "t34: B is the fork again" "$c/$B" "beta local three"
+  same_text "t34: P is as committed" "$c/$P" "$up/$P"
+  has_line "t34: G waits, as committed" "$c/$G" "gamma upstream ten"
+  same "t34: VERSION stays" 0.20.0 "$(ver_of "$c")"
+  fx_update "$c" "$up" "$d/l4" --resolve "$G" --take local; rc=$?
+  expect_rc "t34: --resolve local brings G's fork back (exit 0)" 0 "$rc" "$d/l4"
+  has_line "t34: ... G" "$c/$G" "gamma local ten"
+  fx_update "$c" "$up" "$d/l5" --recover-forks --from HEAD; rc=$?
+  expect_rc "t34: from a commit that holds no overwritten fork: nothing to recover (exit 0)" 0 "$rc" "$d/l5"
+  log_has "t34: ... it says so" "$d/l5" "Nothing to recover"
+}
+
+# --- t35 ---------------------------------------------------------------------------------
+t35_verify_applied_and_stage() {
+  local d="$WORK/t35" rc; local up="$d/up" c="$d/c"
+  wide_upstream "$up"; wide_consumer "$c" "$up"
+  fx_update "$c" "$up" "$d/l0" --verify-applied; rc=$?
+  expect_rc "t35: before any upgrade: not verified (exit 3)" 3 "$rc" "$d/l0"
+  fx_update "$c" "$up" "$d/l1" --plan; fx_update "$c" "$up" "$d/l2" --apply-plan; rc=$?
+  expect_rc "t35: (setup) the upgrade completes" 0 "$rc" "$d/l2"
+  fx_update "$c" "$up" "$d/l3" --verify-applied; rc=$?
+  expect_rc "t35: --verify-applied exits 0" 0 "$rc" "$d/l3"
+  log_has "t35: ... with the counts" "$d/l3" "verified: upgrade complete 0.20.0; 1 kept unchanged; 1 merged keep their local lines"
+  fx_update "$c" "$up" "$d/l4" --stage; rc=$?
+  expect_rc "t35: --stage exits 0" 0 "$rc" "$d/l4"
+  git -C "$c" diff --cached --name-status > "$d/staged"
+  has_line "t35: the retired file's deletion is staged" "$d/staged" "D${TAB}$E"
+  has_line "t35: the merge" "$d/staged" "M${TAB}$A"
+  has_line "t35: the applied file" "$d/staged" "M${TAB}$G"
+  has_line "t35: the added file" "$d/staged" "A${TAB}$D"
+  has_line "t35: the live schema" "$d/staged" "M${TAB}$S_LIVE"
+  has_line "t35: VERSION" "$d/staged" "M${TAB}.sumela/VERSION"
+  has_line "t35: .gitignore" "$d/staged" "M${TAB}.gitignore"
+  has_line "t35: the release's new removed-files list" "$d/staged" "A${TAB}scripts/lib/sumela-removed-files.list"
+  same "t35: nothing else (not the kept fork, the record or .sumela/.upgrade/)" 9 "$(wc -l < "$d/staged" | tr -d ' ')"
+  same "t35: nothing it wrote is left unstaged" "" "$(git -C "$c" diff --name-only)"
+  echo "a line nobody reviewed" >> "$c/$B"
+  fx_update "$c" "$up" "$d/l5" --verify-applied; rc=$?
+  expect_rc "t35: a kept file changed since: exit 3" 3 "$rc" "$d/l5"
+  log_has "t35: ... named" "$d/l5" "changed since the upgrade: $B (kept: fork)"
+  git -C "$c" checkout -q -- "$B"
+  fx_set_line "$c/$A" 3 "alpha line 3"                                              # the merge loses your line
+  fx_update "$c" "$up" "$d/l6" --verify-applied; rc=$?
+  expect_rc "t35: a merged file without your line: exit 3" 3 "$rc" "$d/l6"
+  log_has "t35: ... named" "$d/l6" "merged without your lines: $A (1 line(s) gone, the first: alpha local three)"
+}
+
+# --- t36 ---------------------------------------------------------------------------------
+t36_runtime_dirs_self_ignored_without_gitignore_reconcile() {
+  local d="$WORK/t36" rc; local up="$d/up" c="$d/c"
+  fx_upstream "$up"; ship_gitignore_lib "$up" .sumela/.upgrade/ .sumela/.last-update.json; fx_release "$up" 0.19.0
+  fx_set_line "$up/$A" 10 "alpha upstream ten"; fx_set_line "$up/$G" 25 "gamma upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  printf '.sumela/.last-update.json\n' > "$c/.gitignore"                            # no .sumela/.upgrade/ line
+  fx_set_line "$c/$A" 10 "alpha local ten"; fx_commit "$c" "a fork; a .gitignore without the runtime dirs"
+  cp "$c/.gitignore" "$d/gi.before"
+  fx_update "$c" "$up" "$d/l1" --plan; rc=$?
+  expect_rc "t36: --plan exits 0" 0 "$rc" "$d/l1"
+  same "t36: .sumela/.upgrade/.gitignore holds *" "*" "$(cat "$(upg "$c" .gitignore)")"
+  same_bytes "t36: the install's .gitignore is untouched" "$d/gi.before" "$c/.gitignore"
+  same "t36: git status shows nothing of .sumela/.upgrade/" "" "$(git -C "$c" status --porcelain --untracked-files=all)"
+  fx_update "$c" "$up" "$d/l2" --apply-plan --without gitignore; rc=$?
+  expect_rc "t36: --apply-plan --without gitignore: the conflict waits (exit 3)" 3 "$rc" "$d/l2"
+  same_bytes "t36: ... the .gitignore line is declined" "$d/gi.before" "$c/.gitignore"
+  same "t36: ... git status shows only what the run changed" " M $G" "$(git -C "$c" status --porcelain --untracked-files=all)"
+  same "t36: ... git add -A would not add .sumela/.upgrade/" "" "$(git -C "$c" add -A --dry-run | LC_ALL=C grep -F '.sumela/.upgrade' || true)"
+  rm -f "$(upg "$c" .gitignore)"                                                    # as an R1-04 run left it
+  fx_update "$c" "$up" "$d/l3" --plan
+  same "t36: the next run puts it back" "*" "$(cat "$(upg "$c" .gitignore)")"
+}
+
+# --- t37 ---------------------------------------------------------------------------------
+nopython_path() {  # <dir>: links to the commands the updater runs, python left out
+  local cmd p
+  mkdir -p "$1"
+  for cmd in bash sh env git awk sed tr cmp cat mkdir rm mv cp chmod tar sort head tail cut wc dirname basename \
+             date mktemp tput grep ls rmdir uname ln od diff readlink; do
+    p="$(command -v "$cmd")" && ln -s "$p" "$1/$cmd"
+  done
+}
+t37_plan_lists_merged_instruction_files_and_mirrors() {
+  local d="$WORK/t37" rc; local up="$d/up" c="$d/c" up2="$d/up2" c2="$d/c2" T=scripts/tool.sh
+  base_upstream "$up"
+  fx_set_line "$up/$P" 25 "prompt upstream twenty-five"; fx_set_line "$up/$B" 25 "beta upstream twenty-five"
+  fx_set_line "$up/$T" 27 "# tool upstream twenty-seven"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  fx_set_line "$c/$B" 3 "beta local three"; fx_set_line "$c/$T" 4 "# tool local four"
+  printf '# IDE mirrors of the prompt\r\n.github/copilot-instructions.md\r\n\r\nCLAUDE.md   # the entry file\r\n' > "$c/.sumela/mirrors.conf"
+  fx_commit "$c" "forks, and two IDE mirrors"
+  fx_update "$c" "$up" "$d/log" --plan; rc=$?
+  expect_rc "t37: --plan exits 0" 0 "$rc" "$d/log"
+  log_has "t37: the merged instruction file is listed for a per-file review" "$d/log" "one by one: $B"
+  exists "t37: ... its merge is there to show" "$(upg "$c" "$B.merged")"
+  log_has "t37: a merged script is an ordinary merge row" "$d/log" "merge        $T"
+  log_has "t37: the IDE mirrors to re-sync are listed, comments and CRs dropped" "$d/log" \
+    "(bash scripts/sync-mirrors.sh): .github/copilot-instructions.md, CLAUDE.md"
+  if command -v python3 >/dev/null 2>&1; then log_lacks "t37: with python3 there is no warning" "$d/log" "python3 is not installed"; fi
+  # The Windows Store alias: a python3 that command -v finds and that runs nothing.
+  mkdir -p "$d/badpy"; printf '#!/bin/sh
+echo "Python was not found" >&2
+exit 49
+' > "$d/badpy/python3"; chmod 755 "$d/badpy/python3"
+  (cd "$c" && PATH="$d/badpy:$PATH" fx_env "${BASH:-bash}" "$UPDATER" --source "$up" --plan) < /dev/null > "$d/log4" 2>&1
+  log_has "t37: a python3 that runs nothing gets the warning too" "$d/log4" "python3 is not installed"
+  if is_windows; then
+    skip "t37: a PATH without python3 (links to the commands)"
+  else
+    nopython_path "$d/bin"
+    (cd "$c" && PATH="$d/bin" fx_env "${BASH:-bash}" "$UPDATER" --source "$up" --plan) < /dev/null > "$d/log2" 2>&1; rc=$?
+    expect_rc "t37: without python3: exit 0" 0 "$rc" "$d/log2"
+    log_has "t37: ... the plan warns that the mirrors cannot be re-synced" "$d/log2" "python3 is not installed: sync-mirrors.sh cannot re-sync them"
+  fi
+  base_upstream "$up2"; fx_set_line "$up2/$B" 25 "beta upstream twenty-five"; fx_release "$up2" 0.20.0
+  fx_consumer "$c2" "$up2" v0.19.0; cp "$c/.sumela/mirrors.conf" "$c2/.sumela/mirrors.conf"; fx_commit "$c2" mirrors
+  fx_update "$c2" "$up2" "$d/log3" --plan
+  log_lacks "t37: a prompt the release leaves alone needs no re-sync" "$d/log3" "IDE mirrors"
+}
+
+# --- t38 ---------------------------------------------------------------------------------
+# Git for Windows' awk (MSYS2 gawk) reads files and stdin in text mode unless a call passes
+# -v BINMODE=3, so a CR before a line end never reaches the program [R1 follow-up 7b]. No awk in
+# update.sh writes a tracked file; mk_text_awk (tests/test_registry_parity.sh's "text" awk) holds
+# every awk of a whole agent-mode upgrade to that: the result must not change.
+mk_text_awk() {  # <dir>
+  mkdir -p "$1"
+  { printf '#!/usr/bin/env bash\nREAL=%s\n' "$(printf '%q' "$(command -v awk)")"
+    cat <<'EOF'
+tmp="$(mktemp -d)" || exit 2
+trap 'rm -rf "$tmp"' EXIT
+text() {  # stdin -> stdout, the CR before each LF dropped (a lone CR, and a last line without LF, kept)
+  local l
+  while IFS= read -r l; do printf '%s\n' "${l%$'\r'}"; done
+  printf '%s' "$l"
+}
+bin=false prog=false files=0 n=0
+set -- "$@" --end-of-arguments--
+while [ "$1" != --end-of-arguments-- ]; do
+  a="$1"; shift
+  if [ "$prog" = false ]; then
+    case "$a" in
+      -v|-F|-f) v="$1"; shift; set -- "$@" "$a" "$v"
+                if [ "$a" = -v ]; then case "$v" in BINMODE=1|BINMODE=3|BINMODE=*r*) bin=true ;; esac; fi
+                if [ "$a" = -f ]; then prog=true; fi
+                continue ;;
+      -*) set -- "$@" "$a"; continue ;;
+      *) prog=true; set -- "$@" "$a"; continue ;;
+    esac
+  fi
+  case "$a" in *=*) set -- "$@" "$a"; continue ;; esac
+  files=$((files + 1))
+  if [ -f "$a" ] && [ "$bin" = false ]; then n=$((n + 1)); text < "$a" > "$tmp/$n"; set -- "$@" "$tmp/$n"
+  else set -- "$@" "$a"; fi
+done
+shift
+if [ "$files" -eq 0 ] && [ "$bin" = false ]; then text | "$REAL" "$@"; else "$REAL" "$@"; fi
+EOF
+  } > "$1/awk"
+  chmod +x "$1/awk"
+}
+t38_text_mode_awk_changes_nothing() {
+  local d="$WORK/t38" rc c k probe crs; local up="$d/up" log
+  mk_text_awk "$d/awk"
+  probe="$(printf 'a\r\nb\n' | PATH="$d/awk:$PATH" awk '{ printf "%s|", $0 }')"
+  same "t38: (setup) the stub reads text mode, as Git for Windows' awk does" "a|b|" "$probe"
+  fx_upstream "$up"; mkdir -p "$up/.sumela/skills/epsilon"; fx_lines epsilon 30 > "$up/$E"
+  ship_gitignore_lib "$up" .sumela/.upgrade/ .sumela/local.md; fx_crlf "$up/scripts/lib/sumela-gitignore.list"
+  mkdir -p "$up/scripts/lib/sumela-merge-pins"
+  printf '# path: %s\r\n# since: 0.20.0\r\nrequire\talpha line 5\r\n' "$A" > "$up/scripts/lib/sumela-merge-pins/alpha.pins"
+  fx_release "$up" 0.19.0
+  fx_set_line "$up/$A" 25 "alpha upstream twenty-five"; fx_set_line "$up/$G" 25 "gamma upstream twenty-five"
+  fx_set_line "$up/$P" 10 "prompt upstream ten"
+  rm -rf "$up/.sumela/skills/epsilon"; printf '# retired\r\n0.20.0\t%s\t-\r\n' "$E" > "$up/scripts/lib/sumela-removed-files.list"
+  fx_release "$up" 0.20.0
+  for c in c1 c2; do
+    fx_consumer "$d/$c" "$up" v0.19.0
+    fx_set_line "$d/$c/$A" 3 "alpha local three"; fx_crlf "$d/$c/$A"                 # a CRLF fork that merges
+    fx_set_line "$d/$c/$B" 3 "beta local three"; fx_crlf "$d/$c/$B"                 # a CRLF fork that stays
+    fx_set_line "$d/$c/$P" 10 "prompt local ten"                                     # a conflict
+    fx_crlf "$d/$c/.gitignore"
+    printf '# mirrors\r\nCLAUDE.md\r\n' > "$d/$c/.sumela/mirrors.conf"
+    fx_commit "$d/$c" "CRLF forks, a CRLF .gitignore"
+  done
+  crs="$(tr -cd '\r' < "$d/c2/.gitignore" | wc -c | tr -d ' ')"
+  for c in c1 c2; do
+    log="$d/$c.log"
+    if [ "$c" = c2 ]; then
+      (cd "$d/$c" && PATH="$d/awk:$PATH" fx_env "${BASH:-bash}" "$UPDATER" --source "$up" --plan &&
+       PATH="$d/awk:$PATH" fx_env "${BASH:-bash}" "$UPDATER" --source "$up" --apply-plan) < /dev/null > "$log" 2>&1; rc=$?
+    else
+      (cd "$d/$c" && fx_env "${BASH:-bash}" "$UPDATER" --source "$up" --plan &&
+       fx_env "${BASH:-bash}" "$UPDATER" --source "$up" --apply-plan) < /dev/null > "$log" 2>&1; rc=$?
+    fi
+    expect_rc "t38 ($c): the conflict waits (exit 3)" 3 "$rc" "$log"
+  done
+  same "t38: under a text-mode awk the tree is the same" "$(worktree_id "$d/c1")" "$(worktree_id "$d/c2")"
+  plan_rows "$d/c1" > "$d/c1.rows"; plan_rows "$d/c2" > "$d/c2.rows"
+  same_bytes "t38: ... the plan's rows" "$d/c1.rows" "$d/c2.rows"
+  same_bytes "t38: ... the .gitignore, CRLF lines and the added ones" "$d/c1/.gitignore" "$d/c2/.gitignore"
+  same_bytes "t38: ... the CRLF fork it kept" "$d/c1/$B" "$d/c2/$B"
+  same_bytes "t38: ... local-lines.tsv" "$(upg "$d/c1" local-lines.tsv)" "$(upg "$d/c2" local-lines.tsv)"
+  # Its "# plan" line is each consumer's own fingerprint (their commits differ).
+  for c in c1 c2; do LC_ALL=C grep -v '^# plan ' "$(upg "$d/$c" unresolved.tsv)" > "$d/$c.unresolved"; done
+  same_bytes "t38: ... unresolved.tsv" "$d/c1.unresolved" "$d/c2.unresolved"
+  for k in files merged kept removed partial_upgrade; do
+    same "t38: ... the record's $k" "$(rec "$d/c1" "$k")" "$(rec "$d/c2" "$k")"
+  done
+  same "t38: the .gitignore keeps every CR it had" "$crs" "$(tr -cd '\r' < "$d/c2/.gitignore" | wc -c | tr -d ' ')"
+  has_line "t38: ... and gains the missing line" "$d/c2/.gitignore" ".sumela/local.md"
+}
+
+# =============================================================================================
+# R1-05 review: data safety, contract and portability
+# =============================================================================================
+
+# --- t39 ---------------------------------------------------------------------------------
+t39_resolve_refuses_a_tree_without_the_upgrade() {
+  local d="$WORK/t39" rc; local up="$d/up" c="$d/c"
+  base_upstream "$up"
+  fx_set_line "$up/$A" 10 "alpha upstream ten"; fx_set_line "$up/$G" 25 "gamma upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  fx_set_line "$c/$A" 10 "alpha local ten"; fx_commit "$c" fork
+  fx_update "$c" "$up" "$d/l1" --plan; fx_update "$c" "$up" "$d/l2" --apply-plan; rc=$?
+  expect_rc "t39: (setup) the conflict waits (exit 3)" 3 "$rc" "$d/l2"
+  has_line "t39: (setup) the unforked file took the release's line" "$c/$G" "gamma upstream twenty-five"
+  git -C "$c" checkout -q -- .                                                         # abandoned by hand
+  fx_update "$c" "$up" "$d/l3" --resolve "$A" --take local; rc=$?
+  expect_rc "t39: --resolve over a tree that lost the upgrade is refused (exit 2)" 2 "$rc" "$d/l3"
+  log_has "t39: ... it names the file" "$d/l3" "apply      $G"
+  log_has "t39: ... and the way on" "$d/l3" "Re-run --plan, then --apply-plan"
+  same "t39: ... VERSION and the record stay partial" "0.19.0 true" "$(ver_of "$c") $(rec "$c" partial_upgrade)"
+  in_list "t39: ... A still waits" "$(waiting "$c")" "$A"
+  fx_update "$c" "$up" "$d/l4" --verify-applied; rc=$?
+  expect_rc "t39: --verify-applied does not verify it (exit 3)" 3 "$rc" "$d/l4"
+  fx_update "$c" "$up" "$d/l5" --plan
+  fx_update "$c" "$up" "$d/l6" --resolve "$A" --take local; rc=$?
+  expect_rc "t39: rows from a run of another plan are refused (exit 2)" 2 "$rc" "$d/l6"
+  log_has "t39: ... it says which plan to apply" "$d/l6" "followed another plan"
+  fx_update "$c" "$up" "$d/l7" --apply-plan; rc=$?
+  expect_rc "t39: that plan applied: A waits (exit 3)" 3 "$rc" "$d/l7"
+  fx_update "$c" "$up" "$d/l8" --resolve "$A" --take local; rc=$?
+  expect_rc "t39: ... and the decision stamps (exit 0)" 0 "$rc" "$d/l8"
+  fx_update "$c" "$up" "$d/l9" --verify-applied; rc=$?
+  expect_rc "t39: verified (exit 0)" 0 "$rc" "$d/l9"
+  git -C "$c" checkout -q -- "$G"
+  fx_update "$c" "$up" "$d/l10" --verify-applied; rc=$?
+  expect_rc "t39: an applied file reverted after the stamp fails the verify (exit 3)" 3 "$rc" "$d/l10"
+  log_has "t39: ... named" "$d/l10" "no longer as the upgrade left it: $G (apply)"
+}
+
+# --- t40 ---------------------------------------------------------------------------------
+t40_undo_after_stage_restores_the_index() {
+  local d="$WORK/t40" rc; local up="$d/up" c="$d/c"
+  base_upstream "$up"
+  fx_set_line "$up/$G" 25 "gamma upstream twenty-five"; fx_set_line "$up/$B" 25 "beta upstream twenty-five"
+  mkdir -p "$up/.sumela/skills/delta"; fx_lines delta 30 > "$up/$D"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  fx_set_line "$c/$B" 3 "beta staged before the run"; git -C "$c" add -- "$B"            # yours, staged
+  git -C "$c" status --porcelain > "$d/status.before"; git -C "$c" ls-files -s > "$d/index.before"
+  fx_update "$c" "$up" "$d/l1" --plan; fx_update "$c" "$up" "$d/l2" --apply-plan; rc=$?
+  expect_rc "t40: (setup) the upgrade completes" 0 "$rc" "$d/l2"
+  fx_update "$c" "$up" "$d/l3" --stage; rc=$?
+  expect_rc "t40: (setup) --stage" 0 "$rc" "$d/l3"
+  fx_update "$c" "$up" "$d/l4" --undo-plan; rc=$?
+  expect_rc "t40: --undo-plan after --stage exits 0" 0 "$rc" "$d/l4"
+  git -C "$c" status --porcelain > "$d/status.after"; git -C "$c" ls-files -s > "$d/index.after"
+  same_bytes "t40: git status is what it was before the run" "$d/status.before" "$d/status.after"
+  same_bytes "t40: ... and so is the index, your staged change included" "$d/index.before" "$d/index.after"
+  has_line "t40: your staged line is in the working copy too" "$c/$B" "beta staged before the run"
+}
+
+# --- t41 ---------------------------------------------------------------------------------
+t41_undo_keeps_edits_made_after_the_run() {
+  local d="$WORK/t41" rc; local up="$d/up" c="$d/c"
+  base_upstream "$up"
+  fx_set_line "$up/$A" 25 "alpha upstream twenty-five"; mkdir -p "$up/.sumela/skills/delta"; fx_lines delta 30 > "$up/$D"
+  fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  fx_set_line "$c/$A" 3 "alpha local three"; fx_commit "$c" fork
+  fx_update "$c" "$up" "$d/l1" --plan; fx_update "$c" "$up" "$d/l2" --apply-plan
+  fx_set_line "$c/$A" 15 "alpha edited after the upgrade"; fx_set_line "$c/$D" 2 "delta notes of yours"
+  cp "$c/$A" "$d/alpha.after"; cp "$c/$D" "$d/delta.after"
+  fx_update "$c" "$up" "$d/l3" --undo-plan; rc=$?
+  expect_rc "t41: --undo-plan exits 0" 0 "$rc" "$d/l3"
+  lacks_line "t41: the merged file is as before the run" "$c/$A" "alpha upstream twenty-five"
+  has_line "t41: ... its fork line included" "$c/$A" "alpha local three"
+  absent "t41: the file the run added is gone" "$c/$D"
+  same_bytes "t41: your later edit of the merged file is in .sumela/.upgrade/undone/" "$d/alpha.after" "$(upg "$c" "undone/$A")"
+  same_bytes "t41: ... and your notes in the added file" "$d/delta.after" "$(upg "$c" "undone/$D")"
+  log_has "t41: the run says where they are" "$d/l3" "moved to .sumela/.upgrade/undone/"
+}
+
+# --- t42 ---------------------------------------------------------------------------------
+t42_undo_outside_git_stops_at_the_last_finished_run() {
+  local d="$WORK/t42" rc; local up="$d/up" c="$d/c"
+  base_upstream "$up"
+  fx_set_line "$up/$G" 25 "gamma upstream twenty-five"; mkdir -p "$up/.sumela/skills/delta"; fx_lines delta 30 > "$up/$D"
+  fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0; rm -rf "$c/.git"                                        # an install outside git
+  fx_update "$c" "$up" "$d/l1" --plan; fx_update "$c" "$up" "$d/l2" --apply-plan; rc=$?
+  expect_rc "t42: (setup) v0.20.0 is installed" 0 "$rc" "$d/l2"
+  fx_set_line "$c/$D" 2 "delta notes of yours"; cp "$c/$D" "$d/delta.notes"
+  fx_set_line "$up/$B" 25 "beta upstream twenty-five"; fx_release "$up" 0.21.0
+  fx_update "$c" "$up" "$d/l3" --plan; fx_update "$c" "$up" "$d/l4" --apply-plan; rc=$?
+  expect_rc "t42: (setup) v0.21.0 is installed" 0 "$rc" "$d/l4"
+  fx_update "$c" "$up" "$d/l5" --undo-plan; rc=$?
+  expect_rc "t42: --undo-plan exits 0" 0 "$rc" "$d/l5"
+  same "t42: it undoes the last run only: VERSION is 0.20.0" 0.20.0 "$(ver_of "$c")"
+  same_bytes "t42: the file v0.20.0 added stays, with your notes" "$d/delta.notes" "$c/$D"
+  lacks_line "t42: v0.21.0's change is gone" "$c/$B" "beta upstream twenty-five"
+  has_line "t42: v0.20.0's stays" "$c/$G" "gamma upstream twenty-five"
+}
+
+# --- t43 ---------------------------------------------------------------------------------
+# fp_of <install> <body> <source commit> <base commit>: the plan fingerprint as update.sh computes it
+# for an install with no record: a hand-made plan can carry a fresh one.
+fp_of() {
+  local c="$1" body="$2" h
+  h="$(git -C "$c" rev-parse -q --verify HEAD 2>/dev/null || echo -)"
+  { printf '%s\n' .sumela/VERSION .gitignore .sumela/.upgrade/decisions.tsv
+    LC_ALL=C awk -F '\t' '/^#/ || $1 == "gitignore" { next } { print $2 } $1 == "merge" { print ".sumela/.upgrade/" $2 ".merged" }' "$body"
+  } > "$body.paths"
+  mkdir -p "$body.hb"
+  { printf 'src %s\nbase %s\nhead %s\nrecord    false\n' "$3" "$4" "$h"
+    (cd "$c" && _sumela_rec_blobs "$c" "$body.hb" "$body.paths"); cat "$body"; } | git -C "$c" hash-object --stdin
+}
+t43_forged_plan_rows_are_refused() {
+  local d="$WORK/t43" rc pt row src base i=0; local up="$d/up" c="$d/c" M=.sumela/skills/mine/SKILL.md
+  base_upstream "$up"; fx_set_line "$up/$G" 25 "gamma upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  mkdir -p "$c/.sumela/skills/mine"; echo "a skill of yours" > "$c/$M"; fx_commit "$c" "a skill of yours"
+  echo "outside the install" > "$d/outside.txt"
+  src="$(git -C "$up" rev-parse 'v0.20.0^{commit}')"; base="$(git -C "$up" rev-parse 'v0.19.0^{commit}')"
+  fx_update "$c" "$up" "$d/l0" --plan
+  pt="$(upg "$c" plan.tsv)"
+  LC_ALL=C grep -v '^# fingerprint ' "$pt" > "$d/body"
+  { cat "$d/body"; printf '# fingerprint %s\n' "$(fp_of "$c" "$d/body" "$src" "$base")"; } > "$pt"
+  fx_update "$c" "$up" "$d/l1" --plan-check; rc=$?
+  expect_rc "t43: (setup) a plan fingerprinted again by hand checks (exit 0)" 0 "$rc" "$d/l1"
+  for row in "remove${TAB}AGENTS.md" "remove${TAB}../outside.txt" "remove${TAB}$M" "apply${TAB}AGENTS.md" \
+             "gitignore${TAB}*"; do
+    i=$((i + 1))
+    { cat "$d/body"; printf '%s\t-\t-\t0\t1\n' "$row"; } > "$d/body.$i"
+    { cat "$d/body.$i"; printf '# fingerprint %s\n' "$(fp_of "$c" "$d/body.$i" "$src" "$base")"; } > "$pt"
+    fx_update "$c" "$up" "$d/l2.$i" --plan-check; rc=$?
+    expect_rc "t43: a hand-made row '$(printf '%s' "$row" | tr '\t' ' ')' fails --plan-check (exit 4)" 4 "$rc" "$d/l2.$i"
+    log_has "t43: ... named" "$d/l2.$i" "holds a row no plan of this updater holds"
+    fx_update "$c" "$up" "$d/l3.$i" --apply-plan; rc=$?
+    expect_rc "t43: ... and --apply-plan (exit 4)" 4 "$rc" "$d/l3.$i"
+  done
+  exists "t43: the overlay file is there" "$c/AGENTS.md"
+  exists "t43: ... the file outside the install" "$d/outside.txt"
+  exists "t43: ... your skill" "$c/$M"
+  same "t43: nothing was written: VERSION, git status" "0.19.0" "$(ver_of "$c")$(git -C "$c" status --porcelain)"
+  printf '# head %s\ncreated\t../outside.txt\t-\n' "$(git -C "$c" rev-parse HEAD)" > "$(upg "$c" applied.tsv)"
+  fx_update "$c" "$up" "$d/l4" --undo-plan; rc=$?
+  expect_rc "t43: an applied.tsv naming a path no run writes: --undo-plan refuses (exit 1)" 1 "$rc" "$d/l4"
+  exists "t43: ... the file outside the install is untouched" "$d/outside.txt"
+  fx_update "$c" "$up" "$d/l5" --stage; rc=$?
+  expect_rc "t43: ... and --stage refuses (exit 1)" 1 "$rc" "$d/l5"
+}
+
+# --- t44 ---------------------------------------------------------------------------------
+t44_undo_refuses_without_its_copies() {
+  local d="$WORK/t44" rc; local up="$d/up" c="$d/c"
+  base_upstream "$up"; fx_set_line "$up/$A" 25 "alpha upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  fx_set_line "$c/$A" 3 "alpha uncommitted local three"                                   # an uncommitted fork
+  fx_update "$c" "$up" "$d/l1" --plan; fx_update "$c" "$up" "$d/l2" --apply-plan; rc=$?
+  expect_rc "t44: (setup) the upgrade completes" 0 "$rc" "$d/l2"
+  cp "$c/$A" "$d/alpha.after"
+  rm -rf "$(upg "$c" undo)"
+  fx_update "$c" "$up" "$d/l3" --undo-plan; rc=$?
+  expect_rc "t44: copies from before the run are gone: --undo-plan refuses (exit 1)" 1 "$rc" "$d/l3"
+  log_has "t44: ... and says so" "$d/l3" "is gone: nothing was undone"
+  same_bytes "t44: ... the fork, with its uncommitted line, is untouched" "$d/alpha.after" "$c/$A"
+  same "t44: ... VERSION too" 0.20.0 "$(ver_of "$c")"
+}
+
+# --- t45 ---------------------------------------------------------------------------------
+t45_stale_temp_files_are_swept() {
+  local d="$WORK/t45" rc; local up="$d/up" c="$d/c"
+  base_upstream "$up"; fx_set_line "$up/$G" 25 "gamma upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  echo cut > "$c/$B.sumela-tmp.999999"; echo cut > "$c/scripts/tool.sh.sumela-tmp.999999"   # a process long gone
+  fx_update "$c" "$up" "$d/log" --yes; rc=$?
+  expect_rc "t45: exit 0" 0 "$rc" "$d/log"
+  absent "t45: a temporary file an interrupted write left under .sumela/ is removed" "$c/$B.sumela-tmp.999999"
+  absent "t45: ... and under scripts/" "$c/scripts/tool.sh.sumela-tmp.999999"
+  log_has "t45: ... named" "$d/log" "an interrupted write left it"
+}
+
+# --- t46 ---------------------------------------------------------------------------------
+t46_symlinked_core_dir_is_never_written() {
+  local d="$WORK/t46" rc; local up="$d/up" c="$d/c"
+  if is_windows; then skip "t46: symbolic links on Windows"; return 0; fi
+  base_upstream "$up"; fx_set_line "$up/$G" 25 "gamma upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  mkdir -p "$d/shared"; mv "$c/.sumela/skills/gamma" "$d/shared/gamma"; ln -s "$d/shared/gamma" "$c/.sumela/skills/gamma"
+  fx_commit "$c" "gamma shared with other checkouts"
+  cp "$d/shared/gamma/SKILL.md" "$d/shared.before"
+  fx_update "$c" "$up" "$d/l1" --plan
+  same "t46: a row under a directory linked out of the install is review" review "$(plan_action "$c" "$G")"
+  fx_update "$c" "$up" "$d/l2" --apply-plan; rc=$?
+  expect_rc "t46: it waits (exit 3)" 3 "$rc" "$d/l2"
+  same_bytes "t46: the shared file is untouched" "$d/shared.before" "$d/shared/gamma/SKILL.md"
+  fx_update "$c" "$up" "$d/l3" --resolve "$G" --take theirs --confirm-path "$G"; rc=$?
+  expect_rc "t46: even --take theirs never writes through the link (exit 1)" 1 "$rc" "$d/l3"
+  same_bytes "t46: ... the shared file is still untouched" "$d/shared.before" "$d/shared/gamma/SKILL.md"
+}
+
+# --- t47 ---------------------------------------------------------------------------------
+t47_shared_rules_sync_is_undone() {
+  local d="$WORK/t47" rc; local up="$d/up" c="$d/c" O=.sumela/rules/org.md
+  if ! command -v python3 >/dev/null 2>&1; then skip "t47: sync-shared-rules.py needs python3"; return 0; fi
+  fx_upstream "$up"; cp "$REPO_ROOT/scripts/sync-shared-rules.py" "$up/scripts/"; fx_release "$up" 0.19.0
+  fx_set_line "$up/$G" 25 "gamma upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  mkdir -p "$c/.sumela-shared/rules"; printf '# Org rule\nthe org line\n' > "$c/.sumela-shared/rules/org.md"
+  printf '# Org rule\nthe org line\na line this install added\n' > "$c/$O"                 # a synced rule, edited here
+  fx_commit "$c" "an org-shared rule, edited here"; cp "$c/$O" "$d/org.before"
+  fx_update "$c" "$up" "$d/l1" --yes; rc=$?
+  expect_rc "t47: exit 0" 0 "$rc" "$d/l1"
+  lacks_line "t47: (setup) --yes synced the shared rule over the local edit" "$c/$O" "a line this install added"
+  if LC_ALL=C grep -q "^tracked${TAB}$O${TAB}" "$(upg "$c" applied.tsv)"; then ok "t47: the synced rule is in the manifest"
+  else bad "t47: the synced rule is in the manifest"; fi
+  fx_update "$c" "$up" "$d/l2" --undo-plan; rc=$?
+  expect_rc "t47: --undo-plan exits 0" 0 "$rc" "$d/l2"
+  same_bytes "t47: the local edit of the synced rule is back" "$d/org.before" "$c/$O"
+}
+
+# --- t48 ---------------------------------------------------------------------------------
+t48_stage_never_stages_what_the_run_left_alone() {
+  local d="$WORK/t48" rc; local up="$d/up" c="$d/c" R2=.sumela/SKILL_REGISTRY.md
+  fx_upstream "$up"
+  printf '#!/usr/bin/env bash\necho "sumela-registry-parity: 1 checked, 0 out of parity (0 drift, 0 attention, 0 unparseable), 0 skipped"\n' \
+    > "$up/scripts/sumela-registry-parity.sh"
+  fx_release "$up" 0.19.0; fx_set_line "$up/$G" 25 "gamma upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  echo "a registry entry in progress" >> "$c/$R2"                                          # uncommitted, not for this commit
+  fx_update "$c" "$up" "$d/l1" --yes; rc=$?
+  expect_rc "t48: (setup) the upgrade completes" 0 "$rc" "$d/l1"
+  fx_update "$c" "$up" "$d/l2" --stage; rc=$?
+  expect_rc "t48: --stage exits 0" 0 "$rc" "$d/l2"
+  not_in_list "t48: the registry the parity sync left alone is not staged" "$(git -C "$c" diff --cached --name-only)" "$R2"
+  in_list "t48: ... your edit stays unstaged" "$(git -C "$c" diff --name-only)" "$R2"
+  in_list "t48: the upgrade's own file is staged" "$(git -C "$c" diff --cached --name-only)" "$G"
+}
+
+# --- t49 ---------------------------------------------------------------------------------
+t49_cut_before_the_stamp_is_no_older_updater_pass() {
+  local d="$WORK/t49" rc; local up="$d/up" c="$d/c" shim="$d/shim"
+  if is_windows; then skip "t49: signals to a Git Bash process"; return 0; fi
+  base_upstream "$up"; fx_set_line "$up/$A" 25 "alpha upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  # A date that stops the updater: the record write is the only caller.
+  mkdir -p "$shim" "$d/tmp"; printf '#!/bin/sh\nkill -9 "$PPID"\nexit 1\n' > "$shim/date"; chmod 755 "$shim/date"
+  (cd "$c" && PATH="$shim:$PATH" TMPDIR="$d/tmp" fx_env "${BASH:-bash}" "$UPDATER" --source "$up" --yes) < /dev/null > "$d/l1" 2>&1; rc=$?
+  if [ "$rc" -ne 0 ]; then ok "t49: (setup) the run was cut (exit $rc)"; else bad "t49: (setup) the run was cut"; fi
+  same "t49: VERSION is never ahead of a record that vouches for it" 0.19.0 "$(ver_of "$c")"
+  fx_update "$c" "$up" "$d/l2" --plan; rc=$?
+  expect_rc "t49: the next --plan exits 0" 0 "$rc" "$d/l2"
+  log_lacks "t49: ... with no alarm about an older updater's pass" "$d/l2" "older updater"
+}
+
+# --- t50 ---------------------------------------------------------------------------------
+t50_resolve_guards_merged_drop_and_retag() {
+  local d="$WORK/t50" rc tag; local up="$d/up" c="$d/c" m
+  base_upstream "$up"
+  fx_set_line "$up/$A" 10 "alpha upstream ten"; rm -rf "$up/.sumela/skills/gamma"; mkdir -p "$up/scripts/lib"
+  printf '0.20.0\t%s\t%s\n' "$G" "$B" > "$up/scripts/lib/sumela-removed-files.list"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  fx_set_line "$c/$A" 10 "alpha local ten"; fx_set_line "$c/$G" 3 "gamma local three"; fx_commit "$c" forks
+  fx_update "$c" "$up" "$d/l1" --plan; fx_update "$c" "$up" "$d/l2" --apply-plan; rc=$?
+  expect_rc "t50: (setup) a conflict and a carry row wait (exit 3)" 3 "$rc" "$d/l2"
+  m="$(upg "$c" "$A.merge")"; cp "$up/$A" "$m"; fx_set_line "$m" 10 "alpha both ten"           # the merge, resolved
+  fx_set_line "$c/$A" 20 "alpha edited after the plan"
+  fx_update "$c" "$up" "$d/l3" --resolve "$A" --take merged; rc=$?
+  expect_rc "t50: merged over a file changed since --plan is refused (exit 2)" 2 "$rc" "$d/l3"
+  has_line "t50: ... the change stays" "$c/$A" "alpha edited after the plan"
+  fx_update "$c" "$up" "$d/l4" --resolve "$G" --take drop; rc=$?
+  expect_rc "t50: drop without --confirm-path is refused (exit 2)" 2 "$rc" "$d/l4"
+  exists "t50: ... the file stays" "$c/$G"
+  tag="$(git -C "$up" rev-parse v0.20.0)"
+  git -C "$up" commit -q --allow-empty -m "a rebuild" && git -C "$up" tag -f v0.20.0 >/dev/null
+  fx_update "$c" "$up" "$d/l5" --resolve "$G" --take keep; rc=$?
+  expect_rc "t50: a release re-tagged since --plan is refused (exit 2)" 2 "$rc" "$d/l5"
+  log_has "t50: ... and says so" "$d/l5" "not the one the plan was made from"
+  git -C "$up" tag -f v0.20.0 "$tag" >/dev/null
+  fx_set_line "$c/$A" 20 "alpha line 20"
+  fx_update "$c" "$up" "$d/l6" --resolve "$A" --take merged; rc=$?
+  expect_rc "t50: merged over the file as the plan saw it (exit 3)" 3 "$rc" "$d/l6"
+  fx_update "$c" "$up" "$d/l7" --resolve "$G" --take drop --confirm-path "$G"; rc=$?
+  expect_rc "t50: drop with the path typed back stamps (exit 0)" 0 "$rc" "$d/l7"
+  absent "t50: ... the orphan is gone" "$c/$G"
+}
+
+# --- t51 ---------------------------------------------------------------------------------
+t51_recover_forks_leaves_a_fork_you_replaced() {
+  local d="$WORK/t51" rc; local up="$d/up" c="$d/c" r
+  base_upstream "$up"
+  fx_set_line "$up/$A" 25 "alpha upstream twenty-five"; fx_set_line "$up/$B" 25 "beta upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  fx_set_line "$c/$A" 3 "alpha local three"; fx_set_line "$c/$B" 3 "beta local three"; fx_commit "$c" forks
+  fx_old_updater_pass "$c" "$up" v0.20.0 "$A" "$B"; fx_commit "$c" "upgrade to v0.20.0"
+  r="$c/.sumela/.last-update.json"
+  fx_record_v2 "$c" 0.20.0 "$(git -C "$up" rev-parse v0.20.0)"
+  sed "s#\"theirs_over_fork\": \[\]#\"theirs_over_fork\": [\"$B\"]#" "$r" > "$d/rec" && cp "$d/rec" "$r"
+  same "t51: (setup) the record says you took upstream's copy of B" "$B" "$(rec "$c" theirs_over_fork)"
+  fx_update "$c" "$up" "$d/l1" --recover-forks; rc=$?
+  expect_rc "t51: --recover-forks plans (exit 0)" 0 "$rc" "$d/l1"
+  same "t51: A's fork is merged back" merge "$(plan_action "$c" "$A")"
+  same "t51: B, replaced on purpose, is left out" "" "$(plan_action "$c" "$B")"
+  log_has "t51: ... and the run says so" "$d/l1" "Left out, as you took upstream's copy on purpose"
+}
+
+# --- t52 ---------------------------------------------------------------------------------
+t52_verify_after_a_decision_on_an_edited_file() {
+  local d="$WORK/t52" rc; local up="$d/up" c="$d/c"
+  base_upstream "$up"; fx_set_line "$up/$A" 10 "alpha upstream ten"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  fx_set_line "$c/$A" 10 "alpha local ten"; fx_commit "$c" fork
+  fx_update "$c" "$up" "$d/l1" --plan; fx_update "$c" "$up" "$d/l2" --apply-plan
+  fx_set_line "$c/$A" 10 "alpha local ten and upstream ten, combined by hand"
+  fx_update "$c" "$up" "$d/l3" --resolve "$A" --take local; rc=$?
+  expect_rc "t52: (setup) the decision stamps" 0 "$rc" "$d/l3"
+  fx_update "$c" "$up" "$d/l4" --verify-applied; rc=$?
+  expect_rc "t52: a file combined by hand, then kept, verifies (exit 0)" 0 "$rc" "$d/l4"
+  log_has "t52: ... with the counts" "$d/l4" "verified: upgrade complete 0.20.0; 1 kept unchanged"
+  echo "a line after the decision" >> "$c/$A"
+  fx_update "$c" "$up" "$d/l5" --verify-applied; rc=$?
+  expect_rc "t52: a change after the decision fails it (exit 3)" 3 "$rc" "$d/l5"
+  log_has "t52: ... named" "$d/l5" "changed since the upgrade: $A (kept: conflict:local)"
+}
+
+# --- t53 ---------------------------------------------------------------------------------
+t53_head_moves_mid_upgrade() {
+  local d="$WORK/t53" rc c; local up="$d/up"
+  base_upstream "$up"; fx_set_line "$up/$A" 10 "alpha upstream ten"; fx_set_line "$up/$G" 25 "gamma upstream twenty-five"
+  fx_release "$up" 0.20.0
+  for c in "$d/c1" "$d/c2"; do
+    fx_consumer "$c" "$up" v0.19.0
+    fx_set_line "$c/$A" 10 "alpha local ten"; fx_commit "$c" fork
+    fx_set_line "$c/$G" 3 "gamma uncommitted edit"                                       # merged by the run
+    fx_update "$c" "$up" "$c.l1" --plan; fx_update "$c" "$up" "$c.l2" --apply-plan
+    echo "a note" > "$c/NOTES.md"; git -C "$c" add NOTES.md; git -C "$c" commit -qm "unrelated work, committed meanwhile"
+    fx_update "$c" "$up" "$c.l3" --resolve "$A" --take local; rc=$?
+    expect_rc "t53 ($(basename "$c")): the decision after an unrelated commit stamps (exit 0)" 0 "$rc" "$c.l3"
+  done
+  fx_update "$d/c1" "$up" "$d/l4" --stage; rc=$?
+  expect_rc "t53: --stage exits 0" 0 "$rc" "$d/l4"
+  in_list "t53: the merge written before the commit is staged" "$(git -C "$d/c1" diff --cached --name-only)" "$G"
+  in_list "t53: ... and VERSION" "$(git -C "$d/c1" diff --cached --name-only)" .sumela/VERSION
+  fx_update "$d/c2" "$up" "$d/l5" --undo-plan; rc=$?
+  expect_rc "t53: --undo-plan exits 0" 0 "$rc" "$d/l5"
+  has_line "t53: the merged file is back, your uncommitted edit included" "$d/c2/$G" "gamma uncommitted edit"
+  lacks_line "t53: ... without the release's line" "$d/c2/$G" "gamma upstream twenty-five"
+  same "t53: VERSION is back" 0.19.0 "$(ver_of "$d/c2")"
+  exists "t53: the unrelated commit is untouched" "$d/c2/NOTES.md"
+}
+
+# --- t54 ---------------------------------------------------------------------------------
+t54_stage_sets_the_executable_bit_without_filemode() {
+  local d="$WORK/t54" rc; local up="$d/up" c="$d/c" N=scripts/new-tool.sh
+  base_upstream "$up"; { echo '#!/usr/bin/env bash'; echo 'echo new'; } > "$up/$N"; chmod 755 "$up/$N"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0; git -C "$c" config core.fileMode false                 # as Git for Windows sets it
+  fx_update "$c" "$up" "$d/l1" --plan; fx_update "$c" "$up" "$d/l2" --apply-plan; rc=$?
+  expect_rc "t54: (setup) the upgrade completes" 0 "$rc" "$d/l2"
+  chmod 644 "$c/$N"                                                                         # no bit in a Windows working tree
+  fx_update "$c" "$up" "$d/l3" --stage; rc=$?
+  expect_rc "t54: --stage exits 0" 0 "$rc" "$d/l3"
+  same "t54: the new script is staged executable, as the release ships it" 100755 "$(git -C "$c" ls-files -s -- "$N" | cut -d' ' -f1)"
+}
+
+# --- t55 ---------------------------------------------------------------------------------
+t55_resolve_without_source_takes_the_target_release() {
+  local d="$WORK/t55" rc; local up="$d/up" c="$d/c" src="$d/src" shim="$d/bin"
+  if is_windows; then skip "t55: a file:// URL to an MSYS path"; return 0; fi
+  base_upstream "$up"; fx_set_line "$up/$A" 10 "alpha upstream ten"; fx_release "$up" 0.20.0
+  fx_set_line "$up/$B" 25 "beta upstream twenty-five"; fx_release "$up" 0.21.0
+  git clone -q "$up" "$src" && git -C "$src" checkout -q v0.20.0                         # a checkout of v0.20.0
+  fx_consumer "$c" "$up" v0.19.0; fx_set_line "$c/$A" 10 "alpha local ten"; fx_commit "$c" fork
+  fx_update "$c" "$src" "$d/l1" --plan; fx_update "$c" "$src" "$d/l2" --apply-plan; rc=$?
+  expect_rc "t55: (setup) the conflict waits for v0.20.0 (exit 3)" 3 "$rc" "$d/l2"
+  git_shim "$shim"
+  (cd "$c" && PATH="$shim:$PATH" fx_env "${BASH:-bash}" "$UPDATER" --repo "file://$up" --resolve "$A" --take local) \
+    < /dev/null > "$d/l3" 2>&1; rc=$?
+  expect_rc "t55: --resolve without --source, while v0.21.0 is out, finishes v0.20.0 (exit 0)" 0 "$rc" "$d/l3"
+  log_has "t55: ... from a clone of the release the rows wait for" "$d/l3" "Cloning file://$up at v0.20.0"
+  same "t55: VERSION is 0.20.0" 0.20.0 "$(ver_of "$c")"
+}
+
+# --- t56 ---------------------------------------------------------------------------------
+parity_stub() {  # <file>: --check reports one drifted entry, then its fixer; --sync appends to the registry
+  cat > "$1" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-}" in
+  --check) echo "  drift: alpha"
+           echo "sumela-registry-parity: 3 checked, 1 out of parity (1 drift, 0 attention, 0 unparseable), 0 skipped"
+           echo "fix: bash scripts/sumela-registry-parity.sh --sync"; exit 1 ;;
+  --sync)  echo "synced alpha" >> .sumela/SKILL_REGISTRY.md
+           echo "sumela-registry-parity: 3 checked, 1 synced, 0 out of parity (0 drift, 0 attention, 0 unparseable), 0 skipped" ;;
+esac
+EOF
+  chmod 755 "$1"
+}
+t56_registry_parity_per_mode() {
+  local d="$WORK/t56" rc; local up="$d/up" R2=.sumela/SKILL_REGISTRY.md
+  fx_upstream "$up"; parity_stub "$up/scripts/sumela-registry-parity.sh"
+  printf '*.sh text eol=lf\n' > "$up/.gitattributes"                                     # as the framework pins its scripts
+  fx_release "$up" 0.19.0
+  fx_set_line "$up/$G" 25 "gamma upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_consumer "$d/c1" "$up" v0.19.0; fx_consumer "$d/c2" "$up" v0.19.0
+  fx_update "$d/c1" "$up" "$d/l1" --plan
+  log_has "t56: --plan shows the parity summary, not the fixer line" "$d/l1" \
+    "Registry parity now: 3 checked, 1 out of parity (1 drift, 0 attention, 0 unparseable), 0 skipped."
+  fx_update "$d/c1" "$up" "$d/l2" --apply-plan; rc=$?
+  expect_rc "t56: --apply-plan exits 0" 0 "$rc" "$d/l2"
+  log_has "t56: ... reports the summary" "$d/l2" "Registry parity: 3 checked, 1 out of parity"
+  lacks_line "t56: ... and never syncs" "$d/c1/$R2" "synced alpha"
+  fx_update "$d/c2" "$up" "$d/l3" --yes; rc=$?
+  expect_rc "t56: --yes exits 0" 0 "$rc" "$d/l3"
+  has_line "t56: ... and syncs" "$d/c2/$R2" "synced alpha"
+  fx_update "$d/c2" "$up" "$d/l4" --stage
+  in_list "t56: ... the synced registry is staged with the upgrade" "$(git -C "$d/c2" diff --cached --name-only)" "$R2"
+}
+
+# --- t57 ---------------------------------------------------------------------------------
+t57_rollback_through_the_plan() {
+  local d="$WORK/t57" rc; local up="$d/up" c="$d/c"
+  base_upstream "$up"
+  fx_set_line "$up/$A" 25 "alpha upstream twenty-five"; mkdir -p "$up/.sumela/skills/delta"; fx_lines delta 30 > "$up/$D"
+  fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.20.0; fx_set_line "$c/$A" 3 "alpha local three"; fx_commit "$c" fork
+  fx_record_v2 "$c" 0.20.0 "$(git -C "$up" rev-parse v0.20.0)" "$D"
+  fx_update "$c" "$up" "$d/l1" --rollback-to 0.19.0 --plan; rc=$?
+  expect_rc "t57: --rollback-to --plan exits 0" 0 "$rc" "$d/l1"
+  same "t57: the plan says so" "0.19.0" "$(sed -n 's/^# rollback //p' "$(upg "$c" plan.tsv)")"
+  fx_update "$c" "$up" "$d/l2" --plan-check; rc=$?
+  expect_rc "t57: ... and checks (exit 0)" 0 "$rc" "$d/l2"
+  fx_update "$c" "$up" "$d/l3" --rollback-to 0.18.0 --apply-plan; rc=$?
+  expect_rc "t57: another --rollback-to is refused (exit 4)" 4 "$rc" "$d/l3"
+  log_has "t57: ... naming both" "$d/l3" "The plan is a rollback to v0.19.0, not --rollback-to 0.18.0"
+  fx_update "$c" "$up" "$d/l4" --apply-plan; rc=$?
+  expect_rc "t57: --apply-plan rolls back (exit 0)" 0 "$rc" "$d/l4"
+  same "t57: VERSION is 0.19.0" 0.19.0 "$(ver_of "$c")"
+  absent "t57: the file only v0.20.0 ships is gone" "$c/$D"
+  has_line "t57: the fork keeps its line" "$c/$A" "alpha local three"
+  lacks_line "t57: ... without v0.20.0's" "$c/$A" "alpha upstream twenty-five"
+  fx_update "$c" "$up" "$d/l5" --verify-applied; rc=$?
+  expect_rc "t57: the rollback verifies (exit 0)" 0 "$rc" "$d/l5"
+}
+
+# --- t58 ---------------------------------------------------------------------------------
+t58_plan_on_a_current_install() {
+  local d="$WORK/t58" rc; local up="$d/up" c="$d/c"
+  base_upstream "$up"; fx_set_line "$up/$A" 25 "alpha upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.20.0                                # a worktree of a base that has the release: no record
+  fx_update "$c" "$up" "$d/l1" --plan; rc=$?
+  expect_rc "t58: --plan on a current install exits 0" 0 "$rc" "$d/l1"
+  log_has "t58: ... says so" "$d/l1" "Already on core version 0.20.0"
+  fx_update "$c" "$up" "$d/l2" --plan-check; rc=$?
+  expect_rc "t58: --plan-check holds (exit 0)" 0 "$rc" "$d/l2"
+  log_has "t58: ... with no change" "$d/l2" "plan ok: no change"
+  fx_update "$c" "$up" "$d/l3" --apply-plan; rc=$?
+  expect_rc "t58: --apply-plan exits 0" 0 "$rc" "$d/l3"
+  fx_update "$c" "$up" "$d/l4" --verify-applied; rc=$?
+  expect_rc "t58: --verify-applied exits 0" 0 "$rc" "$d/l4"
+  same "t58: no file of the install changed" "" "$(git -C "$c" status --porcelain)"
+}
+
+# --- t19b --------------------------------------------------------------------------------
+t19b_plan_output_stays_small_with_many_warnings() {
+  local d="$WORK/t19b" rc i n s; local up="$d/up" c="$d/c"
+  fx_upstream "$up"
+  i=1; while [ "$i" -le 25 ]; do
+    s=".sumela/skills/a-skill-with-a-rather-long-name-$i/SKILL.md"; mkdir -p "$(dirname "$up/$s")"; fx_lines "s$i" 30 > "$up/$s"; i=$((i + 1))
+  done
+  fx_release "$up" 0.19.0
+  mkdir -p "$up/scripts/lib"; : > "$up/scripts/lib/sumela-removed-files.list"
+  i=1; while [ "$i" -le 25 ]; do
+    fx_set_line "$up/.sumela/skills/a-skill-with-a-rather-long-name-$i/SKILL.md" 25 "s$i upstream twenty-five"
+    printf '0.20.0\tsomewhere/outside/the/core/paths/a-file-with-a-long-name-%s.md\t-\n' "$i" >> "$up/scripts/lib/sumela-removed-files.list"
+    i=$((i + 1))
+  done
+  fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  set --; i=1; while [ "$i" -le 25 ]; do set -- "$@" ".sumela/skills/a-skill-with-a-rather-long-name-$i/SKILL.md"; i=$((i + 1)); done
+  fx_old_updater_pass "$c" "$up" v0.20.0 "$@"                             # an older updater's pass, uncommitted ...
+  for s in "$@"; do fx_set_line "$c/$s" 15 "an edit on top of that pass"; done       # ... and your edits on top
+  fx_update "$c" "$up" "$d/log" --plan; rc=$?
+  expect_rc "t19b: --plan exits 0" 0 "$rc" "$d/log"
+  n="$(wc -c < "$d/log" | tr -d ' ')"
+  if [ "$n" -le 2048 ]; then ok "t19b: the whole output is $n bytes, at most 2048"; else bad "t19b: the whole output is $n bytes, over 2048"; tail_log "$d/log"; fi
+  same "t19b: every afterpass row is in plan.tsv" 25 "$(count_action "$c" review)"
+  same "t19b: every warning is in notes.txt" 25 "$(LC_ALL=C grep -c 'row skipped' "$(upg "$c" notes.txt)")"
+  log_has "t19b: the summary points to them" "$d/log" "25 warning(s), all in .sumela/.upgrade/notes.txt"
+}
+
+# --- t59 ---------------------------------------------------------------------------------
+t59_install_path_with_a_quote() {
+  local d="$WORK/t59" rc; local q="$WORK/t59/O'Neil's projects" shim="$WORK/t59/bin"
+  base_upstream "$q/up"; fx_set_line "$q/up/$A" 25 "alpha upstream twenty-five"; fx_release "$q/up" 0.20.0
+  fx_consumer "$q/c" "$q/up" v0.19.0
+  if is_windows; then
+    (cd "$q/c" && fx_env "${BASH:-bash}" "$UPDATER" --source "$q/up" --plan) < /dev/null > "$d/l1" 2>&1; rc=$?
+  else
+    # Git Bash hands native git a /c/... path only through MSYS's conversion, which skips an argument
+    # holding a quote: the updater asks cygpath for the C:/ form. Here a cygpath that logs.
+    mkdir -p "$shim"
+    printf '#!/bin/sh\necho "$*" >> "%s/cygpath.log"\nfor a; do p="$a"; done\nprintf "%%s\\n" "$p"\n' "$d" > "$shim/cygpath"; chmod 755 "$shim/cygpath"
+    (cd "$q/c" && PATH="$shim:$PATH" fx_env "${BASH:-bash}" "$UPDATER" --source "$q/up" --plan) < /dev/null > "$d/l1" 2>&1; rc=$?
+    has_line "t59: the install's path goes through cygpath -m" "$d/cygpath.log" "-m -- $q/c"
+    has_line "t59: ... and the source's" "$d/cygpath.log" "-m -- $q/up"
+  fi
+  expect_rc "t59: --plan in a path holding a quote exits 0" 0 "$rc" "$d/l1"
+  log_lacks "t59: ... with merging on (git reads the install)" "$d/l1" "merging disabled"
+  fx_update "$q/c" "$q/up" "$d/l2" --apply-plan; rc=$?
+  expect_rc "t59: --apply-plan exits 0" 0 "$rc" "$d/l2"
+  same "t59: VERSION is 0.20.0" 0.20.0 "$(ver_of "$q/c")"
+}
+
+# --- t60 ---------------------------------------------------------------------------------
+t60_executable_bit_without_filemode() {
+  local d="$WORK/t60" rc; local up="$d/up" c="$d/c" T=scripts/tool.sh shim="$d/bin"
+  base_upstream "$up"; fx_set_line "$up/$G" 25 "gamma upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0; git -C "$c" config core.fileMode false
+  chmod 644 "$c/$T"; git -C "$c" update-index --chmod=-x -- "$T"; fx_commit "$c" "tool.sh lost its bit"
+  # As on Git for Windows: chmod sets nothing, and the working tree keeps no executable bit.
+  mkdir -p "$shim"; printf '#!/bin/sh\nexit 0\n' > "$shim/chmod"; chmod 755 "$shim/chmod"
+  (cd "$c" && PATH="$shim:$PATH" fx_env "${BASH:-bash}" "$UPDATER" --source "$up" --yes) < /dev/null > "$d/l1" 2>&1; rc=$?
+  expect_rc "t60: a release script whose bit only the index can hold: exit 0" 0 "$rc" "$d/l1"
+  log_lacks "t60: ... no failed chmod" "$d/l1" "could not make"
+  fx_update "$c" "$up" "$d/l2" --stage; rc=$?
+  expect_rc "t60: --stage exits 0" 0 "$rc" "$d/l2"
+  same "t60: --stage sets the bit in the index" 100755 "$(git -C "$c" ls-files -s -- "$T" | cut -d' ' -f1)"
+}
+
+# --- t61 ---------------------------------------------------------------------------------
+t61_stage_leaves_out_an_ignored_non_ascii_path() {
+  local d="$WORK/t61" rc; local up="$d/up" c="$d/c" N=".sumela/skills/çay/SKILL.md"
+  base_upstream "$up"; fx_set_line "$up/$G" 25 "gamma upstream twenty-five"
+  mkdir -p "$up/.sumela/skills/çay"; fx_lines cay 30 > "$up/$N"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0; printf '.sumela/skills/çay/\n' >> "$c/.gitignore"; fx_commit "$c" "ignore a skill dir"
+  fx_update "$c" "$up" "$d/l1" --plan; fx_update "$c" "$up" "$d/l2" --apply-plan; rc=$?
+  expect_rc "t61: (setup) the upgrade completes" 0 "$rc" "$d/l2"
+  fx_update "$c" "$up" "$d/l3" --stage; rc=$?
+  expect_rc "t61: --stage exits 0" 0 "$rc" "$d/l3"
+  log_has "t61: ... it names the ignored path, unquoted" "$d/l3" "Not staged, as gitignored here: $N"
+  in_list "t61: the rest is staged" "$(git -C "$c" diff --cached --name-only)" "$G"
+}
+
+# --- t62 ---------------------------------------------------------------------------------
+t62_apply_plan_never_migrates_qdrant() {
+  local d="$WORK/t62" rc c; local up="$d/up" shim="$d/bin" Q=.sumela/memory-plugins/qdrant-session-memory/scripts/migrate-collections.py
+  if ! command -v python3 >/dev/null 2>&1; then skip "t62: the migration is a python3 script"; return 0; fi
+  base_upstream "$up"; fx_set_line "$up/$G" 25 "gamma upstream twenty-five"; fx_release "$up" 0.20.0
+  for c in "$d/c1" "$d/c2"; do
+    fx_consumer "$c" "$up" v0.19.0; mkdir -p "$(dirname "$c/$Q")"
+    printf 'open("QDRANT-MIGRATED", "w").write("x")\n' > "$c/$Q"; fx_commit "$c" "the qdrant plugin"
+  done
+  mkdir -p "$shim"; printf '#!/bin/sh\nexit 0\n' > "$shim/curl"; chmod 755 "$shim/curl"   # a Qdrant that answers
+  (cd "$d/c1" && PATH="$shim:$PATH" fx_env "${BASH:-bash}" "$UPDATER" --source "$up" --plan) < /dev/null > "$d/l1" 2>&1
+  log_has "t62: --plan names the migration as a step of its own" "$d/l1" "never migrates the Qdrant collections; to do it: python3 $Q"
+  (cd "$d/c1" && PATH="$shim:$PATH" fx_env "${BASH:-bash}" "$UPDATER" --source "$up" --apply-plan) < /dev/null > "$d/l2" 2>&1; rc=$?
+  expect_rc "t62: --apply-plan exits 0" 0 "$rc" "$d/l2"
+  absent "t62: ... and never runs it" "$d/c1/QDRANT-MIGRATED"
+  (cd "$d/c2" && PATH="$shim:$PATH" fx_env "${BASH:-bash}" "$UPDATER" --source "$up" --yes) < /dev/null > "$d/l3" 2>&1
+  exists "t62: a --yes run still does" "$d/c2/QDRANT-MIGRATED"
+}
+
+# --- t63 ---------------------------------------------------------------------------------
+t63_resolve_a_carry_row_keep_or_drop() {
+  local d="$WORK/t63" rc c; local up="$d/up"
+  base_upstream "$up"
+  rm -rf "$up/.sumela/skills/gamma"; mkdir -p "$up/scripts/lib"
+  printf '0.20.0\t%s\t%s\n' "$G" "$A" > "$up/scripts/lib/sumela-removed-files.list"; fx_release "$up" 0.20.0
+  for c in "$d/c1" "$d/c2"; do
+    fx_consumer "$c" "$up" v0.19.0; fx_set_line "$c/$G" 3 "gamma local three"; fx_commit "$c" "fork gamma"
+    fx_update "$c" "$up" "$c.l1" --plan; fx_update "$c" "$up" "$c.l2" --apply-plan; rc=$?
+    expect_rc "t63 ($(basename "$c")): (setup) the carry row waits (exit 3)" 3 "$rc" "$c.l2"
+  done
+  fx_update "$d/c1" "$up" "$d/l3" --resolve "$G" --take keep; rc=$?
+  expect_rc "t63: keep settles it (exit 0)" 0 "$rc" "$d/l3"
+  has_line "t63: ... the orphan stays" "$d/c1/$G" "gamma local three"
+  in_list "t63: ... kept: removed-upstream" "$(rec "$d/c1" kept)" "$G${TAB}removed-upstream"
+  fx_update "$d/c1" "$up" "$d/l4" --verify-applied; rc=$?
+  expect_rc "t63: ... and verifies (exit 0)" 0 "$rc" "$d/l4"
+  fx_update "$d/c2" "$up" "$d/l5" --resolve "$G" --take drop --confirm-path "$G"; rc=$?
+  expect_rc "t63: drop settles it (exit 0)" 0 "$rc" "$d/l5"
+  absent "t63: ... the orphan is gone" "$d/c2/$G"
+  in_list "t63: ... recorded as removed" "$(rec "$d/c2" removed)" "$G"
+  has_line "t63: ... its hunks stay in .carry" "$(upg "$d/c2" "$G.carry")" "+gamma local three"
+}
+
+# --- t64 ---------------------------------------------------------------------------------
+t64_apply_plan_without_schema_and_readd() {
+  local d="$WORK/t64" rc; local up="$d/up" c="$d/c"
+  wide_upstream "$up" readd; wide_consumer "$c" "$up" readd
+  cp "$c/$S_LIVE" "$d/schema.before"
+  fx_update "$c" "$up" "$d/l1" --plan; fx_update "$c" "$up" "$d/l2" --apply-plan --without schema,readd; rc=$?
+  expect_rc "t64: --apply-plan --without schema,readd exits 0" 0 "$rc" "$d/l2"
+  same_bytes "t64: the live schema stays" "$d/schema.before" "$c/$S_LIVE"
+  in_list "t64: ... kept: declined" "$(rec "$c" kept)" "$S_LIVE${TAB}declined"
+  absent "t64: the file you deleted stays deleted" "$c/$R"
+  in_list "t64: ... kept: declined" "$(rec "$c" kept)" "$R${TAB}declined"
+  same "t64: VERSION is stamped" 0.20.0 "$(ver_of "$c")"
+  fx_update "$c" "$up" "$d/l3" --verify-applied; rc=$?
+  expect_rc "t64: the declines verify (exit 0)" 0 "$rc" "$d/l3"
+}
+
+# --- t65 ---------------------------------------------------------------------------------
+t65_plain_rerun_in_a_terminal_resumes() {
+  local d="$WORK/t65" rc; local up="$d/up" c="$d/c"
+  if ! pty_available; then skip "t65: a plain re-run needs python3 and a Unix pty"; return 0; fi
+  base_upstream "$up"; fx_set_line "$up/$A" 10 "alpha upstream ten"; fx_set_line "$up/$B" 10 "beta upstream ten"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  fx_set_line "$c/$A" 10 "alpha local ten"; fx_set_line "$c/$B" 10 "beta local ten"; fx_commit "$c" forks
+  fx_update "$c" "$up" "$d/l1" --plan; fx_update "$c" "$up" "$d/l2" --apply-plan
+  fx_update "$c" "$up" "$d/l3" --resolve "$A" --take local; rc=$?
+  expect_rc "t65: (setup) one decided, one waits (exit 3)" 3 "$rc" "$d/l3"
+  fx_env python3 -I "$PTY" --cwd "$c" --log "$d/tty.log" --expect '1 file\(s\) need your decision' --send s \
+    -- "${BASH:-bash}" "$UPDATER" --source "$up"; rc=$?
+  expect_rc "t65: a plain re-run in a terminal resumes: B still waits (exit 3)" 3 "$rc" "$d/tty.log"
+  in_list "t65: ... B waits" "$(waiting "$c")" "$B"
+  not_in_list "t65: ... A, decided, does not" "$(waiting "$c")" "$A"
+  in_list "t65: ... A stays kept" "$(rec "$c" kept)" "$A${TAB}conflict:local"
+}
+
+# =============================================================================================
+# R1-05 verification: the second pass
+# =============================================================================================
+
+# --- t66 ---------------------------------------------------------------------------------
+t66_merge_that_equals_local_holds() {
+  local d="$WORK/t66" rc c; local up="$d/up"
+  base_upstream "$up"; fx_set_line "$up/$A" 10 "alpha upstream ten"; fx_set_line "$up/$B" 10 "beta upstream ten"; fx_release "$up" 0.20.0
+  for c in "$d/c1" "$d/c2"; do
+    fx_consumer "$c" "$up" v0.19.0
+    # alpha already holds upstream's change, and a line of its own: the clean merge is your file
+    fx_set_line "$c/$A" 10 "alpha upstream ten"; fx_set_line "$c/$A" 25 "alpha local twenty-five"
+  done
+  fx_set_line "$d/c1/$B" 10 "beta local ten"; fx_commit "$d/c1" forks; fx_commit "$d/c2" fork
+  fx_update "$d/c1" "$up" "$d/l1" --plan
+  same "t66: (setup) the merge equals your file" "merge 0 0" "$(plan_rows "$d/c1" | LC_ALL=C awk -F '\t' -v p="$A" '$2 == p { print $1, $5, $6 }')"
+  fx_update "$d/c1" "$up" "$d/l2" --apply-plan; rc=$?
+  expect_rc "t66: (setup) the conflict waits (exit 3)" 3 "$rc" "$d/l2"
+  fx_update "$d/c1" "$up" "$d/l3" --resolve "$B" --take local; rc=$?
+  expect_rc "t66: --resolve is not refused for it (exit 0)" 0 "$rc" "$d/l3"
+  fx_update "$d/c2" "$up" "$d/l4" --plan; fx_update "$d/c2" "$up" "$d/l5" --apply-plan
+  fx_update "$d/c2" "$up" "$d/l6" --verify-applied; rc=$?
+  expect_rc "t66: --verify-applied passes (exit 0)" 0 "$rc" "$d/l6"
+  log_has "t66: ... counting it as a merge" "$d/l6" "1 merged keep their local lines"
+}
+
+# --- t67 ---------------------------------------------------------------------------------
+t67_plan_after_the_stamp_keeps_the_upgrade_plan() {
+  local d="$WORK/t67" rc; local up="$d/up" c="$d/c"
+  wide_upstream "$up"; wide_consumer "$c" "$up"
+  fx_update "$c" "$up" "$d/l1" --plan; fx_update "$c" "$up" "$d/l2" --apply-plan; rc=$?
+  expect_rc "t67: (setup) the upgrade completes" 0 "$rc" "$d/l2"
+  cp "$(upg "$c" plan.tsv)" "$d/plan.before"
+  fx_update "$c" "$up" "$d/l3" --plan; rc=$?
+  expect_rc "t67: --plan on the upgraded install exits 0" 0 "$rc" "$d/l3"
+  same_bytes "t67: ... and leaves the upgrade's plan as it was" "$d/plan.before" "$(upg "$c" plan.tsv)"
+  fx_update "$c" "$up" "$d/l4" --verify-applied; rc=$?
+  expect_rc "t67: --verify-applied still checks against it (exit 0)" 0 "$rc" "$d/l4"
+  log_has "t67: ... every row" "$d/l4" "1 kept unchanged; 1 merged keep their local lines"
+  git -C "$c" checkout -q -- "$G"
+  fx_update "$c" "$up" "$d/l5" --verify-applied; rc=$?
+  expect_rc "t67: an applied file reverted after the re-plan fails it (exit 3)" 3 "$rc" "$d/l5"
+}
+
+# --- t68 ---------------------------------------------------------------------------------
+t68_base_merge_touching_a_written_file() {
+  local d="$WORK/t68" rc; local up="$d/up" c="$d/c"
+  base_upstream "$up"; fx_set_line "$up/$G" 25 "gamma upstream twenty-five"; fx_set_line "$up/$A" 25 "alpha upstream twenty-five"
+  fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  git -C "$c" checkout -q -b base; fx_set_line "$c/$G" 3 "gamma teammate three"; fx_commit "$c" teammate; git -C "$c" checkout -q main
+  fx_update "$c" "$up" "$d/l1" --plan; fx_update "$c" "$up" "$d/l2" --apply-plan
+  git -C "$c" stash -q && git -C "$c" merge -q --no-edit base && git -C "$c" stash pop -q           # the base, mid-upgrade
+  has_line "t68: (setup) gamma holds the teammate's line and the release's" "$c/$G" "gamma upstream twenty-five"
+  fx_update "$c" "$up" "$d/l3" --stage; rc=$?
+  expect_rc "t68: --stage exits 0" 0 "$rc" "$d/l3"
+  in_list "t68: the file the base commit touched is staged with the upgrade" "$(git -C "$c" diff --cached --name-only)" "$G"
+  same "t68: ... nothing the run wrote is left unstaged" "" "$(git -C "$c" diff --name-only)"
+}
+
+# --- t69 ---------------------------------------------------------------------------------
+t69_parity_runs_after_the_updater_library() {
+  local d="$WORK/t69" rc; local up="$d/up" R2=.sumela/SKILL_REGISTRY.md
+  base_upstream "$up"
+  # The release's parity script sources the library the updater rows install last.
+  parity_stub "$up/scripts/sumela-registry-parity.sh"
+  sed '1a\
+. "$(dirname "$0")/lib/sumela-provenance.sh" || exit 2' "$up/scripts/sumela-registry-parity.sh" > "$d.stub" && cat "$d.stub" > "$up/scripts/sumela-registry-parity.sh"
+  mkdir -p "$up/scripts/lib"; cp "$REPO_ROOT/scripts/lib/sumela-provenance.sh" "$up/scripts/lib/"
+  printf '*.sh text eol=lf\n' > "$up/.gitattributes"; fx_release "$up" 0.20.0
+  fx_consumer "$d/c1" "$up" v0.19.0; fx_consumer "$d/c2" "$up" v0.19.0
+  fx_update "$d/c1" "$up" "$d/l1" --yes; rc=$?
+  expect_rc "t69: --yes exits 0" 0 "$rc" "$d/l1"
+  has_line "t69: ... and the release's parity script syncs" "$d/c1/$R2" "synced alpha"
+  fx_update "$d/c2" "$up" "$d/l2" --plan; fx_update "$d/c2" "$up" "$d/l3" --apply-plan; rc=$?
+  expect_rc "t69: --apply-plan exits 0" 0 "$rc" "$d/l3"
+  log_has "t69: ... and reports the parity summary" "$d/l3" "Registry parity: 3 checked, 1 out of parity"
+}
+
+# --- t70 ---------------------------------------------------------------------------------
+t70_undo_after_a_gitignore_reconcile() {
+  local d="$WORK/t70" rc; local up="$d/up" c="$d/c"
+  wide_upstream "$up"; wide_consumer "$c" "$up"
+  cp "$c/.gitignore" "$d/gi.before"
+  fx_update "$c" "$up" "$d/l1" --plan; fx_update "$c" "$up" "$d/l2" --apply-plan
+  lacks_line "t70: (setup) the run added a .gitignore line" "$d/gi.before" ".sumela/local.md"
+  fx_update "$c" "$up" "$d/l3" --undo-plan; rc=$?
+  expect_rc "t70: --undo-plan exits 0" 0 "$rc" "$d/l3"
+  same_bytes "t70: .gitignore is back" "$d/gi.before" "$c/.gitignore"
+  absent "t70: ... and not taken for a change of yours" "$(upg "$c" undone/.gitignore)"
+  log_lacks "t70: ... nothing moved aside" "$d/l3" "moved to .sumela/.upgrade/undone/"
+}
+
+# --- t71 ---------------------------------------------------------------------------------
+t71_refused_undo_changes_nothing() {
+  local d="$WORK/t71" rc; local up="$d/up" c="$d/c"
+  base_upstream "$up"; fx_set_line "$up/$G" 25 "gamma upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  fx_set_line "$c/$G" 3 "gamma uncommitted edit"; git -C "$c" status --porcelain > "$d/status.before"
+  fx_update "$c" "$up" "$d/l1" --plan; fx_update "$c" "$up" "$d/l2" --apply-plan; fx_update "$c" "$up" "$d/l3" --stage
+  git -C "$c" commit -qm "upgrade to v0.20.0"
+  cp "$(upg "$c" applied.tsv)" "$d/applied.before"
+  fx_update "$c" "$up" "$d/l4" --undo-plan; rc=$?
+  expect_rc "t71: after the commit --undo-plan refuses (exit 1)" 1 "$rc" "$d/l4"
+  same_bytes "t71: ... and changes nothing: applied.tsv" "$d/applied.before" "$(upg "$c" applied.tsv)"
+  exists "t71: ... the copies from before the run" "$(upg "$c" "undo/$G")"
+  git -C "$c" reset -q --soft HEAD~1                                                          # upgrade-07's rollback
+  fx_update "$c" "$up" "$d/l5" --undo-plan; rc=$?
+  expect_rc "t71: after the commit is rolled back --undo-plan works (exit 0)" 0 "$rc" "$d/l5"
+  has_line "t71: ... your uncommitted edit is back" "$c/$G" "gamma uncommitted edit"
+  lacks_line "t71: ... without the release's line" "$c/$G" "gamma upstream twenty-five"
+  git -C "$c" status --porcelain > "$d/status.after"
+  same_bytes "t71: ... git status is what it was before the run" "$d/status.before" "$d/status.after"
+}
+
+# --- t72 ---------------------------------------------------------------------------------
+t72_forged_manifest_never_touches_an_overlay_rule() {
+  local d="$WORK/t72" rc; local up="$d/up" c="$d/c" O=.sumela/rules/backend_standards.md
+  base_upstream "$up"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  echo "a stack rule of this project" > "$c/$O"; mkdir -p "$c/.sumela-shared/rules"; echo "# org" > "$c/.sumela-shared/rules/org.md"
+  fx_commit "$c" "a stack rule; an org-shared rule source"
+  mkdir -p "$(upg "$c" .)"
+  printf '# head %s\ncreated\t%s\t-\nwrote\t%s\t100644 %s\n' "$(git -C "$c" rev-parse HEAD)" "$O" "$O" "$(git -C "$c" hash-object --no-filters -- "$O")" \
+    > "$(upg "$c" applied.tsv)"
+  fx_update "$c" "$up" "$d/l1" --undo-plan; rc=$?
+  expect_rc "t72: an applied.tsv naming an overlay rule: --undo-plan refuses (exit 1)" 1 "$rc" "$d/l1"
+  exists "t72: ... the rule stays" "$c/$O"
+}
+
+# --- t73 ---------------------------------------------------------------------------------
+t73_plan_summary_lists_waiting_rows_first() {
+  local d="$WORK/t73" rc i s; local up="$d/up" c="$d/c" Z=.sumela/skills/zz-a-skill-whose-name-is-longer-than-every-kept-one/SKILL.md
+  fx_upstream "$up"
+  i=1; while [ "$i" -le 40 ]; do
+    s=".sumela/skills/a-skill-with-a-rather-long-name-$i/SKILL.md"; mkdir -p "$(dirname "$up/$s")"; fx_lines "s$i" 30 > "$up/$s"; i=$((i + 1))
+  done
+  mkdir -p "$(dirname "$up/$Z")"; fx_lines z 30 > "$up/$Z"; fx_release "$up" 0.19.0
+  fx_set_line "$up/$Z" 10 "z upstream ten"; fx_set_line "$up/$G" 25 "gamma upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  i=1; while [ "$i" -le 40 ]; do fx_set_line "$c/.sumela/skills/a-skill-with-a-rather-long-name-$i/SKILL.md" 3 "local three"; i=$((i + 1)); done
+  fx_set_line "$c/$Z" 10 "z local ten"; fx_commit "$c" "forty forks, and a conflict listed after them"
+  fx_update "$c" "$up" "$d/log" --plan; rc=$?
+  expect_rc "t73: --plan exits 0" 0 "$rc" "$d/log"
+  log_has "t73: (setup) the summary cuts rows" "$d/log" "more row(s) in .sumela/.upgrade/plan.tsv"
+  log_has "t73: ... never the one that waits for a decision" "$d/log" "conflict     $Z"
+}
+
+# --- t74 ---------------------------------------------------------------------------------
+t74_undo_after_the_commit_and_a_later_edit_refuses() {
+  local d="$WORK/t74" rc; local up="$d/up" c="$d/c"
+  base_upstream "$up"; fx_set_line "$up/$G" 25 "gamma upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  fx_update "$c" "$up" "$d/l1" --plan; fx_update "$c" "$up" "$d/l2" --apply-plan; fx_update "$c" "$up" "$d/l3" --stage
+  git -C "$c" commit -qm "upgrade to v0.20.0"
+  fx_set_line "$c/$G" 3 "gamma edited after the commit"; cp "$c/$G" "$d/gamma.edited"
+  # HEAD holds what the run wrote (core.autocrlf=true: as git stores it, not as written)
+  fx_update "$c" "$up" "$d/l4" --undo-plan; rc=$?
+  expect_rc "t74: --undo-plan refuses an upgrade HEAD holds, a file edited since included (exit 1)" 1 "$rc" "$d/l4"
+  same_bytes "t74: ... the edited file is untouched" "$d/gamma.edited" "$c/$G"
+  same "t74: ... and so is VERSION" 0.20.0 "$(ver_of "$c")"
+}
+
+# --- t75 ---------------------------------------------------------------------------------
+t75_resolve_refuses_a_merged_file_back_to_its_base() {
+  local d="$WORK/t75" rc c; local up="$d/up" up2="$d/up2"
+  base_upstream "$up"; fx_set_line "$up/$A" 25 "alpha upstream twenty-five"; fx_set_line "$up/$B" 10 "beta upstream ten"; fx_release "$up" 0.20.0
+  base_upstream "$up2"; fx_set_line "$up2/$A" 10 "alpha upstream ten"; fx_set_line "$up2/$B" 10 "beta upstream ten"; fx_release "$up2" 0.20.0
+  fx_consumer "$d/c1" "$up" v0.19.0; fx_consumer "$d/c2" "$up2" v0.19.0
+  for c in "$d/c1" "$d/c2"; do fx_set_line "$c/$B" 10 "beta local ten"; fx_commit "$c" "a conflicting fork"; done
+  fx_set_line "$d/c1/$A" 3 "alpha local three"                                             # uncommitted: a merge row
+  fx_set_line "$d/c2/$A" 10 "alpha upstream ten"; fx_set_line "$d/c2/$A" 25 "alpha local twenty-five"   # uncommitted: a 0 0 merge row
+  fx_update "$d/c1" "$up" "$d/l1" --plan; fx_update "$d/c1" "$up" "$d/l2" --apply-plan
+  fx_update "$d/c2" "$up2" "$d/l3" --plan; fx_update "$d/c2" "$up2" "$d/l4" --apply-plan
+  same "t75: (setup) c2's merge equals its file" "merge 0 0" "$(plan_rows "$d/c2" | LC_ALL=C awk -F '\t' -v p="$A" '$2 == p { print $1, $5, $6 }')"
+  git -C "$d/c1" checkout -q -- .; git -C "$d/c2" stash -q                                  # abandoned by hand
+  fx_update "$d/c1" "$up" "$d/l5" --resolve "$B" --take local; rc=$?
+  expect_rc "t75: a merged file back to its base (git checkout): --resolve refuses (exit 2)" 2 "$rc" "$d/l5"
+  log_has "t75: ... naming it" "$d/l5" "merge      $A"
+  same "t75: ... VERSION stays" 0.19.0 "$(ver_of "$d/c1")"
+  fx_update "$d/c2" "$up2" "$d/l6" --resolve "$B" --take local; rc=$?
+  expect_rc "t75: a 0 0 merge row whose file was stashed: --resolve refuses (exit 2)" 2 "$rc" "$d/l6"
+  same "t75: ... VERSION stays" 0.19.0 "$(ver_of "$d/c2")"
+  git -C "$d/c2" stash pop -q
+  fx_update "$d/c2" "$up2" "$d/l7" --resolve "$B" --take local; rc=$?
+  expect_rc "t75: ... once the stash is back, the decision stamps (exit 0)" 0 "$rc" "$d/l7"
+}
+
+# --- t76 ---------------------------------------------------------------------------------
+t76_merged_file_edited_before_resolve_needs_one_replan() {
+  local d="$WORK/t76" rc; local up="$d/up" c="$d/c"
+  base_upstream "$up"; fx_set_line "$up/$A" 25 "alpha upstream twenty-five"; fx_set_line "$up/$B" 10 "beta upstream ten"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  fx_set_line "$c/$A" 3 "alpha local three"; fx_set_line "$c/$B" 10 "beta local ten"; fx_commit "$c" forks
+  fx_update "$c" "$up" "$d/l1" --plan; fx_update "$c" "$up" "$d/l2" --apply-plan
+  fx_set_line "$c/$A" 15 "alpha reviewed after the merge"                                  # an edit of the merged file
+  fx_update "$c" "$up" "$d/l3" --resolve "$B" --take local; rc=$?
+  expect_rc "t76: --resolve after an edit of a merged file refuses (exit 2)" 2 "$rc" "$d/l3"
+  log_has "t76: ... it names the re-plan" "$d/l3" "--source $up --plan"
+  log_has "t76: ... and the re-apply" "$d/l3" "--source $up --apply-plan"
+  fx_update "$c" "$up" "$d/l4" --plan; fx_update "$c" "$up" "$d/l5" --apply-plan; rc=$?
+  expect_rc "t76: re-planned and re-applied, the conflict waits again (exit 3)" 3 "$rc" "$d/l5"
+  fx_update "$c" "$up" "$d/l6" --resolve "$B" --take local; rc=$?
+  expect_rc "t76: ... and the decision stamps: no loop (exit 0)" 0 "$rc" "$d/l6"
+  has_line "t76: the edit stays" "$c/$A" "alpha reviewed after the merge"
+  has_line "t76: ... with your line" "$c/$A" "alpha local three"
+  has_line "t76: ... and upstream's" "$c/$A" "alpha upstream twenty-five"
+}
+
+# --- t77 ---------------------------------------------------------------------------------
+t77_plan_check_after_the_stamp_says_complete() {
+  local d="$WORK/t77" rc; local up="$d/up" c="$d/c"
+  base_upstream "$up"; fx_set_line "$up/$G" 25 "gamma upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  fx_update "$c" "$up" "$d/l1" --plan; fx_update "$c" "$up" "$d/l2" --apply-plan
+  fx_update "$c" "$up" "$d/l3" --plan
+  fx_update "$c" "$up" "$d/l4" --plan-check; rc=$?
+  expect_rc "t77: --plan-check of the plan of a complete upgrade exits 0" 0 "$rc" "$d/l4"
+  log_has "t77: ... and says it is applied" "$d/l4" "plan ok: applied: the upgrade to v0.20.0 this plan describes is complete"
+  fx_update "$c" "$up" "$d/l5" --apply-plan; rc=$?
+  expect_rc "t77: --apply-plan has nothing to apply (exit 0)" 0 "$rc" "$d/l5"
+  log_has "t77: ... and says so" "$d/l5" "Nothing to apply"
+  fx_set_line "$up/$B" 25 "beta upstream twenty-five"; fx_release "$up" 0.21.0
+  fx_update "$c" "$up" "$d/l6" --plan-check; rc=$?
+  expect_rc "t77: against a newer release that plan is stale (exit 4)" 4 "$rc" "$d/l6"
+}
+
 CASES="t01_unmodified_applies t02_fork_kept_when_upstream_unchanged t02b_deleted_file_is_readd_and_yes_never_readds
 t03_clean_merge_keeps_local_lines t04_conflict_keeps_local t04b_rerun_after_partial_keeps_merging
 t04c_no_terminal_never_overwrites t04d_edited_merge_survives_a_rerun t04e_unanswered_gitignore_prompt_adds_nothing
@@ -1464,9 +3059,28 @@ t16f_force_rerun_of_an_uncommitted_upgrade t16g_patched_updater_converges t16h_p
 t16i_cut_during_the_record_write_leaves_no_temp_file t27_merged_hook_keeps_mode t28_dirty_source_refused
 t28b_untagged_source_refused_shallow_clone_resolves_release t29_merge_pin_violation_becomes_conflict
 t30_removed_fork_with_successor_is_carry t30b_removed_list_ignores_non_core_paths t31_schema_three_way_keeps_local_edit
-t32_rc_tag_never_discovered"
+t32_rc_tag_never_discovered t17_no_tty_refuses_exit2_changes_nothing t18_plan_then_apply_equals_interactive
+t19_plan_summary_under_2k t20_stale_plan_exit4 t21_resolve_three_modes t22_yes_applies_only_safe_rows_exit3
+t23_partial_then_rerun_resumes t24_undo_plan_restores_tree t25_rollback_to_keeps_updater_floor
+t26_transition_from_v019_shaped_consumer t33_plan_refuses_when_base_has_release_exit5
+t34_recover_forks_after_committed_overwrite t35_verify_applied_and_stage
+t36_runtime_dirs_self_ignored_without_gitignore_reconcile t37_plan_lists_merged_instruction_files_and_mirrors
+t38_text_mode_awk_changes_nothing t39_resolve_refuses_a_tree_without_the_upgrade t40_undo_after_stage_restores_the_index
+t41_undo_keeps_edits_made_after_the_run t42_undo_outside_git_stops_at_the_last_finished_run t43_forged_plan_rows_are_refused
+t44_undo_refuses_without_its_copies t45_stale_temp_files_are_swept t46_symlinked_core_dir_is_never_written
+t47_shared_rules_sync_is_undone t48_stage_never_stages_what_the_run_left_alone t49_cut_before_the_stamp_is_no_older_updater_pass
+t50_resolve_guards_merged_drop_and_retag t51_recover_forks_leaves_a_fork_you_replaced t52_verify_after_a_decision_on_an_edited_file
+t53_head_moves_mid_upgrade t54_stage_sets_the_executable_bit_without_filemode t55_resolve_without_source_takes_the_target_release
+t56_registry_parity_per_mode t57_rollback_through_the_plan t58_plan_on_a_current_install t19b_plan_output_stays_small_with_many_warnings
+t59_install_path_with_a_quote t60_executable_bit_without_filemode t61_stage_leaves_out_an_ignored_non_ascii_path
+t62_apply_plan_never_migrates_qdrant t63_resolve_a_carry_row_keep_or_drop t64_apply_plan_without_schema_and_readd
+t65_plain_rerun_in_a_terminal_resumes t66_merge_that_equals_local_holds t67_plan_after_the_stamp_keeps_the_upgrade_plan
+t68_base_merge_touching_a_written_file t69_parity_runs_after_the_updater_library t70_undo_after_a_gitignore_reconcile
+t71_refused_undo_changes_nothing t72_forged_manifest_never_touches_an_overlay_rule t73_plan_summary_lists_waiting_rows_first
+t74_undo_after_the_commit_and_a_later_edit_refuses t75_resolve_refuses_a_merged_file_back_to_its_base
+t76_merged_file_edited_before_resolve_needs_one_replan t77_plan_check_after_the_stamp_says_complete"
 
-echo "scripts/update.sh three-way merge (R1-04)"
+echo "scripts/update.sh three-way merge (R1-04), agent mode, undo and rollback (R1-05)"
 for t in $CASES; do
   if [ $# -gt 0 ]; then
     want=false
