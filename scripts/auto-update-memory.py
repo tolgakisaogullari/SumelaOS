@@ -9,7 +9,8 @@ Usage:
 What it does:
     1. Rebuilds the code graph (`graphify update .` — AST-only, no LLM key needed).
     2. Syncs Graphify insights to Obsidian wiki (with noise filter).
-    3. Verifies Qdrant is reachable and appends a status line to _LOG.md.
+    3. Verifies Qdrant is reachable and logs a status line to .sumela/.memory-sync.log
+       (never to the wiki's _LOG.md).
     4. Prints a structured status report for the agent to relay to the user.
 
 This script is safe to run after every code-commit or at session end.
@@ -230,19 +231,29 @@ def check_log_size(wiki_path: Path) -> str | None:
     return None
 
 
-def log_status(wiki_path: Path, graphify_ok: bool, sync_ok: bool, qdrant_ok: bool):
+def log_status(project_root: Path, graphify_ok: bool, sync_ok: bool, qdrant_ok: bool):
+    """Print the status line and append it to the per-developer .sumela/.memory-sync.log.
+
+    Never to the wiki's _LOG.md: that file is tracked and shared, and an automatic line per
+    run buried the human entries under maintenance pings.
+    """
     print("[4/4] Logging status...")
-    log_path = wiki_path / "_LOG.md"
+    log_path = project_root / ".sumela" / ".memory-sync.log"
     date_str = datetime.datetime.now().strftime("%Y-%m-%d")
     line = (
-        f"\n## [{date_str}] lint | Auto memory update: "
+        f"## [{date_str}] lint | Auto memory update: "
         f"graphify={'OK' if graphify_ok else 'FAIL'}, "
         f"wiki_sync={'OK' if sync_ok else 'FAIL'}, "
-        f"qdrant={'OK' if qdrant_ok else 'FAIL'}\n"
+        f"qdrant={'OK' if qdrant_ok else 'FAIL'}"
     )
-    with open(log_path, "a", encoding="utf-8") as f:
-        f.write(line)
-    print("OK    Logged.")
+    print(line)
+    try:
+        with open(log_path, "a", encoding="utf-8", newline="\n") as f:
+            f.write(line + "\n")
+    except OSError as e:
+        print(f"WARN  could not append to {log_path}: {e}")
+        return
+    print("OK    Logged to .sumela/.memory-sync.log.")
 
 
 def sync_graphify_wiki(project_root: Path, graph_dir: str, wiki_path: str) -> bool:
@@ -278,7 +289,7 @@ def main():
                         help="Qdrant port (default: 6333 or QDRANT_PORT env)")
     parser.add_argument("--graph-only", action="store_true",
                         help="Only rebuild the code graph (graphify update . — AST-only). Skips the wiki sync "
-                             "and the _LOG.md append, so it is safe to run from a git pull/checkout "
+                             "and the status log, so it is safe to run from a git pull/checkout "
                              "hook: it writes ONLY to the gitignored graph dir, never the tracked "
                              "working tree.")
     args = parser.parse_args()
@@ -296,9 +307,9 @@ def main():
         sys.exit(1)
 
     # Graph-only mode (used by the pull/checkout git hook): rebuild ONLY the code
-    # graph. Skip wiki sync and _LOG.md append — both write tracked files, which a
-    # git hook must never do (a pull would otherwise leave the tree dirty). The
-    # graph dir is gitignored, so this stays clean.
+    # graph. Skip the wiki sync — it writes tracked files, which a git hook must
+    # never do (a pull would otherwise leave the tree dirty) — and the status log.
+    # The graph dir is gitignored, so this stays clean.
     if args.graph_only:
         g_ok, g_viz = run_graphify(project_root, args.graph_dir)
         lines = [
@@ -307,7 +318,7 @@ def main():
         ]
         if g_viz:
             lines.append(f"   note: {g_viz}")
-        lines.append("(wiki sync + _LOG append skipped — graph-only mode)")
+        lines.append("(wiki sync + status log skipped — graph-only mode)")
         print_report(lines)
         sys.exit(0 if g_ok else 1)
 
@@ -317,7 +328,7 @@ def main():
     s_ok = sync_graphify_wiki(project_root, args.graph_dir, args.wiki_path)
     q_ok = check_qdrant(args.qdrant_host, args.qdrant_port)
 
-    log_status(wiki_path, g_ok, s_ok, q_ok)
+    log_status(project_root, g_ok, s_ok, q_ok)
     log_warning = check_log_size(wiki_path)
     report_success(g_ok, s_ok, q_ok, log_warning, g_viz)
 

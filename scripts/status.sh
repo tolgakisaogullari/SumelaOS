@@ -51,6 +51,53 @@ if [ -f "$ROOT/AGENTS.md" ]; then
   [ -n "$gov" ] && info "governance: $gov  (AGENTS.md §8)" || info "governance mode not declared in AGENTS.md §8"
 fi
 
+# --- Upgrade: an unfinished update, pending migration steps ------------------
+section "Upgrade"
+if [ -f "$SCRIPTS_DIR/lib/sumela-provenance.sh" ]; then
+  # shellcheck source=lib/sumela-provenance.sh
+  . "$SCRIPTS_DIR/lib/sumela-provenance.sh"
+  rec="$ROOT/.sumela/.last-update.json"
+  if [ ! -f "$rec" ]; then
+    info "no upgrade recorded (.sumela/.last-update.json is written by bash scripts/update.sh)"
+  else
+    rec_err="$(mktemp)"
+    partial="$(sumela_record_get partial_upgrade "$rec" 2>"$rec_err")"; rec_rc=$?
+    if [ "$rec_rc" -eq 3 ]; then
+      info "cannot read .sumela/.last-update.json: $(head -1 "$rec_err") (update.sh treats it as absent)"
+    elif [ "$partial" = true ]; then
+      attention "partial upgrade: files wait for your decision (.sumela/.last-update.json) — resume: bash scripts/update.sh"
+    elif [ "$(sumela_record_get pending_rerun "$rec" 2>/dev/null)" = true ]; then
+      # update.sh exit 6: it installed a new scripts/update.sh, which must finish the upgrade.
+      attention "unfinished upgrade: a new updater was installed and must run once more (.sumela/.last-update.json) — resume: bash scripts/update.sh"
+    else
+      ok "no partial upgrade (.sumela/.last-update.json)"
+    fi
+    rm -f "$rec_err"
+  fi
+else
+  info "scripts/lib/sumela-provenance.sh not present — upgrade record skipped"
+fi
+if [ -f "$SCRIPTS_DIR/sumela-migrate.sh" ]; then
+  # Read-only and offline: "pending_repo=<n> pending_developer=<n>" on stdout.
+  mig_err="$(mktemp)"
+  mig_out="$(bash "$SCRIPTS_DIR/sumela-migrate.sh" status 2>"$mig_err")"; mig_rc=$?
+  mig_n="$(printf '%s\n' "$mig_out" | LC_ALL=C sed -n 's/^pending_repo=\([0-9][0-9]*\) pending_developer=\([0-9][0-9]*\)$/\1 \2/p' | head -1)"
+  if [ "$mig_rc" -eq 0 ] && [ -n "$mig_n" ]; then
+    mig_repo="${mig_n% *}"; mig_dev="${mig_n#* }"
+    if [ $((mig_repo + mig_dev)) -gt 0 ]; then
+      info "$((mig_repo + mig_dev)) migration step(s) pending ($mig_repo repo, $mig_dev developer) — see: bash scripts/sumela-migrate.sh plan"
+    else
+      ok "no pending migration steps"
+    fi
+  else
+    head -3 "$mig_err" | sed 's/^ */  /'
+    info "migration steps not read (bash scripts/sumela-migrate.sh status: exit $mig_rc)"
+  fi
+  rm -f "$mig_err"
+else
+  info "sumela-migrate.sh not present — migration steps skipped"
+fi
+
 # --- 2. Structure -----------------------------------------------------------
 section "Structure"
 if [ -f "$SCRIPTS_DIR/validate-structure.sh" ]; then
@@ -77,6 +124,29 @@ if [ -f "$SCRIPTS_DIR/reconcile-registry.py" ] && [ "$HAVE_PY3" = true ]; then
   fi
 else
   info "reconcile-registry.py / python3 unavailable — skipped"
+fi
+# Each registry <description> must equal its skill's frontmatter description (the routing surface).
+if [ -f "$SCRIPTS_DIR/sumela-registry-parity.sh" ]; then
+  par_out="$(bash "$SCRIPTS_DIR/sumela-registry-parity.sh" --check 2>&1)"; par_rc=$?
+  if [ "$par_rc" -eq 0 ]; then
+    par_n="$(printf '%s\n' "$par_out" | LC_ALL=C sed -n 's/^sumela-registry-parity: \([0-9][0-9]*\) checked.*/\1/p' | head -1)"
+    ok "skill descriptions match their frontmatter (${par_n:-0} checked)"
+  elif [ "$par_rc" -eq 3 ]; then
+    printf '%s\n' "$par_out" | LC_ALL=C grep -E '^(DRIFT|ATTENTION|UNPARSEABLE) ' | sed 's/^/  /'
+    par_fix="$(printf '%s\n' "$par_out" | LC_ALL=C grep -cE '^(DRIFT|ATTENTION) ')"
+    par_unp="$(printf '%s\n' "$par_out" | LC_ALL=C grep -c '^UNPARSEABLE ')"
+    if [ "$par_fix" -gt 0 ]; then
+      par_hand=""; [ "$par_unp" -eq 0 ] || par_hand="; $par_unp unparseable: fix those by hand, as each row says"
+      attention "$par_fix skill description(s) drifted from their frontmatter — fix: bash scripts/sumela-registry-parity.sh --sync$par_hand"
+    else
+      attention "$par_unp registry entry(ies) unparseable — fix them by hand, as each row says (--sync never rewrites them)"
+    fi
+  else
+    printf '%s\n' "$par_out" | head -3 | sed 's/^ */  /'
+    attention "skill-description parity not checked (exit $par_rc) — see: bash scripts/sumela-registry-parity.sh --check"
+  fi
+else
+  info "sumela-registry-parity.sh not present — description parity skipped"
 fi
 
 # --- Shared rules (monorepo / org) ------------------------------------------
@@ -113,7 +183,8 @@ fi
 section "Improvement queue"
 QDIR="$ROOT/$WIKI_PATH/_improvement-queue"
 if [ -d "$QDIR" ]; then
-  pending="$(find "$QDIR" -maxdepth 1 -name 'IMP-*.md' -type f 2>/dev/null | wc -l | tr -d ' ')"
+  # Only open signals: applied, rejected and superseded entries stay in the queue.
+  pending="$(grep -l '^status: pending' "$QDIR"/IMP-*.md 2>/dev/null | wc -l | tr -d ' ')"
   if [ "${pending:-0}" -gt 0 ]; then
     attention "$pending pending signal(s) — review with /evolve"
   else

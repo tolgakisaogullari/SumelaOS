@@ -24,6 +24,7 @@ findings were applied; these minor ones were not.
 | R1-08 | verify-2 #2 | Nit: URL normalisation treats a local `x` and `x.git` as the same repository, so `--trust-origin` cannot name a local `x.git` fork of upstream `x` (safe: the plan is refused) |
 | R1-03 | via R1-04 | The provenance library does not clean up its own scratch directory when interrupted (R1-04 routes template-less `mktemp -d` into its work dir as a workaround) |
 | R1-31 | review 6 | Pre-existing: an extra ingest dir that contains the wiki brings back `_INDEX`, `_LOG`, `_SEARCH_INDEX`, `_SCHEMA` and `_improvement-queue/` (apply the resolved-path exclusion to the wiki-only exclusions too) |
+| R1-11 | review | `context-handoff/SKILL.md` step 3 still says `auto-update-memory.py` "Writes real maintenance/sync results to `_LOG.md`" and warns of `_LOG.md` churn; since R1-11 its status line goes to `.sumela/.memory-sync.log` only. The edit needs a normative-floor retirement row (R1-14 at the latest) |
 
 ## B. Pre-existing defects found during Release 1 work
 
@@ -33,8 +34,9 @@ findings were applied; these minor ones were not.
    string ends early. `powershell -File scripts/setup.ps1` (as ADOPTION_GUIDE documents) fails
    on such machines. The CI 5.1 parse step tolerates exactly these five by name; each owner
    deletes its line when fixing the file. **Fixed in R1-07:** `setup.ps1`, `setup-memory.ps1`
-   (ASCII-only, removed from the exemption list). Remaining: `update.ps1` → R1-06; `status.ps1`
-   → R1-11; `sync-mirrors.ps1` needs a task.
+   (ASCII-only, removed from the exemption list). **Fixed in R1-11:** `status.ps1` (ASCII-only,
+   its em dashes printed from `[char]0x2014`; removed from the exemption list). Remaining:
+   `update.ps1` → R1-06; `sync-mirrors.ps1` needs a task.
 1b. **MUST FIX BEFORE v0.20.0 SHIPS — `setup.ps1` writes ANSI on Windows PowerShell 5.1.** Now
    that 5.1 can parse it, its ~50 `Get-Content`/`Set-Content`/`Add-Content` calls use 5.1's
    default ANSI encoding: template copies survive byte for byte, but text the script itself

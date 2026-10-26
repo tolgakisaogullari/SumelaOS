@@ -1,0 +1,254 @@
+#!/usr/bin/env bash
+# -----------------------------------------------------------------------------
+# tests/test_status_rows.sh — the rows scripts/status.sh gained in v0.20.0 (R1-11).
+#
+# status is the one read-only health report; every row names its fixer. This suite pins:
+#   t_pending_counts_status_line_only        the improvement queue counts only IMP-*.md files
+#                                            with a "status: pending" line (5 files, 3 pending
+#                                            -> 3; CRLF read as LF; README.md never counted)
+#   t_partial_upgrade_attention              partial_upgrade in the provenance record is
+#                                            attention naming bash scripts/update.sh, and so is
+#                                            pending_rerun (the updater's exit 6); a complete
+#                                            record is ok; an unreadable one is info
+#   t_pending_steps_info                     pending migration steps (sumela-migrate.sh status)
+#                                            are info naming bash scripts/sumela-migrate.sh plan,
+#                                            and the exit code stays 0; status writes nothing
+#   t_parity_attention_names_fixer           description drift is attention naming --sync, with
+#                                            the parity rows above it; unparseable-only is
+#                                            attention with the hand fix
+#   t_exit_code_unchanged_on_clean_fixture   a clean install still exits 0, "Healthy.", the new
+#                                            rows ok
+# tests/test_status_rows.ps1 runs the same cases against scripts/status.ps1.
+#
+# Every case builds a throwaway install under $WORK: a git repository holding the scripts status
+# runs (copied from this checkout), a registry in parity and an improvement queue.
+#
+# Run from anywhere:  bash tests/test_status_rows.sh
+# Exit 0 = all assertions passed, 1 = a failure (printed above).
+# -----------------------------------------------------------------------------
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+for f in status.sh sumela-registry-parity.sh sumela-migrate.sh lib/sumela-provenance.sh; do
+  [ -f "$REPO_ROOT/scripts/$f" ] || { echo "FAIL: scripts/$f missing"; exit 1; }
+done
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+WORK="$(cd "$WORK" && pwd -P)"
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_PREFIX WIKI_PATH
+export GIT_AUTHOR_DATE='2026-10-14T00:00:00 +0000' GIT_COMMITTER_DATE='2026-10-14T00:00:00 +0000'
+export XDG_STATE_HOME="$WORK/state"
+if [ -n "${LOCALAPPDATA:-}" ] && command -v cygpath >/dev/null 2>&1; then
+  mkdir -p "$WORK/localappdata"; LOCALAPPDATA="$(cygpath -w "$WORK/localappdata")"; export LOCALAPPDATA
+fi
+
+PASS=0 FAIL=0
+ok()   { echo "  PASS  $1"; PASS=$((PASS + 1)); }
+bad()  { echo "  FAIL  $1"; FAIL=$((FAIL + 1)); }
+same() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1"; printf '      expected: %s\n      got:      %s\n' "$2" "$3"; fi; }
+has()  { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1"; printf '      wanted: %s\n      in:\n%s\n' "$3" "$2" | head -40 ;; esac; }
+hasnt() { case "$2" in *"$3"*) bad "$1"; printf '      unwanted: %s\n' "$3" ;; *) ok "$1" ;; esac; }
+# row <output> <section> : the rows of one section (up to the next blank line)
+row() { printf '%s\n' "$1" | awk -v s="$2" '$0 == s { on = 1; next } on && /^$/ { exit } on'; }
+n_attention() { printf '%s\n' "$1" | grep -c '^  attention ' || true; }
+
+skill() {  # <file> <name> <description>
+  mkdir -p "$(dirname "$1")"
+  printf -- '---\nname: %s\ndescription: %s\n---\n\n# %s\n\nBody text.\n' "$2" "$3" "$2" > "$1"
+}
+# mkinstall <dir>: a clean install at v0.20.0. status's scripts, the parity and migration twins
+# and their libraries; two skills whose registry entries are in parity; an improvement queue with
+# no pending signal; no .sumela/git-hooks, no validate-structure.sh and no python helpers, so
+# every other section is info. A git repository with one commit; the record is gitignored.
+mkinstall() {
+  local d="$1" f
+  mkdir -p "$d/.sumela" "$d/scripts" "$d/docs/second-brain/wiki/_improvement-queue"
+  printf '0.20.0\n' > "$d/.sumela/VERSION"
+  for f in status.sh status.ps1 sumela-registry-parity.sh sumela-registry-parity.ps1 sumela-migrate.sh sumela-migrate.ps1; do
+    cp "$REPO_ROOT/scripts/$f" "$d/scripts/$f"
+  done
+  cp -R "$REPO_ROOT/scripts/lib" "$d/scripts/lib"
+  skill "$d/.sumela/skills/alpha/SKILL.md" alpha '"Use when alpha work starts."'
+  skill "$d/.sumela/skills/beta/SKILL.md" beta '"Use when beta work starts."'
+  cat > "$d/.sumela/SKILL_REGISTRY.md" <<'EOF'
+<skills_system priority="1">
+<available_skills>
+
+<skill activation="eager">
+<name>alpha</name>
+<description>Use when alpha work starts.</description>
+<path>.sumela/skills/alpha/SKILL.md</path>
+</skill>
+
+<skill activation="lazy">
+<name>beta</name>
+<description>Use when beta work starts.</description>
+<path>.sumela/skills/beta/SKILL.md</path>
+</skill>
+
+</available_skills>
+</skills_system>
+EOF
+  printf '# Queue\n\nExample entry:\n\nstatus: pending\n' > "$d/docs/second-brain/wiki/_improvement-queue/README.md"
+  printf '.sumela/.last-update.json\n' > "$d/.gitignore"
+  git -C "$d" init -q -b main
+  git -C "$d" config user.email t@example.com
+  git -C "$d" config user.name Test
+  git -C "$d" config core.autocrlf false
+  git -C "$d" add -A && git -C "$d" -c commit.gpgsign=false commit -qm init
+}
+# run_status <dir> -> OUT, RC
+run_status() { OUT="$(cd "$1" && bash scripts/status.sh 2>&1)"; RC=$?; }
+imp() {  # <dir> <file> <status line>
+  printf -- '---\nid: %s\nsignal_type: correction\n%s\n---\n\n## Proposed Change\n\nText.\n' "${2%.md}" "$3" \
+    > "$1/docs/second-brain/wiki/_improvement-queue/$2"
+}
+
+echo "t_pending_counts_status_line_only"
+I="$WORK/queue"; mkinstall "$I"
+Q="$I/docs/second-brain/wiki/_improvement-queue"
+imp "$I" IMP-20261001-aaaa.md 'status: pending'
+imp "$I" IMP-20261002-bbbb.md 'status: pending'
+imp "$I" IMP-20261003-cccc.md 'status: pending'
+imp "$I" IMP-20261004-dddd.md 'status: applied'
+imp "$I" IMP-20261005-eeee.md 'status: rejected'
+# CRLF, as a Windows checkout may hold it: still pending.
+awk -v BINMODE=3 '{ printf "%s\r\n", $0 }' "$Q/IMP-20261003-cccc.md" > "$Q/crlf.tmp" && mv "$Q/crlf.tmp" "$Q/IMP-20261003-cccc.md"
+same "the CRLF fixture holds CRs" 9 "$(tr -cd '\r' < "$Q/IMP-20261003-cccc.md" | wc -c | tr -d ' ')"
+printf 'status: pending\n' > "$Q/notes.md"            # not an IMP-*.md entry
+run_status "$I"
+QROWS="$(row "$OUT" "Improvement queue")"
+has "5 entries, 3 pending -> 3" "$QROWS" "attention 3 pending signal(s)"
+same "the queue is one attention" 1 "$(n_attention "$OUT")"
+same "exit 1" 1 "$RC"
+for f in IMP-20261001-aaaa.md IMP-20261002-bbbb.md IMP-20261003-cccc.md; do imp "$I" "$f" 'status: superseded'; done
+run_status "$I"
+has "no entry pending -> ok" "$(row "$OUT" "Improvement queue")" "ok        no pending signals"
+same "no entry pending -> exit 0" 0 "$RC"
+
+echo "t_partial_upgrade_attention"
+I="$WORK/partial"; mkinstall "$I"
+# The record is written by the provenance library itself, as the updater writes it.
+( cd "$I" && . scripts/lib/sumela-provenance.sh && sumela_record_write 0.20.0 complete >/dev/null 2>&1 )
+run_status "$I"
+UROWS="$(row "$OUT" "Upgrade")"
+has "a complete record is ok" "$UROWS" "ok        no partial upgrade (.sumela/.last-update.json)"
+same "a complete record: exit 0" 0 "$RC"
+( cd "$I" && . scripts/lib/sumela-provenance.sh && sumela_record_write 0.19.0 partial >/dev/null 2>&1 )
+same "the fixture record says partial" true "$(cd "$I" && . scripts/lib/sumela-provenance.sh && sumela_record_get partial_upgrade)"
+run_status "$I"
+UROWS="$(row "$OUT" "Upgrade")"
+has "partial_upgrade is attention" "$UROWS" "attention partial upgrade: files wait for your decision"
+has "the attention names the resume command" "$UROWS" "resume: bash scripts/update.sh"
+same "partial upgrade: one attention" 1 "$(n_attention "$OUT")"
+same "partial upgrade: exit 1" 1 "$RC"
+# The updater's exit 6: it installed a new updater, which must finish the upgrade.
+( cd "$I" && . scripts/lib/sumela-provenance.sh && sumela_record_write 0.19.0 complete --pending-rerun >/dev/null 2>&1 )
+same "the fixture record says pending_rerun, not partial" "true false" \
+  "$(cd "$I" && . scripts/lib/sumela-provenance.sh && printf '%s %s' "$(sumela_record_get pending_rerun)" "$(sumela_record_get partial_upgrade)")"
+run_status "$I"
+UROWS="$(row "$OUT" "Upgrade")"
+has "pending_rerun is attention" "$UROWS" "attention unfinished upgrade: a new updater was installed and must run once more"
+has "the rerun attention names the resume command" "$UROWS" "(.sumela/.last-update.json) — resume: bash scripts/update.sh"
+hasnt "pending_rerun is not called partial" "$UROWS" "partial upgrade"
+same "pending rerun: one attention" 1 "$(n_attention "$OUT")"
+same "pending rerun: exit 1" 1 "$RC"
+printf '{\n  "partial_upgrade": tr\n' > "$I/.sumela/.last-update.json"
+run_status "$I"
+UROWS="$(row "$OUT" "Upgrade")"
+has "an unreadable record is info" "$UROWS" "info      cannot read .sumela/.last-update.json"
+same "an unreadable record: exit 0" 0 "$RC"
+
+echo "t_pending_steps_info"
+I="$WORK/steps"; mkinstall "$I"
+mkdir -p "$I/scripts/sumela-migrations"
+cat > "$I/scripts/sumela-migrations/0.20.0.md" <<'EOF'
+# Fixture notes: two developer steps for the installed version.
+
+```sumela-step
+id: 0.20.0-01
+title: First fixture step
+scope: developer
+when: first-session
+until: 0.20.1
+consent: confirm
+run: bash scripts/fixture-step.sh one
+run.ps1: powershell -NoProfile -File scripts/fixture-step.ps1 one
+verify: bash scripts/fixture-step.sh --check one
+expect: equals:yes
+```
+
+```sumela-step
+id: 0.20.0-02
+title: Second fixture step
+scope: developer
+when: first-session
+requires: 0.20.0-01
+until: 0.20.1
+consent: confirm
+run: bash scripts/fixture-step.sh two
+run.ps1: powershell -NoProfile -File scripts/fixture-step.ps1 two
+verify: bash scripts/fixture-step.sh --check two
+expect: equals:yes
+```
+EOF
+git -C "$I" add -A && git -C "$I" -c commit.gpgsign=false commit -qm notes
+same "the fixture notes lint clean" 0 "$(cd "$I" && bash scripts/sumela-migrate.sh lint scripts/sumela-migrations/0.20.0.md >/dev/null 2>&1; echo $?)"
+same "the runner counts them" "pending_repo=0 pending_developer=2" "$(cd "$I" && bash scripts/sumela-migrate.sh status 2>/dev/null | head -1)"
+run_status "$I"
+UROWS="$(row "$OUT" "Upgrade")"
+has "pending steps are info" "$UROWS" "info      2 migration step(s) pending (0 repo, 2 developer)"
+has "the info names the runner's plan" "$UROWS" "see: bash scripts/sumela-migrate.sh plan"
+same "pending steps: no attention" 0 "$(n_attention "$OUT")"
+same "pending steps: exit 0" 0 "$RC"
+has "pending steps: Healthy" "$OUT" "Healthy. Nothing needs attention."
+same "status wrote nothing (git status clean)" "" "$(git -C "$I" status --porcelain --untracked-files=all)"
+same "status created no state directory" no "$([ -e "$XDG_STATE_HOME/sumela" ] || [ -e "$WORK/localappdata/sumela" ] && echo yes || echo no)"
+# Outside a git work tree the runner cannot read the steps: info, never attention.
+N="$WORK/nogit"; mkinstall "$N"; rm -rf "$N/.git"
+run_status "$N"
+UROWS="$(row "$OUT" "Upgrade")"
+has "no git: the steps are not read (info)" "$UROWS" "info      migration steps not read (bash scripts/sumela-migrate.sh status: exit 1)"
+same "no git: exit 0" 0 "$RC"
+
+echo "t_parity_attention_names_fixer"
+I="$WORK/parity"; mkinstall "$I"
+skill "$I/.sumela/skills/beta/SKILL.md" beta '"Use when beta work starts (new text)."'
+cp "$I/.sumela/SKILL_REGISTRY.md" "$WORK/registry.before"
+run_status "$I"
+RROWS="$(row "$OUT" "Skill registry")"
+has "the drifted entry's row is shown" "$RROWS" "  DRIFT       beta  .sumela/skills/beta/SKILL.md"
+has "drift is attention" "$RROWS" "attention 1 skill description(s) drifted from their frontmatter"
+has "the attention names --sync" "$RROWS" "fix: bash scripts/sumela-registry-parity.sh --sync"
+same "drift: one attention" 1 "$(n_attention "$OUT")"
+same "drift: exit 1" 1 "$RC"
+if cmp -s "$WORK/registry.before" "$I/.sumela/SKILL_REGISTRY.md"; then ok "status never syncs the registry"; else bad "status never syncs the registry"; fi
+# An entry the check cannot read: attention with the hand fix, never a claim that --sync fixes it.
+skill "$I/.sumela/skills/beta/SKILL.md" beta '"Use when beta work starts."'
+awk -v BINMODE=3 '$0 != "<description>Use when alpha work starts.</description>"' "$WORK/registry.before" > "$I/.sumela/SKILL_REGISTRY.md"
+run_status "$I"
+RROWS="$(row "$OUT" "Skill registry")"
+has "unparseable: its row is shown" "$RROWS" "  UNPARSEABLE alpha"
+has "unparseable: attention with the hand fix" "$RROWS" "attention 1 registry entry(ies) unparseable — fix them by hand"
+hasnt "unparseable: no fix: line" "$RROWS" "fix: bash scripts/sumela-registry-parity.sh --sync"
+same "unparseable: exit 1" 1 "$RC"
+
+echo "t_exit_code_unchanged_on_clean_fixture"
+I="$WORK/clean"; mkinstall "$I"
+run_status "$I"
+same "a clean install exits 0" 0 "$RC"
+has "a clean install is Healthy" "$OUT" "Healthy. Nothing needs attention."
+same "no attention row" 0 "$(n_attention "$OUT")"
+UROWS="$(row "$OUT" "Upgrade")"
+has "no record yet is info" "$UROWS" "info      no upgrade recorded (.sumela/.last-update.json is written by bash scripts/update.sh)"
+has "no pending steps is ok" "$UROWS" "ok        no pending migration steps"
+has "parity is ok" "$(row "$OUT" "Skill registry")" "ok        skill descriptions match their frontmatter (2 checked)"
+has "the queue is ok" "$(row "$OUT" "Improvement queue")" "ok        no pending signals"
+same "the sections, in order" "Framework Upgrade Structure Skill registry Shared rules IDE mirrors Improvement queue Git hooks Secret scanning Memory plugins" \
+  "$(printf '%s\n' "$OUT" | awk 'prev == "" && NR > 1 && /^[A-Z]/ && !/^Healthy/ { printf "%s%s", sep, $0; sep = " " } { prev = $0 }')"
+
+echo ""
+echo "test_status_rows: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

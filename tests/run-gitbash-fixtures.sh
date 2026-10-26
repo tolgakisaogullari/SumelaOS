@@ -10,7 +10,8 @@
 # tests this file.
 #
 # Suites, each that exists: tests/test_wiki_*.sh, tests/test_update_merge.sh,
-# tests/test_migrate_runner.sh, tests/test_migration_notes.sh, tests/test_registry_parity.sh.
+# tests/test_migrate_runner.sh, tests/test_migration_notes.sh, tests/test_registry_parity.sh,
+# tests/test_status_rows.sh.
 # Each runs under this bash, with the repository root as working directory and stdin from
 # /dev/null, and passes when it exits 0.
 #
@@ -145,7 +146,7 @@ save_log() {
 }
 
 autocrlf="$(git -C "$REPO_ROOT" config --get core.autocrlf || echo unset)"
-echo "Bash fixtures (tests/test_wiki_*.sh, test_update_merge.sh, test_migrate_runner.sh, test_migration_notes.sh, test_registry_parity.sh)"
+echo "Bash fixtures (tests/test_wiki_*.sh, test_update_merge.sh, test_migrate_runner.sh, test_migration_notes.sh, test_registry_parity.sh, test_status_rows.sh)"
 echo "  bash:          $BASH_VERSION ($(uname -s))"
 echo "  core.autocrlf: $autocrlf"
 [ -z "$LOG_DIR" ] || echo "  full logs:     $LOG_DIR (each failing suite's)"
@@ -188,7 +189,7 @@ echo "  self-check:    ok (a failing suite gives exit 3, a passing one exit 0)"
 
 # --- The suites ------------------------------------------------------------------------------
 total=0 failed=0
-for pattern in 'test_wiki_*.sh' test_update_merge.sh test_migrate_runner.sh test_migration_notes.sh test_registry_parity.sh; do
+for pattern in 'test_wiki_*.sh' test_update_merge.sh test_migrate_runner.sh test_migration_notes.sh test_registry_parity.sh test_status_rows.sh; do
   for suite in "$TESTS_DIR"/$pattern; do          # $pattern unquoted: it is a glob
     [ -f "$suite" ] || continue                   # a pattern that matched nothing stays literal
     name="${suite##*/}"
