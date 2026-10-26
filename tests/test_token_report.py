@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Token report v1 (R1-09): discovery, privacy, sections.
+"""Token report v1 (R1-09): discovery, privacy, sections; quality metrics and baselines (R1-10).
 
 scripts/sumela-token-report.py reads a developer's local Claude Code transcripts, so privacy is
 its first requirement: it prints aggregates and allow-listed labels only. This suite builds
@@ -23,6 +23,23 @@ developer's own ~/.claude is never touched (HOME is redirected for every run).
   t_digest_and_boot_reads_detected A4, A5, allow_large, A6
   t_a15_not_satisfied_by_bootstrap_digest_alone
   t_malformed_lines_counted_not_fatal
+  R1-10 (quality metrics and baselines):
+  t_review_frontmatter_aggregates  Q11 by tier, Q12 rounds and escalations, Q13 from rule_refs or
+                                   the body's .sumela/rules/ paths; names never print
+  t_q11_not_computable_when_tree_gone
+                                   changed_lines from the field, from git (the tree's commit or
+                                   the branch tip), or not computable when the tree is gone
+  t_test_cmd_prefix_failures       Q14: repeatable --test-cmd, word-bounded prefixes, the final
+                                   check before the last commit or push, subagents, background,
+                                   exit codes a pipe or a later command decides (unclassified)
+  t_baseline_roundtrip_and_schema_rejects_extra_keys
+  t_import_day0_roundtrip          a synthetic Day-0 pair under the full-length state key
+  t_share_has_no_paths_or_dates
+  t_baseline_file_mode_0600
+  t_compare_gate_rule_and_insufficient_sample  (and: save then compare prints zero deltas)
+  t_q16_mechanical
+  t_weekly_baseline_merge_is_idempotent
+  t_git_derived_metrics            Q15, Q20, A18, A19 on a fixture history with set dates
   plus: label_path's allow-list, the sanitizer (trailing newlines included), the research
   model's arithmetic (totals and carried chars by hand), --until/--since, handoffs and
   R_continuation (a bare mention is no request), the SumelaOS-session filter, linked and
@@ -34,6 +51,7 @@ Run:  python3 -I tests/test_token_report.py
 Exit 0 = all assertions passed, 1 = a failure (printed above). Standard library only.
 """
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -395,10 +413,20 @@ def t_canaries_never_leak():
     base = tmpdir()
     try:
         fx = build_canary_fixture(base)
+        # R1-10: review reports whose names, branches, trees and bodies carry canaries
+        rv = fx.root / ".sumela" / "reviews"
+        rv.mkdir()
+        (rv / "2026-10-01T10-00-00Z-feat-zqbranchcanary-zqreviewcanary.md").write_text(
+            "---\nreviewed_state: tree:%s\nbranch: feat/zqbranchcanary-CNRY-4821\nreviewed_at: 2026-10-01T10:00:00Z\n"
+            "tier: zqreviewcanary\nround: 2\nverdict: zqreviewcanary\nuser_decision: zqreviewcanary\n"
+            "findings: critical=1 important=1\nrule_refs: .sumela/rules/zqrulecanary.md\n---\n\n- r2.F1 ZqOutCanary\n" % ("c" * 40),
+            encoding="utf-8")
         before = snapshot_tree(base, skip=[fx.state])
         outs = {}
         for args in ([], ["--json"], ["--all-sessions"], ["--all-sessions", "--json"], ["--static"], ["--static", "--json"],
-                     ["--until", "2026-10-01T09:05:00Z", "--json"]):
+                     ["--until", "2026-10-01T09:05:00Z", "--json"],
+                     ["--test-cmd", "cat src/zqpathcanary", "--save-baseline", "zqb"], ["--compare", "zqb", "--json"],
+                     ["--compare", "zqb"], ["--share"], ["--share", "--json"], ["--split-at", "2026-10-01T09:05:00Z", "--json"]):
             rc, out, err = fx.run(*args)
             outs[" ".join(args) or "(text)"] = (rc, out, err)
         rc, rep, err = fx.json()
@@ -442,7 +470,12 @@ def t_canaries_never_leak():
             for p in (str(base), str(fx.home), str(fx.repo)):
                 if p in out or p in err:
                     leaks.append("%s: an absolute fixture path" % label)
-        check("no canary in stdout, stderr, --json, --static or the state directory (0 leaks)", not leaks, leaks[:12])
+        check("no canary in stdout, stderr, --json, --static, a baseline, --compare, --share or the state directory (0 leaks)",
+              not leaks, leaks[:12])
+        check("the saved baseline came from the canary session and its review",
+              len(load_saved(fx, "zqb")["sessions"]) == 1 and len(load_saved(fx, "zqb")["reviews"]) == 1)
+        check("nothing needed redacting in any output (the quality, baseline, compare and share sections included)",
+              not [k for k, v in outs.items() if "<redacted>" in v[1]], [k for k, v in outs.items() if "<redacted>" in v[1]])
         check("every run exited 0 or 2", all(v[0] in (0, 2) for k, v in outs.items() if k != "state directory"),
               {k: v[0] for k, v in outs.items()})
         check("the outputs are ASCII", all(v[1].isascii() for v in outs.values()))
@@ -1541,6 +1574,882 @@ def t_core_manifest_matches_source():
         check("every tracked framework skill or plugin file is in the report's manifest", True)
 
 
+# ---------------------------------------------------------------------------- R1-10: quality metrics and baselines
+def write_review(fx, name, body="", **fm):
+    """A .sumela/reviews/ report in the main checkout, frontmatter in the canonical order."""
+    d = fx.root / ".sumela" / "reviews"
+    d.mkdir(parents=True, exist_ok=True)
+    keys = ("reviewed_state", "branch", "reviewed_at", "tier", "round", "verdict", "user_decision", "findings",
+            "changed_lines", "rule_refs")
+    lines = ["---"] + ["%s: %s" % (k, fm[k]) for k in keys if k in fm] + ["---", "", body]
+    (d / name).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def baseline_file(fx, name):
+    with in_process(fx):
+        return Path(M.baseline_path(str(fx.root), name))
+
+
+def load_saved(fx, name):
+    return json.loads(baseline_file(fx, name).read_text(encoding="utf-8"))
+
+
+def gitd(fx, when, *args, cwd=None):
+    """git with fixed author and committer dates (an ISO 8601 UTC string)."""
+    env = fx.env(GIT_AUTHOR_DATE=when, GIT_COMMITTER_DATE=when)
+    return subprocess.run(["git", "-C", str(cwd or fx.repo)] + list(args), check=True, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, env=env).stdout.decode()
+
+
+def t_review_frontmatter_aggregates():
+    print("== t_review_frontmatter_aggregates")
+    base = tmpdir()
+    try:
+        fx = Fx(base)
+        basic_session(fx)
+        one, two = "feat/zqrevcanary-one", "feat/two"
+        write_review(fx, "2026-10-01T10-00-00Z-feat-zqrevcanary-one.md", branch=one, reviewed_at="2026-10-01T10:00:00Z",
+                     tier="Deep", round=1, verdict="No", user_decision="none", changed_lines=300, rule_refs="none",
+                     findings="critical=1 important=2 minor=5 unproven=0 rejected=0")
+        write_review(fx, "2026-10-02T10-00-00Z-feat-zqrevcanary-one.md", branch=one, reviewed_at="2026-10-02T10:00:00Z",
+                     tier="Deep", round=2, verdict="With fixes", user_decision="proceed", changed_lines=100,
+                     rule_refs=".sumela/rules/security_protocol.md, .sumela/rules/zqrulecanary.md",
+                     findings="critical=0 important=1 minor=0 unproven=0 rejected=0")
+        write_review(fx, "2026-10-03T10-00-00Z-feat-two.md", branch=two, reviewed_at="2026-10-03T10:00:00Z",
+                     tier="Focused", round=1, verdict="Yes", user_decision="none", changed_lines=50,
+                     findings="critical=0 important=0 minor=1 unproven=0 rejected=0",
+                     body="## Issues\n### Minor\n- r1.F1 zqrevcanary ignores .sumela/rules/security_protocol.md\n- r1.F2 naming\n"
+                          "A paragraph that names .sumela/rules/x.md without a finding id\n")
+        write_review(fx, "2026-10-04T10-00-00Z-feat-two.md", branch=two, reviewed_at="2026-10-04T10:00:00Z",
+                     tier="Deep", round=2, verdict="No", user_decision="none", changed_lines=50, rule_refs="none",
+                     findings="critical=2 important=0 minor=0 unproven=0 rejected=0")
+        (fx.root / ".sumela" / "reviews" / "zqnotes-zqrevcanary.md").write_text("no frontmatter here\n")
+        (fx.root / ".sumela" / "reviews" / "zqrevcanary.txt").write_text("---\nbranch: x\n---\n")
+        rc, rep, err = fx.json()
+        q = sec(rep, "quality") or {}
+        check("exit 0, and the quality section is there, every input read", rc == 0 and bool(q)
+              and q.get("git_or_file_inputs_failed") == 0, (err, q.get("git_or_file_inputs_failed")))
+        q11 = q.get("q11_crit_imp_per_100_changed_lines") or {}
+        check("Q11: 4 reports read, all with changed_lines from the field; the file without frontmatter is skipped",
+              (q11.get("reports"), q11.get("lines_from_the_field"), q11.get("skipped_files")) == (4, 4, 1), q11)
+        gi = q.get("gate_inputs") or {}
+        v = (gi.get("q11_crit_imp_per_100_changed_lines") or {})
+        check("Q11 pooled: (3 + 1 + 0 + 2) per 500 lines = 1.2 per 100, n = 4, reported only in Release 1",
+              abs((v.get("value") or 0) - 1.2) < 1e-9 and v.get("n") == 4 and v.get("status") == "reported_only", v)
+        tiers = q11.get("by_tier") or {}
+        check("Q11 by tier: deep 6 per 450 lines, focused 0 per 50",
+              abs((tiers.get("deep") or {}).get("value", 0) - 600.0 / 450) < 1e-5 and (tiers.get("deep") or {}).get("n") == 3
+              and (tiers.get("focused") or {}).get("value") == 0 and (tiers.get("focused") or {}).get("n") == 1, tiers)
+        q12 = q.get("q12_re_review") or {}
+        check("Q12: 2 branches, 2 rounds each, both with 2+ rounds",
+              q12.get("branches") == 2 and q12.get("rounds_per_branch") == 2.0
+              and (q12.get("branches_with_2plus_rounds") or {}).get("k") == 2, q12)
+        check("Q12: one tier escalation (Focused, then Deep) and one user escalation (proceed)",
+              q12.get("branches_with_a_tier_escalation") == 1 and q12.get("reports_with_a_user_escalation") == 1, q12)
+        q13 = q.get("q13_rule_findings") or {}
+        check("Q13: rule_refs counted where the field exists (2), the body's finding lines elsewhere (1, not the bare mention)",
+              (q13.get("reports_with_rule_refs"), q13.get("rule_findings"), q13.get("reports_citing_a_rule")) == (3, 3, 2), q13)
+        check("Q13: reported until 20 reports carry rule_refs",
+              q13.get("reports_with_rule_refs_needed") == 20 and gi.get("q13_rule_findings_per_report", {}).get("rule") == "report")
+        check("Q13 per report: 3 / 4", gi.get("q13_rule_findings_per_report", {}).get("value") == 0.75, gi.get("q13_rule_findings_per_report"))
+        rc, rep, err = fx.json("--until", "2026-10-02")
+        q11 = sec(rep, "quality", "q11_crit_imp_per_100_changed_lines") or {}
+        check("--until applies to reviewed_at: 2 reports in the window, 2 outside it",
+              q11.get("reports") == 2 and q11.get("outside_window") == 2, q11)
+        rc, out, err = fx.run()
+        _, js, _ = fx.run("--json")
+        check("report file names, branches and rule paths never print",
+              not any(c in out + js for c in ("zqrevcanary", "zqrulecanary", "feat/two", "security_protocol")), out[-400:])
+        check("labels_redacted = 0", sec(json.loads(js), "data_quality", "labels_redacted") == 0)
+        check("a frontmatter value loses the template's trailing # comment, not a # inside it",
+              M.frontmatter("---\r\nround: 2   # second\r\nbranch: fix/#12\r\n---\r\nbody")[0] == {"round": "2", "branch": "fix/#12"})
+    finally:
+        shutil.rmtree(str(base), ignore_errors=True)
+
+
+def t_q11_not_computable_when_tree_gone():
+    print("== t_q11_not_computable_when_tree_gone")
+    base = tmpdir()
+    try:
+        fx = Fx(base)
+        basic_session(fx)
+        fx.git("checkout", "-q", "-b", "feat/q11")
+        (fx.root / "src" / "a.txt").write_text("y\nz\n")                       # -1 +2
+        (fx.root / "src" / "b.txt").write_text("1\n2\n3\n4\n")                 # +4
+        fx.git("add", "-A")
+        fx.git("commit", "-qm", "q11 work")
+        tree = fx.git("rev-parse", "HEAD^{tree}").strip()
+        # a tree no commit has (a review of unstaged work): the branch tip stands in for its commit
+        idx = base / "tmp-index"
+        genv = fx.env(GIT_INDEX_FILE=str(idx))
+        run = lambda *a, **k: subprocess.run(["git", "-C", str(fx.repo)] + list(a), check=True, stdout=subprocess.PIPE,
+                                             stderr=subprocess.PIPE, env=genv, **k).stdout.decode().strip()
+        run("read-tree", "HEAD")
+        blob = run("hash-object", "-w", "--stdin", input=b"c1\nc2\nc3\nc4\nc5\n")
+        run("update-index", "--add", "--cacheinfo", "100644,%s,src/c.txt" % blob)
+        dangling = run("write-tree")
+        fx.git("checkout", "-q", "main")
+        now = datetime.now(UTC).replace(microsecond=0)
+        stamp = lambda dt: dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        common = dict(reviewed_at=stamp(now + timedelta(hours=1)), tier="Deep", round=1, verdict="No", user_decision="none")
+        write_review(fx, "a.md", reviewed_state="tree:" + tree, branch="feat/q11",
+                     findings="critical=1 important=0 minor=0 unproven=0 rejected=0", **common)
+        write_review(fx, "b.md", reviewed_state="tree:" + "e" * 40, branch="feat/zqgone",
+                     findings="critical=5 important=0 minor=0 unproven=0 rejected=0", **common)
+        write_review(fx, "c.md", reviewed_state="tree:" + "f" * 40, branch="feat/c", changed_lines=93,
+                     findings="critical=1 important=0 minor=0 unproven=0 rejected=0", **common)
+        write_review(fx, "d.md", reviewed_state="tree:" + dangling, branch="feat/q11",
+                     findings="critical=0 important=0 minor=0 unproven=0 rejected=0", **common)
+        rc, rep, err = fx.json()
+        q11 = sec(rep, "quality", "q11_crit_imp_per_100_changed_lines") or {}
+        check("exit 0", rc == 0, err)
+        check("one report from its changed_lines field, two from git, one not computable (its tree is gone)",
+              (q11.get("lines_from_the_field"), q11.get("lines_from_git"), q11.get("not_computable_tree_gone"),
+               q11.get("with_changed_lines")) == (1, 2, 1, 3), q11)
+        v = sec(rep, "quality", "gate_inputs", "q11_crit_imp_per_100_changed_lines") or {}
+        # a: 7 lines (the commit whose tree it is); d: 12 (the branch tip's merge-base to the dangling tree); c: 93
+        check("Q11 = (1 + 0 + 1) per (7 + 12 + 93) lines; the gone tree's 5 findings are not counted",
+              v.get("n") == 3 and abs((v.get("value") or 0) - 200.0 / 112) < 1e-5, v)
+        # the branch merges after the review and is deleted: its commit is on the base now, so the
+        # merge-base is taken with the base as it was at reviewed_at (else the change would count 0 lines)
+        gitd(fx, stamp(now + timedelta(hours=2)), "merge", "-q", "--no-ff", "-m", "Merge branch 'feat/q11'", "feat/q11")
+        fx.git("branch", "-q", "-D", "feat/q11")
+        rc, rep, err = fx.json()
+        q11 = sec(rep, "quality", "q11_crit_imp_per_100_changed_lines") or {}
+        v = sec(rep, "quality", "gate_inputs", "q11_crit_imp_per_100_changed_lines") or {}
+        check("after the merge, the reviewed commit still counts its 7 lines (the base as of reviewed_at)",
+              rc == 0 and q11.get("lines_from_git") == 1 and abs((v.get("value") or 0) - 200.0 / 100) < 1e-5, (q11, v))
+        check("…and the dangling tree, without its branch, has no commit: not computable, the report still exits 0",
+              q11.get("not_computable_other") == 1, q11)
+    finally:
+        shutil.rmtree(str(base), ignore_errors=True)
+
+
+def t_test_cmd_prefix_failures():
+    print("== t_test_cmd_prefix_failures")
+    base = tmpdir()
+    try:
+        fx = Fx(base)
+        r = str(fx.root)
+        fail = "Exit code 1\n1 failed"
+
+        def sess(sid, steps):
+            t = fx.tx(sid)
+            t.contract()
+            for name, inp, res, err in steps:
+                t.tool(name, inp, res, is_error=err)
+            fx.session(t)
+            return t
+        sess("s1", [("Bash", {"command": "pytest -q"}, fail, True), ("Bash", {"command": "git commit -qm x"}, "ok", False)])
+        sess("s2", [("Bash", {"command": "FOO=1 pytest tests/"}, fail, True),
+                    ("Bash", {"command": "cd sub && python -m pytest -k x | tail -5"}, "ok", False),
+                    ("Bash", {"command": "git -C . commit -m y"}, "ok", False)])
+        sess("s3", [("Bash", {"command": "pytest"}, "ok", False), ("Bash", {"command": "git push origin HEAD"}, "ok", False),
+                    ("Bash", {"command": "pytest"}, fail, True)])
+        sess("s4", [("Bash", {"command": "pytest --lf", "run_in_background": True}, "started", False)])
+        sess("s6", [("Bash", {"command": "pytest-watch"}, "ok", False), ("Bash", {"command": "echo pytest"}, fail, True)])
+        sess("s7", [("PowerShell", {"command": "pytest -x"}, "Exit code 2\nboom", False)])
+        sess("s8", [("Bash", {"command": "set -o pipefail; pytest -q | tail -3"}, fail, True)])
+        sess("s9", [("Bash", {"command": "pytest; echo done"}, "done", False), ("Bash", {"command": "bash tests/smoke.sh"}, "ok", False)])
+        t = sess("s5", [])
+        s = Tx(r, sid="s5")
+        s.user("You are the Implementer subagent for Task 1")
+        s.tool("Bash", {"command": "pytest tests/unit"}, fail, is_error=True)
+        s.say("Status: BLOCKED")
+        fx.subagent("s5", "a1", s, {"agentType": "general-purpose"})
+        rc, rep, err = fx.json("--test-cmd", "pytest", "--test-cmd", "python -m pytest", "--test-cmd", "bash tests/")
+        q14 = sec(rep, "quality", "q14_test_runs") or {}
+        check("exit 0", rc == 0, err)
+        check("11 test runs: 6 failed (is_error or a leading 'Exit code N'), 2 passed, 1 in the background, 2 whose exit code "
+              "a later stage or command decides (| tail, ; echo): neither a pass nor a fail",
+              (q14.get("runs"), q14.get("failed"), q14.get("passed"), q14.get("background_unclassified"),
+               q14.get("exit_code_hidden_unclassified")) == (11, 6, 2, 1, 2), q14)
+        check("pytest-watch and echo pytest are no test runs (prefixes match whole words at a stage's start)",
+              q14.get("runs") == 11, q14)
+        v = sec(rep, "quality", "gate_inputs", "q14_failed_final_check_pct") or {}
+        check("final checks: 7 sessions; failed in s1, s2 (its piped run is unclassified), s5 (its subagent), s7 and s8 "
+              "(pipefail): 5 of 7; s3's check is the run before its push, s9's the run under bash tests/",
+              v.get("n") == 7 and abs((v.get("value") or 0) - 500.0 / 7) < 1e-5, v)
+        check("…below 20 sessions the gate input says insufficient_sample", v.get("status") == "insufficient_sample", v)
+        rc, rep, err = fx.json("--test-cmd", "pytest")
+        v = sec(rep, "quality", "gate_inputs", "q14_failed_final_check_pct") or {}
+        check("with pytest alone, s9 has no classified run (its pytest is followed by ; echo): 5 of 6",
+              v.get("n") == 6 and abs((v.get("value") or 0) - 500.0 / 6) < 1e-5, v)
+        kind = lambda cmd, shell="sh", p=(("pytest",),): M.test_run_kind(cmd, shell, p)
+        check("test_run_kind: only a test stage that ends the command (or its last pipeline under pipefail) gives the exit code",
+              [kind("pytest -q 2>&1 | tail -5"), kind("set -euo pipefail\npytest | tail"), kind("pytest && git commit -m x"),
+               kind("cd x && timeout 600 pytest"), kind("pytest -x | Select-Object -Last 5", "ps"), kind("pytest -x", "ps"),
+               kind("pytestx"), kind("bash tests/smoke.sh", p=(("bash", "tests/"),)), kind("bash testsuite.sh", p=(("bash", "tests/"),))]
+              == ["hidden", "run", "hidden", "run", "hidden", "run", None, "run", None])
+        rc, rep, err = fx.json()
+        q14 = sec(rep, "quality", "q14_test_runs") or {}
+        v = sec(rep, "quality", "gate_inputs", "q14_failed_final_check_pct") or {}
+        check("without --test-cmd Q14 is not computable (the framework guesses no test runner)",
+              q14.get("status") == "not_computable" and q14.get("reason") == "no_test_cmd" and v.get("status") == "not_computable"
+              and v.get("value") is None, (q14, v))
+        rc, out, err = fx.run("--test-cmd", "")
+        check("an empty --test-cmd is a usage error", rc == 1 and "usage:" in err, err)
+    finally:
+        shutil.rmtree(str(base), ignore_errors=True)
+
+
+def t_baseline_roundtrip_and_schema_rejects_extra_keys():
+    print("== t_baseline_roundtrip_and_schema_rejects_extra_keys")
+    base = tmpdir()
+    try:
+        fx = Fx(base)
+        basic_session(fx, sid="s1")
+        basic_session(fx, sid="s2")
+        write_review(fx, "r1.md", branch="feat/x", reviewed_at="2026-10-01T10:00:00Z", tier="Standard", round=1,
+                     verdict="Yes", user_decision="none", changed_lines=40, findings="critical=0 important=1")
+        rc, out, _ = fx.run("--has-baseline", "rt")
+        check("--has-baseline before a save: no (exit 0)", rc == 0 and out == "no\n", out)
+        rc, out, err = fx.run("--save-baseline", "rt", "--test-cmd", "pytest")
+        check("--save-baseline: exit 0, prints what it saved", rc == 0 and "saved" in out and "rt" in out, (rc, err))
+        rc, out, _ = fx.run("--has-baseline", "rt")
+        check("--has-baseline after it: yes", out == "yes\n", out)
+        d = load_saved(fx, "rt")
+        check("the saved file passes the schema check and has exactly the v1 keys",
+              M.baseline_problem(d) is None and set(d) == set(M.BASELINE_KEYS) and d["schema"] == "sumela-token-report/baseline v1",
+              sorted(d))
+        check("units are keyed by 16-hex ids, never by session id or file name",
+              len(d["sessions"]) == 2 and len(d["reviews"]) == 1 and all(re.fullmatch(r"[0-9a-f]{16}", k) for k in
+                                                                         list(d["sessions"]) + list(d["reviews"]))
+              and "s1" not in json.dumps(d) and "r1.md" not in json.dumps(d), list(d["sessions"]))
+        exported = base / "exported.json"
+        shutil.copy(str(baseline_file(fx, "rt")), str(exported))
+        rc, out, _ = fx.run("--drop-baseline", "rt")
+        check("--drop-baseline: dropped", rc == 0 and out == "dropped\n", out)
+        rc, out, _ = fx.run("--drop-baseline", "rt")
+        check("…again: absent, still exit 0 (a rollback step can run twice)", rc == 0 and out == "absent\n", out)
+        rc, out, err = fx.run("--import-baseline", str(exported))
+        check("--import-baseline of a v1 file: exit 0, copied in under its own name", rc == 0 and "copied" in out, (rc, err))
+        check("…and the round trip is exact", load_saved(fx, "rt") == d)
+        fx.run("--drop-baseline", "rt")
+
+        def mutated(fn, label):
+            m = json.loads(exported.read_text(encoding="utf-8"))
+            fn(m)
+            p = base / ("bad-%s.json" % label)
+            p.write_text(json.dumps(m) if not isinstance(m, str) else m, encoding="utf-8")
+            rc, out, err = fx.run("--import-baseline", str(p))
+            rc2, out2, _ = fx.run("--has-baseline", "rt")
+            check("schema rejects %s: exit 1, one generic line, nothing written" % label,
+                  rc == 1 and out == "" and len(err.strip().splitlines()) == 1 and out2 == "no\n", (rc, err, out2))
+        sid = next(iter(d["sessions"]))
+        rid = next(iter(d["reviews"]))
+        mutated(lambda m: m.update(zqextra=1), "an extra top-level key")
+        mutated(lambda m: m["sessions"][sid].update(zqextra=1), "an extra key in a session")
+        mutated(lambda m: m["reviews"][rid].update(branch_name="feat/x"), "an extra key in a review")
+        mutated(lambda m: m["sessions"][sid]["m"].update(zqmetric=[1, 1]), "an unknown metric")
+        mutated(lambda m: m["sessions"].update({"s1-raw-session-id": m["sessions"][sid]}), "a raw id")
+        mutated(lambda m: m["reviews"][rid].update(crit_imp="1"), "a string for a number")
+        mutated(lambda m: m["snapshot"].update(zqsnap=None), "an extra snapshot key")
+        mutated(lambda m: m["imported"].update(q14_failed_final_check_pct={"value": 1.0, "n": 2, "k": 1, "source": "x",
+                                                                          "note": "x"}), "an extra key in an import")
+        p = base / "bad-nan.json"
+        p.write_text(exported.read_text(encoding="utf-8").replace('"week": "', '"zq": NaN, "week": "', 1), encoding="utf-8")
+        rc, out, err = fx.run("--import-baseline", str(p))
+        check("schema rejects NaN and the key it came with: exit 1", rc == 1, err)
+        p = base / "other.json"
+        p.write_text('{"hello": 1}', encoding="utf-8")
+        rc, out, err = fx.run("--import-baseline", str(p))
+        check("an unknown JSON file: exit 1, not a baseline this tool knows", rc == 1 and "not a baseline" in err, err)
+        # a saved file changed on disk: every read checks it again
+        fx.run("--import-baseline", str(exported))
+        f = baseline_file(fx, "rt")
+        t = json.loads(f.read_text(encoding="utf-8"))
+        t["zqextra"] = "zqtampercanary"
+        f.write_text(json.dumps(t), encoding="utf-8")
+        rc, out, err = fx.run("--compare", "rt")
+        check("--compare against a tampered baseline: exit 1, no data printed",
+              rc == 1 and out == "" and "zqtampercanary" not in err and "schema" in err, (rc, err))
+        rc, out, _ = fx.run("--has-baseline", "rt")
+        check("…--has-baseline says no", out == "no\n", out)
+        rc, out, err = fx.run("--save-baseline", "rt")
+        check("…and --save-baseline refuses to merge into it (exit 1)", rc == 1, err)
+        rc, out, _ = fx.run("--drop-baseline", "rt")
+        check("…--drop-baseline removes it", out == "dropped\n", out)
+        for args in (["--save-baseline", "../x"], ["--save-baseline", ".x"], ["--compare", "a b"],
+                     ["--save-baseline", "a", "--compare", "a"], ["--share", "--split-at", "2026-10-01"],
+                     ["--import-baseline", "x", "--has-baseline", "x"], ["--split-at", "not-a-date"]):
+            rc, out, err = fx.run(*args)
+            check("usage error: %s" % " ".join(args), rc == 1 and "usage:" in err, (rc, err))
+    finally:
+        shutil.rmtree(str(base), ignore_errors=True)
+
+
+def day0_pair(label="pre-0.19.9"):
+    """A synthetic Day-0 research pair: the shapes the converter reads, numbers made up, canaries in
+    every field it must not keep."""
+    share = lambda k, n: {"k": k, "n": n, "share": k / float(n), "ci95": [0.0, 1.0]}
+    dist = lambda n, mean: {"n": n, "mean": mean, "p50": mean, "p90": mean, "min": 0, "max": 9}
+    quality = {
+        "schema": "zqresearch-quality/9", "label": label, "captured_at": "2026-09-30T00:00:00Z", "privacy": "zqday0canary",
+        "epochs": [["0.19.0", "zqday0canary"]], "data_window": {"transcripts": {"main_sessions_by_week": {"2026-W30": 3}}},
+        "headline": {"Q14_zqday0canary-2026-08-30": 0.5},
+        "metrics": {
+            "Q11": {"all_reports_incl_generated": {"changed_lines": 2000, "crit_imp": 30, "reports": 26, "reports_with_lines": 25,
+                                                   "confidence": "zq", "pooled_per_100_lines": 1.5},
+                    "by_week": {"zqday0canary": {"crit_imp": 1}}},
+            "Q12": {"reports": {"max_round_per_branch": dist(21, 1.8), "final_verdict_per_branch": {"zqday0canary": 1}}},
+            "Q13": {"per_report_rule_path_findings": dist(26, 0.1)},
+            "Q14": {"session_final_check": {"fail_share_of_classified": share(3, 24)},
+                    "commit_last_test_status": {"zqday0canary test": {"counts": {"fail": 1}}}},
+            "Q15": {"all_authors": {"with_fix_commit_14d": share(4, 40)}},
+            "Q16": {"handoff_prompts": {"since_marker_in_template": {"completeness_full": share(9, 12), "handoff_prompts": 12}}},
+            "Q17": {"procedure_read_earlier_in_session": share(10, 14)},
+            "Q18": {"implementer_returns": {"needs_context_or_blocked_per_task": dist(30, 0.2)},
+                    "plan_review_rounds": {"rounds_per_plan": dist(14, 2.5)}},
+            "context": {"zqday0canary": 1}}}
+    tokens = {"schema": "zqresearch-tokens/9", "label": label, "calibration": {"method": "zqday0canary"},
+              "totals": {"all": {"cr": 950, "inp": 10, "cc": 40, "n_req": 99}}, "corpus": {"zqday0canary": {}},
+              "source": {"main_sessions_with_requests": 30, "scope": "zqday0canary"},
+              "sessions": [{"n": 1, "week": "2026-W30", "epoch": "zqday0canary"}], "by_week": {"zqday0canary": {}}}
+    return quality, tokens
+
+
+def t_import_day0_roundtrip():
+    print("== t_import_day0_roundtrip")
+    base = tmpdir()
+    try:
+        fx = Fx(base)
+        basic_session(fx)
+        rc, out, err = fx.run("--import-baseline", "day0")
+        check("no Day-0 directory: exit 1, one generic line", rc == 1 and len(err.strip().splitlines()) == 1, err)
+        quality, tokens = day0_pair()
+        key = hashlib.sha256(str(fx.repo).encode("utf-8")).hexdigest()       # the full-length key, not R1-03's 16 hex
+        d0 = fx.state / "sumela" / key / "baseline"
+        d0.mkdir(parents=True)
+        (d0 / "quality-pre-0.19.9.json").write_text(json.dumps(quality), encoding="utf-8")
+        (d0 / "tokens-pre-0.19.9.json").write_text(json.dumps(tokens), encoding="utf-8")
+        (d0 / "README.md").write_text("zqday0canary notes\n", encoding="utf-8")
+        before = {p.name: p.read_bytes() for p in d0.iterdir()}
+        rc, out, err = fx.run("--import-baseline", "day0")
+        check("--import-baseline day0: exit 0, both files converted into the label's baseline",
+              rc == 0 and out.count("converted") == 2 and "pre-0.19.9" in out, (rc, err, out[-300:]))
+        check("…the Day-0 files are left as they were", {p.name: p.read_bytes() for p in d0.iterdir()} == before)
+        rc, out, _ = fx.run("--has-baseline", "pre-0.19.9")
+        check("--has-baseline pre-0.19.9: yes", out == "yes\n", out)
+        d = load_saved(fx, "pre-0.19.9")
+        imp = d.get("imported") or {}
+        want = {"q11_crit_imp_per_100_changed_lines": (1.5, 25, None), "q12_rounds_per_branch": (1.8, 21, None),
+                "q13_rule_findings_per_report": (0.1, 26, None), "q14_failed_final_check_pct": (12.5, 24, 3),
+                "q15_post_merge_fix_pct": (10.0, 40, 4), "q16_agent_full_pct": (75.0, 12, 9),
+                "q17_procedure_read_before_handoff_pct": (100.0 * 10 / 14, 14, 10),
+                "q18_needs_context_or_blocked_per_task": (0.2, 30, None), "q18_plan_review_rounds_per_plan": (2.5, 14, None),
+                "cache_read_share_pct": (95.0, 30, None)}
+        got = {k: (v["value"], v["n"], v["k"]) for k, v in imp.items()}
+        check("the converted numbers are exactly the Day-0 ones (shares as 100 k / n)",
+              set(got) == set(want) and all(abs(got[k][0] - want[k][0]) < 1e-9 and got[k][1:] == want[k][1:] for k in want),
+              got)
+        check("…sources are labelled", imp["cache_read_share_pct"]["source"] == "day0_tokens"
+              and imp["q14_failed_final_check_pct"]["source"] == "day0_quality")
+        check("…the converted baseline is a valid v1 file with no units", M.baseline_problem(d) is None
+              and not d["sessions"] and not d["reviews"])
+        raw = baseline_file(fx, "pre-0.19.9").read_text(encoding="utf-8")
+        check("nothing but the mapped numbers was kept (no canary, no Day-0 schema, label only as the name)",
+              "zqday0canary" not in raw and "zqresearch" not in raw and "2026-W30" not in raw, raw[:300])
+        if os.name != "nt":
+            check("the converted baseline is 0600",
+                  stat.S_IMODE(os.stat(str(baseline_file(fx, "pre-0.19.9"))).st_mode) == 0o600)
+        rc, out, err = fx.run("--import-baseline", str(d0 / "quality-pre-0.19.9.json"))
+        check("importing the quality file again by path: exit 0, the same aggregates",
+              rc == 0 and load_saved(fx, "pre-0.19.9")["imported"] == imp, err)
+        rc, rep, err = fx.json("--compare", "pre-0.19.9")
+        rows = sec(rep, "compare", "metrics") or {}
+        check("--compare against the Day-0 baseline: exit 0", rc == 0, err)
+        check("…an imported share resamples its k of n; any other imported aggregate is held fixed",
+              (rows.get("q14_failed_final_check_pct") or {}).get("baseline_kind") == "imported_share"
+              and (rows.get("q12_rounds_per_branch") or {}).get("baseline_kind") == "imported_fixed"
+              and (rows.get("cache_read_share_pct") or {}).get("baseline") == 95.0, {k: rows.get(k) for k in ("q14_failed_final_check_pct",)})
+        _, text, _ = fx.run("--compare", "pre-0.19.9")
+        check("…the text says when a baseline side is a fixed aggregate", "fixed aggregate" in text)
+        bad = json.loads(json.dumps(quality))
+        bad["label"] = "pre-bad"
+        bad["metrics"]["Q14"]["session_final_check"]["fail_share_of_classified"]["k"] = "3"
+        p = base / "quality-bad.json"
+        p.write_text(json.dumps(bad), encoding="utf-8")
+        rc, out, err = fx.run("--import-baseline", str(p))
+        rc2, out2, _ = fx.run("--has-baseline", "pre-bad")
+        check("a Day-0 block of the wrong type: exit 1 and nothing written", rc == 1 and out2 == "no\n", (rc, err))
+        bad["metrics"]["Q14"]["session_final_check"]["fail_share_of_classified"]["k"] = 30
+        p.write_text(json.dumps(bad), encoding="utf-8")
+        rc, out, err = fx.run("--import-baseline", str(p))
+        check("a share with k > n: exit 1", rc == 1, err)
+        nolabel = dict(quality, label="no label here")
+        p = base / "quality-pre-0.19.8.json"
+        p.write_text(json.dumps(nolabel), encoding="utf-8")
+        rc, out, err = fx.run("--import-baseline", str(p))
+        rc2, out2, _ = fx.run("--has-baseline", "pre-0.19.8")
+        check("an unusable label: the name comes from the file name", rc == 0 and out2 == "yes\n", (rc, err))
+    finally:
+        shutil.rmtree(str(base), ignore_errors=True)
+
+
+def t_share_has_no_paths_or_dates():
+    print("== t_share_has_no_paths_or_dates")
+    base = tmpdir()
+    try:
+        fx = build_canary_fixture(base)
+        write_review(fx, "2026-10-01T10-00-00Z-feat-zqbranchcanary-CNRY-4821.md", branch="feat/zqbranchcanary-CNRY-4821",
+                     reviewed_at="2026-10-01T10:00:00Z", tier="Deep", round=1, verdict="No", user_decision="none",
+                     reviewed_state="tree:" + "a" * 40, findings="critical=1 important=0",
+                     body="- r1.F1 zqreviewcanary .sumela/rules/zqrulecanary.md\n")
+        outs = {}
+        for args in (["--share"], ["--share", "--json"], ["--share", "--test-cmd", "zqtestcmdcanary run"]):
+            outs[" ".join(args)] = fx.run(*args)
+        rc, rep, err = fx.json("--share")
+        check("--share: exit 0", rc == 0, err)
+        check("--share: its own schema, one share section, no other section",
+              rep.get("schema") == "sumela-token-report/share v1" and set(rep.get("sections", {})) == {"share"}, sorted(rep))
+        leaves = []
+
+        def walk(o, key=None):
+            if isinstance(o, dict):
+                for k, v in o.items():
+                    leaves.append(("key", k))
+                    walk(v, k)
+            elif isinstance(o, list):
+                for v in o:
+                    walk(v, key)
+            else:
+                leaves.append((key, o))
+        walk(rep)
+        strings = [(k, v) for k, v in leaves if isinstance(v, str) and k != "key"]
+        check("the only strings are the schema, the status and ISO weeks",
+              all(k in ("schema", "status") or re.fullmatch(r"[0-9]{4}-W[0-9]{2}", v) for k, v in strings), strings)
+        keys = [v for k, v in leaves if k == "key"]
+        check("every key is snake_case or an ISO week",
+              all(re.fullmatch(r"[a-z][a-z0-9_]*", v) or re.fullmatch(r"[0-9]{4}-W[0-9]{2}", v) for v in keys),
+              [v for v in keys if not re.fullmatch(r"[a-z][a-z0-9_]*", v)][:5])
+        leaks = []
+        for label, (rc, out, err) in outs.items():
+            low = (out + err).lower()
+            leaks += ["%s: %s" % (label, c) for c in CANARIES + ["zqtestcmdcanary"] if c.lower() in low]
+            if re.search(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", out):
+                leaks.append(label + ": a date")
+            if str(base) in out or "/" in out.replace("sumela-token-report/share v1", ""):
+                leaks.append(label + ": a path")
+            for word in ("0.20.0", "2.1.300", "Bash", "claude-", "<dir>", "<page>", ".md"):
+                if word in out:
+                    leaks.append("%s: %s" % (label, word))
+        check("no canary, path, date, version, tool or model name in any --share output", not leaks, leaks[:10])
+        check("…and the outputs are ASCII", all(v[1].isascii() for v in outs.values()))
+        share = sec(rep, "share") or {}
+        check("--share carries counts and rates: sessions, reviews, a rate per gate metric, sessions by week",
+              (share.get("counts") or {}).get("sessions") == 1 and (share.get("counts") or {}).get("review_reports") == 1
+              and set(share.get("rates") or {}) == set(M.GATES) and sum((share.get("sessions_by_week") or {}).values()) == 1,
+              share.get("counts"))
+    finally:
+        shutil.rmtree(str(base), ignore_errors=True)
+
+
+def t_baseline_file_mode_0600():
+    print("== t_baseline_file_mode_0600")
+    if os.name == "nt":
+        print("  SKIP  POSIX file modes (Windows: the state directory is the user's %LOCALAPPDATA%)")
+        return
+    base = tmpdir()
+    try:
+        fx = Fx(base)
+        basic_session(fx)
+        fx.run()
+        fx.run("--compare", "modes")
+        check("a run that saves nothing writes no state (no unit-id key either)", not fx.state.exists())
+        old = os.umask(0o002)                   # a permissive umask must not widen the files
+        try:
+            rc, out, err = fx.run("--save-baseline", "modes")
+        finally:
+            os.umask(old)
+        f = baseline_file(fx, "modes")
+        check("--save-baseline: exit 0", rc == 0, err)
+        check("the baseline file is 0600", stat.S_IMODE(os.stat(str(f)).st_mode) == 0o600, oct(os.stat(str(f)).st_mode))
+        key = f.parent.parent / "unit-id.key"
+        check("the unit ids' key is 32 random bytes in hex, 0600, beside the baselines",
+              re.fullmatch(r"[0-9a-f]{64}\n", key.read_text(encoding="ascii")) is not None
+              and stat.S_IMODE(os.stat(str(key)).st_mode) == 0o600)
+        legacy = hashlib.sha256(("sumela-token-report/unit-ids\0%s\0" % fx.repo).encode("utf-8")).digest()
+        sid = next(iter(load_saved(fx, "modes")["sessions"]))
+        check("…and the ids are not keyed by anything a reader could guess (the install's path)",
+              sid != M.hmac.new(legacy, b"session\0s1", hashlib.sha256).hexdigest()[:16]
+              and sid == M.hmac.new(bytes.fromhex(key.read_text(encoding="ascii")), b"session\0s1", hashlib.sha256).hexdigest()[:16])
+        for d in (f.parent, f.parent.parent, f.parent.parent.parent):
+            check("…inside a 0700 directory (%s)" % d.name[:8], stat.S_IMODE(os.stat(str(d)).st_mode) == 0o700,
+                  oct(os.stat(str(d)).st_mode))
+        check("…under XDG_STATE_HOME/sumela/<16-hex key>/token-report/baselines/",
+              re.search(r"/sumela/[0-9a-f]{16}/token-report/baselines/modes\.json\Z", str(f)) is not None
+              and str(f).startswith(str(fx.state)), str(f))
+        os.chmod(str(f), 0o644)
+        fx.run("--save-baseline", "modes")
+        check("a weekly re-save restores 0600", stat.S_IMODE(os.stat(str(f)).st_mode) == 0o600)
+        exported = base / "exported.json"
+        shutil.copy(str(f), str(exported))
+        os.chmod(str(exported), 0o644)
+        fx.run("--drop-baseline", "modes")
+        fx.run("--import-baseline", str(exported))
+        check("an imported copy is 0600 whatever the source's mode", stat.S_IMODE(os.stat(str(f)).st_mode) == 0o600)
+        check("…and no temporary file is left", not [n for n in os.listdir(str(f.parent)) if "sumela-tmp" in n])
+    finally:
+        shutil.rmtree(str(base), ignore_errors=True)
+
+
+def t_compare_gate_rule_and_insufficient_sample():
+    print("== t_compare_gate_rule_and_insufficient_sample")
+    U = lambda k, n: [(1, 1)] * k + [(0, 1)] * (n - k)
+    side = M.side
+    cm = M.compare_metric
+    q14 = "q14_failed_final_check_pct"
+    r = cm(q14, 1, side(q14, U(0, 5)), side(q14, U(0, 5)))
+    check("below the minimum sample (5 < 20): insufficient_sample, never a pass", r["verdict"] == "insufficient_sample", r)
+    r = cm(q14, 1, side(q14, U(0, 25)), side(q14, U(0, 19)))
+    check("…on either side (19 now)", r["verdict"] == "insufficient_sample", r)
+    r = cm(q14, 1, side(q14, U(0, 400)), side(q14, U(0, 400)))
+    check("not_higher, both sides 0 of 400: pass (the interval is [0, 0])", r["verdict"] == "pass"
+          and r["interval_90"] == [0.0, 0.0] and r["margin"] == 5.0, r)
+    r = cm(q14, 1, side(q14, U(0, 30)), side(q14, U(1, 30)))
+    check("the gate rule: a 3.3 pp rise is inside the 5 pp margin, but the interval's upper bound is not: fail",
+          r["verdict"] == "fail" and r["delta"] < r["margin"] < r["degradation_upper_90"], r)
+    r = cm(q14, 1, side(q14, U(10, 200)), side(q14, U(30, 200)))
+    check("a clear rise (5% to 15%): fail", r["verdict"] == "fail" and r["interval_90"][0] > 0, r)
+    a15 = "a15_continuity_pct"
+    r = cm(a15, 2, side(a15, U(380, 400)), side(a15, U(390, 400)))
+    check("not_lower (A15 in Release 2), better now: pass", r["verdict"] == "pass", r)
+    r = cm(a15, 2, None, side(a15, U(30, 30)))
+    check("…without a baseline: no_baseline", r["verdict"] == "no_baseline", r)
+    r = cm(a15, 1, None, side(a15, U(30, 30)))
+    check("an absolute floor (A15 >= 90% in Release 1) needs no baseline: 30 of 30 passes", r["verdict"] == "pass", r)
+    r = cm(a15, 1, None, side(a15, U(28, 30)))
+    check("…28 of 30 (93%) fails: the interval's lower end is below 90", r["verdict"] == "fail", r)
+    cr = "cache_read_share_pct"
+    r = cm(cr, 1, None, side(cr, [(97, 100)] * 25))
+    check("cache-read share 97% in 25 sessions: pass (at least 95)", r["verdict"] == "pass", r)
+    r = cm(cr, 1, None, side(cr, [(97, 100)] * 24 + [(50, 100)]))
+    check("…one session at 50%: fail", r["verdict"] == "fail", r)
+    r = cm("a5_failed_wiki_reads_at_boot_per_session", 1, None, side("a5_failed_wiki_reads_at_boot_per_session", [(0, 1)] * 19 + [(1, 1)]))
+    check("A5 at most 0: one failed boot read in 20 sessions fails", r["verdict"] == "fail", r)
+    q11 = "q11_crit_imp_per_100_changed_lines"
+    units = [(2, 3.0)] * 25
+    r = cm(q11, 1, side(q11, units), side(q11, units))
+    check("Q11 in Release 1: reported, with its delta", r["verdict"] == "reported" and r["delta"] == 0.0, r)
+    r = cm(q11, 2, side(q11, units), side(q11, [(1, 3.0)] * 25))
+    check("Q11 in Release 2 (not lower, 10% of the baseline): half the yield fails", r["verdict"] == "fail"
+          and abs(r["margin"] - 0.1 * 2.0 / 3) < 1e-9, r)
+    r = cm(q14, 1, side(q14, U(1, 30)), None)
+    check("no current data: not_computable (never a pass)", r["verdict"] == "not_computable", r)
+    ti = "turn_inflation_requests_per_completed_task"
+    r = cm(ti, 1, side(ti, [(10, 0)] * 25), side(ti, [(10, 0)] * 25))
+    check("a ratio with no denominator (no completed task): not_computable", r["verdict"] == "not_computable", r)
+    imp = {q14: {"value": 10.0, "n": 30, "k": 3, "source": "day0_quality"},
+           "q12_rounds_per_branch": {"value": 1.5, "n": 25, "k": None, "source": "day0_quality"}}
+    s = side(q14, None, imp)
+    check("an imported share is its k of n exactly", s["kind"] == "imported_share" and s["value"] == 10.0 and s["n"] == 30, s)
+    s = side("q12_rounds_per_branch", None, imp)
+    check("…another imported aggregate is held fixed", s["kind"] == "imported_fixed" and s["units"] is None, s)
+    r1 = cm(q14, 1, side(q14, U(3, 40)), side(q14, U(4, 40)))
+    r2 = cm(q14, 1, side(q14, U(3, 40)), side(q14, U(4, 40)))
+    check("the bootstrap is seeded per metric: the same input, the same interval", r1 == r2)
+    check("release_of: 0.20.x is 1, 0.21.x is 2, 0.22 and later 3, unknown 1",
+          [M.release_of(v) for v in ("0.20.0", "0.20.9", "0.21.3", "0.22.0", "0.23.1", None, "x")] == [1, 1, 2, 3, 3, 1, 1])
+    check("the gate table holds spec 6.1's margins and minimum samples",
+          M.GATES[q14][2:] == (("pp", 5.0), 20) and M.GATES["q16_handoff_complete_pct"][2:] == (("pp", 5.0), 10)
+          and M.GATES[q11][2:] == (("rel", 10.0), 20) and M.GATES[ti][2:] == (("rel", 5.0), 20)
+          and M.GATES["q18_needs_context_or_blocked_per_task"][2:] == (("rel", 10.0), 20)
+          and M.GATES["a16_lookup_before_planning_artifact_pct"][1] == {1: ("min", 90.0)})
+    # acceptance: --save-baseline, then --compare on the same fixture, prints zero deltas
+    base = tmpdir()
+    try:
+        fx = Fx(base)
+        for i in range(3):
+            t = fx.tx("c%d" % i)
+            t.snapshot()
+            t.contract()
+            t.tool("Bash", {"command": "pytest"}, "Exit code 1" if i == 0 else "ok", is_error=i == 0)
+            t.say("done")
+            fx.session(t)
+        write_review(fx, "r.md", branch="feat/x", reviewed_at="2026-10-01T10:00:00Z", tier="Deep", round=2,
+                     user_decision="none", changed_lines=80, findings="critical=1 important=1")
+        rc, out, err = fx.run("--save-baseline", "acc", "--test-cmd", "pytest")
+        check("acceptance: --save-baseline exits 0", rc == 0, err)
+        rc, rep, err = fx.json("--compare", "acc", "--test-cmd", "pytest")
+        rows = sec(rep, "compare", "metrics") or {}
+        both = {k: v for k, v in rows.items() if v.get("baseline") is not None and v.get("current") is not None}
+        check("acceptance: --compare exits 0 and compares every metric of the table, plus Q20",
+              rc == 0 and set(rows) == set(M.GATES) | {"q20_zombies"}, (rc, err))
+        check("acceptance: zero deltas on every metric with both sides (%d metrics)" % len(both),
+              len(both) >= 6 and all(v["delta"] == 0 for v in both.values()), {k: v["delta"] for k, v in both.items()})
+        check("…a 3-session window is insufficient for every gated metric, so the gate is incomplete, not pass",
+              sec(rep, "compare", "gate") == "incomplete"
+              and all(v["verdict"] != "pass" for v in rows.values() if v["rule"] in ("not_higher", "not_lower")), sec(rep, "compare", "gate"))
+        _, text, _ = fx.run("--compare", "acc", "--test-cmd", "pytest")
+        check("acceptance: the text prints 'delta 0' on those lines",
+              sum(1 for ln in text.split("\n") if "; delta 0 " in ln) == len(both), text[-800:])
+        rc, rep, err = fx.json("--compare", "nosuch")
+        check("--compare with no such baseline: exit 1", rc == 1, err)
+        q14_of = lambda d: sorted(tuple(v["m"].get("q14_failed_final_check_pct") or ()) for v in d["sessions"].values())
+        a = load_saved(fx, "acc")
+        rc, out, err = fx.run("--save-baseline", "acc")
+        b = load_saved(fx, "acc")
+        check("a weekly save that forgot --test-cmd keeps the Q14 numbers of the sessions it saves again",
+              rc == 0 and q14_of(b) == q14_of(a) == [(0, 1), (0, 1), (1, 1)] and b["test_cmd_set"] == a["test_cmd_set"], (err, q14_of(b)))
+        rc, out, err = fx.run("--save-baseline", "acc", "--test-cmd", "python -m pytest")
+        check("…and one with another --test-cmd set is refused (exit 1, the baseline unchanged)",
+              rc == 1 and "test-cmd" in err and load_saved(fx, "acc") == b, err)
+    finally:
+        shutil.rmtree(str(base), ignore_errors=True)
+
+
+def t_q16_mechanical():
+    print("== t_q16_mechanical")
+    base = tmpdir()
+    try:
+        fx = Fx(base)
+        r = str(fx.root)
+        br, key = "feat/zq16", "2026-10-14-zq16task"
+        tasks = fx.root / "docs" / "second-brain" / "wiki" / "_tasks"
+        tasks.mkdir(parents=True)
+        (tasks / (key + ".md")).write_text("---\ntype: task\nstatus: active\n---\n\n# Task\n\n## Continue Point\n\n### %s\n"
+                                           "- 2026-10-14 · next\n" % br, encoding="utf-8")
+        (fx.root / ".sumela" / "memory-plugins" / "qdrant-session-memory").mkdir(parents=True)
+        block = ("### Task Ground Rules — in force for this task (from docs/second-brain/wiki/_tasks/%s.md)\n"
+                 "- R1 · 2026-10-14 · user · no new dependencies — keep the footprint\n"
+                 "- R2 · 2026-10-14 · user · tests first — always\n" % key)
+        wiki = "bash scripts/sumela-wiki.sh "
+
+        def handoff(rules):
+            return ("## Session Handoff — 2026-10-14\n\n### Continue Point\nnext: the parser\n\n### Task Ground Rules\n"
+                    + rules + "\n### Handoff Completeness\nFull\n" + "context " * 200)
+
+        def sess(sid, branch=br, show=True, summary=True, ingest=True, cont=True, text=None):
+            t = fx.tx(sid, branch=branch)
+            t.contract()
+            if show:
+                t.tool("Bash", {"command": wiki + "task show --task %s --handoff-block" % key}, block)
+            if summary:
+                t.tool("Write", {"file_path": r + "/docs/second-brain/wiki/session-summaries/2026-10-14-%s.md" % sid,
+                                 "content": "summary"}, "ok")
+            if ingest:
+                t.tool("Bash", {"command": "python3 .sumela/memory-plugins/qdrant-session-memory/scripts/session-ingest.py"},
+                       "ingested 3 chunks")
+            if cont:
+                t.tool("Bash", {"command": wiki + "task continue \"wire the CLI\""}, "ok")
+            t.say(text if text is not None else handoff(block))
+            fx.session(t)
+        sess("h1")                                                            # complete
+        sess("h2", text=handoff(block + "- R9 · added by hand\n"))       # the rules were edited by hand
+        sess("h3", cont=False)                                               # no task continue
+        sess("h4", ingest=False)                                             # the summary was not ingested
+        sess("h5", show=False)                                               # no --handoff-block in the session
+        sess("h6", branch="feat/norecord", show=False)                       # no record, no block: does not qualify
+        sess("h7", text=handoff(block.split("\n", 1)[1]))                    # the block pasted under the template heading
+        rc, rep, err = fx.json()
+        q16 = sec(rep, "quality", "q16_handoff_completeness") or {}
+        check("exit 0", rc == 0, err)
+        check("6 qualifying handoffs (the session without a record or a block call does not qualify), 2 complete",
+              q16.get("qualifying_handoffs") == 6 and (q16.get("complete") or {}).get("k") == 2, q16)
+        check("the rules block equals --handoff-block's output in 4 (an extra rule, or no block call, breaks it)",
+              q16.get("rules_block_equals_handoff_block") == 4, q16)
+        check("summary written and ingested in 5 sessions, Continue Point updated in 5",
+              q16.get("sessions_with_summary_written_and_ingested") == 5 and q16.get("sessions_with_continue_point_updated") == 5, q16)
+        check("the agent's own Full is reported beside it: 7 of 7 template handoffs",
+              (q16.get("agent_full_share") or {}).get("k") == 7 and (q16.get("agent_full_share") or {}).get("n") == 7, q16)
+        v = sec(rep, "quality", "gate_inputs", "q16_handoff_complete_pct") or {}
+        check("Q16 gate input: 2 of 6 handoffs, insufficient below 10", abs((v.get("value") or 0) - 100.0 / 3) < 1e-5
+              and v.get("n") == 6 and v.get("status") == "insufficient_sample", v)
+        rc, out, _ = fx.run()
+        check("the rules text, the record key and the branch never print",
+              not any(c in out for c in ("no new dependencies", "zq16", "R9")), out[-300:])
+        # an install as of v0.20.0: no record, no block call
+        base2 = base / "old"
+        fx2 = Fx(base2)
+        t = fx2.tx("o1")
+        t.contract()
+        t.say(handoff("- R1 · a rule\n"))
+        fx2.session(t)
+        rc, rep, err = fx2.json()
+        q16 = sec(rep, "quality", "q16_handoff_completeness") or {}
+        v = sec(rep, "quality", "gate_inputs", "q16_handoff_complete_pct") or {}
+        check("no task record and no --handoff-block: Q16 is not computable",
+              q16.get("status") == "not_computable" and q16.get("reason") == "no_task_record_or_handoff_block"
+              and v.get("status") == "not_computable" and v.get("value") is None, (q16, v))
+        fx2.run("--save-baseline", "old")
+        rc, rep, err = fx2.json("--compare", "old")
+        check("…and its comparison says not_computable, never pass",
+              (sec(rep, "compare", "metrics", "q16_handoff_complete_pct") or {}).get("verdict") == "not_computable")
+    finally:
+        shutil.rmtree(str(base), ignore_errors=True)
+
+
+def t_weekly_baseline_merge_is_idempotent():
+    print("== t_weekly_baseline_merge_is_idempotent")
+    base = tmpdir()
+    try:
+        fx = Fx(base)
+        basic_session(fx, sid="w1")
+        basic_session(fx, sid="w2", t0=datetime(2026, 10, 8, 9, 0, 0, tzinfo=UTC))
+        fx.git("checkout", "-q", "-b", "feat/w")
+        (fx.root / "src" / "w.txt").write_text("1\n2\n3\n")
+        fx.git("add", "-A")
+        fx.git("commit", "-qm", "w")
+        tree = fx.git("rev-parse", "HEAD^{tree}").strip()
+        fx.git("checkout", "-q", "main")
+        write_review(fx, "ra.md", branch="feat/a", reviewed_at="2026-10-01T10:00:00Z", tier="Deep", round=1,
+                     changed_lines=30, findings="critical=1 important=0")
+        write_review(fx, "rb.md", branch="feat/w", reviewed_at="2026-10-02T10:00:00Z", tier="Deep", round=1,
+                     reviewed_state="tree:" + tree, findings="critical=0 important=1")
+        strip = lambda d: {k: v for k, v in d.items() if k != "updated_utc"}
+        rc, out, err = fx.run("--save-baseline", "wk")
+        a = load_saved(fx, "wk")
+        rc2, out2, err2 = fx.run("--save-baseline", "wk")
+        b = load_saved(fx, "wk")
+        check("two saves of the same window: exit 0 twice, the same baseline (only updated_utc moves)",
+              rc == 0 and rc2 == 0 and strip(a) == strip(b), (err, err2))
+        check("…and the second save reports nothing new", "sessions_new: 0" in out2 and "reviews_new: 0" in out2, out2[-500:])
+        rb = [v for v in a["reviews"].values() if v["changed_lines"] == 3]
+        check("the git-derived changed_lines of rb is captured (3)", len(rb) == 1, a["reviews"])
+        # a week later: ra was pruned, rb's tree was gc'd, a new session ran
+        (fx.root / ".sumela" / "reviews" / "ra.md").unlink()
+        write_review(fx, "rb.md", branch="feat/w", reviewed_at="2026-10-02T10:00:00Z", tier="Deep", round=1,
+                     reviewed_state="tree:" + "d" * 40, findings="critical=0 important=1")
+        basic_session(fx, sid="w3", t0=datetime(2026, 10, 15, 9, 0, 0, tzinfo=UTC))
+        rc, out, err = fx.run("--save-baseline", "wk")
+        c = load_saved(fx, "wk")
+        check("the weekly save adds the new session and keeps the pruned report",
+              rc == 0 and len(c["sessions"]) == 3 and len(c["reviews"]) == 2 and "sessions_new: 1" in out, (err, out[-400:]))
+        check("…and keeps the changed_lines of the review whose tree is gone",
+              sorted(v["changed_lines"] for v in c["reviews"].values()) == [3, 30], c["reviews"])
+        check("…while the older units are unchanged", all(c["sessions"][k] == v for k, v in a["sessions"].items()))
+        fx.run("--save-baseline", "wk")
+        d = load_saved(fx, "wk")
+        check("saving again is idempotent", strip(c) == strip(d))
+        rc, out, err = fx.run("--save-baseline", "wk", "--until", "2026-10-02")
+        e = load_saved(fx, "wk")
+        check("a save over a shorter window loses nothing", rc == 0 and strip(e) == strip(d), err)
+        check("the merge keeps created_utc", e["created_utc"] == a["created_utc"])
+        rc, out, err = fx.run("--save-baseline", "early", "--split-at", "2026-10-08")
+        f = load_saved(fx, "early")
+        check("--save-baseline --split-at saves only the part before the split (w1; ra was pruned, rb is before it)",
+              rc == 0 and len(f["sessions"]) == 1 and len(f["reviews"]) == 1, (err, len(f["sessions"])))
+        rc, rep, err = fx.json("--compare", "early", "--split-at", "2026-10-08")
+        check("--compare --split-at compares the part from the split (2 sessions) with the baseline (1)",
+              rc == 0 and sec(rep, "compare", "current_sessions") == 2 and sec(rep, "compare", "baseline_sessions") == 1,
+              (err, sec(rep, "compare", "current_sessions")))
+        (fx.root / ".sumela" / "VERSION").write_text("0.20.1\n")
+        gitd(fx, "2026-10-10T00:00:00Z", "commit", "-qam", "upgrade")
+        rc, rep, err = fx.json("--split-at", "0.20.1")
+        check("--split-at a version: split at the first commit whose .sumela/VERSION reached it (2 sessions before, 1 from)",
+              rc == 0 and sec(rep, "compare", "baseline_sessions") == 2 and sec(rep, "compare", "current_sessions") == 1
+              and sec(rep, "compare", "split_week") == "2026-W41", (err, sec(rep, "compare", "split_week")))
+        rc, out, err = fx.run("--split-at", "9.9.9")
+        check("--split-at a version no commit reaches: exit 1", rc == 1, err)
+    finally:
+        shutil.rmtree(str(base), ignore_errors=True)
+
+
+def t_git_derived_metrics():
+    print("== t_git_derived_metrics (Q15, Q20, A18, A19)")
+    base = tmpdir()
+    try:
+        fx = Fx(base)
+        basic_session(fx)
+
+        def commit(when, files, msg, cwd=None):
+            root = Path(cwd) if cwd else fx.root
+            for rel, text in files.items():
+                p = root / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(text, encoding="utf-8")
+            gitd(fx, when, "add", "-A", cwd=cwd)
+            gitd(fx, when, "commit", "-qm", msg, cwd=cwd)
+
+        def record(name, status, branch):
+            return {"docs/second-brain/wiki/_tasks/%s.md" % name:
+                    "---\ntype: task\nstatus: %s\n---\n\n# Task\n\n## Continue Point\n\n### %s\n- next\n" % (status, branch)}
+
+        def merge(when, branch):
+            gitd(fx, when, "merge", "-q", "--no-ff", "-m", "Merge branch '%s'" % branch, branch)
+        commit("2026-09-01T08:00:00Z", dict(record("2026-09-01-zqe", "active", "feat/zqe"), **record("2026-09-01-zqf", "done", "feat/zqf")),
+               "records")
+        commit("2026-09-01T09:00:00Z", {"docs/second-brain/artifacts/specs/2026-09-01-zqspec-a.md": "a",
+                                        "docs/second-brain/artifacts/specs/2026-09-02-zqspec-b.md": "b",
+                                        "docs/second-brain/artifacts/specs/2026-09-03-zqspec-c.md": "c",
+                                        "docs/second-brain/wiki/topic-zq.md": "# Topic\n\n## Sources\n- [[2026-09-01-zqspec-a]]\n"
+                                        "- docs/second-brain/artifacts/specs/2026-09-02-zqspec-b.md\n\n## Notes\n2026-09-03-zqspec-c\n",
+                                        "docs/second-brain/wiki/session-summaries/s.md": "## Sources\n2026-09-03-zqspec-c\n"},
+               "specs and pages")
+        fx.git("checkout", "-q", "-b", "feat/zqa")
+        commit("2026-09-02T10:00:00Z", {"src/x.py": "x = 1\n"}, "x")
+        commit("2026-09-04T10:00:00Z", record("2026-09-02-zqa", "active", "feat/zqa"), "record")
+        fx.git("checkout", "-q", "main")
+        merge("2026-09-07T10:00:00Z", "feat/zqa")
+        commit("2026-09-10T10:00:00Z", {"src/x.py": "x = 2\n"}, "fix: correct x")
+        fx.git("checkout", "-q", "-b", "feat/zqb")
+        commit("2026-09-12T10:00:00Z", {"src/y.py": "y = 1\n"}, "y")
+        fx.git("checkout", "-q", "main")
+        merge("2026-09-14T10:00:00Z", "feat/zqb")
+        fx.git("checkout", "-q", "-b", "feat/zqd")
+        commit("2026-10-19T10:00:00Z", {"src/z.py": "z = 1\n"}, "z")
+        fx.git("checkout", "-q", "main")
+        merge("2026-10-20T10:00:00Z", "feat/zqd")
+        # an in-flight task branch in a linked worktree, pushed: its record block lands half-way
+        wt = base / "wt-zqc"
+        fx.git("worktree", "add", "-q", "-b", "feat/zqc", str(wt), "main")
+        commit("2026-09-20T10:00:00Z", {"src/c.py": "c = 1\n"}, "c1", cwd=wt)
+        commit("2026-09-22T10:00:00Z", record("2026-09-20-zqc", "active", "feat/zqc"), "c2", cwd=wt)
+        commit("2026-09-24T10:00:00Z", {"src/c.py": "c = 2\n"}, "c3", cwd=wt)
+        bare = base / "remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True, env=fx.env())
+        fx.git("remote", "add", "origin", str(bare))
+        fx.git("push", "-q", "origin", "main", "feat/zqc")
+        fx.git("fetch", "-q", "origin")
+        rc, rep, err = fx.json("--since", "2026-09-01", "--until", "2026-10-26")
+        q = sec(rep, "quality") or {}
+        check("exit 0, every git input read", rc == 0 and q.get("git_or_file_inputs_failed") == 0, (err, q.get("git_or_file_inputs_failed")))
+        q15 = q.get("q15_post_merge_fixes") or {}
+        check("Q15: 3 merges; the youngest is censored; a fix touched the first one's files within 14 days: 1 of 2",
+              q15.get("merges") == 3 and q15.get("censored_younger_than_14_days") == 1
+              and (q15.get("with_a_fix_within_14_days") or {}).get("k") == 1
+              and (q15.get("with_a_fix_within_14_days") or {}).get("n") == 2 and q15.get("status") == "reported_only", q15)
+        q20 = q.get("q20_zombies") or {}
+        check("Q20: 3 records on the base, 2 active; one whose branch merged 7+ days ago is a zombie",
+              (q20.get("task_records_on_base"), q20.get("active_on_base"), q20.get("zombies")) == (3, 2, 1), q20)
+        a18 = q.get("a18_in_flight_coverage") or {}
+        check("A18: one pushed task branch, its record visible for 2 of its 4 committed days (50%)",
+              a18.get("pushed_task_branches") == 1 and abs((a18.get("visible_share_of_lifetime_pct") or 0) - 50.0) < 1e-6
+              and a18.get("overlap_flag_precision") == "not_computable", a18)
+        a19 = q.get("a19_synthesis_coverage") or {}
+        check("A19: 2 of 3 specs named in a topic page's ## Sources (not in another section, not in a summary)",
+              (a19.get("specs_on_base"), a19.get("specs_referenced")) == (3, 2) and abs((a19.get("share_pct") or 0) - 200.0 / 3) < 1e-5,
+              a19)
+        rc, out, _ = fx.run("--since", "2026-09-01", "--until", "2026-10-26")
+        check("branch, record, spec and page names never print", not re.search(r"zq[a-f]\b|zqspec|topic-zq|zqc|zqa", out), out[-300:])
+        rc, rep, err = fx.json("--since", "2026-09-01", "--until", "2026-10-26", "--save-baseline", "git")
+        d = load_saved(fx, "git")
+        check("the baseline keeps the merges (fix or censored) and the Q20, A18, A19 snapshot",
+              len(d["merges"]) == 3 and sorted(str(v["fix_14d"]) for v in d["merges"].values()) == ["False", "None", "True"]
+              and d["snapshot"]["q20"]["zombies"] == 1 and d["snapshot"]["a19"]["specs_referenced"] == 2, d["snapshot"])
+        rc, rep, err = fx.json("--compare", "git", "--since", "2026-09-01", "--until", "2026-10-26")
+        z = sec(rep, "compare", "metrics", "q20_zombies") or {}
+        check("Q20 in a comparison: one zombie fails its target of 0", z.get("verdict") == "fail" and z.get("current") == 1, z)
+        # an input of an unexpected shape costs its metric, never the report
+        saved = M.merge_units
+
+        def odd(*a, **k):
+            raise ValueError("zqshapecanary")
+        M.merge_units = odd
+        try:
+            with in_process(fx):
+                rc, out, err = call_main(["--json", "--since", "2026-09-01", "--until", "2026-10-26"])
+        finally:
+            M.merge_units = saved
+        rep = json.loads(out) if out else {}
+        check("a failing git input: the report still exits 0, Q15 is not computable, the failure is counted",
+              rc == 0 and sec(rep, "quality", "q15_post_merge_fixes", "status") == "not_computable"
+              and sec(rep, "quality", "git_or_file_inputs_failed") == 1 and "zqshapecanary" not in out + err, (rc, err))
+    finally:
+        shutil.rmtree(str(base), ignore_errors=True)
+
+
 def main():
     if not SCRIPT.is_file():
         print("FAIL: %s missing" % SCRIPT)
@@ -1550,7 +2459,11 @@ def main():
               t_digest_and_boot_reads_detected, t_a15_not_satisfied_by_bootstrap_digest_alone,
               t_planning_lookups_and_task_records, t_handoffs_and_continuation, t_sumela_session_filter, t_linked_worktree_transcripts,
               t_malformed_lines_counted_not_fatal, t_hostile_text_stays_linear, t_research_model_by_hand, t_static_footprint, t_wrappers,
-              t_core_manifest_matches_source):
+              t_core_manifest_matches_source,
+              t_review_frontmatter_aggregates, t_q11_not_computable_when_tree_gone, t_test_cmd_prefix_failures,
+              t_baseline_roundtrip_and_schema_rejects_extra_keys, t_import_day0_roundtrip, t_share_has_no_paths_or_dates,
+              t_baseline_file_mode_0600, t_compare_gate_rule_and_insufficient_sample, t_q16_mechanical,
+              t_weekly_baseline_merge_is_idempotent, t_git_derived_metrics):
         try:
             t()
         except Exception as e:      # a crashing case is a failure, never a skip

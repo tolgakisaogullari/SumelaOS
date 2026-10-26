@@ -3,8 +3,9 @@
 # The PowerShell twin of sumela-token-report.sh, for Windows PowerShell 5.1 and pwsh 7. The token
 # report (SumelaOS v0.20.0+) is an optional tool: Python 3.9 or later, the standard library only,
 # always run isolated (-I). It runs on demand only, never from a git hook, the bootstrap or CI.
-# It reads this install's local Claude Code transcripts, makes no network call, writes no file
-# and prints aggregates (ASCII) to stdout. The options and the privacy contract:
+# It reads this install's local Claude Code transcripts, makes no network call and prints
+# aggregates (ASCII) to stdout; it writes only what --save-baseline and --import-baseline save,
+# into the per-developer state directory. The options and the privacy contract:
 #   powershell -File scripts\sumela-token-report.ps1 --help
 #   (the header of scripts/sumela-token-report.py documents every section and metric)
 #

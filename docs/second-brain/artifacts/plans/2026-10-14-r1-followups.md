@@ -25,6 +25,7 @@ findings were applied; these minor ones were not.
 | R1-03 | via R1-04 | The provenance library does not clean up its own scratch directory when interrupted (R1-04 routes template-less `mktemp -d` into its work dir as a workaround) |
 | R1-31 | review 6 | Pre-existing: an extra ingest dir that contains the wiki brings back `_INDEX`, `_LOG`, `_SEARCH_INDEX`, `_SCHEMA` and `_improvement-queue/` (apply the resolved-path exclusion to the wiki-only exclusions too) |
 | R1-11 | review | `context-handoff/SKILL.md` step 3 still says `auto-update-memory.py` "Writes real maintenance/sync results to `_LOG.md`" and warns of `_LOG.md` churn; since R1-11 its status line goes to `.sumela/.memory-sync.log` only. The edit needs a normative-floor retirement row (R1-14 at the latest) |
+| R1-15 | R1-10 review | Decide before S1. (1) The §3.3 gate rule, which `--compare` follows literally, fails identical data at §6.1's minimum samples: a 5 pp margin on a 10% share needs about 200 sessions a side (identical 3 of 30 for Q14 gives an upper bound of 13 pp; identical 16 of 20 for Q16 fails too), and an absolute floor fails unless the interval's lower end clears it (A4 19 of 20, A15 28 of 30 fail). Options: wider margins, larger samples, or a different interval level. (2) Q14 reads exit codes only (§4.G). A run whose exit code a pipe or a later command decides (`\| tail` without pipefail, `; echo`, `&& git commit`) is now unclassified rather than a pass. The flagship's test runs are usually piped, so Q14 may stay `insufficient_sample` there unless test commands set pipefail. The Day-0 Q14 share came from output markers, so a comparison with it is loose. A rejected or `<tool_use_error>` test call still counts as a fail |
 
 ## B. Pre-existing defects found during Release 1 work
 
@@ -85,8 +86,6 @@ findings were applied; these minor ones were not.
 - **R1-06 must:** add the v0.20 updater marker (`Write-SumelaRecord`) to `update.ps1` (without it
   a release would never install its own PowerShell updater), and mirror R1-04's
   `--allow-untagged-source`, exit 6 (re-run pending) and the temporary-index HEAD read.
-- **R1-10 must:** import the Day-0 baseline, which sits under the full-length sha256 state key,
-  not R1-03's 16-character key.
 - **Release tasks (R1-14/R1-32/R1-41) must:** keep the token report's framework-file manifest
   current (it fails once VERSION passes the last tag), and add a scripted equivalent for any new
   `run: -` migration step (the notes e2e names it otherwise).

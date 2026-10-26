@@ -4,8 +4,9 @@
 #
 # The token report (SumelaOS v0.20.0+) is an optional tool: Python 3.9 or later, the standard
 # library only, always run isolated (-I). It runs on demand only, never from a git hook, the
-# bootstrap or CI. It reads this install's local Claude Code transcripts, makes no network call,
-# writes no file and prints aggregates to stdout. The options and the privacy contract:
+# bootstrap or CI. It reads this install's local Claude Code transcripts, makes no network call
+# and prints aggregates to stdout; it writes only what --save-baseline and --import-baseline save,
+# into the per-developer state directory. The options and the privacy contract:
 #   bash scripts/sumela-token-report.sh --help
 #   (the header of scripts/sumela-token-report.py documents every section and metric)
 #
