@@ -136,6 +136,12 @@
 #   t75  --resolve refuses while a merged file is back to its base (git checkout, git stash), 0 0 rows too
 #   t76  a merged file edited before --resolve needs one re-plan and re-apply, and no more
 #   t77  --plan-check and --apply-plan of a complete upgrade's plan say so (exit 0); a newer release's: exit 4
+# update.ps1 runs this updater (R1-06):
+#   t78  a v0.19 port of update.ps1 is replaced (.bak kept); a patched one kept by --take local, or a
+#        release's pre-0.20 one (floor), is named as an updater that overwrites forks
+#   t79  --recover-forks never restores a pre-0.20 update.sh or update.ps1 (floor rows)
+#   t80  a relative --source is found from where the updater runs, not from the install root
+#   t81  a run through update.ps1 prints the commands to run next in its PowerShell form
 # The pty cases need python3 and a Unix pty: skipped otherwise. t28b's shallow part and t32 are
 # skipped on Windows (file:// to an MSYS path), and so is t37's run without Python (a PATH of links).
 #
@@ -1870,14 +1876,14 @@ t24_undo_plan_restores_tree() {
 # --- t25 ---------------------------------------------------------------------------------
 t25_rollback_to_keeps_updater_floor() {
   local d="$WORK/t25" rc; local up="$d/up" c="$d/c" U=scripts/update.sh L=scripts/lib/sumela-provenance.sh
-  fx_upstream "$up"; fx_updater_stub "$up/$U" 0.19; fx_release "$up" 0.19.0
-  release_updater "$up" 0.20.0
+  fx_upstream "$up"; fx_updater_stub "$up/$U" 0.19; ps1_port "$up/$W" 0.19; fx_release "$up" 0.19.0
+  release_updater "$up" 0.20.0; cp "$REPO_ROOT/$W" "$up/$W"
   fx_set_line "$up/$A" 25 "alpha upstream twenty-five"; mkdir -p "$up/.sumela/skills/delta"; fx_lines delta 30 > "$up/$D"
   fx_release "$up" 0.20.0
   fx_consumer "$c" "$up" v0.20.0
   fx_set_line "$c/$A" 3 "alpha local three"; fx_set_line "$c/$B" 3 "beta local three"; fx_commit "$c" forks
   fx_record_v2 "$c" 0.20.0 "$(git -C "$up" rev-parse v0.20.0)" "$D" "$G"
-  cp "$c/$U" "$d/updater.before"; cp "$c/$L" "$d/lib.before"; cp "$c/$B" "$d/beta.before"
+  cp "$c/$U" "$d/updater.before"; cp "$c/$L" "$d/lib.before"; cp "$c/$B" "$d/beta.before"; cp "$c/$W" "$d/ps1.before"
   fx_update "$c" "$up" "$d/l0" --rollback-to 0.20.0 --yes; rc=$?
   expect_rc "t25: the installed version is no rollback (exit 1)" 1 "$rc" "$d/l0"
   fx_update "$c" "$up" "$d/l1" --rollback-to 0.18.0 --yes; rc=$?
@@ -1896,6 +1902,8 @@ t25_rollback_to_keeps_updater_floor() {
   in_list "t25: ... kept: updater-floor" "$(rec "$c" kept)" "$U${TAB}updater-floor"
   same_bytes "t25: ... and the library it sources" "$d/lib.before" "$c/$L"
   in_list "t25: ... kept: updater-floor too" "$(rec "$c" kept)" "$L${TAB}updater-floor"
+  same_bytes "t25: the v0.20.0 update.ps1 stays (v0.19.0's predates v0.20.0)" "$d/ps1.before" "$c/$W"
+  in_list "t25: ... kept: updater-floor" "$(rec "$c" kept)" "$W${TAB}updater-floor"
   same "t25: the record: v0.19.0 over base 0.20.0" "0.19.0 0.20.0" "$(rec "$c" version) $(rec "$c" base_version)"
   same "t25: upstream_commit is v0.19.0's" "$(git -C "$up" rev-parse v0.19.0)" "$(rec "$c" upstream_commit)"
 }
@@ -3056,6 +3064,116 @@ t77_plan_check_after_the_stamp_says_complete() {
   expect_rc "t77: against a newer release that plan is stale (exit 4)" 4 "$rc" "$d/l6"
 }
 
+# --- R1-06: update.ps1 and the PowerShell entry point --------------------------------------------
+W=scripts/update.ps1
+ps1_port() {  # <file> <label>: a stand-in for a pre-0.20 update.ps1, a full updater of its own (no v0.20.0 marker)
+  { echo '# update.ps1 before v0.20.0: it copies the CORE files itself'; fx_lines "port $2" 30 | sed 's/^/# /'; } > "$1"
+}
+release_own_updater() {  # <up>: the release ships this very updater (a run of it finishes in one pass), its library and update.ps1
+  printf '*.sh text eol=lf\n' > "$1/.gitattributes"
+  mkdir -p "$1/scripts/lib"; cp "$REPO_ROOT/scripts/lib/sumela-provenance.sh" "$1/scripts/lib/"
+  cp "$UPDATER" "$1/scripts/update.sh"; chmod 755 "$1/scripts/update.sh"; cp "$REPO_ROOT/$W" "$1/$W"
+}
+npath() { if command -v cygpath >/dev/null 2>&1; then cygpath -m -- "$1"; else printf '%s' "$1"; fi; }
+RQ=$'\xe2\x80\x99'   # U+2019, which PowerShell also takes as a single quote
+psq_text() { printf '%s' "$1" | LC_ALL=C sed -e "s/'/''/g" -e "s/$RQ/$RQ$RQ/g"; }   # the inside of a PowerShell '...' string
+ps_host_name() { if command -v cygpath >/dev/null 2>&1; then printf powershell; else printf pwsh; fi; }
+
+# --- t78 ---------------------------------------------------------------------------------
+t78_old_update_ps1_is_replaced_floored_or_kept_with_a_warning() {
+  local d="$WORK/t78" rc; local up="$d/up" fup="$d/fup"
+  fx_upstream "$up"; ps1_port "$up/$W" 0.19; fx_release "$up" 0.19.0
+  release_own_updater "$up"; fx_set_line "$up/$A" 25 "alpha upstream twenty-five"; fx_release "$up" 0.20.0
+  # The v0.19 port, unmodified: the release's update.ps1 replaces it; the old one is kept aside.
+  fx_consumer "$d/c1" "$up" v0.19.0; cp "$d/c1/$W" "$d/port.before"
+  fx_update "$d/c1" "$up" "$d/l1" --plan; rc=$?
+  expect_rc "t78: (setup) --plan exits 0" 0 "$rc" "$d/l1"
+  same "t78: the v0.19 port of update.ps1 is an apply row" apply "$(plan_action "$d/c1" "$W")"
+  fx_update "$d/c1" "$up" "$d/l2" --apply-plan; rc=$?
+  expect_rc "t78: --apply-plan exits 0" 0 "$rc" "$d/l2"
+  same_bytes "t78: ... update.ps1 is the release's" "$REPO_ROOT/$W" "$d/c1/$W"
+  same_bytes "t78: ... the outgoing one is kept as .sumela/.upgrade/scripts/update.ps1.bak" "$d/port.before" "$(upg "$d/c1" scripts/update.ps1.bak)"
+  log_lacks "t78: ... and no warning about an old updater" "$d/l2" "predates v0.20.0"
+  # A patched port: a conflict, and keeping it is your decision, with the warning.
+  fx_consumer "$d/c2" "$up" v0.19.0; fx_set_line "$d/c2/$W" 3 "# port line 3, patched here"; fx_commit "$d/c2" "patched updater"
+  fx_update "$d/c2" "$up" "$d/l3" --plan; fx_update "$d/c2" "$up" "$d/l4" --apply-plan; rc=$?
+  expect_rc "t78: a patched port waits (exit 3)" 3 "$rc" "$d/l4"
+  same "t78: ... as a conflict" conflict "$(plan_action "$d/c2" "$W")"
+  fx_update "$d/c2" "$up" "$d/l5" --resolve "$W" --take local; rc=$?
+  expect_rc "t78: --resolve --take local keeps it (exit 0)" 0 "$rc" "$d/l5"
+  log_has "t78: ... and warns that it predates v0.20.0" "$d/l5" "Your $W predates v0.20.0: run with no terminal, it overwrites forks."
+  log_has "t78: ... naming the remedy in PowerShell form" "$d/l5" \
+    "Install a v0.20.0 or later updater: $(ps_host_name) -NoProfile -File '<release clone>/scripts/update.ps1' -SourceDir '<release clone>'"
+  # A release whose update.ps1 predates v0.20.0: floored, and the old copy you keep is named.
+  fx_upstream "$fup"; ps1_port "$fup/$W" 0.19; fx_release "$fup" 0.19.0
+  release_own_updater "$fup"; ps1_port "$fup/$W" 0.20; fx_release "$fup" 0.20.0
+  fx_consumer "$d/c3" "$fup" v0.19.0
+  fx_update "$d/c3" "$fup" "$d/l6" --plan; rc=$?
+  same "t78: a release's pre-0.20 update.ps1 is a floor row" floor "$(plan_action "$d/c3" "$W")"
+  fx_update "$d/c3" "$fup" "$d/l7" --apply-plan; rc=$?
+  expect_rc "t78: ... --apply-plan exits 0" 0 "$rc" "$d/l7"
+  in_list "t78: ... kept: updater-floor" "$(rec "$d/c3" kept)" "$W${TAB}updater-floor"
+  log_has "t78: ... and the kept copy is named as one that predates v0.20.0" "$d/l7" "Your $W predates v0.20.0"
+}
+
+# --- t79 ---------------------------------------------------------------------------------
+t79_recover_forks_never_restores_an_old_updater() {
+  local d="$WORK/t79" rc; local up="$d/up" c="$d/c" U=scripts/update.sh
+  fx_upstream "$up"; fx_updater_stub "$up/$U" 0.19; ps1_port "$up/$W" 0.19; fx_release "$up" 0.19.0
+  release_own_updater "$up"; fx_set_line "$up/$A" 25 "alpha upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  fx_set_line "$c/$A" 3 "alpha local three"; echo "echo patched here" >> "$c/$U"; fx_set_line "$c/$W" 3 "# port line 3, patched here"
+  fx_commit "$c" forks
+  fx_old_updater_pass "$c" "$up" v0.20.0 "$A" "$U" "$W"; fx_commit "$c" "upgrade to v0.20.0 (an older updater)"
+  cp "$c/$U" "$d/sh.before"; cp "$c/$W" "$d/ps1.before"
+  fx_update "$c" "$up" "$d/l1" --recover-forks; rc=$?
+  expect_rc "t79: --recover-forks exits 0 (nothing waits)" 0 "$rc" "$d/l1"
+  same "t79: the fork of a pre-0.20 update.sh is a floor row" floor "$(plan_action "$c" "$U")"
+  same "t79: ... and of a pre-0.20 update.ps1" floor "$(plan_action "$c" "$W")"
+  same "t79: the content fork is still merged back" merge "$(plan_action "$c" "$A")"
+  log_has "t79: ... the plan says why" "$d/l1" "your copy predates v0.20.0: the current one stays"
+  fx_update "$c" "$up" "$d/l2" --plan-check; rc=$?
+  expect_rc "t79: the plan checks (exit 0)" 0 "$rc" "$d/l2"
+  fx_update "$c" "$up" "$d/l3" --apply-plan; rc=$?
+  expect_rc "t79: --apply-plan exits 0" 0 "$rc" "$d/l3"
+  same_bytes "t79: update.sh stays the v0.20.0 one" "$d/sh.before" "$c/$U"
+  same_bytes "t79: update.ps1 stays the v0.20.0 one" "$d/ps1.before" "$c/$W"
+  has_line "t79: A has its local line back" "$c/$A" "alpha local three"
+}
+
+# --- t80 ---------------------------------------------------------------------------------
+t80_relative_source_from_a_subdirectory() {
+  local d="$WORK/t80" rc; local up="$d/up" c="$d/c"
+  base_upstream "$up"; fx_set_line "$up/$A" 25 "alpha upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  (cd "$c/.sumela/skills" && fx_env "${BASH:-bash}" "$UPDATER" --source ../../../up --plan) < /dev/null > "$d/l1" 2>&1; rc=$?
+  expect_rc "t80: a relative --source from a subdirectory of the install is found from there (exit 0)" 0 "$rc" "$d/l1"
+  exists "t80: ... the plan is written" "$(upg "$c" plan.tsv)"
+  has_line "t80: ... from that source" "$(upg "$c" plan.tsv)" "# source $(npath "$up")"
+}
+
+# --- t81 ---------------------------------------------------------------------------------
+t81_commands_in_powershell_form_through_update_ps1() {
+  local d="$WORK/t81" rc; local up="$d/up" c="$d/O'Neil c" c2="$d/O${RQ}Neil c" ps1 root cmd
+  wide_upstream "$up" conflict; wide_consumer "$c" "$up" conflict; wide_consumer "$c2" "$up"
+  ps1="$(npath "$REPO_ROOT/$W")"; root="$(npath "$c")"
+  cmd="& { Set-Location -LiteralPath '$(psq_text "$root")' -ErrorAction Stop; $(ps_host_name) -NoProfile -File '$ps1' -SourceDir '$(npath "$up")'"
+  (cd "$c" && SUMELA_UPDATER_PS1="$REPO_ROOT/$W" fx_env "${BASH:-bash}" "$UPDATER" --source "$up" --plan) < /dev/null > "$d/l1" 2>&1; rc=$?
+  expect_rc "t81: (setup) --plan exits 0" 0 "$rc" "$d/l1"
+  log_has "t81: through update.ps1 the plan's command is update.ps1's, quoted for PowerShell" "$d/l1" "Apply it: $cmd -ApplyPlan }"
+  log_lacks "t81: ... with no bash form" "$d/l1" "&& bash"
+  if "${BASH:-bash}" -n -c "$cmd -ApplyPlan }" 2>/dev/null; then bad "t81: ... and bash refuses it as a syntax error"; else ok "t81: ... and bash refuses it as a syntax error"; fi
+  (cd "$c2" && SUMELA_UPDATER_PS1="$REPO_ROOT/$W" fx_env "${BASH:-bash}" "$UPDATER" --source "$up" --plan) < /dev/null > "$d/l4" 2>&1
+  log_has "t81: a typographic quote in the path is doubled too" "$d/l4" "Apply it: & { Set-Location -LiteralPath '$(psq_text "$(npath "$c2")")' -ErrorAction Stop;"
+  (cd "$c" && SUMELA_UPDATER_PS1="$REPO_ROOT/$W" fx_env "${BASH:-bash}" "$UPDATER" --source "$up" --apply-plan) < /dev/null > "$d/l2" 2>&1; rc=$?
+  expect_rc "t81: (setup) the conflict waits (exit 3)" 3 "$rc" "$d/l2"
+  log_has "t81: ... the re-run is update.ps1's" "$d/l2" "    $cmd }"
+  log_has "t81: ... and so is each decision, with -Resolve, -Take and -ConfirmPath" "$d/l2" \
+    "or decide each one: $cmd -Resolve <path> -Take merged|local|theirs } (a carry row: keep|drop; theirs and drop: -ConfirmPath <path>)"
+  fx_update "$c" "$up" "$d/l3" --plan
+  log_has "t81: without update.ps1 the command is bash's" "$d/l3" "Apply it: cd "
+}
+
 CASES="t01_unmodified_applies t02_fork_kept_when_upstream_unchanged t02b_deleted_file_is_readd_and_yes_never_readds
 t03_clean_merge_keeps_local_lines t04_conflict_keeps_local t04b_rerun_after_partial_keeps_merging
 t04c_no_terminal_never_overwrites t04d_edited_merge_survives_a_rerun t04e_unanswered_gitignore_prompt_adds_nothing
@@ -3096,7 +3214,9 @@ t65_plain_rerun_in_a_terminal_resumes t66_merge_that_equals_local_holds t67_plan
 t68_base_merge_touching_a_written_file t69_parity_runs_after_the_updater_library t70_undo_after_a_gitignore_reconcile
 t71_refused_undo_changes_nothing t72_forged_manifest_never_touches_an_overlay_rule t73_plan_summary_lists_waiting_rows_first
 t74_undo_after_the_commit_and_a_later_edit_refuses t75_resolve_refuses_a_merged_file_back_to_its_base
-t76_merged_file_edited_before_resolve_needs_one_replan t77_plan_check_after_the_stamp_says_complete"
+t76_merged_file_edited_before_resolve_needs_one_replan t77_plan_check_after_the_stamp_says_complete
+t78_old_update_ps1_is_replaced_floored_or_kept_with_a_warning t79_recover_forks_never_restores_an_old_updater
+t80_relative_source_from_a_subdirectory t81_commands_in_powershell_form_through_update_ps1"
 
 echo "scripts/update.sh three-way merge (R1-04), agent mode, undo and rollback (R1-05)"
 for t in $CASES; do

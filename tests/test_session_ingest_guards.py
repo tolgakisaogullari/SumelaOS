@@ -13,9 +13,9 @@ Two silent-failure classes this guards:
      nothing while the run still reports SUCCESS. find_unparsed_decision_headings() names
      the near-miss at ingest time instead of letting it surface as an empty query later.
 
-Also pins `.sumela/RULE_REGISTRY.md.template` into both updaters' CORE list: files at the
-`.sumela/` ROOT are in neither CORE_FILES nor CORE_DIRS, which froze that template in every
-upgrading install from v0.8.0 on. Run:
+Also pins `.sumela/RULE_REGISTRY.md.template` into the updater's CORE list (update.ps1 runs
+update.sh): files at the `.sumela/` ROOT are in neither CORE_FILES nor CORE_DIRS, which froze
+that template in every upgrading install from v0.8.0 on. Run:
 
     python3 tests/test_session_ingest_guards.py
 
@@ -280,11 +280,12 @@ def test_near_miss_headings(ingest):
 
 def test_root_level_core_file():
     """Files at the .sumela/ ROOT are in neither CORE_FILES nor CORE_DIRS."""
-    for updater in ("scripts/update.sh", "scripts/update.ps1"):
-        text = (REPO / updater).read_text(encoding="utf-8")
-        check(".sumela/RULE_REGISTRY.md.template" in text,
-              f"{updater} no longer carries .sumela/RULE_REGISTRY.md.template in its CORE list — "
-              "a root-level framework file will freeze in every upgrading install")
+    # One CORE list: scripts/update.ps1 runs scripts/update.sh through Git Bash (R1-06).
+    updater = "scripts/update.sh"
+    text = (REPO / updater).read_text(encoding="utf-8")
+    check(".sumela/RULE_REGISTRY.md.template" in text,
+          f"{updater} no longer carries .sumela/RULE_REGISTRY.md.template in its CORE list — "
+          "a root-level framework file will freeze in every upgrading install")
 
 
 def main():

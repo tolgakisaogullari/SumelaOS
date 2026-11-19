@@ -41,8 +41,9 @@ findings were applied; these minor ones were not.
    on such machines. The CI 5.1 parse step tolerates exactly these five by name; each owner
    deletes its line when fixing the file. **Fixed in R1-07:** `setup.ps1`, `setup-memory.ps1`
    (ASCII-only, removed from the exemption list). **Fixed in R1-11:** `status.ps1` (ASCII-only,
-   its em dashes printed from `[char]0x2014`; removed from the exemption list). Remaining:
-   `update.ps1` → R1-06; `sync-mirrors.ps1` needs a task.
+   its em dashes printed from `[char]0x2014`; removed from the exemption list). **Fixed in
+   R1-06:** `update.ps1` (now an ASCII-only wrapper that runs `update.sh` through Git Bash;
+   removed from the exemption list). Remaining: `sync-mirrors.ps1` needs a task.
 1b. **MUST FIX BEFORE v0.20.0 SHIPS — `setup.ps1` writes ANSI on Windows PowerShell 5.1.** Now
    that 5.1 can parse it, its ~50 `Get-Content`/`Set-Content`/`Add-Content` calls use 5.1's
    default ANSI encoding: template copies survive byte for byte, but text the script itself
@@ -84,48 +85,37 @@ findings were applied; these minor ones were not.
 8. **Hooks checked out with CRLF on Windows**: a v0.19 install on Windows (core.autocrlf=true)
    has CRLF hook scripts (`env: bash\r`), which the R1-08 e2e hit through a rollback's
    `git checkout`. R1-12's eol pins fix new checkouts; existing installs need the pins plus a
-   re-checkout of the hooks during the upgrade (decide in R1-14's notes).
+   re-checkout of the hooks during the upgrade (decide in R1-14's notes). **The same holds for
+   a consumer's `scripts/*.sh`** (R1-06 review): setup writes no eol rule into the consumer's
+   `.gitattributes` (only the union rule, `setup.sh` ~970), so a Windows teammate's clone has a
+   CRLF `scripts/update.sh`, which bash cannot run. `update.ps1` now refuses it (exit 1, naming
+   the remedy) instead of letting bash fail with exit 2; R1-14 must make setup and the 0.20.0
+   notes add `*.sh text eol=lf` (and the hooks' pin) to consumers' `.gitattributes`.
 
 ## C. Operational notes
 
-- **R1-06 must:** add the v0.20 updater marker (`Write-SumelaRecord`) to `update.ps1` (without it
-  a release would never install its own PowerShell updater), and mirror R1-04's
-  `--allow-untagged-source`, exit 6 (re-run pending) and the temporary-index HEAD read.
-- **R1-06 must mirror R1-05's final formats** (LF, UTF-8 without BOM, ordinal order; `update.sh` is the reference):
-  - plan.tsv: `# sumela-update plan`, `# kind upgrade|recover`; upgrade `# source <SRC>` (Windows: `cygpath -m`; keep it
-    and `# fingerprint` out of a byte diff of the twins), `# version <SRC_VER> <SRC_REF>`, `# base <BASE_VER>
-    <BASE_COMMIT|->`, `# rollback <v>`; recover `# ours <c>`, `# version <LOCAL_VER>`, `# base <pv>`; `# fingerprint` last.
-    `--plan` on a current install keeps the plan the stamp followed, else writes one with no rows (`plan ok: no change`).
-  - Rows `action, path, local_blob` (`hash-object --no-filters`, `-` absent), `theirs_blob, added, removed` (numstat
-    `--ignore-cr-at-eol` against THEIRS, the `.merged` or nothing): gitignore (`-, -, 1, 0`), candidates, removals,
-    rollback removals, schema, updater, floor. Under a CORE dir symlinked out of the install: `review` (removal: `keep-removed`).
-  - Fingerprint (`git hash-object --stdin` in ROOT): `src`/`base` (upgrade), `head`, `record <schema> <ver> <uc> <open>`,
-    the kept lines, `oldpass` plus the record's `files` (self-heal under a v1 record), `_sumela_rec_blobs` of VERSION,
-    .gitignore, decisions.tsv and each row path (+ `.merged`, recover `.ours`), then the body.
-  - `--plan-check`/`--apply-plan` exit 4 on a row no plan holds: unknown action, not CORE nor the live schema, a file row
-    THEIRS lacks, a removal THEIRS ships or neither the removed list nor (rollback) the base names, floor off the updater
-    files, a pattern off the release's gitignore list, a recover row off same/apply/keep/merge/conflict/review.
-  - applied.tsv: `# head <c|->`; `tracked|created<TAB><path><TAB><mode> <blob>|-|?` (index entry before the first write);
-    `state<TAB><record><TAB>+|-`; `wrote<TAB><path><TAB><mode> <bytes' blob> <git add's blob>|-` per write (last counts).
-    HEAD moved: an entry HEAD holds (either blob; a removal: absent) or as HEAD has it leaves, saved at a first write;
-    head `-`, record closed: a fresh one. Paths: CORE, schema, VERSION, .gitignore, record, registries, org-shared rules.
-  - `--undo-plan`: exit 1, nothing touched, on such a path, a lost copy (tracked, state `+`), or HEAD moved and nothing
-    left; a file not at its last `wrote` moves to `.sumela/.upgrade/undone/<path>`; an index entry goes back
-    (`--index-info` from the top, `--force-remove`) when the index holds the working copy or the `wrote` blob.
-  - `--stage`: rebase, path check, `check-ignore -z`, `add -A`; core.fileMode=false: `add --chmod=+x|-x` per `wrote` mode.
-  - decisions.tsv (`# version`; `<path><TAB><take><TAB><blob>`): --resolve and terminal answers; kept after the stamp.
-    unresolved.tsv: `# kind`, `# version`, `# plan <fingerprint of the plan followed>`, `<action><TAB><path><TAB><artifact|->`.
-  - `--resolve`: `--confirm-path` for theirs and drop; exit 2 when `# plan` is not plan.tsv's fingerprint, the plan's
-    commit is not SRC_REF, a row is stale (add/apply/schema/readd off theirs_blob, as is or CR-stripped; remove present;
-    merge not the published `.merged` (CRs aside; gone: the last `wrote`); rows the record keeps skipped), or merged
-    over a file not at local_blob. No `--source`: clones `v<# version>`. Every stamp writes the record, then VERSION.
-  - `--verify-applied` (kind upgrade): kept vs its decision's blob, else local_blob; merged lines; stale rows (a merge
-    row: present, not back to local_blob unless `0 0`). A stamped plan: `plan ok: applied: …`, apply exits 0. `--plan`:
-    warnings to `.sumela/.upgrade/notes.txt` and a capped `Notes:` line; waiting rows listed first; `Memory:` (Qdrant is
-    never --apply-plan's), `previews are read-only`, the parity `<n> checked` line. Parity runs after the updater rows.
-  - The outgoing updater: `.sumela/.upgrade/scripts/update.{sh,ps1}.bak[.prev[.N]]`. A run's first write (and undo)
-    removes `*.sumela-tmp.<pid>` of dead pids. python3 counts only if `python3 -c 'import sys'` runs. fileMode=false:
-    never chmod or `[ -x ]`; a `same` row whose index entry is not 100755 gets `wrote 100755` for --stage.
+- **R1-06 (2026-11-19):** `update.ps1` runs `update.sh` through Git Bash, so plan.tsv, applied.tsv,
+  decisions.tsv, unresolved.tsv, the record and every output line have one source, `update.sh`;
+  there is no PowerShell twin to keep in step. Its floor marker is `Invoke-GitBashUpdater`. It
+  exports `SUMELA_UPDATER_PS1` (its own path) so `update.sh` prints next-step commands in
+  `update.ps1`'s form (internal plumbing: `tests/test_env_tables.sh` lists it).
+- **R1-06 review, left open:** `scripts/sumela-migrate.ps1`'s `Find-GitBash` falls back to
+  `usr/bin/bash.exe` without putting `usr/bin` and `mingw64/bin` on the step's PATH (bash lines
+  then miss `dirname`, `awk`, `git`); `update.ps1` prepends them, the runner needs the same in
+  `Invoke-StepLine` (more than a one-line change). The runner and `scripts/lib/sumela-state.ps1`
+  still detect Windows by `$env:OS`; `update.ps1` uses `[Environment]::OSVersion.Platform`, but
+  the runner's suite simulates Windows through `OS=Windows_NT`, so switching it needs that suite
+  changed too.
+- **Verify on real Windows when tests are switched back on (release task):** `tests/test_update_merge.ps1`
+  under 5.1 and pwsh 7 through `bin/bash.exe` (t03's values: `'`, `*`, `{a,b}`, `~`, `@file`,
+  `%PATH%`, `!x!`, a backtick, `[1]`, non-BMP, U+FF02; t05's Windows-only fake-git layouts: the
+  `usr/bin` fallback through a junction, no bash, a failing `--exec-path`); 5.1 `-Bogus` and a
+  missing value exit 1, and Stop-Update inside try/finally keeps 1; exit codes 0–6 through the
+  launcher; terminal detection (stdin NUL or a pipe: no terminal, exit 2; a cmd.exe console: a
+  terminal; mintty without winpty); a PowerShell with no console (DETACHED: does bash get a new
+  console and lose the pipes?); Ctrl+C at a prompt (exit code, launcher vs update.sh, code page
+  restored); a CRLF consumer checkout (the refusal); a UNC root and a `\\server\share`
+  `-SourceDir`; a non-ASCII profile in TEMP; an 8.3 TEMP path (t06's path comparisons).
 - **Release tasks (R1-14/R1-32/R1-41) must:** keep the token report's framework-file manifest
   current (it fails once VERSION passes the last tag), and add a scripted equivalent for any new
   `run: -` migration step (the notes e2e names it otherwise).

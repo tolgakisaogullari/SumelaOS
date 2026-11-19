@@ -803,7 +803,7 @@ else {
 # =============================================================================
 Write-Info "Ensuring .gitignore covers per-developer / runtime artifacts..."
 $gitignoreMarker = "# SumelaOS $EmDash per-developer / runtime artifacts"
-# The managed pattern list is the SINGLE SOURCE shared with update.ps1's reconcile
+# The managed pattern list is the SINGLE SOURCE shared with update.sh's reconcile
 # (scripts/lib/sumela-gitignore.list), so new entries can't reach fresh installs while
 # silently missing on the upgrade path.
 $giListFile = Join-Path $PSScriptRoot "lib/sumela-gitignore.list"

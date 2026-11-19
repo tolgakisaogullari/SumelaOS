@@ -168,7 +168,7 @@ try {
     Invoke-Status $i
     $rows = Get-Rows $out 'Upgrade'
     Has 'partial_upgrade is attention' $rows 'attention partial upgrade: files wait for your decision'
-    Has 'the attention names the resume command' $rows 'resume: pwsh scripts/update.ps1'
+    Has 'the attention names the resume command' $rows 'resume: powershell -NoProfile -File scripts/update.ps1'
     Same 'partial upgrade: one attention' 1 (Get-AttentionCount $out)
     Same 'partial upgrade: exit 1' 1 $rc
     # The updater's exit 6: it installed a new updater, which must finish the upgrade.
@@ -178,7 +178,7 @@ try {
     Invoke-Status $i
     $rows = Get-Rows $out 'Upgrade'
     Has 'pending_rerun is attention' $rows 'attention unfinished upgrade: a new updater was installed and must run once more'
-    Has 'the rerun attention names the resume command' $rows 'resume: pwsh scripts/update.ps1'
+    Has 'the rerun attention names the resume command' $rows 'resume: powershell -NoProfile -File scripts/update.ps1'
     Hasnt 'pending_rerun is not called partial' $rows 'partial upgrade'
     Same 'pending rerun: one attention' 1 (Get-AttentionCount $out)
     Same 'pending rerun: exit 1' 1 $rc
@@ -254,7 +254,7 @@ try {
     Has 'a clean install is Healthy' $out 'Healthy. Nothing needs attention.'
     Same 'no attention row' 0 (Get-AttentionCount $out)
     $rows = Get-Rows $out 'Upgrade'
-    Has 'no record yet is info' $rows 'info      no upgrade recorded (.sumela/.last-update.json is written by pwsh scripts/update.ps1)'
+    Has 'no record yet is info' $rows 'info      no upgrade recorded (.sumela/.last-update.json is written by powershell -NoProfile -File scripts/update.ps1)'
     Has 'no pending steps is ok' $rows 'ok        no pending migration steps'
     Has 'parity is ok' (Get-Rows $out 'Skill registry') 'ok        skill descriptions match their frontmatter (2 checked)'
     Has 'the queue is ok' (Get-Rows $out 'Improvement queue') 'ok        no pending signals'

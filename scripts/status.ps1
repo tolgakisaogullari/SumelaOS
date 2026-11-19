@@ -39,7 +39,7 @@ Section "Framework"
 $verPath = Join-Path $root ".sumela/VERSION"
 if (Test-Path $verPath) {
     $ver = (Get-Content $verPath | Select-Object -First 1).Trim()
-    Info "version $ver  (check for upgrades: pwsh scripts/update.ps1)"
+    Info "version $ver  (check for upgrades: powershell -NoProfile -File scripts/update.ps1)"
 } else {
     Attn ".sumela/VERSION missing $dash reinstall the core (setup) or run update.ps1"
 }
@@ -57,7 +57,7 @@ if (Test-Path -LiteralPath $provLib) {
     . $provLib
     $rec = Join-Path $root ".sumela/.last-update.json"
     if (-not (Test-Path -LiteralPath $rec)) {
-        Info "no upgrade recorded (.sumela/.last-update.json is written by pwsh scripts/update.ps1)"
+        Info "no upgrade recorded (.sumela/.last-update.json is written by powershell -NoProfile -File scripts/update.ps1)"
     } else {
         $recWarn = $null
         $partial = @(Get-SumelaRecordValue -Key 'partial_upgrade' -Record $rec -WarningVariable recWarn -WarningAction SilentlyContinue)
@@ -65,10 +65,10 @@ if (Test-Path -LiteralPath $provLib) {
         if ($recWarn) {
             Info ("cannot read .sumela/.last-update.json: " + $recWarn[0].Message + " (update treats it as absent)")
         } elseif (($partial.Count -eq 1) -and [string]::Equals([string]$partial[0], 'true', [StringComparison]::Ordinal)) {
-            Attn "partial upgrade: files wait for your decision (.sumela/.last-update.json) $dash resume: pwsh scripts/update.ps1"
+            Attn "partial upgrade: files wait for your decision (.sumela/.last-update.json) $dash resume: powershell -NoProfile -File scripts/update.ps1"
         } elseif (($rerun.Count -eq 1) -and [string]::Equals([string]$rerun[0], 'true', [StringComparison]::Ordinal)) {
             # The updater's exit 6: it installed a new updater, which must finish the upgrade.
-            Attn "unfinished upgrade: a new updater was installed and must run once more (.sumela/.last-update.json) $dash resume: pwsh scripts/update.ps1"
+            Attn "unfinished upgrade: a new updater was installed and must run once more (.sumela/.last-update.json) $dash resume: powershell -NoProfile -File scripts/update.ps1"
         } else {
             Ok "no partial upgrade (.sumela/.last-update.json)"
         }

@@ -1,6 +1,6 @@
 # sumela-removed-files.list — CORE paths a release retires (v0.20.0+).
 #
-# scripts/update.sh (and its PowerShell twin) reads this file from the NEW release's tree, so a
+# scripts/update.sh (update.ps1 runs it) reads this file from the NEW release's tree, so a
 # release lists its own removals here, in the same commit that deletes the files.
 #
 # One row per retired path, three TAB-separated fields:

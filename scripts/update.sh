@@ -70,6 +70,9 @@
 #                                          # uncommitted CORE changes (they are never installed)
 #   --allow-untagged-source                # maintainer tests only: accept a --source whose HEAD
 #                                          # is not a release tag (that commit is then installed)
+# scripts/update.ps1 takes the same options as PowerShell parameters (-SourceDir, -Plan, ...) and
+# runs this file through Git Bash; the commands a run prints to run next then take its form. A
+# relative --source is taken from where you run the updater.
 #
 # Agent mode (an agent's shell has no terminal). A run without a terminal, --yes or --dry-run is
 # --plan, and exits 2.
@@ -213,6 +216,8 @@ fi
 # skips an argument holding a quote or a backtick (C:\Users\O'Neil). A mixed path (C:/...) needs none.
 native_path() { if command -v cygpath >/dev/null 2>&1; then cygpath -m -- "$1" 2>/dev/null || printf '%s' "$1"; else printf '%s' "$1"; fi; }
 ROOT="$(native_path "$ROOT")"
+# A relative --source names a directory from where you ran this, not from the install root.
+case "$SOURCE_DIR" in ''|/*|[A-Za-z]:[\\/]*) ;; *) SOURCE_DIR="$(pwd)/$SOURCE_DIR" ;; esac
 cd "$ROOT" || { err "Cannot cd to project root"; exit 1; }
 
 # Single source for the upstream URL (fork-overridable, shared with the pull-time
@@ -263,10 +268,11 @@ SCHEMA_SRC="docs/second-brain/template/wiki/_SCHEMA.md"
 # The updater and the library it sources: applied last, so a run cut short never leaves a new
 # updater beside an old library. A consumer's patched updater is merged like any other file.
 UPDATER_FILES="scripts/update.ps1 scripts/lib/sumela-provenance.sh scripts/lib/sumela-provenance.ps1 scripts/update.sh"
-# Every updater from v0.20.0 on writes the v2 record through these functions. An older one
-# overwrites forks on an empty answer, so it is never installed (kept: updater-floor).
+# Every update.sh from v0.20.0 on writes the v2 record through sumela_record_write, and every
+# update.ps1 runs the update.sh beside it through Invoke-GitBashUpdater. An older one overwrites
+# forks on an empty answer, so it is never installed (kept: updater-floor).
 UPDATER_MARK_SH="sumela_record_write"
-UPDATER_MARK_PS1="Write-SumelaRecord"
+UPDATER_MARK_PS1="Invoke-GitBashUpdater"
 # Tags that sit on a later commit than their VERSION bump; used only when the source's history
 # is too shallow to find the bump (see setup_ambiguity).
 KNOWN_AMBIGUOUS_TAGS=" 0.6.0 0.11.0 0.12.1 0.13.0 "
@@ -331,7 +337,6 @@ materialize() {
   [ -n "$present" ] || return 0
   # shellcheck disable=SC2086  # $present: CORE paths, which hold no spaces
   tree_list "$top" "$t" "$out.ls" $present || return 2
-  # Never pipe a blob: the PowerShell twin cannot, and both twins must see the same bytes.
   # shellcheck disable=SC2086
   { git -C "$top" archive --format=tar -o "$WORK/t.tar" "$t" -- $present && tar -xf "$WORK/t.tar" -C "$out" && rm -f "$WORK/t.tar"; } || return 2
   # git archive honors the tree's export-ignore attributes: a tree it cannot reproduce in full is not used.
@@ -383,7 +388,7 @@ newest_release_tag() {  # `git ls-remote --tags --refs` on stdin -> the highest 
     LC_ALL=C sort -t. -k1,1n -k2,2n -k3,3n | tail -1 | LC_ALL=C sed 's/^./v&/'
 }
 # udiff <label-a> <file-a> <label-b> <file-b> <rel>: a unified diff with stable labels, CRs
-# dropped and git's diff settings pinned, so both twins write the same bytes. A missing file
+# dropped and git's diff settings pinned, so every platform writes the same bytes. A missing file
 # reads as empty.
 udiff() {
   local d="$WORK/udiff" a="$1/$5" b="$3/$5"
@@ -1492,11 +1497,25 @@ row_of() {  # row_of <rel> <tree-rel> -> appends "<action><TAB><rel><TAB><tree-r
   a="${r%%"$TAB"*}"; [ "$a" = "$r" ] || note="${r#*"$TAB"}"
   printf '%s\t%s\t%s\t%s\n' "$a" "$1" "$2" "$note" >> "$WORK/rows"
 }
-floored() {  # <rel>: the release's copy of an updater twin predates v0.20.0, or it has none [updater-floor]
+lacks_mark() {  # <rel> <file>: <file>, a copy of the updater at <rel>, predates v0.20.0 (or is missing)
   case "$1" in
-    scripts/update.sh)  ! LC_ALL=C grep -qF "$UPDATER_MARK_SH" "$THEIRS_DIR/$1" 2>/dev/null ;;
-    scripts/update.ps1) ! LC_ALL=C grep -qF "$UPDATER_MARK_PS1" "$THEIRS_DIR/$1" 2>/dev/null ;;
-    # A rollback keeps the library the kept updater sources.
+    scripts/update.sh)  ! LC_ALL=C grep -qF "$UPDATER_MARK_SH" "$2" 2>/dev/null ;;
+    scripts/update.ps1) ! LC_ALL=C grep -qF "$UPDATER_MARK_PS1" "$2" 2>/dev/null ;;
+    *) return 1 ;;
+  esac
+}
+old_updater_warning() {  # <rel>: the install keeps a pre-0.20 updater, which overwrites forks on an empty answer
+  warn "Your $1 predates v0.20.0: run with no terminal, it overwrites forks."
+  if [ "$1" = scripts/update.ps1 ]; then
+    warn "  Install a v0.20.0 or later updater: $(ps_host) -NoProfile -File $(psq '<release clone>/scripts/update.ps1') -SourceDir $(psq '<release clone>')"
+  else
+    warn "  Install a v0.20.0 or later updater: bash <release clone>/scripts/update.sh --source <release clone>"
+  fi
+}
+floored() {  # <rel>: the release's copy of an updater (update.sh, update.ps1) predates v0.20.0, or it has none [updater-floor]
+  case "$1" in
+    scripts/update.sh|scripts/update.ps1) lacks_mark "$1" "$THEIRS_DIR/$1" ;;
+    # A rollback keeps the library the kept update.sh sources, and its PowerShell one beside a kept update.ps1.
     scripts/lib/sumela-provenance.sh)  [ -n "$ROLLBACK_TO" ] && floored scripts/update.sh ;;
     scripts/lib/sumela-provenance.ps1) [ -n "$ROLLBACK_TO" ] && floored scripts/update.ps1 ;;
     *) return 1 ;;
@@ -1730,11 +1749,41 @@ write_unresolved() {
   { printf '# kind %s\n# version %s\n# plan %s\n' "$1" "$2" "$(plan_get fingerprint)"; cat "$WORK/unresolved"; } > "$UPG/unresolved.tsv.tmp" &&
     mv -f "$UPG/unresolved.tsv.tmp" "$UPG/unresolved.tsv"
 }
-updater_cmd() {  # <updater> -> the command that runs it again, from the install root, on this source
-  local a=""
+# updater_cmd <updater> [<word>...] [-- <note>...] -> the command that runs it again, from the
+# install root, on this source, with the words, then the note. A run that came through update.ps1
+# (which names itself in SUMELA_UPDATER_PS1) gets the update.ps1 beside <updater> when that one is
+# v0.20.0+, and each --option word as its parameter: Windows PowerShell 5.1 parses no `&&`, and
+# the `bash` on its PATH may be WSL [RU-I9]. That form is one script block, `& { ... }`: pasted
+# into bash it is a syntax error, so nothing runs from the wrong directory.
+psq() {  # a PowerShell single-quoted string: ', and the typographic quotes it also ends one on, doubled
+  printf "'%s'" "$(printf '%s' "$1" | LC_ALL=C sed -e "s/'/''/g" -e $'s/\xe2\x80\x98/&&/g' -e $'s/\xe2\x80\x99/&&/g' \
+    -e $'s/\xe2\x80\x9a/&&/g' -e $'s/\xe2\x80\x9b/&&/g')"
+}
+ps_host() { if command -v cygpath >/dev/null 2>&1; then printf powershell; else printf pwsh; fi; }   # Windows has no pwsh by default, Unix no powershell
+ps_param() {  # <word> -> --apply-plan as -ApplyPlan; any other word as it is
+  case "$1" in
+    --*) printf '%s' "${1#--}" | LC_ALL=C awk -F- '{ s = ""; for (i = 1; i <= NF; i++) s = s toupper(substr($i, 1, 1)) substr($i, 2); printf "-%s", s }' ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+updater_cmd() {
+  local u="$1" a="" n="" w ps1 note=false
+  shift
+  ps1="$(dirname "$u")/update.ps1"
+  if [ -n "${SUMELA_UPDATER_PS1:-}" ] && [ -f "$ps1" ] && LC_ALL=C grep -qF "$UPDATER_MARK_PS1" "$ps1"; then
+    if [ -n "$SOURCE_DIR" ]; then a=" -SourceDir $(psq "$SRC")"
+    elif [ "$REPO_GIVEN" = true ]; then a=" -RepoUrl $(psq "$REPO_URL")"; fi
+    for w in "$@"; do
+      if [ "$w" = -- ]; then note=true; elif [ "$note" = true ]; then n="$n $(ps_param "$w")"; else a="$a $(ps_param "$w")"; fi
+    done
+    printf '& { Set-Location -LiteralPath %s -ErrorAction Stop; %s -NoProfile -File %s%s }%s' \
+      "$(psq "$ROOT")" "$(ps_host)" "$(psq "$(native_path "$ps1")")" "$a" "$n"
+    return
+  fi
   if [ -n "$SOURCE_DIR" ]; then a=" --source $(printf '%q' "$SRC")"
   elif [ "$REPO_GIVEN" = true ]; then a=" --repo $(printf '%q' "$REPO_URL")"; fi
-  printf 'cd %s && bash %s%s' "$(printf '%q' "$ROOT")" "$(printf '%q' "$1")" "$a"
+  for w in "$@"; do [ "$w" = -- ] || a="$a $w"; done
+  printf 'cd %s && bash %s%s' "$(printf '%q' "$ROOT")" "$(printf '%q' "$u")" "$a"
 }
 
 # --- The plan ------------------------------------------------------------------------------------
@@ -1906,7 +1955,7 @@ plan_summary() {
     echo "${BOLD}=== SumelaOS core update plan: ${BASE_VER} → ${SRC_VER} ===${RESET}"
     if [ "$HAVE_BASE" = true ]; then echo "  Base:     $BASE_LABEL (${BASE_COMMIT:0:12})"; else warn "Base: $(printf '%s' "$BASE_NOTE" | cut -c1-160)"; fi
     echo "  Files:    $(plan_counts "$WORK/plan.body")"; } > "$s.head"
-  echo "Plan: .sumela/.upgrade/plan.tsv (previews are read-only; edit only a .merge). Apply it: $(updater_cmd "$UPDATER_DIR/$UPDATER_NAME") --apply-plan" > "$s.foot"
+  echo "Plan: .sumela/.upgrade/plan.tsv (previews are read-only; edit only a .merge). Apply it: $(updater_cmd "$UPDATER_DIR/$UPDATER_NAME" --apply-plan)" > "$s.foot"
   plan_sections 120 > "$s.fixed"
   [ $(($(cat "$s.head" "$s.fixed" "$s.foot" | wc -c))) -le 1280 ] || plan_sections 40 > "$s.fixed"
   left=$((1400 - $(cat "$s.head" "$s.fixed" "$s.foot" | wc -c)))
@@ -1955,7 +2004,7 @@ resolve_row() {
   # The rows wait from the run that followed the plan in plan.tsv; a later --plan replaced it [C1].
   if [ "$(sed -n 's/^# plan //p' "$UPG/unresolved.tsv")" != "$(plan_get fingerprint)" ]; then
     err "These rows wait from a run that followed another plan (--plan ran since): nothing was decided."
-    err "  Apply the plan in .sumela/.upgrade/plan.tsv first ($(updater_cmd "$UPDATER_DIR/$UPDATER_NAME") --apply-plan); decisions you took stand."
+    err "  Apply the plan in .sumela/.upgrade/plan.tsv first ($(updater_cmd "$UPDATER_DIR/$UPDATER_NAME" --apply-plan)); decisions you took stand."
     exit 2
   fi
   [ "$kind" != recover ] || resolve_recovered "$f"
@@ -1971,8 +2020,8 @@ resolve_row() {
     err "These files no longer hold what the upgrade wrote (reverted, stashed, or changed since?): nothing was decided."
     LC_ALL=C awk -F '\t' '{ printf "  %-10s %s\n", $1, $2 }' "$WORK/stale"
     err "  Re-run --plan, then --apply-plan (they take a change of yours in as yours); decisions you already took stand:"
-    err "    $(updater_cmd "$UPDATER_DIR/$UPDATER_NAME") --plan"
-    err "    $(updater_cmd "$UPDATER_DIR/$UPDATER_NAME") --apply-plan"
+    err "    $(updater_cmd "$UPDATER_DIR/$UPDATER_NAME" --plan)"
+    err "    $(updater_cmd "$UPDATER_DIR/$UPDATER_NAME" --apply-plan)"
     exit 2
   fi
   tf="$f"; [ "$f" != "$SCHEMA_LIVE" ] || tf="$SCHEMA_SRC"
@@ -1995,6 +2044,7 @@ resolve_row() {
     drop)   remove_file "$f" || exit 1
             cls removed "$f"; ok "removed $f (your decision; its hunks stay in $(artifact_of carry "$f"))" ;;
   esac
+  if [ -f "$ROOT/$f" ] && lacks_mark "$f" "$ROOT/$f"; then old_updater_warning "$f"; fi
   rm -f "$UPG/$f.head"
   save_decision "$f" "$TAKE" || warn "could not record the decision in .sumela/.upgrade/decisions.tsv"
   drop_unresolved "$f"
@@ -2045,7 +2095,7 @@ resolve_recovered() {  # <rel>: a row of a --recover-forks plan (VERSION and the
 # lists, else every CORE path that changed since OURS. Its plan restores (keep) or merges the forks;
 # VERSION and the record stay.
 recover_forks() {
-  local ours bump pv from p O B T a note rc have_b=false d="$WORK/rm" okp=true ns
+  local ours bump pv from p O B T a note rc have_b=false d="$WORK/rm" okp=true ns c
   [ "$IN_GIT" = true ] || { err "--recover-forks needs the install inside a git repository"; exit 1; }
   if [ -n "$FROM_COMMIT" ]; then
     ours="$(git -C "$ROOT" rev-parse -q --verify "$FROM_COMMIT^{commit}")" || { err "--from $FROM_COMMIT: no such commit here"; exit 1; }
@@ -2101,6 +2151,12 @@ recover_forks() {
       elif [ "$rc" -lt 128 ]; then mv -f "$d/local" "$STAGE/$p.merge"; a=conflict
       else a=review; note="git merge-file failed (exit $rc)"; fi
     fi
+    # A pre-0.20 updater never comes back: it overwrites forks on an empty answer [updater-floor].
+    case "$a" in
+      same|apply) ;;
+      *) c="$O"; [ "$a" != merge ] || c="$STAGE/$p.merged"
+         if lacks_mark "$p" "$c"; then a=floor; note="your copy predates v0.20.0: the current one stays"; fi ;;
+    esac
     printf '%s\t%s\t%s\t%s\n' "$a" "$p" "$p" "$note" >> "$WORK/rows"
   done 3< "$WORK/rf.sorted"
   if ! LC_ALL=C awk -F '\t' '$1 != "same" && $1 != "apply" { f = 1 } END { exit !f }' "$WORK/rows"; then
@@ -2117,7 +2173,7 @@ recover_forks() {
   [ "$okp" = true ] || { err "could not write the previews under .sumela/.upgrade/; nothing else was written"; exit 1; }
   while IFS="$TAB" read -r a p _tf note <&3; do
     O="$WORK/rours/$p" T="$ROOT/$p"
-    case "$a" in same|apply) ns="0${TAB}0" ;; merge) ns="$(numstat "$T" "$STAGE/$p.merged")" ;; *) ns="$(numstat "$T" "$O")" ;; esac
+    case "$a" in same|apply|floor) ns="0${TAB}0" ;; merge) ns="$(numstat "$T" "$STAGE/$p.merged")" ;; *) ns="$(numstat "$T" "$O")" ;; esac
     printf '%s\t%s\t%s\t%s\t%s\n' "$a" "$p" "$(blob_of "$O")" "$(blob_of "$T")" "$ns"
   done 3< "$WORK/rows" > "$WORK/plan.rows"
   : > "$WORK/gi.missing"
@@ -2128,7 +2184,7 @@ recover_forks() {
   echo "  Paths:    $from"
   echo "  Files:    $(plan_counts "$WORK/rows")"
   LC_ALL=C awk -F '\t' '$1 == "same" || $1 == "apply" { next } { printf "    %-12s %s%s\n", $1, $2, ($4 != "" ? "  (" $4 ")" : "") }' "$WORK/rows"
-  echo "Plan: .sumela/.upgrade/plan.tsv (a fork that comes back: <path>.ours; a merge: <path>.merged). Apply it: $(updater_cmd "$UPDATER_DIR/$UPDATER_NAME") --apply-plan"
+  echo "Plan: .sumela/.upgrade/plan.tsv (a fork that comes back: <path>.ours; a merge: <path>.merged). Apply it: $(updater_cmd "$UPDATER_DIR/$UPDATER_NAME" --apply-plan)"
   if LC_ALL=C awk -F '\t' '$1 == "conflict" || $1 == "review" { f = 1 } END { exit !f }' "$WORK/rows"; then exit 3; fi
   exit 0
 }
@@ -2138,6 +2194,7 @@ apply_recover_plan() {  # exactly the --recover-forks plan: its previews go in; 
   while IFS="$TAB" read -r a f lb tb rest <&3; do
     case "$a" in
       '#'*|same|apply) ;;
+      floor) ok "kept    $f (your copy predates v0.20.0)" ;;
       keep)  if install_file "$UPG/$f.ours" "$f" "$(index_mode "$f")"; then ok "restored $f (your fork)"; n=$((n + 1)); else FAILED=true; fi ;;
       merge) if install_file "$UPG/$f.merged" "$f" "$(index_mode "$f")"; then ok "merged  $f (your fork's lines are back)"; n=$((n + 1)); else FAILED=true; fi ;;
       conflict) printf '%s\t%s\t.sumela/.upgrade/%s.merge\n' "$a" "$f" "$f" >> "$WORK/unresolved" ;;
@@ -2149,7 +2206,7 @@ apply_recover_plan() {  # exactly the --recover-forks plan: its previews go in; 
   if [ -s "$WORK/unresolved" ]; then
     warn "Recovered $n fork(s); $(LC_ALL=C awk 'END { print NR }' "$WORK/unresolved") file(s) wait for your decision:"
     LC_ALL=C awk -F '\t' '{ printf "  %-10s %s   (%s)\n", $1, $2, $3 }' "$WORK/unresolved"
-    warn "  Decide each: $(updater_cmd "$UPDATER_DIR/$UPDATER_NAME") --resolve <path> --take merged|local|theirs (theirs: --confirm-path <path>)"
+    warn "  Decide each: $(updater_cmd "$UPDATER_DIR/$UPDATER_NAME" --resolve '<path>' --take 'merged|local|theirs' -- '(theirs:' --confirm-path '<path>)')"
     exit 3
   fi
   ok "Recovered $n fork(s); VERSION and the record are unchanged. Review git diff, then commit."
@@ -2170,7 +2227,7 @@ plan_rows_ok() {
     case "$a" in '#'*|'') continue ;; esac
     if [ "$a" = gitignore ]; then in_set "$gi_set" "$p" || bad="$a $p"
     elif [ "$PLAN_KIND" = recover ]; then
-      case "$a" in same|apply|keep|merge|conflict|review) is_core_path "$p" || bad="$a $p" ;; *) bad="$a $p" ;; esac
+      case "$a" in same|apply|keep|merge|conflict|review) is_core_path "$p" || bad="$a $p" ;; floor) is_updater "$p" || bad="$a $p" ;; *) bad="$a $p" ;; esac
     elif [ "$p" != "$SCHEMA_LIVE" ] && ! is_core_path "$p"; then bad="$a $p"
     else
       tf="$p"; [ "$p" != "$SCHEMA_LIVE" ] || tf="$SCHEMA_SRC"
@@ -2646,9 +2703,9 @@ elif [ "$N_UNRES" -gt 0 ]; then
   warn "Partial upgrade: $N_UNRES file(s) wait for your decision; VERSION stays $BASE_VER:"
   LC_ALL=C awk -F '\t' '{ printf "  %-10s %s   (%s)\n", $1, $2, $3 }' "$WORK/unresolved"
   warn "  Each keeps your copy until you decide. To decide them, re-run in a terminal:"
-  if [ "$UPDATER_CHANGED" = true ]; then warn "    $RERUN_NEW   (the new updater this run installed)"; _r="$RERUN_NEW"
-  else warn "    $RERUN"; _r="$RERUN"; fi
-  warn "  or decide each one: $_r --resolve <path> --take merged|local|theirs (a carry row: keep|drop; theirs and drop: --confirm-path <path>)"
+  if [ "$UPDATER_CHANGED" = true ]; then warn "    $RERUN_NEW   (the new updater this run installed)"; _u="$ROOT/scripts/update.sh"
+  else warn "    $RERUN"; _u="$UPDATER_DIR/$UPDATER_NAME"; fi
+  warn "  or decide each one: $(updater_cmd "$_u" --resolve '<path>' --take 'merged|local|theirs' -- '(a carry row: keep|drop; theirs and drop:' --confirm-path '<path>)')"
 elif [ "$UPDATER_CHANGED" = true ]; then
   warn "The updater itself changed upstream, and the NEW scripts/update.sh is installed. This run used an"
   warn "  older one, which cannot know about files that became CORE since. VERSION stays $BASE_VER until the"
@@ -2660,11 +2717,10 @@ elif [ "$EXIT" -eq 0 ]; then
   ok "Core updated to ${SRC_VER}."
 fi
 # Keeping a pre-0.20 updater keeps its flaw: it overwrites forks on an empty answer.
-if [ -f "$ROOT/scripts/update.sh" ] && LC_ALL=C grep -q "^scripts/update\.sh$TAB" "$WORK/cls.kept" &&
-   ! LC_ALL=C grep -qF "$UPDATER_MARK_SH" "$ROOT/scripts/update.sh"; then
-  warn "Your scripts/update.sh predates v0.20.0: run with no terminal, it overwrites forks."
-  warn "  Install a v0.20.0 or later updater: bash <release clone>/scripts/update.sh --source <release clone>"
-fi
+for _u in scripts/update.sh scripts/update.ps1; do
+  if [ -f "$ROOT/$_u" ] && LC_ALL=C awk -F '\t' -v p="$_u" '$1 == p { f = 1 } END { exit !f }' "$WORK/cls.kept" &&
+     lacks_mark "$_u" "$ROOT/$_u"; then old_updater_warning "$_u"; fi
+done
 # The self-heal fixed the working tree, not the index: what was staged before still commits.
 if [ "$SELF_HEAL" = true ] && [ "$IN_GIT" = true ]; then
   _staged="$(git -C "$ROOT" diff --cached --name-only --relative -- .sumela scripts docs/second-brain)"

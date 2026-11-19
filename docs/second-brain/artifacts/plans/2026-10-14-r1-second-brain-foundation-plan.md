@@ -91,7 +91,7 @@ Tasks run in this order; §7 groups them into parallel waves with disjoint files
 | R1-04 | Updater: three-way merge core (bash) | high:data-migration | `scripts/update.sh`, `scripts/lib/sumela-removed-files.list`, `scripts/lib/sumela-merge-pins/README.md`, `tests/lib/upgrade-fixture.sh`, `tests/lib/pty_run.py` | `tests/test_update_merge.sh` t01–t16, t07b, t27–t31 |
 | R1-05 | Updater: agent mode, stamp rule, verify, undo, recovery, rollback (bash) | high:data-migration | `scripts/update.sh` | `tests/test_update_merge.sh` t17–t26, t32–t36 |
 | R1-05b | Old-updater hand-off guard and upgrade notice | high:data-migration | `scripts/lib/sumela-gitignore.sh`, `.sumela/git-hooks/_lib.sh` (notice only) | `tests/test_old_updater_handoff.sh` |
-| R1-06 | Updater: PowerShell twin | high:data-migration | `scripts/update.ps1` | `tests/test_update_merge.ps1` |
+| R1-06 | Updater: PowerShell wrapper | high:data-migration | `scripts/update.ps1` | `tests/test_update_merge.ps1` |
 | R1-07 | Registry and frontmatter parity | high:data-migration | `scripts/sumela-registry-parity.{sh,ps1}`, `scripts/lib/sumela-registry.{sh,ps1}`, `scripts/validate-structure.sh`, `scripts/setup{,-memory}.{sh,ps1}`, qdrant `SKILL.md` frontmatter | `tests/test_registry_parity.{sh,ps1}` |
 | R1-08 | Migration notes: format, version-agnostic procedure, runner | high:data-migration | `scripts/sumela-migrate.{sh,ps1}`, `scripts/sumela-migrations/{README.md,upgrade.md,0.20.0.md}` | `tests/test_migrate_runner.{sh,ps1}`, `tests/test_migration_notes.sh` |
 | R1-09 | Token report: discovery, privacy, sections | high:personal-data | `scripts/sumela-token-report.{py,sh,ps1}` | `tests/test_token_report.py` |
@@ -406,7 +406,6 @@ materialize() {  # materialize <git-dir> <tree-ish> <out-dir> -> 0 done, 1 unkno
   git -C "$1" rev-parse -q --verify "$2" >/dev/null 2>&1 || return 1
   for p in $CORE_PATHS; do git -C "$1" cat-file -e "$(child_of "$2" "$p")" 2>/dev/null && present="$present $p"; done
   mkdir -p "$3"; [ -n "$present" ] || return 0
-  # Never pipe a blob: the PowerShell twin cannot, and both twins must see the same bytes.
   git -C "$1" archive --format=tar -o "$WORK/t.tar" "$2" -- $present && tar -xf "$WORK/t.tar" -C "$3" && rm -f "$WORK/t.tar"
 }
 same() { cmp -s "$1" "$2"; }
@@ -666,48 +665,18 @@ fi #
 - **Windows.** The 0.19 `update.ps1` runs nothing from the new clone before it applies, so no guard can reach it; R1-06's `-RecoverForks` is the recovery path, and the README's step 0 says so.
 - **Acceptance:** PASS; the existing hook suites stay green.
 - **Risk:** high:data-migration. **Depends:** R1-05. **Wave:** 4.
-### R1-06 · Updater: PowerShell twin
 
-- **Modify:** `scripts/update.ps1`. **Create:** `tests/test_update_merge.ps1`.
-- **Contract.** It is a parameter-for-parameter twin:
-  - existing parameters: `-SourceDir`, `-RepoUrl`, `-DryRun`, `-Yes`, `-Force`;
-  - new parameters: `-Plan`, `-PlanCheck`, `-ApplyPlan`, `-Without`, `-Resolve <path>`, `-Take`, `-ConfirmPath`, `-Status`, `-UndoPlan`, `-RollbackTo`, `-VerifyApplied`, `-Stage`, `-RecoverForks`, `-From`, `-AllowDirtySource`; `-Source` is an alias of `-SourceDir` [RU-M6].
-  - It produces byte-identical `plan.tsv` rows and records.
-  - It is interactive only when stdin is not redirected and the host is interactive. Otherwise the same exit-2 refusal applies.
-  - It runs under the invariant culture and compares ordinally [RU-M2]. On Windows the index keeps a tracked file's mode, so writing content through `[IO.File]` never changes it; a newly added executable gets `git update-index --chmod=+x` [RU-I7].
-  - The 0.19 `update.ps1` runs nothing from the new clone before it applies, so no guard can stop it; `-RecoverForks` is its recovery path, and the migration README says so [RU-C2].
-- **Code** (the parts where PowerShell differs):
+### R1-06 · Updater: PowerShell wrapper
 
-```powershell
-$utf8 = New-Object Text.UTF8Encoding $false
-[Console]::OutputEncoding = $utf8
-$interactive = (-not [Console]::IsInputRedirected) -and [Environment]::UserInteractive
-function Copy-DropCR([string]$from, [string]$to) {   # same bytes as `tr -d '\r'` in update.sh
-  $b = [IO.File]::ReadAllBytes($from); $ms = New-Object IO.MemoryStream
-  foreach ($x in $b) { if ($x -ne 13) { $ms.WriteByte($x) } }
-  [IO.File]::WriteAllBytes($to, $ms.ToArray())
-}
-function Invoke-Merge3([string]$rel) {
-  $d = Join-Path $work 'm'; New-Item -ItemType Directory -Force $d | Out-Null
-  Copy-DropCR (Get-LocalPath $rel) "$d/local"; Copy-DropCR "$work/base/$rel" "$d/base"; Copy-DropCR "$theirsDir/$rel" "$d/theirs"
-  # merge-file rewrites "$d/local" IN PLACE. Never capture -p output: Windows PowerShell 5.1
-  # re-encodes redirected native output as UTF-16LE.
-  & git merge-file -L local -L "base v$baseVer" -L "upstream v$srcVer" "$d/local" "$d/base" "$d/theirs" | Out-Null
-  $rc = $LASTEXITCODE
-  if ($rc -eq 0) { 'merge' } elseif ($rc -gt 0 -and $rc -lt 128) { 'conflict' } else { 'review' }   # Windows reports errors as -1
-}
-function Expand-Tree([string]$gitDir, [string]$treeish, [string]$out) {
-  & git -C $gitDir archive --format=tar -o "$work/t.tar" $treeish -- @presentCorePaths
-  if ($LASTEXITCODE -ne 0) { return $false }
-  New-Item -ItemType Directory -Force $out | Out-Null
-  & tar -xf "$work/t.tar" -C $out; return ($LASTEXITCODE -eq 0)   # System32 tar.exe (Windows 10+) or Git's tar
-}
-```
-
-  - Provenance is written through `scripts/lib/sumela-provenance.ps1` with `WriteAllText` and no BOM. Today `Set-Content -Encoding UTF8` adds a BOM on 5.1; that is fixed here.
-- **Tests:** `tests/test_update_merge.ps1` covers t01–t09, t07b, t16–t22, t24, t28–t31 and t33–t35. Each fixture is built with git commands only; `pty` cases are bash-only. Parity: it runs the bash and PowerShell twins on the same fixture and diffs `plan.tsv` and the record.
-- **Windows:** `windows-latest` under 5.1 and 7; a CRLF fixture with `core.autocrlf=true`.
-- **Acceptance:** the suite PASSes on both hosts; parity diff empty.
+- **Decision (2026-11-19).** `scripts/update.ps1` is no longer a PowerShell port of `update.sh`: it maps its parameters to `update.sh`'s options and runs the `update.sh` beside it through Git Bash. One updater means one CORE list, one plan format and one record writer, with no twin to keep byte-identical; this is the spec's rule for data-moving subcommands (§B.1) [RU-I9].
+- **Modify:** `scripts/update.ps1`; `scripts/update.sh` (`UPDATER_MARK_PS1`, next-step commands, the old-updater warning, `--recover-forks` floor rows, a relative `--source`). **Create:** `tests/test_update_merge.ps1`.
+- **Contract.**
+  - `-SourceDir` (alias `-Source` [RU-M6]; resolved from the current location), `-RepoUrl`, `-DryRun`, `-Yes`, `-Force`, `-Plan`, `-PlanCheck`, `-ApplyPlan`, `-Without`, `-Resolve <path>`, `-Take`, `-ConfirmPath`, `-Status`, `-UndoPlan`, `-RollbackTo`, `-VerifyApplied`, `-Stage`, `-RecoverForks`, `-From`, `-AllowDirtySource`, `-AllowUntaggedSource`: each becomes the `update.sh` option of the same name.
+  - Git Bash is found as the migration runner finds it; without it, exit 1 and nothing runs. `update.sh` starts in the install root with the wrapper's standard handles, so it decides terminal or not itself (an agent's shell gets the plan and exit 2), its output is never re-encoded, and its exit code (0–6) is the wrapper's. On Windows each argument goes in double quotes, paths as `C:/x`. It refuses (exit 1) an `update.sh` beside it that predates v0.20.0 or has CRLF line ends. It exports `SUMELA_UPDATER_PS1`, and `update.sh` then prints every next-step command in `update.ps1`'s form.
+  - ASCII-only; Windows PowerShell 5.1 and pwsh 7; invariant culture, ordinal comparisons [RU-M2].
+  - The floor marker is `Invoke-GitBashUpdater`, which a pre-0.20 `update.ps1` (a full updater) lacks. A kept pre-0.20 `update.ps1` is named like a kept `update.sh`, and `--recover-forks` never restores either (a `floor` row). The 0.19 `update.ps1` runs nothing from the new clone before it applies, so no guard can stop it; `-RecoverForks` is its recovery path, and the migration README says so [RU-C2].
+- **Tests:** `tests/test_update_merge.ps1`: the parameter map against a stub `update.sh`, exit codes 0–6, values MSYS2 would mangle, stdin, the refusals, the floor marker, and one real run whose `plan.tsv` equals a direct bash run's; `tests/test_update_merge.sh` t78–t81 and t25.
+- **Acceptance:** the suite PASSes under 5.1 and 7.
 - **Risk:** high:data-migration. **Depends:** R1-05. **Wave:** 4.
 
 ### R1-07 · Registry and frontmatter parity
@@ -2804,7 +2773,7 @@ Pins and normative retirements are per-unit files, so parallel text tasks never 
 |---|---|---|
 | `tests/test_skill_structure.py` | `SKILL.md` ≤500 lines (new ceiling `context-handoff` = its measured body after R1-25, plus a VOLUME pin); every sibling `.md` named in `SKILL.md` (`task-records.md`, `compaction.md`); a `## Contents` heading in the first 20 lines of files over 100 lines; every `.sh`/`.py` payload referenced; volume pins `init-sumela` 38,440 and `requesting-code-review` 64,446 (raised in R1-28b under DEC-5) | R1-24, R1-25, R1-28b, R1-36, all `lib/*.sh` |
 | `tests/test_code_review_invariants.py` | no `\| Critical \|` table outside `receiving-code-review`; `reviewed_state:` only in `review-report.md`; **no `superpowers:` string in any `.sumela/**/*.md` or `*.template`** (write "the dispatcher skill", never a colon after that name); the updater's CORE list keeps the rules template; `.sumela/reviews/` in the gitignore list; from R1-28b, `review-tree` and the two new fields | R1-04 to R1-06, R1-12, R1-23 to R1-28b, R1-35 |
-| `tests/test_session_ingest_guards.py` | `update.sh` and `.ps1` keep `.sumela/RULE_REGISTRY.md.template` in CORE | R1-04 to R1-06 |
+| `tests/test_session_ingest_guards.py` | `update.sh` keeps `.sumela/RULE_REGISTRY.md.template` in CORE (`update.ps1` runs it) | R1-04 to R1-06 |
 | `tests/test_decision_heading_parity.py` | the schema template's `## Decisions Made` and `## Notes for the Next Session`; `context-handoff` keeps `## Decisions Made` and `<decision_triage>`; extended in R1-28 | R1-25, R1-28 |
 | `tests/test_secure_coding_standard.py` | the `Security Considerations` / `Security Constraints` section names | R1-34 |
 | `tests/smoke.sh` keep-guards | setup never overwrites live wiki pages; `_SCHEMA.md` is refreshed | R1-28 |

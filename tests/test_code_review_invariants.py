@@ -345,13 +345,13 @@ check(
 # --------------------------------------------------------------------------
 print("upgrade propagation")
 TEMPLATE = ".sumela/rules/operational_excellence_maintenance.md.template"
-for script in ["scripts/update.sh", "scripts/update.ps1"]:
-    check(
-        f"{script} lists the rules template in CORE_FILES",
-        TEMPLATE in read(REPO / script),
-        "CORE_DIRS covers .sumela/rules/templates/, one level BELOW this file, so an "
-        "edit here never reaches an existing install unless named explicitly",
-    )
+# One CORE list: scripts/update.ps1 runs scripts/update.sh through Git Bash (R1-06).
+check(
+    "scripts/update.sh lists the rules template in CORE_FILES",
+    TEMPLATE in read(REPO / "scripts/update.sh"),
+    "CORE_DIRS covers .sumela/rules/templates/, one level BELOW this file, so an "
+    "edit here never reaches an existing install unless named explicitly",
+)
 
 print()
 if FAILURES:

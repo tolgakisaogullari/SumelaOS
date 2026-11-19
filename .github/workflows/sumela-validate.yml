@@ -106,7 +106,6 @@ jobs:
           # parses fails this step, so the list only shrinks.
           $known = @(
             'scripts/sync-mirrors.ps1'
-            'scripts/update.ps1'
           )
           $bad = 0
           foreach ($f in $files) {

@@ -396,7 +396,8 @@ registries, governance/CI choices, or `.sumela/local.md`):
 ```bash
 bash scripts/update.sh --dry-run    # preview what would change
 bash scripts/update.sh              # apply (diff + consent for any locally-changed core file)
-bash scripts/update.ps1             # Windows
+powershell -NoProfile -File scripts/update.ps1   # Windows: the same updater, through Git Bash
+# (blocked by the execution policy? see step 0 of scripts/sumela-migrations/README.md)
 ```
 
 - **CORE** (refreshed): `sumela-prompt.md`, `skills/`, `git-hooks/`, the seven
