@@ -75,7 +75,7 @@
 # --plan, and exits 2.
 #   --plan                 a dry run: writes .sumela/.upgrade/plan.tsv and the previews, prints a
 #                          summary of at most 2 KB. Refused (exit 5) when the first configured base
-#                          (git config sumela.baseRefs, else origin/HEAD) already has this release
+#                          (git config sumela.baseRefs, else origin/HEAD) is above the installed version
 #   --plan-check           "plan ok: <counts>" while the plan still holds for this tree and source
 #   --apply-plan [--without schema,gitignore,readd]
 #                          applies exactly the plan; --without declines whole classes
@@ -1038,7 +1038,7 @@ elif ver_gt "$BASE_VER" "$SRC_VER"; then
 fi
 
 # A branch cut before the upgrade landed must merge its base, not upgrade a second time [RU-C2].
-base_has_release() {  # the first configured base (sumela.baseRefs, else origin/HEAD) at or above the source's version
+base_has_release() {  # the first configured base (sumela.baseRefs, else origin/HEAD) above the installed version
   local base rest bv
   [ "$IN_GIT" = true ] || return 1
   read -r base rest <<EOF
@@ -1047,9 +1047,15 @@ EOF
   [ -n "$base" ] || base=origin/HEAD
   git -C "$ROOT" rev-parse -q --verify "$base^{commit}" >/dev/null 2>&1 || return 1
   bv="$(git -C "$ROOT" show "$base:${PREFIX}.sumela/VERSION" 2>/dev/null | tr -d '[:space:]')"
-  [ -n "$bv" ] && { [ "$bv" = "$SRC_VER" ] || ver_gt "$bv" "$SRC_VER"; } || return 1
-  err "$base already has SumelaOS v$bv (this release is v$SRC_VER): merge the base instead (git merge $base);"
+  # Above the installed version, even below this release: upgrading here would diverge from the base.
+  [ -n "$bv" ] && ver_gt "$bv" "$BASE_VER" || return 1
+  err "$base already has SumelaOS v$bv and this branch is on v$BASE_VER (this release is v$SRC_VER): merge the base instead (git merge $base);"
   err "  a second upgrade on this branch would diverge from it. Nothing was written."
+  # A merge would refuse, or overwrite, the VERSION and files an older updater left uncommitted.
+  [ "$SELF_HEAL" = true ] || return 0
+  err "  First set aside the older updater's uncommitted writes (VERSION v$LOCAL_VER over HEAD's v$BASE_VER):"
+  err "    git -C $(printf '%q' "$ROOT") stash push --include-untracked -m \"older SumelaOS updater\" -- .sumela scripts docs/second-brain/template"
+  err "  (or drop them: git -C $(printf '%q' "$ROOT") checkout HEAD -- .sumela scripts docs/second-brain/template), then git merge $base."
 }
 if [ "$MODE" = plan ] && [ -z "$ROLLBACK_TO" ] && ver_gt "$SRC_VER" "$BASE_VER" && base_has_release; then exit 5; fi
 

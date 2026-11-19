@@ -58,7 +58,9 @@ fi
 #   SUMELA_INSTALL_ROOT    _lib.sh: the install root, derived from the hook's own path
 #   SUMELA_RENDER_TRACE    setup.sh: template-render debug trace
 #   SUMELA_PY              setup.sh: python probe cache
-#   SUMELA_UPDATER_SCHEMA  the updater's provenance-record schema (v0.20.0+)
+#   SUMELA_UPDATER_SCHEMA  update.sh (v0.20.0+) exports it before it sources
+#                          scripts/lib/sumela-gitignore.sh, whose hand-off guard then
+#                          leaves it alone (an older updater sets none)
 #   SUMELA_MIGRATE_SRC     the migration runner's source clone (v0.20.0+)
 #   SUMELA_MIGRATE_ROOT    the migration runner's install root (v0.20.0+)
 # Planned plumbing, registered ahead of the tasks whose exact code the Release-1 plan

@@ -87,7 +87,8 @@
 #   t24  --undo-plan puts the tree back as it was before the run, uncommitted edits included
 #   t25  --rollback-to installs the older release and keeps the v0.20.0+ updater (updater-floor)
 #   t26  a v0.19-shaped consumer (an old updater, 11 forks, a v1 record or none) stamps 0.20.0, 0 overwrites
-#   t33  --plan refuses when the base already has the release (exit 5)
+#   t33  --plan refuses when the base already has the release (exit 5); after an older updater's
+#        uncommitted pass it says how to set that pass aside before the merge
 #   t34  --recover-forks merges back forks an older updater overwrote and committed
 #   t35  --verify-applied checks the result (a tampered kept or merged file fails); --stage stages it
 #   t36  .sumela/.upgrade/ ignores itself, without the .gitignore reconcile
@@ -1957,6 +1958,23 @@ t33_plan_refuses_when_base_has_release_exit5() {
   git -C "$c" config sumela.baseRefs "origin/main"
   fx_update "$c" "$up" "$d/l4" --plan; rc=$?
   expect_rc "t33: a configured base that has the release: exit 5" 5 "$rc" "$d/l4"
+  # A base above this branch but below the release would diverge just the same.
+  git -C "$r" checkout -q -b mid old && echo 0.19.9 > "$r/.sumela/VERSION" && git -C "$r" commit -qam "upgrade to v0.19.9" &&
+    git -C "$r" checkout -q main && git -C "$c" fetch -q origin
+  git -C "$c" config sumela.baseRefs "origin/mid"
+  fx_update "$c" "$up" "$d/l5" --plan; rc=$?
+  expect_rc "t33: a base between this branch (v0.19.0) and the release (v0.20.0): exit 5" 5 "$rc" "$d/l5"
+  log_has "t33: ... naming both versions" "$d/l5" "already has SumelaOS v0.19.9 and this branch is on v0.19.0"
+  # After an older updater's uncommitted pass the merge would refuse: the advice sets that pass aside first.
+  git -C "$c" config sumela.baseRefs origin/main; fx_old_updater_pass "$c" "$up" v0.20.0 "$A"
+  fx_update "$c" "$up" "$d/l6" --plan; rc=$?
+  expect_rc "t33: an older updater's uncommitted pass, a base with the release: exit 5" 5 "$rc" "$d/l6"
+  log_has "t33: ... saying to set that pass aside first" "$d/l6" "First set aside the older updater's uncommitted writes (VERSION v0.20.0 over HEAD's v0.19.0):"
+  if git -C "$c" merge -q --ff-only origin/main >/dev/null 2>&1; then bad "t33: ... (without it, git merge refuses)"; else ok "t33: ... (without it, git merge refuses)"; fi
+  if git -C "$c" stash push -q --include-untracked -m "older SumelaOS updater" -- .sumela scripts docs/second-brain/template &&
+     git -C "$c" merge -q --ff-only origin/main >/dev/null 2>&1; then ok "t33: ... and with the printed stash command, git merge goes through"
+  else bad "t33: ... and with the printed stash command, git merge goes through"; fi
+  log_has "t33: ... (that command is printed)" "$d/l6" "stash push --include-untracked -m \"older SumelaOS updater\" -- .sumela scripts docs/second-brain/template"
 }
 
 # --- t34 ---------------------------------------------------------------------------------

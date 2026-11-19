@@ -522,7 +522,7 @@ detect_self_heal() {
 
 | Flag | Behavior | Exit |
 |---|---|---|
-| `--plan` | Dry run. Writes `.sumela/.upgrade/plan.tsv` (rows `action<TAB>path<TAB>local_blob<TAB>theirs_blob<TAB>added<TAB>removed`), the previews and a `# fingerprint` line. Prints a summary of ≤2 KB: counts by action, then every non-`add`/`apply` row. Also lists the gitignore lines to add, the `schema` row, the parity status, each merged CORE instruction file (for a per-file review), and the IDE mirrors, with a warning when Python is absent [RQ-21][RU-I11]. Refuses when the first configured base (else `origin/HEAD`) already carries a `.sumela/VERSION` at or above the source's: "merge the base instead" [RU-C2] | 0 / **5** |
+| `--plan` | Dry run. Writes `.sumela/.upgrade/plan.tsv` (rows `action<TAB>path<TAB>local_blob<TAB>theirs_blob<TAB>added<TAB>removed`), the previews and a `# fingerprint` line. Prints a summary of ≤2 KB: counts by action, then every non-`add`/`apply` row. Also lists the gitignore lines to add, the `schema` row, the parity status, each merged CORE instruction file (for a per-file review), and the IDE mirrors, with a warning when Python is absent [RQ-21][RU-I11]. Refuses when the first configured base (else `origin/HEAD`) carries a `.sumela/VERSION` above the installed version (even below the source's): "merge the base instead" [RU-C2] | 0 / **5** |
 | `--plan-check` | Read-only. `plan ok: <counts>` when the plan exists and the fingerprint matches | 0 / 4 |
 | `--apply-plan [--without a,b]` | Applies exactly the plan: gitignore, files, removals, schema, then updater files last. `--without` declines whole action classes (`schema`, `gitignore`, `readd`), recorded as `kept: declined` | 0 / 3 partial / 4 stale |
 | `--resolve <path> --take merged\|local\|theirs\|keep\|drop [--confirm-path <path>]` | Settles one unresolved row. `merged` installs `.merge` and refuses if any `^<<<<<<< \|^=======$\|^>>>>>>> ` line remains. `local` is a deliberate keep. `theirs` needs `--confirm-path` equal to the path and is recorded in `theirs_over_fork`. `keep` and `drop` settle a `carry` row once its hunks were moved or rejected [RU-I10]. Re-evaluates the stamp | 0 / 2 / 3 |
@@ -621,28 +621,41 @@ finish() {  # VERSION moves only when every CORE file is current, merged, or kep
 - **Modify:** `scripts/lib/sumela-gitignore.sh` (a guard at source time); `.sumela/git-hooks/_lib.sh` (the notice in `sumela_update_check`, `:620-640`). **Create:** `tests/test_old_updater_handoff.sh`.
 - **Contract: the guard.**
   - The 0.19 `update.sh` sources `$SRC/scripts/lib/sumela-gitignore.sh` **from the new release clone** inside `reconcile_gitignore` (`update.sh:111-116`), called at `:147`, before its version gate at `:170` and before any CORE write.
-  - The guard fires only when all of these hold: `SUMELA_UPDATER_SCHEMA` is unset (the new updater exports `SUMELA_UPDATER_SCHEMA=2` before it sources the library); `basename "$0"` is `update.sh` (`setup.sh` sources the same file); `$SRC` and `$ROOT` are set; `$SRC/scripts/update.sh` exists.
-  - It then `exec`s this release's updater from the same clone in `--plan` mode, so the old process writes nothing. `exec` skips the old updater's EXIT trap, so its temporary clone survives; the new updater prints that path for `--apply-plan` and fetches the base tag into it when missing (R1-04).
+  - The guard fires only when all of these hold: `SUMELA_UPDATER_SCHEMA` is unset (the new updater exports `SUMELA_UPDATER_SCHEMA=2` before it sources the library); the caller is `reconcile_gitignore` (`FUNCNAME[1]`) or `$0` ends in `update.sh` (a link or a script read from stdin changes `$0`; `setup.sh` matches neither); `$SRC` and `$ROOT` are set; `$SRC/scripts/update.sh` exists.
+  - It then `exec`s this release's updater from the same clone in `--plan` mode, so the old process writes nothing, and the run exits 2 (only the plan was written; a non-zero exit passes through). `exec` skips the old updater's EXIT trap, so its temporary clone survives for `--apply-plan`; when the plan fails, the clone (`CLONE_TMP`, only when it is `$SRC`) is removed. The new updater fetches the base tag into the clone when missing (R1-04).
+  - No backslash continuations and a ` #` at every line end, so a CRLF copy still parses instead of failing open; `cd "$ROOT" || exit 1`.
   - `SUMELA_UPDATER_SCHEMA` joins the env-table test's internal list (R1-12).
 - **Code** (it runs inside an old updater on a consumer's machine, so it is exact):
 
 ```bash
 # --- Hand-off guard (v0.20.0+) -------------------------------------------------------------
-# A pre-0.20 update.sh sources this file from the NEW release clone before its version gate, and
-# that updater overwrites forked files on an empty answer. Hand the run to this release's updater
-# in --plan mode (a dry run) before the old one writes anything. setup.sh sources this file too,
-# with a different $0; the new updater exports SUMELA_UPDATER_SCHEMA before sourcing it.
-if [ -z "${SUMELA_UPDATER_SCHEMA:-}" ] && [ "$(basename -- "${0:-}")" = update.sh ] \
-   && [ -n "${SRC:-}" ] && [ -n "${ROOT:-}" ] && [ -f "$SRC/scripts/update.sh" ]; then
-  printf '%s\n' "sumela: this release must be installed by its own updater; running it in plan mode (nothing is written)." >&2
-  cd "$ROOT" && exec bash "$SRC/scripts/update.sh" --source "$SRC" --plan
-fi
+# A pre-0.20 update.sh sources this file from the NEW release clone in its reconcile_gitignore,
+# before its version gate, and that updater overwrites forked files on an empty answer. Hand the
+# run to this release's updater in --plan mode before the old one writes anything. The caller is
+# known by that function (FUNCNAME in bash, funcstack in zsh), else by its name ($0 differs when
+# it runs through a link or from stdin); setup.sh has neither, and the new updater exports
+# SUMELA_UPDATER_SCHEMA first. The run exits 2 (only the plan was written), and the old updater's
+# own clone goes unless the plan needs it. No backslash continuations and a " #" at every line
+# end: in a CRLF copy the CR falls into a comment, so the guard still parses instead of failing
+# open.
+if [ -z "${SUMELA_UPDATER_SCHEMA:-}" ] && [ -n "${SRC:-}" ] && [ -n "${ROOT:-}" ] && #
+   [ -f "$SRC/scripts/update.sh" ] && #
+   { [ "${FUNCNAME[1]:-}" = reconcile_gitignore ] || [ "${funcstack[2]:-}" = reconcile_gitignore ] || #
+     [ "${0##*[/\\]}" = update.sh ]; }; then #
+  printf '%s\n' "sumela: this release must be installed by its own updater; running it in plan mode (only .sumela/.upgrade/ is written; nothing is installed)." >&2 #
+  cd "$ROOT" || exit 1 #
+  _sumela_handoff='bash "$1/scripts/update.sh" --source "$1" --plan; rc=$?' #
+  _sumela_handoff="$_sumela_handoff"'; if [ "$rc" -eq 0 ]; then echo "sumela: nothing was installed; only the plan in .sumela/.upgrade/ was written (exit 2)." >&2; exit 2; fi' #
+  _sumela_handoff="$_sumela_handoff"'; if [ -n "$2" ] && [ "$2" = "$1" ]; then rm -rf -- "$2"; fi; exit "$rc"' #
+  exec bash -c "$_sumela_handoff" sumela-handoff "$SRC" "${CLONE_TMP:-}" #
+fi #
 ```
 
 - **Contract: the notice** (`_lib.sh`):
   - When the cached upstream version is newer than the local one, it reads the first configured base (`git config --local --get sumela.baseRefs`, first word; else `origin/HEAD`) and that base's `.sumela/VERSION` (`git show <base>:<install prefix>.sumela/VERSION`).
-  - Base already at or above the upstream version: `sumela: SumelaOS <v> is already on <base> — merge <base> into this branch (you are on <local>).`
-  - Otherwise: `sumela: SumelaOS <v> is available (you are on <local>). Ask your agent to upgrade by the release's scripts/sumela-migrations/README.md — never run an older update.sh.`
+  - The base's VERSION is read from local objects only (`GIT_NO_LAZY_FETCH=1`, no terminal prompt, ssh in batch mode): a pull never waits on the network for it.
+  - Base above the local version (even below the upstream one): `sumela: SumelaOS <base version> is already on <base> — merge <base> into this branch (you are on <local>).  (silence: export SUMELA_DISABLE_UPDATE_CHECK=1)`
+  - Otherwise: `sumela: SumelaOS <v> is available (you are on <local>). Ask your agent to upgrade by the release's scripts/sumela-migrations/README.md — never run an older update.sh or update.ps1.  (silence: export SUMELA_DISABLE_UPDATE_CHECK=1)`
   - The tag cache keeps its strict numeric filter, so a release candidate never triggers it. The silence switch is unchanged.
 - **Tests:**
   - `t_real_v019_updater_handed_off`: the consumer is `git archive v0.19.0` plus a forked skill and a forked `pre-commit`; the real 0.19 `update.sh --source <v0.20.0 build>` runs with stdin from `/dev/null`. The forks and VERSION are unchanged, `git status --porcelain` lists only `.sumela/.upgrade/`, and the output shows the plan summary;
@@ -1103,6 +1116,7 @@ def label_path(p, roots, core_skills, core_rules):
 
 - **Modify:**
   - `.sumela/VERSION` → `0.20.0`.
+  - `docs/second-brain/template/ADOPTION_GUIDE.md` (~270-274, C.5, and ~396-400): replace the bare `bash scripts/update.sh` / `update.ps1` advice with the agent procedure: the release clone's `scripts/sumela-migrations/README.md`, then `bash <clone>/scripts/update.sh --source <clone> --plan` (`-Plan` on Windows).
   - `CHANGELOG.md` `[Unreleased]`, `(v0.20.0)` bullets with the why:
     - "**An agent can upgrade SumelaOS without overwriting your changes.** The updater compared only local against upstream and applied everything on an empty answer, and an agent's shell has no terminal: a consumer agent overwrote all 11 forked files (reproduced)."
     - "**Running the old updater by mistake is now harmless.** A v0.19 `update.sh` hands the run to this release's updater in plan mode before it writes anything, and the update notice names the agent procedure, or `merge <base>` once the base has the release" [RU-C2];

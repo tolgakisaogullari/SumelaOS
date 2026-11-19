@@ -665,6 +665,24 @@ sumela_update_check() {
   [ -n "$remote" ] || return 0
   [ "$remote" = "$local_ver" ] && return 0
   [ "$(printf '%s\n%s\n' "$local_ver" "$remote" | sort -V | tail -1)" = "$remote" ] || return 0
-  printf 'sumela: ⬆ SumelaOS %s is available (you are on %s). Update: bash scripts/update.sh  (silence: export SUMELA_DISABLE_UPDATE_CHECK=1)\n' "$remote" "$local_ver"
+  # Never a bare update.sh: on a pre-0.20 branch that names the old updater, which overwrites
+  # forks [RU-C2]. A branch whose base is already past it merges the base instead. The base is read
+  # from local objects only: in a partial clone a missing blob is never fetched (git 2.44+), and
+  # nothing prompts on the pull. Every assignment survives a caller's set -e.
+  local base prefix base_ver=""
+  base="$(git -C "$repo" config --local --get sumela.baseRefs 2>/dev/null | LC_ALL=C awk '{ sub(/\r$/, ""); print $1; exit }')" || base=""
+  [ -n "$base" ] || base=origin/HEAD
+  if git -C "$repo" rev-parse -q --verify "$base^{commit}" >/dev/null 2>&1; then
+    prefix="$(git -C "$install" rev-parse --show-prefix 2>/dev/null)" || prefix=""
+    base_ver="$(GIT_NO_LAZY_FETCH=1 GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -oBatchMode=yes' \
+      git -C "$repo" show "$base:${prefix}.sumela/VERSION" 2>/dev/null | tr -d '[:space:]')" || base_ver=""
+    case "$base_ver" in *[!0-9.]*) base_ver="" ;; esac  # a release candidate on the base is not a release
+  fi
+  if [ -n "$base_ver" ] && [ "$base_ver" != "$local_ver" ] &&
+     [ "$(printf '%s\n%s\n' "$local_ver" "$base_ver" | sort -V | tail -1)" = "$base_ver" ]; then
+    printf 'sumela: SumelaOS %s is already on %s — merge %s into this branch (you are on %s).  (silence: export SUMELA_DISABLE_UPDATE_CHECK=1)\n' "$base_ver" "$base" "$base" "$local_ver"
+  else
+    printf "sumela: SumelaOS %s is available (you are on %s). Ask your agent to upgrade by the release's scripts/sumela-migrations/README.md — never run an older update.sh or update.ps1.  (silence: export SUMELA_DISABLE_UPDATE_CHECK=1)\n" "$remote" "$local_ver"
+  fi
   return 0
 }

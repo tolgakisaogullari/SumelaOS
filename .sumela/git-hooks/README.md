@@ -136,8 +136,18 @@ auto-truncated past ~512 KB).
 On `git pull` / branch checkout, `post-merge`/`post-checkout` also run
 `sumela_update_check`: it probes the SumelaOS upstream's release tags
 (`git ls-remote --tags`, using your existing git auth — no clone) and, if a newer
-`vX.Y.Z` exists than your `.sumela/VERSION`, prints a one-line, non-blocking notice
-suggesting `bash scripts/update.sh`. The probe runs at most once per
+`vX.Y.Z` exists than your `.sumela/VERSION`, prints a one-line, non-blocking notice. It
+never suggests running `scripts/update.sh` or `update.ps1` yourself: the copy on an older
+branch is the older updater, which overwrites files you changed. Instead it reads your base
+branch (the first ref in `git config sumela.baseRefs`, else `origin/HEAD`) and says either:
+
+- `SumelaOS <v> is already on <base> — merge <base> into this branch`, when the base already
+  holds a newer SumelaOS than this branch (read from local objects only: a partial clone
+  never fetches for it, git 2.44+); or
+- `SumelaOS <v> is available … Ask your agent to upgrade by the release's
+  scripts/sumela-migrations/README.md`, otherwise.
+
+Release candidates (`v1.2.0-rc.1`) never count. The probe runs at most once per
 `SUMELA_UPDATE_CHECK_INTERVAL` (default 24h), cached in the gitignored
 `.sumela/.update-check`; the notice keeps showing every pull (from cache) until you
 update. It is **best-effort**: offline / no git / no upstream tags → silent.

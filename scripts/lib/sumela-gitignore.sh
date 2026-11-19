@@ -7,6 +7,28 @@
 # (reconcile on upgrade); the PowerShell setup/update read the same .list directly.
 # The bug this fixes: a new managed entry reaching fresh installs but silently missing
 # on the update path, because the list used to live only inside setup.sh.
+#
+# --- Hand-off guard (v0.20.0+) -------------------------------------------------------------
+# A pre-0.20 update.sh sources this file from the NEW release clone in its reconcile_gitignore,
+# before its version gate, and that updater overwrites forked files on an empty answer. Hand the
+# run to this release's updater in --plan mode before the old one writes anything. The caller is
+# known by that function (FUNCNAME in bash, funcstack in zsh), else by its name ($0 differs when
+# it runs through a link or from stdin); setup.sh has neither, and the new updater exports
+# SUMELA_UPDATER_SCHEMA first. The run exits 2 (only the plan was written), and the old updater's
+# own clone goes unless the plan needs it. No backslash continuations and a " #" at every line
+# end: in a CRLF copy the CR falls into a comment, so the guard still parses instead of failing
+# open.
+if [ -z "${SUMELA_UPDATER_SCHEMA:-}" ] && [ -n "${SRC:-}" ] && [ -n "${ROOT:-}" ] && #
+   [ -f "$SRC/scripts/update.sh" ] && #
+   { [ "${FUNCNAME[1]:-}" = reconcile_gitignore ] || [ "${funcstack[2]:-}" = reconcile_gitignore ] || #
+     [ "${0##*[/\\]}" = update.sh ]; }; then #
+  printf '%s\n' "sumela: this release must be installed by its own updater; running it in plan mode (only .sumela/.upgrade/ is written; nothing is installed)." >&2 #
+  cd "$ROOT" || exit 1 #
+  _sumela_handoff='bash "$1/scripts/update.sh" --source "$1" --plan; rc=$?' #
+  _sumela_handoff="$_sumela_handoff"'; if [ "$rc" -eq 0 ]; then echo "sumela: nothing was installed; only the plan in .sumela/.upgrade/ was written (exit 2)." >&2; exit 2; fi' #
+  _sumela_handoff="$_sumela_handoff"'; if [ -n "$2" ] && [ "$2" = "$1" ]; then rm -rf -- "$2"; fi; exit "$rc"' #
+  exec bash -c "$_sumela_handoff" sumela-handoff "$SRC" "${CLONE_TMP:-}" #
+fi #
 
 # Capture this file's directory AT SOURCE TIME — BASH_SOURCE[0] is only reliably this
 # file here at the top level (inside the function it may resolve to the caller / $0).
