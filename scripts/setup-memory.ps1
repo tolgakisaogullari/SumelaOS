@@ -225,6 +225,8 @@ Section "Summary"
 if ($script:manual -eq 0) {
     Write-Host "Memory stack ready. Nothing left to do by hand." -ForegroundColor Green
 } else {
-    Write-Host "$($script:manual) item(s) need a one-time manual step - each is listed above with the exact command. Re-run 'pwsh scripts/setup-memory.ps1' afterwards to finish wiring." -ForegroundColor Yellow
+    # Name the PowerShell running this script: Windows PowerShell 5.1 has no pwsh.
+    $rerun = if ([string]::Equals([string]$PSVersionTable.PSEdition, 'Core', [StringComparison]::Ordinal)) { 'pwsh' } else { 'powershell' }
+    Write-Host "$($script:manual) item(s) need a one-time manual step - each is listed above with the exact command. Re-run '$rerun -File scripts/setup-memory.ps1' afterwards to finish wiring." -ForegroundColor Yellow
 }
 exit 0

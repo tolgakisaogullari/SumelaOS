@@ -214,8 +214,9 @@ try {
         if (-not [IO.File]::Exists($s)) { continue }
         if ([Array]::IndexOf([IO.File]::ReadAllBytes($s), [byte]13) -ge 0) {
             Stop-Update ("$s has CRLF line ends (checked out with core.autocrlf=true?), which bash cannot run; nothing was run. " +
-                'Run a release clone''s update.ps1 with -SourceDir <release clone> instead, or check scripts/ out again with ' +
-                'LF line ends (''*.sh text eol=lf'' in .gitattributes).')
+                'Check the framework''s scripts out again with LF line ends, in every worktree: powershell -NoProfile -File ' +
+                'scripts/lib/sumela-eol.ps1 -Recheckout -AllWorktrees (it needs the LF pins that migration step 0.20.0-02 adds ' +
+                'to .gitattributes). Or run a release clone''s update.ps1 with -SourceDir <release clone> instead.')
         }
     }
     if ($onWindows) { $updater = $updater.Replace('\', '/') }

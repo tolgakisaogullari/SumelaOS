@@ -14,6 +14,21 @@
 #   t_e2e_jump_0_19_to_latest            the same from v0.19.0 straight to the newest notes'
 #                                        version: every version's repo steps in one worktree, one
 #                                        apply and one commit [RU-I2]
+#   t_needs_heuristic                    the <script, flag> check finds a .ps1 flag as a param or as
+#                                        a quoted word the script reads from $args
+#   t_dev_step_lf_recheckout             0.20.0-03's bash and PowerShell lines, run on a CRLF
+#                                        checkout of a v0.19 install once the upgrade's LF pins
+#                                        (0.20.0-02, scripted as in the e2e) are in, with a
+#                                        non-ASCII and a spaced pinned path: verify fails without
+#                                        the pins and on a missing file; run refuses, touching
+#                                        nothing, a local change, a change hidden by
+#                                        assume-unchanged, a skip-worktree file, a CRLF blob and a
+#                                        missing file; a file it cannot rewrite is left as it was
+#                                        while the others are done; then every pinned file is LF,
+#                                        the hook runs, and a second run is a no-op
+#   t_repo_step_lf_pins_verify_and_rollback  0.20.0-02's verify needs every list line; its
+#                                        rollback restores HEAD's .gitattributes or removes one the
+#                                        step created
 #
 # The release is built from this working tree: a throwaway upstream whose v0.19.0 is the real
 # v0.19.0 tree and whose v<target> is this tree (VERSION raised to the newest notes' version
@@ -107,6 +122,334 @@ LC_ALL=C sed 's/"{SRC}\/scripts\/update.sh"/{SRC}\/scripts\/update.sh/' "$NOTES_
 OUT="$(bash "$RUNNER" lint "$WORK/planted/upgrade.md" 2>&1)"; RC=$?
 same "…and on an unquoted {SRC}" 4 "$RC"
 
+# --- The LF pins (0.20.0-02, repo) and the LF re-checkout (0.20.0-03, developer) -----------------
+# add_lf_pins <dir>: 0.20.0-02's agent line, scripted: every line of the installed
+# scripts/lib/sumela-gitattributes.list that .gitattributes lacks, in the list's order, below the
+# comment line the agent line names (added once, after a blank line).
+LF_MARKER="$(LC_ALL=C sed -n 's/^agent: .*below the comment line `\([^`]*\)`.*/\1/p' "$NOTES_DIR"/[0-9]*.md | tr -d '\r' | head -1)"
+add_lf_pins() {
+  local d="$1" l miss=""
+  [ -n "$LF_MARKER" ] && [ -f "$d/scripts/lib/sumela-gitattributes.list" ] || return 1
+  while IFS= read -r l; do
+    [ -n "$l" ] || continue
+    [ -f "$d/.gitattributes" ] && tr -d '\r' < "$d/.gitattributes" | LC_ALL=C grep -qxF -- "$l" && continue
+    miss="$miss$l"$'\n'
+  done <<EOF
+$(tr -d '\r' < "$d/scripts/lib/sumela-gitattributes.list" | LC_ALL=C grep -vE '^[[:space:]]*(#|$)')
+EOF
+  [ -n "$miss" ] || return 0
+  {
+    if ! { [ -f "$d/.gitattributes" ] && tr -d '\r' < "$d/.gitattributes" | LC_ALL=C grep -qxF -- "$LF_MARKER"; }; then
+      [ -s "$d/.gitattributes" ] && echo ""
+      printf '%s\n' "$LF_MARKER"
+    fi
+    printf '%s' "$miss"
+  } >> "$d/.gitattributes"
+}
+# step_line <id> <key>: that line of a step in the shipped notes, as the runner reads it
+step_line() {
+  LC_ALL=C awk -v id="$1" -v k="$2" '
+    { sub(/\r$/, "") }
+    /^```sumela-step/ { inb = 1; m = 0; next }
+    inb && /^```/ { inb = 0; next }
+    inb && $0 == "id: " id { m = 1 }
+    inb && m && index($0, k ":") == 1 { v = substr($0, length(k) + 2); sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v); print v }' "$NOTES_DIR"/[0-9]*.md
+}
+crs() { tr -cd '\r' < "$1" | wc -c | tr -d ' '; }
+
+echo "== t_dev_step_lf_recheckout"
+# A v0.19 install checked out on Windows (core.autocrlf=true: every text file with CRLF), then the
+# merged upgrade's pins arrive; 0.20.0-03's own lines, bash and PowerShell, run from the notes on
+# it. Pinned paths include a non-ASCII one and one with a space; the helper the lines run is itself
+# checked out with CRLF.
+PINNED_LIST="scripts/update.sh
+scripts/status.sh
+scripts/lib/sumela-state.sh
+scripts/lib/sumela-eol.sh
+.sumela/skills/x/scripts/run.sh
+.sumela/skills/$(printf '\303\266')deme/run.sh
+.sumela/skills/my skill/run.sh
+.sumela/git-hooks/pre-commit"
+same "the marker of 0.20.0-02's agent line is the one setup writes" 1 \
+  "$(LC_ALL=C grep -cF "GITATTR_EOL_MARKER=\"$LF_MARKER\"" "$REPO_ROOT/scripts/setup.sh")"
+lf_fixture() {  # <dir>: the CRLF checkout, without the pins
+  local d="$1" f
+  while IFS= read -r f; do
+    mkdir -p "$d/$(dirname "$f")"
+    [ "$f" = scripts/lib/sumela-eol.sh ] || printf '#!/usr/bin/env bash\necho "%s"\n' "$f" > "$d/$f"
+  done <<EOF
+$PINNED_LIST
+scripts/deploy.sh
+EOF
+  cp "$REPO_ROOT/scripts/lib/sumela-eol.sh" "$REPO_ROOT/scripts/lib/sumela-eol.ps1" "$REPO_ROOT/scripts/lib/sumela-gitattributes.list" "$d/scripts/lib/"
+  chmod +x "$d/.sumela/git-hooks/pre-commit" "$d/scripts/update.sh"
+  printf 'docs/second-brain/wiki/_LOG.md merge=union\n' > "$d/.gitattributes"
+  printf '0.19.0\n' > "$d/.sumela/VERSION"
+  g init -q "$d" && g -C "$d" config core.autocrlf false && g -C "$d" add -A && g -C "$d" commit -qm "a v0.19 install" &&
+    g -C "$d" config core.autocrlf true && (cd "$d" && git ls-files -z | xargs -0 rm -f && g checkout -q -- .)
+}
+pinned_crs() {  # <dir>: how many pinned files hold a CR
+  local d="$1" f n=0
+  while IFS= read -r f; do [ -f "$d/$f" ] && [ "$(crs "$d/$f")" -gt 0 ] && n=$((n + 1)); done <<EOF
+$PINNED_LIST
+EOF
+  echo "$n"
+}
+last_line() { printf '%s\n' "$1" | tail -1; }
+lf_case() {  # <label> <shell: bash|pwsh>
+  local label="$1" sh="$2" d="$WORK/lf-$1" run verify out rc f sha
+  local wt="$WORK/lf-$1-wt" old="$WORK/lf-$1-old" gone="$WORK/lf-$1-gone" unix=false
+  [ "$ON_WINDOWS" != true ] && [ "$(id -u)" != 0 ] && unix=true
+  if [ "$sh" = pwsh ]; then run="$(step_line 0.20.0-03 run.ps1)"; verify="$(step_line 0.20.0-03 verify.ps1)"
+  else run="$(step_line 0.20.0-03 run)"; verify="$(step_line 0.20.0-03 verify)"; fi
+  if [ -z "$run" ] || [ -z "$verify" ]; then bad "[$label] 0.20.0-03 has its $sh run and verify lines"; return; fi
+  # step <line> [dir]: as the runner runs it (the PowerShell runner defines powershell when it is not on PATH)
+  step() {
+    local at="${2:-$d}"
+    if [ "$sh" = pwsh ]; then (cd "$at" && "$PWSH" -NoProfile -NonInteractive -Command "function powershell { & '$PWSH' @args }; $1; exit \$LASTEXITCODE" 2>&1)
+    else (cd "$at" && bash -c "$1" 2>&1); fi
+  }
+  lf_fixture "$d" || { bad "[$label] the fixture"; return; }
+  # More worktrees, all checked out with CRLF before the pins: one that will merge the upgrade,
+  # one on a branch that predates it, and one whose directory is gone.
+  g -C "$d" branch old && g -C "$d" worktree add -q -b wt "$wt" >/dev/null 2>&1 && g -C "$d" worktree add -q "$old" old >/dev/null 2>&1 &&
+    g -C "$d" worktree add -q -b gone "$gone" >/dev/null 2>&1 && rm -rf "$gone" || bad "[$label] the worktrees"
+  # A detached worktree on a commit that never had SumelaOS (only packages/app/readme): skipped, not pending.
+  local none="$WORK/lf-$1-none" nb nt
+  nb="$(printf 'readme\n' | git -C "$d" hash-object -w --stdin)"
+  nt="$(printf '100644 blob %s\treadme\n' "$nb" | git -C "$d" mktree)"; nt="$(printf '040000 tree %s\tapp\n' "$nt" | git -C "$d" mktree)"
+  nt="$(printf '040000 tree %s\tpackages\n' "$nt" | git -C "$d" mktree)"
+  g -C "$d" worktree add -q --detach "$none" "$(git -C "$d" commit-tree -m "no install" "$nt")" >/dev/null 2>&1 || bad "[$label] the worktree without SumelaOS"
+  same "[$label] the fixture checks every pinned file out with CRLF, in every worktree" "8 8 8" "$(pinned_crs "$d") $(pinned_crs "$wt") $(pinned_crs "$old")"
+  ( cd "$d" && .sumela/git-hooks/pre-commit ) > /dev/null 2>&1 && bad "[$label] …so the CRLF hook cannot run" || ok "[$label] …so the CRLF hook cannot run"
+  out="$(step "$verify")"; rc=$?
+  [ "$rc" != 0 ] && ok "[$label] verify fails while the checkout lacks the pins" || bad "[$label] verify fails while the checkout lacks the pins (exit $rc: $out)"
+  add_lf_pins "$d" && g -C "$d" add .gitattributes && g -C "$d" commit -qm "the upgrade's pins" || bad "[$label] the pins commit"
+  g -C "$wt" merge -q --ff-only main || bad "[$label] the worktree merges the upgrade"
+  out="$(step "$verify")"
+  same "[$label] verify counts the pinned CRLF files of every worktree (not the project's own deploy.sh), and the one that lacks the pins as pending" "crlf=16 missing=0 unreadable=0 pending=1" "$(last_line "$out")"
+  case "$out" in *"lf-$label-old:"*"pending: this worktree lacks the LF pins"*"Merge the upgrade into its branch, or remove the worktree"*"run it directly: "*"eol"*"orktrees"*) ok "[$label] …naming it, the way out, and the direct command" ;; *) bad "[$label] …naming it, the way out, and the direct command ($out)" ;; esac
+  case "$out" in *"lf-$label-gone:"*"skipped: its directory is gone"*) ok "[$label] …and the one whose directory is gone" ;; *) bad "[$label] …and the one whose directory is gone ($out)" ;; esac
+  case "$out" in *"lf-$label-none:"*"skipped: no SumelaOS install at the top in it"*) ok "[$label] …and the one on a commit without SumelaOS, which is not pending" ;; *) bad "[$label] …and the one on a commit without SumelaOS, which is not pending ($out)" ;; esac
+
+  # A local change: this worktree is refused and untouched; the other one is still done.
+  printf 'echo local\r\n' >> "$d/scripts/status.sh"; cp "$d/scripts/status.sh" "$WORK/lf-$label.snap"
+  out="$(step "$run")"; rc=$?
+  same "[$label] run refuses while a pinned file has a local change" 1 "$rc"
+  case "$out" in *"refused, nothing was changed"*"has local changes: scripts/status.sh"*) ok "[$label] …naming the file" ;; *) bad "[$label] …naming the file ($out)" ;; esac
+  if cmp -s "$d/scripts/status.sh" "$WORK/lf-$label.snap" && [ "$(pinned_crs "$d")" = 8 ]; then ok "[$label] …and touches nothing in that worktree"; else bad "[$label] …and touches nothing in that worktree"; fi
+  same "[$label] …while the other worktree that has the pins is done, and the old one is left" "0 8" "$(pinned_crs "$wt") $(pinned_crs "$old")"
+  g -C "$d" checkout -q -- scripts/status.sh
+
+  # A change git status cannot see (assume-unchanged): refused, the change kept.
+  g -C "$d" update-index --assume-unchanged scripts/update.sh
+  printf 'echo mine\r\n' >> "$d/scripts/update.sh"; cp "$d/scripts/update.sh" "$WORK/lf-$label.snap"
+  out="$(step "$run")"; rc=$?
+  same "[$label] run refuses a pinned file hidden by assume-unchanged" 1 "$rc"
+  case "$out" in *"hidden from git status (flag h"*"scripts/update.sh"*) ok "[$label] …naming it" ;; *) bad "[$label] …naming it ($out)" ;; esac
+  cmp -s "$d/scripts/update.sh" "$WORK/lf-$label.snap" && ok "[$label] …and the hidden change is kept" || bad "[$label] …and the hidden change is kept"
+  g -C "$d" update-index --no-assume-unchanged scripts/update.sh; g -C "$d" checkout -q -- scripts/update.sh
+
+  # skip-worktree: refused, the file stays.
+  g -C "$d" update-index --skip-worktree .sumela/skills/x/scripts/run.sh; cp "$d/.sumela/skills/x/scripts/run.sh" "$WORK/lf-$label.snap"
+  out="$(step "$run")"; rc=$?
+  case "$rc $out" in "1 "*"hidden from git status (flag S"*".sumela/skills/x/scripts/run.sh"*) ok "[$label] run refuses a pinned file under skip-worktree" ;; *) bad "[$label] run refuses a pinned file under skip-worktree ($rc: $out)" ;; esac
+  cmp -s "$d/.sumela/skills/x/scripts/run.sh" "$WORK/lf-$label.snap" && ok "[$label] …and leaves it as it was" || bad "[$label] …and leaves it as it was"
+  g -C "$d" update-index --no-skip-worktree .sumela/skills/x/scripts/run.sh
+
+  # A pinned file committed with CRLF: a checkout keeps the CRLF, so it is named, not claimed done.
+  mkdir -p "$d/.sumela/skills/c"; printf '#!/usr/bin/env bash\r\necho c\r\n' > "$d/.sumela/skills/c/run.sh"
+  sha="$(git -C "$d" hash-object -w --no-filters -- .sumela/skills/c/run.sh)"
+  g -C "$d" update-index --add --cacheinfo "100644,$sha,.sumela/skills/c/run.sh" && g -C "$d" commit -qm "a CRLF blob"
+  out="$(step "$run")"; rc=$?
+  case "$rc $out" in "1 "*"committed with CRLF line ends"*".sumela/skills/c/run.sh"*) ok "[$label] run names a pinned file committed with CRLF and refuses" ;; *) bad "[$label] run names a pinned file committed with CRLF and refuses ($rc: $out)" ;; esac
+  g -C "$d" add --renormalize -- .sumela/skills/c/run.sh && g -C "$d" commit -qm "renormalized"
+
+  # A pinned file missing from the working tree: verify fails, run refuses.
+  rm -f "$d/scripts/lib/sumela-state.sh"
+  out="$(step "$verify")"
+  case "$(last_line "$out")" in *" missing=1 "*) ok "[$label] verify counts a missing pinned file" ;; *) bad "[$label] verify counts a missing pinned file ($out)" ;; esac
+  out="$(step "$run")"; rc=$?
+  case "$rc $out" in "1 "*"missing from the working tree"*"scripts/lib/sumela-state.sh"*) ok "[$label] …and run refuses it" ;; *) bad "[$label] …and run refuses it ($rc: $out)" ;; esac
+  g -C "$d" checkout -q -- scripts/lib/sumela-state.sh
+
+  # A lone CR (an LF file edited, git says w/-text): counted, and refused as a local change.
+  printf 'x\ry\n' >> "$d/scripts/status.sh"
+  out="$(step "$verify")"
+  same "[$label] verify counts a pinned file with a lone CR" "crlf=7 missing=0 unreadable=0 pending=1" "$(last_line "$out")"
+  out="$(step "$run")"; rc=$?
+  case "$rc $out" in "1 "*"has local changes: scripts/status.sh"*) ok "[$label] …and run refuses it as a local change" ;; *) bad "[$label] …and run refuses it as a local change ($rc: $out)" ;; esac
+  g -C "$d" checkout -q -- scripts/status.sh
+
+  # An unreadable pinned file (git shows an empty w/): counted, and refused.
+  if [ "$unix" = true ]; then
+    chmod 000 "$d/.sumela/skills/x/scripts/run.sh"
+    out="$(step "$verify")"
+    same "[$label] verify counts an unreadable pinned file" "crlf=5 missing=0 unreadable=1 pending=1" "$(last_line "$out")"
+    out="$(step "$run")"; rc=$?
+    case "$rc $out" in "1 "*"cannot be read: .sumela/skills/x/scripts/run.sh"*) ok "[$label] …and run refuses it" ;; *) bad "[$label] …and run refuses it ($rc: $out)" ;; esac
+    chmod 644 "$d/.sumela/skills/x/scripts/run.sh"
+  fi
+
+  # Only some of the pins (no hooks line): verify and run need every line of the list.
+  cp "$d/.gitattributes" "$WORK/lf-$label.ga"
+  LC_ALL=C grep -v '^\.sumela/git-hooks/\* text eol=lf' "$WORK/lf-$label.ga" > "$d/.gitattributes"
+  out="$(step "$verify")"; rc=$?
+  case "$rc $out" in "1 "*"missing from .gitattributes: .sumela/git-hooks/* text eol=lf"*) ok "[$label] verify fails while a pin line is missing, naming it" ;; *) bad "[$label] verify fails while a pin line is missing, naming it ($rc: $out)" ;; esac
+  out="$(step "$run")"; rc=$?
+  same "[$label] …and run refuses to start" 1 "$rc"
+  cp "$WORK/lf-$label.ga" "$d/.gitattributes"
+
+  # A file that cannot be rewritten (its directory is read-only) is left as it was; the others are
+  # done. One of them has an unstaged mode change: the run never stages it.
+  f=".sumela/skills/my skill/run.sh"
+  if [ "$unix" = true ]; then
+    chmod -x "$d/.sumela/git-hooks/pre-commit"
+    cp "$d/$f" "$WORK/lf-$label.snap"; chmod a-w "$d/.sumela/skills/my skill" "$d/.sumela/skills/c/run.sh"
+    out="$(step "$run")"; rc=$?
+    chmod u+w "$d/.sumela/skills/my skill" "$d/.sumela/skills/c/run.sh"
+    same "[$label] files that cannot be rewritten: run exits 1" 1 "$rc"
+    case "$out" in *"checked out again with LF: 4 files"*"not rewritten, left as it was (read-only): .sumela/skills/c/run.sh"*) ok "[$label] …names a read-only file as such and rewrites the 4 others" ;; *) bad "[$label] …names a read-only file as such and rewrites the 4 others ($out)" ;; esac
+    case "$out" in *"not rewritten, left as it was: $f"*) ok "[$label] …and names the one in a read-only directory" ;; *) bad "[$label] …and names the one in a read-only directory ($out)" ;; esac
+    case "$out" in *"ermission denied"*) bad "[$label] …with no stray shell error ($out)" ;; *) ok "[$label] …with no stray shell error" ;; esac
+    cmp -s "$d/$f" "$WORK/lf-$label.snap" && ok "[$label] …which is left byte for byte" || bad "[$label] …which is left byte for byte"
+    same "[$label] …and verify still counts them" "crlf=2 missing=0 unreadable=0 pending=1" "$(last_line "$(step "$verify")")"
+    g -C "$d" diff --cached --quiet && ok "[$label] the unstaged mode change of a rewritten file stays unstaged" || bad "[$label] the unstaged mode change of a rewritten file stays unstaged"
+    chmod +x "$d/.sumela/git-hooks/pre-commit"
+  fi
+
+  # An empty pinned file added with git add -N stays an intent to add.
+  mkdir -p "$d/.sumela/skills/ita"; : > "$d/.sumela/skills/ita/run.sh"; g -C "$d" add -N .sumela/skills/ita/run.sh
+
+  # A failed index refresh (another git holds index.lock) is named; the next run repairs it.
+  : > "$d/.git/index.lock"
+  out="$(step "$run")"; rc=$?
+  rm -f "$d/.git/index.lock"
+  case "$rc $out" in "1 "*"the index could not be refreshed"*) ok "[$label] a failed index refresh is named, exit 1" ;; *) bad "[$label] a failed index refresh is named, exit 1 ($rc: $out)" ;; esac
+  out="$(step "$run")"; rc=$?
+  same "[$label] the next run exits 0" 0 "$rc"
+  same "[$label] …and the checkout is clean again, no temporary file left (the intent-to-add entry still one)" " A .sumela/skills/ita/run.sh" "$(git -C "$d" status --porcelain --untracked-files=all)"
+  same "[$label] verify still fails while the worktree that predates the upgrade is there" "crlf=0 missing=0 unreadable=0 pending=1" "$(last_line "$(step "$verify")")"
+  g -C "$d" worktree remove --force "$old" || bad "[$label] removing the old worktree"
+  same "[$label] verify then says crlf=0 missing=0 unreadable=0 pending=0" "crlf=0 missing=0 unreadable=0 pending=0" "$(last_line "$(step "$verify")")"
+  same "[$label] no pinned file holds a CR, in either worktree with the pins (non-ASCII and spaced paths included)" "0 0" "$(pinned_crs "$d") $(pinned_crs "$wt")"
+  same "[$label] …and the other worktree is clean too" "" "$(git -C "$wt" status --porcelain --untracked-files=all)"
+  [ "$(crs "$d/scripts/deploy.sh")" -gt 0 ] && ok "[$label] the project's own scripts/deploy.sh is left as it was" || bad "[$label] the project's own scripts/deploy.sh is left as it was"
+  if [ "$ON_WINDOWS" != true ]; then [ -x "$d/.sumela/git-hooks/pre-commit" ] && [ -x "$d/scripts/update.sh" ] && ok "[$label] the hook and update.sh keep their exec bit" || bad "[$label] the hook and update.sh keep their exec bit"; fi
+  ( cd "$d" && .sumela/git-hooks/pre-commit ) > /dev/null 2>&1 && ok "[$label] …and the hook runs" || bad "[$label] …and the hook runs"
+  out="$(step "$run" "$wt")"; rc=$?
+  case "$rc $out" in "0 "*"crlf=0: nothing to check out again"*) ok "[$label] a second run, from the other worktree, finds nothing to do" ;; *) bad "[$label] a second run, from the other worktree, finds nothing to do ($rc: $out)" ;; esac
+}
+lf_case bash bash
+if [ -n "$PWSH" ]; then lf_case pwsh pwsh; else echo "  SKIP  0.20.0-03's PowerShell lines (pwsh unavailable)"; fi
+
+echo "== t_eol_subdirectory_installs"
+# An install in packages/app of a repository whose top holds a file of the same relative path with
+# a staged change (mono), and a repository with an install at the top and one in packages/app
+# (multi). 0.20.0-03, run in packages/app, rewrites only that install's CRLF files: every index
+# entry of the repository stays as it was (blob, mode, stage), and every other file byte for byte.
+snap_tree() {  # <repo>: "<raw hash> <path>" per file outside .git, and the index
+  ( cd "$1" && find . -type f -not -path './.git/*' | LC_ALL=C sort | while IFS= read -r f; do
+      printf '%s %s\n' "$(git hash-object --no-filters -- "$f")" "$f"; done
+    echo "--- index"; git ls-files -s -v; echo "--- staged"; git diff --cached --name-status )
+}
+eol_files() {  # <dir>: the framework files an install holds
+  local d="$1"
+  mkdir -p "$d/scripts/lib" "$d/.sumela/git-hooks"
+  printf '#!/usr/bin/env bash\necho fw update\n' > "$d/scripts/update.sh"
+  printf '#!/usr/bin/env bash\necho fw status\n' > "$d/scripts/status.sh"
+  printf '#!/usr/bin/env bash\necho hook\n' > "$d/.sumela/git-hooks/pre-commit"; chmod +x "$d/.sumela/git-hooks/pre-commit"
+  cp "$REPO_ROOT/scripts/lib/sumela-eol.sh" "$REPO_ROOT/scripts/lib/sumela-eol.ps1" "$REPO_ROOT/scripts/lib/sumela-gitattributes.list" "$d/scripts/lib/"
+}
+prefix_case() {  # <label> <shell: bash|pwsh> <kind: mono|multi>
+  local label="$1" sh="$2" kind="$3" d="$WORK/px-$1" run out rc before after changed want
+  if [ "$sh" = pwsh ]; then run="$(step_line 0.20.0-03 run.ps1)"; else run="$(step_line 0.20.0-03 run)"; fi
+  mkdir -p "$d/packages/app"
+  if [ "$kind" = mono ]; then mkdir -p "$d/scripts"; printf '#!/bin/sh\necho the project own\n' > "$d/scripts/update.sh"
+  else eol_files "$d"; fi
+  eol_files "$d/packages/app"
+  g init -q "$d" && g -C "$d" config core.autocrlf false && g -C "$d" add -A && g -C "$d" commit -qm base &&
+    g -C "$d" config core.autocrlf true && (cd "$d" && git ls-files -z | xargs -0 rm -f && g checkout -q -- .) || { bad "[$label] the fixture"; return; }
+  add_lf_pins "$d/packages/app"; [ "$kind" = multi ] && add_lf_pins "$d"
+  g -C "$d" add -A && g -C "$d" commit -qm pins
+  if [ "$kind" = mono ]; then printf '#!/bin/sh\necho staged by the user\r\n' > "$d/scripts/update.sh"; g -C "$d" add scripts/update.sh; fi
+  before="$(snap_tree "$d")"; local st_before; st_before="$(git -C "$d" status --porcelain)"
+  if [ "$sh" = pwsh ]; then out="$(cd "$d/packages/app" && "$PWSH" -NoProfile -NonInteractive -Command "function powershell { & '$PWSH' @args }; $run; exit \$LASTEXITCODE" 2>&1)"; rc=$?
+  else out="$(cd "$d/packages/app" && bash -c "$run" 2>&1)"; rc=$?; fi
+  same "[$label] run in packages/app exits 0" 0 "$rc"
+  case "$out" in *"checked out again with LF: 4 files"*) ok "[$label] …rewriting its 4 CRLF files" ;; *) bad "[$label] …rewriting its 4 CRLF files ($out)" ;; esac
+  after="$(snap_tree "$d")"
+  same "[$label] every index entry of the repository stays as it was, a staged change included" \
+    "$(printf '%s\n' "$before" | sed -n '/^--- index$/,$p')" "$(printf '%s\n' "$after" | sed -n '/^--- index$/,$p')"
+  changed="$(diff <(printf '%s\n' "$before" | sed '/^--- index$/,$d') <(printf '%s\n' "$after" | sed '/^--- index$/,$d') | sed -n 's/^> [0-9a-f]* //p' | LC_ALL=C sort | tr '\n' ' ')"
+  same "[$label] …and only that install's CRLF files changed in the working tree" \
+    "./packages/app/.sumela/git-hooks/pre-commit ./packages/app/scripts/lib/sumela-eol.sh ./packages/app/scripts/status.sh ./packages/app/scripts/update.sh " "$changed"
+  same "[$label] …so git status shows what it showed before" "$st_before" "$(git -C "$d" status --porcelain)"
+  [ "$kind" = mono ] && same "[$label] …the user's staged change at the top included" "M  scripts/update.sh" "$st_before"
+}
+prefix_case mono-bash bash mono
+prefix_case multi-bash bash multi
+if [ -n "$PWSH" ]; then prefix_case mono-pwsh pwsh mono; prefix_case multi-pwsh pwsh multi; fi
+
+echo "== t_eol_ps_replace_recovery"
+# sumela-eol.ps1 after a replace attempt (simulated: Windows' ReplaceFile can fail with 1176 or
+# 1177 after it removed the original): the checked copy is moved into place, or the temporary copy
+# (read-only too, as File.Copy carries the attribute on Windows) is removed while the file is
+# still there, and a copy that cannot be removed is reported.
+if [ -z "$PWSH" ]; then echo "  SKIP  pwsh unavailable"; else
+  R2="$WORK/replace"; mkdir -p "$R2/ro"
+  out="$("$PWSH" -NoProfile -NonInteractive -Command "& {
+    . '$REPO_ROOT/scripts/lib/sumela-eol.ps1'
+    \$d = '$R2'
+    [IO.File]::WriteAllText(\"\$d/a\", 'old'); [IO.File]::WriteAllText(\"\$d/a.tmp\", 'new')
+    [IO.File]::SetAttributes(\"\$d/a.tmp\", [IO.FileAttributes]::ReadOnly)
+    \$s1 = Complete-Replace \"\$d/a\" \"\$d/a.tmp\"
+    [IO.File]::WriteAllText(\"\$d/b.tmp\", 'new')
+    \$s2 = Complete-Replace \"\$d/b\" \"\$d/b.tmp\"
+    \$b = if ([IO.File]::Exists(\"\$d/b\")) { [IO.File]::ReadAllText(\"\$d/b\") } else { '-' }
+    [IO.File]::WriteAllText(\"\$d/ro/c\", 'old'); [IO.File]::WriteAllText(\"\$d/ro/c.tmp\", 'new')
+    \"\$s1 \$([IO.File]::Exists(\"\$d/a.tmp\")) \$s2 \$b\"
+  }" 2>&1)"
+  same "file still there: the read-only temporary copy is removed; file gone: the checked copy is moved into place" "kept False moved new" "$out"
+  if [ "$ON_WINDOWS" != true ] && [ "$(id -u)" != 0 ]; then
+    chmod a-w "$R2/ro"
+    out="$("$PWSH" -NoProfile -NonInteractive -Command ". '$REPO_ROOT/scripts/lib/sumela-eol.ps1'; Complete-Replace '$R2/ro/c' '$R2/ro/c.tmp'" 2>&1)"
+    chmod u+w "$R2/ro"
+    same "a temporary copy that cannot be removed is reported as stranded" stranded "$out"
+  fi
+  has "the run reports a stranded copy by its path" "$(cat "$REPO_ROOT/scripts/lib/sumela-eol.ps1")" 'a temporary copy is left beside it: $tmp'
+  has "…and, after an interrupted replace, that the original may remain under another name" "$(cat "$REPO_ROOT/scripts/lib/sumela-eol.ps1")" 'the original may remain in the same folder under another name'
+fi
+
+echo "== t_repo_step_lf_pins_verify_and_rollback"
+# 0.20.0-02's own verify and rollback lines, on a project without .gitattributes at HEAD and on one
+# with it: verify passes only with every line of the list; the rollback restores HEAD's file, or
+# removes the one the step created.
+pins_case() {  # <label> <has .gitattributes at HEAD: yes|no>
+  local d="$WORK/pins-$1" out rc verify rollback l
+  verify="$(step_line 0.20.0-02 verify)"; rollback="$(step_line 0.20.0-02 rollback)"
+  mkdir -p "$d/scripts/lib"; cp "$REPO_ROOT/scripts/lib/sumela-gitattributes.list" "$REPO_ROOT/scripts/lib/sumela-eol.sh" "$d/scripts/lib/"
+  [ "$2" = yes ] && printf '*.png binary\n' > "$d/.gitattributes"
+  g init -q "$d" && g -C "$d" add -A && g -C "$d" commit -qm base
+  # Only two of the lines, the ones the old verify asked git about.
+  printf '%s\n.sumela/git-hooks/* text eol=lf\nscripts/update.sh text eol=lf\n' "$LF_MARKER" >> "$d/.gitattributes"
+  out="$(cd "$d" && bash -c "$verify" 2>&1)"; rc=$?
+  case "$rc $out" in "0 pins ok") bad "[$1] verify fails with only some of the lines ($out)" ;; *"missing from .gitattributes: scripts/sumela-*.sh text eol=lf"*) ok "[$1] verify fails with only some of the lines, naming a missing one" ;; *) bad "[$1] verify fails with only some of the lines, naming a missing one ($rc: $out)" ;; esac
+  printf '' > "$d/.gitattributes.tmp"; [ "$2" = yes ] && printf '*.png binary\r\n' > "$d/.gitattributes.tmp"
+  mv "$d/.gitattributes.tmp" "$d/.gitattributes"; add_lf_pins "$d"
+  # CRLF line ends, as a Windows checkout writes them.
+  LC_ALL=C awk -v BINMODE=3 '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' "$d/.gitattributes" > "$d/.ga" && mv "$d/.ga" "$d/.gitattributes"
+  out="$(cd "$d" && bash -c "$verify" 2>&1)"; rc=$?
+  same "[$1] verify passes with every line (CRLF line ends)" "0 pins ok" "$rc $out"
+  out="$(cd "$d" && bash -c "$rollback" 2>&1)"; rc=$?
+  same "[$1] the rollback line exits 0" 0 "$rc"
+  if [ "$2" = yes ]; then same "[$1] …and puts HEAD's .gitattributes back" "*.png binary" "$(cat "$d/.gitattributes" 2>/dev/null)"
+  else [ ! -e "$d/.gitattributes" ] && ok "[$1] …and removes the .gitattributes the step created" || bad "[$1] …and removes the .gitattributes the step created"; fi
+  same "[$1] …leaving the checkout clean" "" "$(git -C "$d" status --porcelain)"
+}
+pins_case with-head yes
+pins_case without-head no
+
 # --- The release and the project ----------------------------------------------------------------
 # repo_needs <notes...>: "<script>\t<flag>" for every flag the repo steps' bash lines (run, verify,
 # rollback) pass a scripts/*.sh, and "<script>\t-<Name>" for the PowerShell lines' scripts/*.ps1.
@@ -126,18 +469,29 @@ repo_needs() {
     inb && /^scope: repo$/ { repo = 1 }
     inb && /^(run|verify|rollback)(\.ps1)?: / { c[++n] = substr($0, index($0, ":") + 2) }' "$@" | LC_ALL=C sort -u
 }
-# missing_in <tree>: the needed pairs the tree's scripts lack (a .ps1 flag -Name is found as $Name)
+# missing_in <tree>: the needed pairs the tree's scripts lack. A .ps1 flag -Name is found as a
+# param variable $Name, or as the quoted word '-Name' a script that reads its own $args compares
+# (scripts/sumela-registry-parity.ps1), in any letter case.
 missing_in() {
   local tree="$1" s fl
   while IFS="$(printf '\t')" read -r s fl; do
     [ -f "$tree/$s" ] || { printf '%s\t(missing script)\n' "$s"; continue; }
     [ -n "$fl" ] || continue
     case "$s" in
-      *.ps1) LC_ALL=C grep -qiE -- "[\$]${fl#-}([^A-Za-z0-9_]|\$)" "$tree/$s" || printf '%s\t%s\n' "$s" "$fl" ;;
+      *.ps1) LC_ALL=C grep -qiE -- "[\$]${fl#-}([^A-Za-z0-9_]|\$)|['\"]-${fl#-}['\"]" "$tree/$s" || printf '%s\t%s\n' "$s" "$fl" ;;
       *) LC_ALL=C grep -qF -- "$fl" "$tree/$s" || printf '%s\t%s\n' "$s" "$fl" ;;
     esac
   done
 }
+echo "== t_needs_heuristic"
+mkdir -p "$WORK/needs/scripts"
+printf 'param([switch]$Check)\n' > "$WORK/needs/scripts/a.ps1"
+printf "foreach (\$a in \$args) { if (\$a -eq '-Sync') { } }\n" > "$WORK/needs/scripts/b.ps1"
+printf '# nothing\n' > "$WORK/needs/scripts/c.ps1"
+same "a .ps1 flag is found as a param or as a quoted word read from \$args; a missing one is named" \
+  "scripts/c.ps1	-Yes" "$(printf 'scripts/a.ps1\t-check\nscripts/b.ps1\t-Sync\nscripts/c.ps1\t-Yes\n' | missing_in "$WORK/needs")"
+same "…and this tree's registry parity script takes every flag the notes pass it" "" \
+  "$(printf 'scripts/sumela-registry-parity.ps1\t-Check\nscripts/sumela-registry-parity.ps1\t-Sync\nscripts/sumela-registry-parity.ps1\t-Yes\n' | missing_in "$REPO_ROOT")"
 
 write_stub_update() {  # <file>: update.sh's agent mode as the notes use it (R1-04/R1-05 contract)
   cat > "$1" <<'STUB'
@@ -312,7 +666,7 @@ expected_ids() {  # <target>: the repo step ids the shipped notes select for 0.1
 # base would push into it. With "rollback", every shipped repo rollback runs after the commit, in
 # reverse order, instead of the completion check.
 e2e() {
-  local label="$1" T="$2" how="$3" mode="${4:-}" P WT CL O id order log="" n runl consent mainsha b
+  local label="$1" T="$2" how="$3" mode="${4:-}" P WT CL O id order log="" n runl consent mainsha b staged=""
   P="$WORK/$label/project"; WT="$WORK/$label/upgrade wt"; CL="$WORK/$label/release clone"; O="$WORK/$label/origin.git"
   mkdir -p "$WORK/$label"; cp -R "$TEMPLATE" "$P"
   g clone -q --bare "$P" "$O" && g -C "$P" remote add origin "$O" && g -C "$P" fetch -q origin && g -C "$P" config push.default upstream
@@ -343,8 +697,12 @@ e2e() {
           mig "$P" record "$id" not-applicable; [ "$RC" = 0 ] || log="$log record $id ($RC);"; continue
         fi
         mig "$P" run "$id"; [ "$RC" = 0 ] || { log="$log run $id ($RC: $(printf '%s' "$OUT" | tail -3));"; continue; } ;;
+      0.20.0-02)       # the agent line, scripted: the release's LF pins into the worktree's .gitattributes
+        add_lf_pins "$WT" || { log="$log $id: the worktree has no scripts/lib/sumela-gitattributes.list, or the agent line names no marker;"; continue; }
+        staged="$staged .gitattributes" ;;
       upgrade-07)      # the agent line, scripted: stage the applied rows and the ledgers, one commit, a push by explicit refspec
-        ( cd "$WT" && bash scripts/update.sh --stage && g add -- .sumela/migrations-applied/ &&
+        # shellcheck disable=SC2086  # $staged: the files the version steps changed, plain paths
+        ( cd "$WT" && bash scripts/update.sh --stage && g add -- .sumela/migrations-applied/ $staged &&
           g commit -qm "chore(sumela): upgrade to v$T" && g push -q -u origin "HEAD:refs/heads/sumela/upgrade-$T" ) > "$WORK/$label/commit.log" 2>&1 ||
           { log="$log commit ($(tail -3 "$WORK/$label/commit.log"));"; continue; } ;;
       *)
@@ -368,6 +726,12 @@ e2e() {
   same "[$label] the upgrade commit carries a ledger entry for every recorded step but the procedural one" \
     "$(printf '%s\n' $order | LC_ALL=C grep -vxc upgrade-07)" \
     "$(git -C "$WT" show --name-only --format= HEAD | LC_ALL=C grep -c '^\.sumela/migrations-applied/')"
+  case " $order " in
+    *" 0.20.0-02 "*)
+      same "[$label] the upgrade commit carries the LF pins (0.20.0-02)" .gitattributes "$(git -C "$WT" show --name-only --format= HEAD | LC_ALL=C grep -x '\.gitattributes')"
+      same "[$label] …which pin a framework script and a hook to LF" "lf lf" \
+        "$(git -C "$WT" check-attr eol -- scripts/update.sh .sumela/git-hooks/pre-commit | sed 's/.*: eol: //' | tr '\n' ' ' | sed 's/ $//')" ;;
+  esac
   has "[$label] the ledgers are in the provenance record's files" \
     "$(sumela_record_files "$WT/.sumela/.last-update.json" 2>&1)" ".sumela/migrations-applied/upgrade-02@$T"
   same "[$label] the main checkout is untouched" "" "$(git -C "$P" status --porcelain)"

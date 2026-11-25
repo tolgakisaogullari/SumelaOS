@@ -299,7 +299,8 @@ function t05_refusals {
     Invoke-Wrapper -Dir $con -Script "$crlf/scripts/update.ps1" -WArgs @('-Plan')
     RcIs 't05: an update.sh with CRLF line ends: exit 1' 1
     Has 't05: ... named, with the remedy' $script:err "has CRLF line ends (checked out with core.autocrlf=true?), which bash cannot run; nothing was run."
-    Has 't05: ... the remedy' $script:err "'*.sh text eol=lf' in .gitattributes"
+    Has 't05: ... the remedy: the LF re-checkout, run directly (the shared ledger may already hold 0.20.0-03)' $script:err 'Check the framework''s scripts out again with LF line ends, in every worktree: powershell -NoProfile -File scripts/lib/sumela-eol.ps1 -Recheckout -AllWorktrees (it needs the LF pins that migration step 0.20.0-02 adds to .gitattributes).'
+    Has 't05: ... or the release clone''s updater' $script:err 'Or run a release clone''s update.ps1 with -SourceDir <release clone> instead.'
     NotRun 't05: ... and it never ran' $crlf
     New-StubRelease $crlf; [void][IO.Directory]::CreateDirectory("$crlf/scripts/lib")
     [IO.File]::WriteAllText("$crlf/scripts/lib/sumela-provenance.sh", "# a library`r`nx=1`r`n", $utf8)

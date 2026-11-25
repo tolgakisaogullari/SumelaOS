@@ -965,7 +965,7 @@ else
 fi
 
 # =============================================================================
-# 6b. CONFIGURE GIT MERGE STRATEGY (append-only ledger)
+# 6b. CONFIGURE .gitattributes (append-only ledger merge; LF for the framework scripts)
 # =============================================================================
 info "Ensuring .gitattributes union-merge for the append-only log..."
 GITATTR_LINE="docs/second-brain/wiki/_LOG.md merge=union"
@@ -982,6 +982,38 @@ else
   ok ".gitattributes union-merge rule added"
 fi
 
+# LF line ends for the framework's own scripts and hooks: a CRLF checkout (Git for Windows'
+# default core.autocrlf=true) leaves bash unable to run them. The lines are the SINGLE SOURCE
+# scripts/lib/sumela-gitattributes.list, written in its order under one marker; setup.ps1 writes
+# the same lines and migration step 0.20.0-02 adds them to an existing install. Each line is
+# matched whole (CRs ignored), so a re-run adds nothing and a line the project already has is
+# not repeated. A later release adds the wiki's own LF line to this block.
+GITATTR_EOL_MARKER="# SumelaOS — LF line ends for framework files: bash cannot run a script or hook checked out with CRLF"
+_ga_list="$SCRIPT_DIR/lib/sumela-gitattributes.list"
+if [ ! -f "$_ga_list" ]; then
+  warn "scripts/lib/sumela-gitattributes.list missing — skipping the line-ending rules"
+else
+  _ga_has() { [ -f .gitattributes ] && tr -d '\r' < .gitattributes | grep -qxF -- "$1"; }
+  _ga_missing="$(tr -d '\r' < "$_ga_list" | { grep -vE '^[[:space:]]*(#|$)' || true; } | while IFS= read -r _ga_l; do
+    _ga_has "$_ga_l" || printf '%s\n' "$_ga_l"
+  done)"
+  if [ -z "$_ga_missing" ]; then
+    ok ".gitattributes already pins the framework's scripts and hooks to LF"
+  else
+    if _ga_has "$GITATTR_EOL_MARKER"; then _ga_head=false; else _ga_head=true; fi
+    {
+      if [ "$_ga_head" = true ]; then
+        [ -s .gitattributes ] && echo ""
+        echo "$GITATTR_EOL_MARKER"
+      elif [ -n "$(tail -c 1 .gitattributes)" ]; then
+        echo ""   # the file ends without a newline: end its last line first
+      fi
+      printf '%s\n' "$_ga_missing"
+    } >> .gitattributes
+    ok ".gitattributes pins the framework's scripts and hooks to LF ($(printf '%s\n' "$_ga_missing" | wc -l | tr -d ' ') lines added)"
+  fi
+fi
+
 # =============================================================================
 # 6c. CONFIGURE .gitignore (per-developer / runtime artifacts — never commit)
 # =============================================================================
@@ -990,7 +1022,7 @@ GITIGNORE_MARKER="# SumelaOS — per-developer / runtime artifacts"
 # The managed pattern list is the SINGLE SOURCE shared with update.sh's reconcile
 # (scripts/lib/sumela-gitignore.sh), so new entries can't reach fresh installs while
 # silently missing on the upgrade path.
-_gi_lib="$(dirname "$0")/lib/sumela-gitignore.sh"
+_gi_lib="$SCRIPT_DIR/lib/sumela-gitignore.sh"
 [ -f "$_gi_lib" ] && . "$_gi_lib"
 if ! command -v sumela_gitignore_lines >/dev/null 2>&1; then
   warn "scripts/lib/sumela-gitignore.sh missing — skipping .gitignore artifact seeding"

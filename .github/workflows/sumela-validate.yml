@@ -101,12 +101,10 @@ jobs:
           # page 1252 reads its last byte, 0x94, as a closing double quote). PS7-only syntax fails too.
           $files = @(git -c core.quotepath=off ls-files -- '*.ps1')
           if ($LASTEXITCODE -ne 0 -or $files.Count -eq 0) { Write-Host "::error::git ls-files found no *.ps1 to parse"; exit 1 }
-          # Known failures at v0.19.0: BOM-less UTF-8 files with non-ASCII text in strings. Whoever
-          # makes one parse here (ASCII text, or a UTF-8 BOM) deletes its line. A listed file that
-          # parses fails this step, so the list only shrinks.
-          $known = @(
-            'scripts/sync-mirrors.ps1'
-          )
+          # Known failures: none. The last ones (BOM-less UTF-8 files with non-ASCII text in strings)
+          # became ASCII-only in v0.20.0, so every tracked *.ps1 must parse; a listed file that
+          # parses would fail this step.
+          $known = @()
           $bad = 0
           foreach ($f in $files) {
             $tokens = $null; $errs = $null

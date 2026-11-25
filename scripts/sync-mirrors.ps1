@@ -5,40 +5,73 @@
     <!-- SUMELA-MIRROR:BEGIN --> / <!-- SUMELA-MIRROR:END --> markers is rewritten.
 .PARAMETER Check  Exit 1 if any listed mirror has drifted (for CI / pre-commit).
 .PARAMETER Init   Scaffold any listed-but-missing mirror file.
+.NOTES
+    Keep this file ASCII-only: Windows PowerShell 5.1 reads a script without a BOM as ANSI.
+    Text is read and written as UTF-8 without a BOM through [IO.File] (5.1's Get-Content and
+    Set-Content would use ANSI), line ends are read as sync-mirrors.sh's Python reads them (CRLF
+    and CR become LF) and written as LF, so both twins write the same bytes
+    (tests/test_sync_mirrors.ps1).
 #>
 param([switch]$Check, [switch]$Init)
 
 $mode = if ($Check) { "check" } elseif ($Init) { "init" } else { "sync" }
-
-$root = (Get-Location).Path
-while ((-not (Test-Path (Join-Path $root ".sumela"))) -and ($root -ne (Split-Path $root -Parent)) -and $root) {
-    $root = Split-Path $root -Parent
+$dash = [string][char]0x2014
+$utf8 = New-Object System.Text.UTF8Encoding $false
+# Decoding throws on bytes that are not UTF-8, as Python's utf-8 codec does in sync-mirrors.sh:
+# such a file is refused, never written back with U+FFFD in place of the user's bytes.
+$utf8Strict = New-Object System.Text.UTF8Encoding($false, $true)
+# A file's text as UTF-8 (a BOM, if any, stays as U+FEFF, as Python's utf-8 codec keeps it), with
+# CRLF and CR turned into LF; $null when the file is not UTF-8.
+function Read-MirrorText([string]$Path) {
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    try { $t = $utf8Strict.GetString($bytes) }
+    catch {
+        $e = $_.Exception
+        while ($null -ne $e) { if ($e -is [System.Text.DecoderFallbackException]) { return $null }; $e = $e.InnerException }
+        throw
+    }
+    return $t.Replace("`r`n", "`n").Replace("`r", "`n")
 }
-if (-not (Test-Path (Join-Path $root ".sumela"))) { Write-Host "sync-mirrors: no .sumela/ found."; exit 0 }
+function Write-MirrorText([string]$Path, [string]$Text) { [IO.File]::WriteAllText($Path, $Text, $utf8) }
 
-$promptPath = Join-Path $root ".sumela/sumela-prompt.md"
-$confPath = Join-Path $root ".sumela/mirrors.conf"
-if (-not (Test-Path $promptPath)) { Write-Host "sync-mirrors: sumela-prompt.md missing — nothing to mirror."; exit 0 }
-if (-not (Test-Path $confPath)) {
+# Paths go through [IO.Path] and [IO.File] only: a cmdlet's -Path would read [ ] * ? in a
+# directory name as a wildcard.
+function Test-Exists([string]$Path) { return ([IO.File]::Exists($Path) -or [IO.Directory]::Exists($Path)) }
+$root = (Get-Location -PSProvider FileSystem).ProviderPath
+while (-not [IO.Directory]::Exists([IO.Path]::Combine($root, '.sumela'))) {
+    $up = [IO.Path]::GetDirectoryName($root)
+    if ([string]::IsNullOrEmpty($up)) { break }
+    $root = $up
+}
+if (-not [IO.Directory]::Exists([IO.Path]::Combine($root, '.sumela'))) { Write-Host "sync-mirrors: no .sumela/ found."; exit 0 }
+
+$promptPath = [IO.Path]::Combine($root, '.sumela', 'sumela-prompt.md')
+$confPath = [IO.Path]::Combine($root, '.sumela', 'mirrors.conf')
+if (-not [IO.File]::Exists($promptPath)) { Write-Host "sync-mirrors: sumela-prompt.md missing $dash nothing to mirror."; exit 0 }
+if (-not [IO.File]::Exists($confPath)) {
     if ($mode -eq "check") { exit 0 }
-    Write-Host "sync-mirrors: no .sumela/mirrors.conf (copy .sumela/mirrors.conf.example) — nothing to do."; exit 0
+    Write-Host "sync-mirrors: no .sumela/mirrors.conf (copy .sumela/mirrors.conf.example) $dash nothing to do."; exit 0
 }
 
 $mirrors = @()
-foreach ($raw in Get-Content $confPath) {
+$confText = Read-MirrorText $confPath
+if ($null -eq $confText) { Write-Host "sync-mirrors: .sumela/mirrors.conf is not UTF-8 text $dash nothing was changed."; exit 1 }
+foreach ($raw in $confText.Split([char]10)) {
     $line = ($raw -replace '#.*', '').Trim()
     if ($line) { $mirrors += $line }
 }
 if ($mirrors.Count -eq 0) {
     if ($mode -eq "check") { exit 0 }
-    Write-Host "sync-mirrors: .sumela/mirrors.conf has no entries — nothing to do."; exit 0
+    Write-Host "sync-mirrors: .sumela/mirrors.conf has no entries $dash nothing to do."; exit 0
 }
 
 $BEGIN = "SUMELA-MIRROR:BEGIN"; $END = "SUMELA-MIRROR:END"
-$BEGIN_LINE = "<!-- SUMELA-MIRROR:BEGIN — auto-generated from .sumela/sumela-prompt.md; do not edit between the markers. Run scripts/sync-mirrors.sh to regenerate. -->"
+$BEGIN_LINE = "<!-- SUMELA-MIRROR:BEGIN $dash auto-generated from .sumela/sumela-prompt.md; do not edit between the markers. Run scripts/sync-mirrors.sh to regenerate. -->"
 $END_LINE = "<!-- SUMELA-MIRROR:END -->"
-$prompt = ((Get-Content $promptPath -Raw) -replace "(`r?`n)+$", "")
-$promptLines = $prompt -split "`r?`n"
+$prompt = Read-MirrorText $promptPath
+if ($null -eq $prompt) { Write-Host "sync-mirrors: .sumela/sumela-prompt.md is not UTF-8 text $dash nothing was changed."; exit 1 }
+$prompt = $prompt.TrimEnd([char]10)
+$promptLines = $prompt.Split([char]10)
 
 $rc = 0
 foreach ($rel in $mirrors) {
@@ -46,40 +79,52 @@ foreach ($rel in $mirrors) {
     if ([System.IO.Path]::IsPathRooted($rel) -or $norm.StartsWith('/') -or ($norm -split '/') -contains '..') {
         Write-Host "  REFUSED $rel (absolute or '..' path not allowed)"; $rc = 1; continue
     }
-    $path = Join-Path $root $rel
+    $path = [IO.Path]::Combine($root, $rel)
     if ($mode -eq "init") {
-        if (Test-Path $path) { Write-Host "  exists  $rel (left as-is)"; continue }
-        $dir = Split-Path $path -Parent
-        if ($dir) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        if (Test-Exists $path) { Write-Host "  exists  $rel (left as-is)"; continue }
         $hdr = "<!-- This file mirrors .sumela/sumela-prompt.md for an IDE that needs the prompt body`n     verbatim. Put any IDE-specific frontmatter/wrapper OUTSIDE the markers. -->`n`n"
-        # Trailing "`n" (kept via -NoNewline) so the file ends in a single LF, byte-matching update.sh — avoids cross-OS EOF churn.
-        Set-Content -Path $path -Value ($hdr + $BEGIN_LINE + "`n" + $prompt + "`n" + $END_LINE + "`n") -NoNewline
+        # The file ends in a single LF on every OS, byte-matching sync-mirrors.sh: no cross-OS EOF churn.
+        # A failed write stops the run with exit 1, as the bash twin's Python stops on it.
+        try {
+            $dir = [IO.Path]::GetDirectoryName($path)
+            if ($dir) { [void][IO.Directory]::CreateDirectory($dir) }
+            Write-MirrorText $path ($hdr + $BEGIN_LINE + "`n" + $prompt + "`n" + $END_LINE + "`n")
+        } catch { Write-Host "  FAILED  $rel (cannot write it: $($_.Exception.Message))"; exit 1 }
         Write-Host "  created $rel"; continue
     }
-    if (-not (Test-Path $path)) { Write-Host "  MISSING $rel (run: scripts/sync-mirrors.ps1 -Init)"; $rc = 1; continue }
+    if (-not (Test-Exists $path)) { Write-Host "  MISSING $rel (run: scripts/sync-mirrors.ps1 -Init)"; $rc = 1; continue }
 
-    $lines = @(Get-Content $path)
+    # Split as sync-mirrors.sh splits: a final line end leaves an empty last element.
+    try { $text = Read-MirrorText $path } catch { Write-Host "  FAILED  $rel (cannot read it: $($_.Exception.Message))"; exit 1 }
+    if ($null -eq $text) { Write-Host "  NOT-UTF8 $rel (not UTF-8 text: left as it is)"; $rc = 1; continue }
+    $lines = $text.Split([char]10)
     $bi = -1; $ei = -1
     for ($i = 0; $i -lt $lines.Count; $i++) {
-        if (($lines[$i] -like "*$BEGIN*") -and ($bi -eq -1)) { $bi = $i }
-        elseif (($lines[$i] -like "*$END*") -and ($bi -ne -1) -and ($ei -eq -1)) { $ei = $i }
+        if ($lines[$i].Contains($BEGIN) -and ($bi -eq -1)) { $bi = $i }
+        elseif ($lines[$i].Contains($END) -and ($bi -ne -1) -and ($ei -eq -1)) { $ei = $i }
     }
     if (($bi -eq -1) -or ($ei -eq -1) -or ($ei -le $bi)) {
         Write-Host "  NO-MARKERS $rel (add SUMELA-MIRROR:BEGIN/END, or run -Init)"; $rc = 1; continue
     }
-    $innerArr = if ($ei - 1 -ge $bi + 1) { $lines[($bi + 1)..($ei - 1)] } else { @() }
-    $inner = (($innerArr -join "`n") -replace "(`r?`n)+$", "")
-    if ($inner -eq $prompt) {
+    $innerList = New-Object System.Collections.Generic.List[string]
+    for ($i = $bi + 1; $i -lt $ei; $i++) { $innerList.Add($lines[$i]) }
+    $inner = [string]::Join("`n", $innerList.ToArray()).TrimEnd([char]10)
+    if ([string]::Equals($inner, $prompt, [StringComparison]::Ordinal)) {
         Write-Host "  ok      $rel"
     }
     elseif ($mode -eq "check") {
-        Write-Host "  DRIFT   $rel (mirror block differs — run scripts/sync-mirrors.ps1)"; $rc = 1
+        Write-Host "  DRIFT   $rel (mirror block differs $dash run scripts/sync-mirrors.ps1)"; $rc = 1
     }
     else {
-        $pre = if ($bi -gt 0) { $lines[0..($bi - 1)] } else { @() }
-        $post = if ($ei -lt $lines.Count - 1) { $lines[($ei + 1)..($lines.Count - 1)] } else { @() }
-        $new = @($pre) + @($BEGIN_LINE) + @($promptLines) + @($END_LINE) + @($post)
-        Set-Content -Path $path -Value (($new -join "`n") + "`n") -NoNewline
+        # The lines before the BEGIN line, the marked block, then the END line and everything after it.
+        $new = New-Object System.Collections.Generic.List[string]
+        for ($i = 0; $i -lt $bi; $i++) { $new.Add($lines[$i]) }
+        $new.Add($BEGIN_LINE)
+        foreach ($l in $promptLines) { $new.Add($l) }
+        $new.Add($END_LINE)
+        for ($i = $ei + 1; $i -lt $lines.Count; $i++) { $new.Add($lines[$i]) }
+        try { Write-MirrorText $path ([string]::Join("`n", $new.ToArray()).TrimEnd([char]10) + "`n") }
+        catch { Write-Host "  FAILED  $rel (cannot write it: $($_.Exception.Message))"; exit 1 }
         Write-Host "  synced  $rel"
     }
 }

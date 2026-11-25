@@ -87,6 +87,63 @@ $ErrorActionPreference = "Stop"
 # script without a BOM as ANSI.
 $EmDash = [string][char]0x2014
 
+# --- Text files: UTF-8 without a BOM on every host ---
+# Every file this script reads or writes goes through these helpers, so Windows PowerShell 5.1
+# and pwsh 7 read and write the same bytes. 5.1's Get-Content, Set-Content, Add-Content and
+# Select-String use the ANSI code page instead: a non-ASCII project name or a marker's em dash
+# would land as cp1252 (or a best-fit look-alike), and a marker setup.sh wrote in UTF-8 would not
+# be found on the next run. Each helper keeps what the cmdlet it replaces did, so the newline
+# style is unchanged: lines end with this platform's newline, as Add-Content ends them.
+# Relative paths resolve against PowerShell's location, as the cmdlets resolve them ([IO.File]
+# alone would use the process's working directory). tests/test_setup_encoding.ps1 checks that
+# no other reader or writer comes back.
+$Utf8NoBom = New-Object System.Text.UTF8Encoding $false
+function Get-SetupPath([string]$Path) { return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path) }
+# The whole text (Get-Content -Raw); a BOM, if any, is dropped.
+function Read-Utf8Text([string]$Path) { return [IO.File]::ReadAllText((Get-SetupPath $Path), $Utf8NoBom) }
+# The lines (Get-Content): CRLF, LF and CR each end one; a final line end adds no empty line.
+function Read-Utf8Lines([string]$Path) { return [IO.File]::ReadAllLines((Get-SetupPath $Path), $Utf8NoBom) }
+# The text exactly, nothing added (Set-Content -NoNewline).
+function Write-Utf8Text([string]$Path, [string]$Text) { [IO.File]::WriteAllText((Get-SetupPath $Path), $Text, $Utf8NoBom) }
+# One line and this platform's newline, appended; the file is created when absent (Add-Content).
+# A file that starts with a UTF-16 byte order mark is appended to in UTF-16, as Add-Content kept
+# it: UTF-8 bytes in it would garble the file.
+function Add-Utf8Line([string]$Path, [string]$Line) {
+    $full = Get-SetupPath $Path
+    $enc = $Utf8NoBom
+    if ([IO.File]::Exists($full)) {
+        $head = New-Object byte[] 2
+        $fs = [IO.File]::OpenRead($full)
+        try { $n = $fs.Read($head, 0, 2) } finally { $fs.Dispose() }
+        if ($n -eq 2 -and $head[0] -eq 0xFF -and $head[1] -eq 0xFE) { $enc = New-Object System.Text.UnicodeEncoding($false, $false) }
+        elseif ($n -eq 2 -and $head[0] -eq 0xFE -and $head[1] -eq 0xFF) { $enc = New-Object System.Text.UnicodeEncoding($true, $false) }
+    }
+    [IO.File]::AppendAllText($full, $Line + [Environment]::NewLine, $enc)
+}
+# Whether the text holds $Needle, ignoring case (Select-String -SimpleMatch -Quiet; $Needle holds
+# no line break, so a search of the whole text finds what a search line by line finds). A file an
+# earlier setup.ps1 wrote under Windows PowerShell 5.1 holds its markers in the ANSI code page
+# (the em dash as byte 0x97): that form counts too, so a re-run does not append the block again.
+$Cp1252 = $null
+try { $Cp1252 = [Text.Encoding]::GetEncoding(1252) } catch { $Cp1252 = $null }
+function Test-Utf8Contains([string]$Path, [string]$Needle) {
+    if ((Read-Utf8Text $Path).IndexOf($Needle, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+    if ($null -eq $Cp1252) { return $false }
+    return ($Cp1252.GetString([IO.File]::ReadAllBytes((Get-SetupPath $Path))).IndexOf($Needle, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+}
+
+# The executable of the PowerShell running this script, from $PSHOME: powershell.exe for Windows
+# PowerShell 5.1, pwsh for PowerShell 7 (pwsh.exe on Windows). The process path itself could be a
+# host such as the ISE, which cannot run -File. Falls back to the name only if $PSHOME lacks it.
+function Get-PowerShellExe {
+    $name = if ([string]::Equals([string]$PSVersionTable.PSEdition, 'Core', [StringComparison]::Ordinal)) { 'pwsh' } else { 'powershell' }
+    foreach ($n in @("$name.exe", $name)) {
+        $p = Join-Path $PSHOME $n
+        if (Test-Path -LiteralPath $p -PathType Leaf) { return $p }
+    }
+    return $name
+}
+
 # --- Colors ---
 function Write-Info  { param([string]$msg) Write-Host "[INFO] $msg" -ForegroundColor Cyan }
 function Write-Ok    { param([string]$msg) Write-Host "[OK]   $msg" -ForegroundColor Green }
@@ -104,7 +161,7 @@ function Register-SumelaInstall($gitRoot, $installRel) {   # $installRel "" => r
     if (-not (Test-Path $reg)) { New-Item -ItemType File -Path $reg -Force | Out-Null }
     # Whole-line match (parity with bash `grep -qxF`): a substring match would wrongly
     # skip "packages/app" when "packages/app-extra" is already listed.
-    if (-not (@(Get-Content $reg) -contains $entry)) { Add-Content $reg $entry }
+    if (-not (@(Read-Utf8Lines $reg) -contains $entry)) { Add-Utf8Line $reg $entry }
 }
 function Setup-SumelaDispatch($gitRoot, $installAbs) {     # copy _dispatch.sh as the 4 hooks
     $dh = Join-Path $gitRoot ".sumela-hooks"
@@ -475,7 +532,7 @@ if ($StackArray -contains "backend") {
 # Non-destructive guard: setup.ps1 is the deterministic (greenfield-oriented) path and
 # does NOT do the brownfield merge /initSumela does. Back up a pre-existing AGENTS.md
 # rather than silently clobbering it, and point the user at the merge flow.
-if ((Test-Path "AGENTS.md") -and -not (Select-String -Path "AGENTS.md" -Pattern "SumelaOS" -Quiet)) {
+if ((Test-Path "AGENTS.md") -and -not (Test-Utf8Contains "AGENTS.md" "SumelaOS")) {
     $agentsBak = "AGENTS.md.bak"
     if (Test-Path $agentsBak) { $agentsBak = "AGENTS.md.bak.$(Get-Date -Format yyyyMMddHHmmss)" }
     Copy-Item "AGENTS.md" $agentsBak -Force
@@ -483,7 +540,7 @@ if ((Test-Path "AGENTS.md") -and -not (Select-String -Path "AGENTS.md" -Pattern 
 }
 
 # Perform replacements
-$content = Get-Content "AGENTS.md.template" -Raw
+$content = Read-Utf8Text "AGENTS.md.template"
 $content = $content.Replace('{{project_name}}', [string]($ProjectName))
 $content = $content.Replace('{{project_purpose}}', [string]($ProjectPurpose))
 $content = $content.Replace('{{tech_stack_summary}}', [string]($TechSummaryStr))
@@ -500,7 +557,7 @@ $content = $content.Replace('{{governance_mode}}', [string]($Governance))
 $content = $content.Replace('{{naming_conventions}}', [string]("# Define your naming conventions here"))
 $content = $content.Replace('{{technical_constraints}}', [string]("# Define your technical constraints here"))
 $content = $content.Replace('{{project_specific_security}}', [string]($ProjectSecurity))
-$content | Set-Content "AGENTS.md" -NoNewline
+Write-Utf8Text "AGENTS.md" $content
 
 Write-Ok "AGENTS.md generated"
 
@@ -574,14 +631,14 @@ $PhaseMatrix = @"
 | ``debugging`` | engineering_philosophy, identity_and_behavior | audit_and_output | (load matching stack rules) | (load matching domain rules) |
 "@
 
-$content = Get-Content ".sumela/RULE_REGISTRY.md.template" -Raw
+$content = Read-Utf8Text ".sumela/RULE_REGISTRY.md.template"
 $content = $content.Replace('{{stack_scopes}}', [string]($StackScopesStr))
 $content = $content.Replace('{{stack_rules}}', [string]($StackRules))
 $content = $content.Replace('{{domain_scopes}}', [string]($DomainScopesStr))
 $content = $content.Replace('{{domain_rules}}', [string]($DomainRules))
 $content = $content.Replace('{{phase_matrix_rows}}', [string]($PhaseMatrix))
 $content = $content.Replace('{{example_override}}', [string]("backend"))
-$content | Set-Content ".sumela/RULE_REGISTRY.md" -NoNewline
+Write-Utf8Text ".sumela/RULE_REGISTRY.md" $content
 
 Write-Ok "RULE_REGISTRY.md generated"
 
@@ -603,9 +660,9 @@ foreach ($stack in $StackArray) {
         $src = ".sumela/rules/templates/$ruleName.md.$RuleVariant"
         $dst = ".sumela/rules/$ruleName.md"
         if (Test-Path $src) {
-            $content = Get-Content $src -Raw
+            $content = Read-Utf8Text $src
             $content = $content.Replace('{{date_created}}', [string]($DateCreated))
-            $content | Set-Content $dst -NoNewline
+            Write-Utf8Text $dst $content
             Write-Ok "Copied $dst"
         }
         else {
@@ -621,9 +678,9 @@ foreach ($stack in $StackArray) {
 $OpSrc = ".sumela/rules/templates/operational_excellence_maintenance.md.$RuleVariant"
 $OpDst = ".sumela/rules/operational_excellence_maintenance.md"
 if (Test-Path $OpSrc) {
-    $content = Get-Content $OpSrc -Raw
+    $content = Read-Utf8Text $OpSrc
     $content = $content.Replace('{{date_created}}', [string]($DateCreated))
-    $content | Set-Content $OpDst -NoNewline
+    Write-Utf8Text $OpDst $content
     Write-Ok "Copied $OpDst"
 }
 else {
@@ -645,10 +702,10 @@ foreach ($dom in $DomainArray) {
     }
     if (Test-Path $DomainTmpl) {
         New-Item -ItemType Directory -Force -Path ".sumela/rules/domains" | Out-Null
-        $content = Get-Content $DomainTmpl -Raw
+        $content = Read-Utf8Text $DomainTmpl
         $content = $content.Replace('{{date_created}}', $DateCreated)
         $content = $content.Replace('{{domain_name}}', $dom)
-        $content | Set-Content $dst -NoNewline
+        Write-Utf8Text $dst $content
         Write-Ok "Copied $dst"
     }
     else {
@@ -699,9 +756,9 @@ foreach ($ide in $IDEArray) {
             if ($parentDir -and -not (Test-Path $parentDir)) {
                 New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
             }
-            $content = Get-Content $tmpl -Raw
+            $content = Read-Utf8Text $tmpl
             $content = $content.Replace('{{project_name}}', [string]($ProjectName))
-            $content | Set-Content $dst -NoNewline
+            Write-Utf8Text $dst $content
             Write-Ok "Generated $dst"
         }
         else {
@@ -751,7 +808,7 @@ $LinkedOnCreate = @("architecture-decisions.md")
 function Test-WikiPageLinked([string]$PageName) {
     $slug = [IO.Path]::GetFileNameWithoutExtension($PageName)
     foreach ($idx in @("docs/second-brain/wiki/_INDEX.md", "docs/second-brain/wiki/_SEARCH_INDEX.md")) {
-        if ((Test-Path $idx) -and (Select-String -Path $idx -Pattern $slug -SimpleMatch -Quiet)) { return $true }
+        if ((Test-Path $idx) -and (Test-Utf8Contains $idx $slug)) { return $true }
     }
     return $false
 }
@@ -774,28 +831,56 @@ foreach ($entry in $WikiTemplates) {
         Write-Ok "Kept $dst (already present - not overwritten)"
     }
     else {
-        $content = Get-Content $src -Raw
+        $content = Read-Utf8Text $src
         $content = $content.Replace('{{project_name}}', [string]($ProjectName))
         $content = $content.Replace('{{date_created}}', [string]($DateCreated))
-        $content | Set-Content $dst -NoNewline
+        Write-Utf8Text $dst $content
         $WikiPagesWritten++
         Write-Ok "Copied $dst"
     }
 }
 
 # =============================================================================
-# 6b. CONFIGURE GIT MERGE STRATEGY (append-only ledger)
+# 6b. CONFIGURE .gitattributes (append-only ledger merge; LF for the framework scripts)
 # =============================================================================
 Write-Info "Ensuring .gitattributes union-merge for the append-only log..."
 $gitAttrLine = "docs/second-brain/wiki/_LOG.md merge=union"
-if ((Test-Path .gitattributes) -and (Select-String -Path .gitattributes -SimpleMatch -Pattern $gitAttrLine -Quiet)) {
+if ((Test-Path .gitattributes) -and (Test-Utf8Contains .gitattributes $gitAttrLine)) {
     Write-Ok ".gitattributes already has the union-merge rule"
 }
 else {
-    if (Test-Path .gitattributes) { Add-Content .gitattributes "" }
-    Add-Content .gitattributes "# SumelaOS $EmDash append-only ledger: concurrent log appends combine instead of conflicting"
-    Add-Content .gitattributes $gitAttrLine
+    if (Test-Path .gitattributes) { Add-Utf8Line .gitattributes "" }
+    Add-Utf8Line .gitattributes "# SumelaOS $EmDash append-only ledger: concurrent log appends combine instead of conflicting"
+    Add-Utf8Line .gitattributes $gitAttrLine
     Write-Ok ".gitattributes union-merge rule added"
+}
+
+# LF line ends for the framework's own scripts and hooks (see setup.sh): the lines of the single
+# source scripts/lib/sumela-gitattributes.list, in its order, under one marker; each matched as a
+# whole line, so a re-run adds nothing. A later release adds the wiki's own LF line to this block.
+$gitAttrEolMarker = "# SumelaOS $EmDash LF line ends for framework files: bash cannot run a script or hook checked out with CRLF"
+$gaListFile = Join-Path $PSScriptRoot "lib/sumela-gitattributes.list"
+if (-not (Test-Path $gaListFile)) {
+    Write-Warn "scripts/lib/sumela-gitattributes.list missing - skipping the line-ending rules"
+}
+else {
+    $gaHave = if (Test-Path .gitattributes) { @(Read-Utf8Lines .gitattributes) } else { @() }
+    $gaMissing = @(Read-Utf8Lines $gaListFile | Where-Object { $_ -notmatch '^\s*(#|$)' } | Where-Object { $gaHave -cnotcontains $_ })
+    if ($gaMissing.Count -eq 0) {
+        Write-Ok ".gitattributes already pins the framework's scripts and hooks to LF"
+    }
+    else {
+        $gaText = if (Test-Path .gitattributes) { Read-Utf8Text .gitattributes } else { "" }
+        if ($gaHave -cnotcontains $gitAttrEolMarker) {
+            if ($gaText.Length -gt 0) { Add-Utf8Line .gitattributes "" }
+            Add-Utf8Line .gitattributes $gitAttrEolMarker
+        }
+        elseif ($gaText.Length -gt 0 -and -not $gaText.EndsWith("`n")) {
+            Add-Utf8Line .gitattributes ""   # the file ends without a newline: end its last line first
+        }
+        foreach ($ln in $gaMissing) { Add-Utf8Line .gitattributes $ln }
+        Write-Ok ".gitattributes pins the framework's scripts and hooks to LF ($($gaMissing.Count) lines added)"
+    }
 }
 
 # =============================================================================
@@ -811,13 +896,13 @@ if (-not (Test-Path $giListFile)) {
     Write-Warn "scripts/lib/sumela-gitignore.list missing - skipping .gitignore artifact seeding"
 }
 else {
-    $giPatterns = Get-Content $giListFile | Where-Object { $_ -notmatch '^\s*(#|$)' } | ForEach-Object { $_.Trim() }
+    $giPatterns = Read-Utf8Lines $giListFile | Where-Object { $_ -notmatch '^\s*(#|$)' } | ForEach-Object { $_.Trim() }
     # First-time: grouped, marked block. Guard on the stable marker so re-runs and the
     # framework repo's own .gitignore don't duplicate it.
-    if (-not ((Test-Path .gitignore) -and (Select-String -Path .gitignore -SimpleMatch -Pattern $gitignoreMarker -Quiet))) {
-        if ((Test-Path .gitignore) -and ((Get-Item -Force .gitignore).Length -gt 0)) { Add-Content .gitignore "" }
-        Add-Content .gitignore "$gitignoreMarker (never commit)"
-        foreach ($ln in $giPatterns) { Add-Content .gitignore $ln }
+    if (-not ((Test-Path .gitignore) -and (Test-Utf8Contains .gitignore $gitignoreMarker))) {
+        if ((Test-Path .gitignore) -and ((Get-Item -Force .gitignore).Length -gt 0)) { Add-Utf8Line .gitignore "" }
+        Add-Utf8Line .gitignore "$gitignoreMarker (never commit)"
+        foreach ($ln in $giPatterns) { Add-Utf8Line .gitignore $ln }
         Write-Ok ".gitignore SumelaOS block added"
     }
     # Backfill any managed pattern missing - covers upgraded projects whose block
@@ -825,8 +910,8 @@ else {
     # idempotent and never duplicates; never touches the user's own lines.
     $added = 0
     foreach ($ln in $giPatterns) {
-        $giNow = if (Test-Path .gitignore) { Get-Content .gitignore } else { @() }
-        if ($giNow -cnotcontains $ln) { Add-Content .gitignore $ln; $added++ }
+        $giNow = if (Test-Path .gitignore) { Read-Utf8Lines .gitignore } else { @() }
+        if ($giNow -cnotcontains $ln) { Add-Utf8Line .gitignore $ln; $added++ }
     }
     if ($added -gt 0) { Write-Ok ".gitignore backfilled (+$added managed entries)" } else { Write-Ok ".gitignore already covers per-developer artifacts" }
 }
@@ -835,21 +920,21 @@ else {
 # (not a single content line) so all patterns land even when the project already
 # ignored `.env`. The pre-commit hook adds a gitleaks scan on top if it's installed.
 $secretMarker = "# SumelaOS $EmDash common secret files"
-if ((Test-Path .gitignore) -and (Select-String -Path .gitignore -SimpleMatch -Pattern $secretMarker -Quiet)) {
+if ((Test-Path .gitignore) -and (Test-Utf8Contains .gitignore $secretMarker)) {
     Write-Ok ".gitignore already covers secret files"
 } else {
-    if ((Test-Path .gitignore) -and ((Get-Item -Force .gitignore).Length -gt 0)) { Add-Content .gitignore "" }
-    Add-Content .gitignore "$secretMarker (never commit; see .sumela/rules/security_protocol.md)"
-    Add-Content .gitignore ".env"
-    Add-Content .gitignore ".env.*"
-    Add-Content .gitignore "!.env.example"
-    Add-Content .gitignore "!.env.*.example"
-    Add-Content .gitignore "*.pem"
-    Add-Content .gitignore "*.key"
-    Add-Content .gitignore "*.p12"
-    Add-Content .gitignore "*.pfx"
-    Add-Content .gitignore "*.secret"
-    Add-Content .gitignore "secrets.json"
+    if ((Test-Path .gitignore) -and ((Get-Item -Force .gitignore).Length -gt 0)) { Add-Utf8Line .gitignore "" }
+    Add-Utf8Line .gitignore "$secretMarker (never commit; see .sumela/rules/security_protocol.md)"
+    Add-Utf8Line .gitignore ".env"
+    Add-Utf8Line .gitignore ".env.*"
+    Add-Utf8Line .gitignore "!.env.example"
+    Add-Utf8Line .gitignore "!.env.*.example"
+    Add-Utf8Line .gitignore "*.pem"
+    Add-Utf8Line .gitignore "*.key"
+    Add-Utf8Line .gitignore "*.p12"
+    Add-Utf8Line .gitignore "*.pfx"
+    Add-Utf8Line .gitignore "*.secret"
+    Add-Utf8Line .gitignore "secrets.json"
     Write-Ok ".gitignore secret-file baseline added"
 }
 
@@ -900,13 +985,17 @@ if ($PluginArray.Count -gt 0) {
 # Copying plugin files isn't enough - setup-memory.ps1 auto-installs the cheap deps
 # (pip) and confirms-and-runs the invasive ones (start Qdrant via Docker, pull the
 # Ollama model, install the graphify CLI), leaving no manual homework.
+# It runs in a new process of the PowerShell that runs this script, never `pwsh` by name: a
+# machine with only Windows PowerShell 5.1 has no pwsh, and a pwsh on PATH may be another version
+# than the one the user chose. Its exit code is not checked, as before.
 if ($PluginArray.Count -gt 0 -and (Test-Path "scripts/setup-memory.ps1") -and (-not $env:SUMELA_SKIP_MEMORY_SETUP)) {
     $memList = ($PluginArray | ForEach-Object { $_.Trim() }) -join ","
     Write-Info "Setting up the memory runtime (auto-installs safe deps; asks before invasive steps)..."
+    $psExe = Get-PowerShellExe
     if ($NonInteractive) {
-        & pwsh -File scripts/setup-memory.ps1 -Plugins $memList -NonInteractive
+        & $psExe -File scripts/setup-memory.ps1 -Plugins $memList -NonInteractive
     } else {
-        & pwsh -File scripts/setup-memory.ps1 -Plugins $memList
+        & $psExe -File scripts/setup-memory.ps1 -Plugins $memList
     }
 }
 
@@ -924,22 +1013,22 @@ if ($Governance -eq "team") {
     Write-Info "Ensuring CODEOWNERS covers the agent-control surface (team mode)..."
     $codeownersFile = ".github/CODEOWNERS"
     $codeownersMarker = "# SumelaOS agent-control surface"
-    if ((Test-Path $codeownersFile) -and (Select-String -Path $codeownersFile -SimpleMatch -Pattern $codeownersMarker -Quiet)) {
+    if ((Test-Path $codeownersFile) -and (Test-Utf8Contains $codeownersFile $codeownersMarker)) {
         Write-Ok "CODEOWNERS already covers the agent-control surface"
     }
     else {
         if (-not (Test-Path ".github")) { New-Item -ItemType Directory -Path ".github" -Force | Out-Null }
-        if ((Test-Path $codeownersFile) -and ((Get-Item -Force $codeownersFile).Length -gt 0)) { Add-Content $codeownersFile "" }
-        Add-Content $codeownersFile "$codeownersMarker $EmDash changes here alter every developer's agent."
-        Add-Content $codeownersFile "# Replace @OWNER with your team/maintainer handle (e.g. @org/maintainers)."
-        Add-Content $codeownersFile "/AGENTS.md                          @OWNER"
-        Add-Content $codeownersFile "/.sumela/rules/                     @OWNER"
-        Add-Content $codeownersFile "/.sumela/skills/                    @OWNER"
-        Add-Content $codeownersFile "/.sumela/sumela-prompt.md           @OWNER"
-        Add-Content $codeownersFile "/.sumela/RULE_REGISTRY.md           @OWNER"
-        Add-Content $codeownersFile "/.sumela/SKILL_REGISTRY.md          @OWNER"
-        Add-Content $codeownersFile "/.sumela/git-hooks/                 @OWNER"
-        Add-Content $codeownersFile "/docs/second-brain/wiki/_SCHEMA.md  @OWNER"
+        if ((Test-Path $codeownersFile) -and ((Get-Item -Force $codeownersFile).Length -gt 0)) { Add-Utf8Line $codeownersFile "" }
+        Add-Utf8Line $codeownersFile "$codeownersMarker $EmDash changes here alter every developer's agent."
+        Add-Utf8Line $codeownersFile "# Replace @OWNER with your team/maintainer handle (e.g. @org/maintainers)."
+        Add-Utf8Line $codeownersFile "/AGENTS.md                          @OWNER"
+        Add-Utf8Line $codeownersFile "/.sumela/rules/                     @OWNER"
+        Add-Utf8Line $codeownersFile "/.sumela/skills/                    @OWNER"
+        Add-Utf8Line $codeownersFile "/.sumela/sumela-prompt.md           @OWNER"
+        Add-Utf8Line $codeownersFile "/.sumela/RULE_REGISTRY.md           @OWNER"
+        Add-Utf8Line $codeownersFile "/.sumela/SKILL_REGISTRY.md          @OWNER"
+        Add-Utf8Line $codeownersFile "/.sumela/git-hooks/                 @OWNER"
+        Add-Utf8Line $codeownersFile "/docs/second-brain/wiki/_SCHEMA.md  @OWNER"
         Write-Ok "CODEOWNERS updated ($codeownersFile) - replace @OWNER with your handle"
     }
 }
@@ -999,7 +1088,7 @@ jobs:
           }
           if ($bad) { exit 1 } else { Write-Host "PowerShell scripts parse clean." }
 '@
-        Set-Content -Path $ciFile -Value $ciContent
+        Write-Utf8Text $ciFile ($ciContent + [Environment]::NewLine)   # Set-Content -Value: the text and a newline
         Write-Ok "CI workflow added - GitHub Actions; delete it if you use other CI (GitLab/Azure: see ADOPTION_GUIDE)"
     }
 }
