@@ -11,6 +11,78 @@ check can detect a newer upstream via `git ls-remote --tags`.
 
 ### Changed
 
+- **An agent can now upgrade SumelaOS without overwriting your changes (v0.20.0).** The v0.19
+  updater compared only your copy with upstream's and took an unanswered prompt as "apply all".
+  An agent's shell has no terminal, so a consumer's agent overwrote all 11 of its forked CORE
+  files (reproduced). `update.sh` now decides each file by a three-way merge against the release
+  you installed, a base it trusts only when that tree's own `.sumela/VERSION` says so: a file you
+  never changed is updated, your forks are kept or cleanly merged, and an overlap, a broken merge
+  pin (`scripts/lib/sumela-merge-pins/`) or a missing base waits for your decision with your file
+  untouched. Upstream's copy comes from the release tag's tree, never a working tree, with its
+  file mode; a retired file you changed is kept, and your hunks go to a `.carry` file for its
+  successor when it has one. A provenance record (`.sumela/.last-update.json`) says which files
+  the updater wrote. Without a terminal the updater only plans (exit 2): `--plan`,
+  `--plan-check` and `--apply-plan` apply exactly the reviewed plan, `--resolve` settles each
+  waiting file, `--verify-applied` and `--stage` close the upgrade, and `--undo-plan`,
+  `--rollback-to` and `--recover-forks` take it back. VERSION is stamped only when nothing
+  waits, so `[s]kip all` no longer marks an upgrade done.
+
+- **An old `update.sh` run by mistake is now harmless; an old `update.ps1` is not (v0.20.0).** An
+  `update.sh` from v0.7.2 to v0.19.0 loads one library from the release it fetched before it
+  writes anything; that library now hands the run to the release's own updater in plan mode,
+  which writes only `.sumela/.upgrade/` and exits 2. An older `update.sh` and every pre-0.20
+  `update.ps1` cannot be stopped that way: they overwrite forks and stamp VERSION. Uncommitted,
+  their writes are set aside with `git stash` before upgrading; committed, `--recover-forks`
+  plans bringing the forks back and `--apply-plan` applies it. The pull-time notice no longer
+  names a bare `update.sh`: it names the agent procedure, or says `merge <base>` once the base
+  branch (the first ref in `git config sumela.baseRefs`, else `origin/HEAD`) has the release,
+  and `--plan` refuses (exit 5) to upgrade a branch whose base is already ahead.
+
+- **Upgrades ship as notes the project's agent follows and a script checks (v0.20.0).** Consumers
+  upgrade through their own agent, so the steps must be machine-checkable, not prose.
+  `scripts/sumela-migrations/upgrade.md` is the procedure every release runs (an upgrade worktree
+  and branch, dry run, apply, registry parity, IDE mirrors, validation, one commit and one pull
+  request), and `<X.Y.Z>.md` holds a release's own repo and developer steps. The runner,
+  `scripts/sumela-migrate.sh` and `.ps1`, reads repo steps only from a clean clone at a release
+  tag the upstream confirms (developer steps from the notes committed at HEAD), runs a step only
+  once the steps it requires are done, refuses an `explicit` step without
+  `--confirmed-by-user`, verifies each step by the artifact it names, records it in a repo or
+  per-developer ledger, and rolls it back; the agent asks you before each step that needs
+  consent, and `status` counts the pending steps. Every release's notes pass a lint and an
+  end-to-end run on a v0.19-shaped project. The one-line instruction is in the ADOPTION_GUIDE
+  ("Upgrading with an agent").
+
+- **`update.ps1` runs `update.sh` through Git Bash (v0.20.0).** A PowerShell port is a second
+  updater to keep in step, and every safety fix above must hold on Windows too. The wrapper maps
+  its parameters to `update.sh`'s options, passes input, output and exit codes straight through,
+  and refuses a CRLF or pre-0.20 `update.sh` beside it; the commands the updater prints next come
+  in PowerShell form. It needs Git for Windows, whose Git Bash it runs (never `bash` from `PATH`,
+  which may be WSL).
+
+- **Registry descriptions must equal the skills' frontmatter (v0.20.0).** A skill's registry
+  `<description>` is what the dispatcher routes on; nothing kept it equal to the frontmatter, and
+  the two had drifted. `scripts/sumela-registry-parity.sh` and `.ps1` compare them byte for byte:
+  a failure in this repository, a warning naming the fixer in consumers (so drift that predates
+  the upgrade never blocks a commit), with drift in the four security-routing skills labelled
+  ATTENTION. `--sync` copies the frontmatter text after consent, and the upgrade runs it as a
+  step. Setup registers memory plugins by copying their frontmatter description through one
+  function (the old substitution turned `&` into the matched tag under bash 5.2 and later).
+
+- **Per-task records and focus files stay out of Qdrant ahead of v0.20.1 (v0.20.0).** v0.20.1
+  adds `wiki/_tasks/` and `wiki/_team/`, and teammates still on v0.20.0 must not embed a canary
+  developer's records. The wiki ingest skips both directories at the wiki root (also through
+  extra ingest dirs), and the hook no longer re-embeds the whole wiki for changes only there. A
+  page already under either directory stops being indexed; its existing points stay until a
+  later release reconciles them.
+
+- **Nothing sessions load changes in this release (v0.20.0).** No prompt, rule, registry or
+  `AGENTS.md` text changed, and no skill text but one description, so agents behave as on
+  v0.19.0 and the agent-compliance baseline for v0.20.1 is taken on this text. That description:
+  `qdrant-session-memory`'s frontmatter now holds the registry's text, which agents were already
+  routed by, so the two match (normative: qdrant-session-memory 0/1). In a project, the
+  upgrade's parity step (upgrade-04) can, with consent, copy skill descriptions that had drifted
+  into its `SKILL_REGISTRY.md`, which sessions read.
+
 - **Most decisions are scoped to the TASK, and v0.18.0 had nowhere to put them (v0.19.0).** The
   triage introduced in v0.18.0 had three buckets: project-level (permanent, becomes an AD),
   agent-workflow (goes to `/evolve`), and "tactical" — which meant the session summary and nothing
@@ -499,6 +571,53 @@ check can detect a newer upstream via `git ls-remote --tags`.
 
 ### Fixed
 
+- **Five PowerShell scripts did not parse on Windows PowerShell 5.1 (v0.20.0).** `setup.ps1`,
+  `setup-memory.ps1`, `status.ps1`, `update.ps1` and `sync-mirrors.ps1` were UTF-8 without a byte
+  order mark and held non-ASCII characters. 5.1 reads such a file as ANSI, a string ended early,
+  and `powershell -File scripts/setup.ps1`, as documented, failed. They are ASCII-only now, and
+  CI parses every tracked script under 5.1. `setup.ps1` and `sync-mirrors.ps1` also read and
+  write every text file as UTF-8 without a byte order mark: on 5.1 setup wrote ANSI, which
+  corrupted non-ASCII project values and its own markers (an empty template now renders instead
+  of failing). Windows has no `pwsh` by default, so setup starts `setup-memory.ps1` with the host
+  it runs on, and `status.ps1` advises commands in that host's form.
+
+- **Windows checkouts no longer break the framework's bash scripts and hooks (v0.20.0).** With
+  `core.autocrlf=true`, Git for Windows' default, they are checked out with CRLF, which bash
+  cannot run (`env: bash\r`). `scripts/lib/sumela-gitattributes.list` pins them to LF and names
+  framework paths only (the hooks, `.sumela/**/*.sh`, `scripts/sumela-*.sh`,
+  `scripts/lib/sumela-*.sh` and the framework's own scripts), never a project's own `*.sh`. Setup
+  writes the pins for a new install. The updater never touches `.gitattributes`: for an existing
+  install, migration step 0.20.0-02 adds the lines in the upgrade pull request, with consent, and
+  each Windows developer then runs step 0.20.0-03 once. It rewrites, in every worktree of the
+  repository, only the pinned files whose working copy holds CRs the committed copy does not,
+  never deleting one: each rewrite is checked against the index before it replaces the file. It
+  changes nothing in a worktree where a pinned file has a local change (hidden ones included:
+  assume-unchanged, skip-worktree), is unreadable or was committed with CRLF, and its verify fails
+  while a pinned file is missing, unreadable or still has CRs, or a worktree's branch does not have
+  the pins yet (`scripts/lib/sumela-eol.sh` and `.ps1`, which also handle subdirectory installs).
+  `update.ps1` refuses a CRLF `update.sh` and names that command.
+
+- **A page moved inside the wiki is re-indexed instead of kept stale (v0.20.0).** The sync hooks'
+  diffs followed renames, so a moved page kept its points under the old path. They now run with
+  `--no-renames`: the old path is pruned and the new one ingested.
+
+- **`status` counts only pending signals, and memory lint stopped writing to `_LOG.md`
+  (v0.20.0).** The improvement-queue count included signals already decided; it now counts files
+  whose status line is pending. `auto-update-memory.py` appended a lint ping to the tracked,
+  shared `_LOG.md` on every run, burying the human entries; it now prints it and appends it to
+  `.sumela/.memory-sync.log`. `status` also gains an Upgrade section (an unfinished upgrade,
+  pending migration steps) and reports registry parity.
+
+- **Every `SUMELA_*` setting is documented, and a test keeps it so (v0.20.0).** The tables in
+  `.sumela/git-hooks/_lib.sh` and the hooks README missed some knobs; they now list every one, and
+  `tests/test_env_tables.sh` fails on drift.
+
+- **Runtime files are ignored before anything writes them (v0.20.0).** The project `.gitignore`
+  list gains `.sumela/.upgrade/` (the updater's plan, merge and undo files), `.sumela/.wiki/` and
+  `.sumela/.handoff/` (for v0.20.1), and `.sumela/*.sumela-tmp.*` (a framework tool's interrupted
+  write). Setup writes them and the upgrade adds them; `.sumela/.upgrade/` also carries its own
+  `.gitignore`, so a project whose `.gitignore` predates the entry never commits it.
+
 - **Two review rounds on this release's own changes, and what they caught (v0.16.0).**
   The overhaul above was reviewed by its own panel — Deep tier, self-modification guard active
   (28 trigger paths) — across two rounds. Round 1: 4 Criticals, 9 Importants. Round 2 on the
@@ -671,6 +790,30 @@ check can detect a newer upstream via `git ls-remote --tags`.
   live and one inert.
 
 ### Added
+
+- **A privacy-safe token report and quality baseline (v0.20.0).** Each later release must show
+  that it cut context without losing output quality, which needs a measurement first.
+  `scripts/sumela-token-report.sh` and `.ps1` (stdlib Python, run as `python3 -I`) read this
+  machine's Claude Code transcripts for the project and print where context goes (session shape,
+  tools, framework reads, subagents, handoffs, the wiki read path), plus a quality section from
+  review reports, test runs and git history; a missing input is "not computable", never a pass.
+  The report holds aggregates only (allow-listed labels, framework paths from a shipped manifest,
+  everything else bucketed) and uses no network. It writes only the baselines you ask for, as
+  0600 files in a per-developer state directory outside the repository, with unit ids keyed by a
+  random per-install key. Nothing runs it from hooks or CI.
+
+- **Guards for the releases that rewrite instruction text (v0.20.0).** The next releases rewrite
+  text agents rely on, under a "no loss of output quality" rule; these make that rule mechanical
+  first. `tests/test_normative_floor.py` fails unless every removed line of a skill, a memory
+  plugin, a core rule, the prompt, `AGENTS.md.template` or `_SCHEMA.md` is a declared move or a
+  retirement with its reason; `test_contract_invariants.py` pins required and forbidden
+  phrases; and `test_eager_budget.py` pins the bytes every session reads before its first
+  answer (134,641 B). Two maintainer-run harnesses in this repository check behaviour, not
+  wording: an agent-compliance evaluation (`tests/eval/compliance/`) and a wiki retrieval
+  replay. A Windows CI job parses every PowerShell script under 5.1, runs the PowerShell suites
+  under 5.1 and pwsh 7 and the bash suites that touch tracked text under Git Bash with CRLF
+  checkouts, then runs the pwsh 7 and Git Bash passes again under the tr-TR culture; and
+  `tests/smoke.sh` runs every new suite it finds.
 
 - **`SUMELA_GRAPHIFY_VIZ` (v0.14.0)** — opt back in to graphify's interactive `graph.html` on the
   pull-time graph refresh when the graph is above graphify's ~5000-node viz limit. Unset by

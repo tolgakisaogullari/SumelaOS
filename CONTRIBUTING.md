@@ -20,11 +20,16 @@ Guidelines for adding skills, rules, memory plugins, and improving the framework
    ```xml
    <skill activation="lazy">
    <name>your-skill-name</name>
-   <description>One-line description matching user intent patterns.</description>
+   <description>The skill's frontmatter description, byte for byte.</description>
    <path>.sumela/skills/your-skill-name/SKILL.md</path>
    </skill>
    ```
    Use `activation="eager"` only for session-start skills (rare — most skills are `lazy`).
+   The `<description>` must equal the `description:` in the skill's frontmatter byte for byte
+   (without its outer quotes): it is what the dispatcher routes on.
+   `bash scripts/sumela-registry-parity.sh --check` compares them, and `validate-structure.sh`
+   runs it (a failure in this repository); `--sync` copies a frontmatter description into its
+   registry entry.
 
 4. **Validate:**
    ```bash
@@ -81,17 +86,48 @@ Guidelines for adding skills, rules, memory plugins, and improving the framework
    ```xml
    <skill activation="lazy">
    <name>your-plugin-name</name>
-   <description>Memory plugin — see `.sumela/memory-plugins/your-plugin-name/SKILL.md` for routing and prerequisites.</description>
+   <description>The plugin's SKILL.md frontmatter description, byte for byte.</description>
    <path>.sumela/memory-plugins/your-plugin-name/SKILL.md</path>
    </skill>
    ```
+   The same parity rule applies as for skills. When `setup` or `setup-memory` installs a
+   plugin in a project, it registers it by copying the frontmatter description
+   (`sumela_registry_register_plugin` in `scripts/lib/sumela-registry.sh`, and its PowerShell
+   twin), so write the routing text there.
 
 4. **Test the health check** — document a verify command in `README.md` that users can run to confirm the plugin works.
+
+## Framework Rules
+
+These hold for every change to the framework itself:
+
+- **New names.** Every new file under `scripts/` carries the `sumela-` prefix, and every new
+  directory under the wiki the `_` prefix. A generic name can collide with a project's own
+  `scripts/` file or wiki page, and the updater would then treat the project's file as
+  framework core. Every framework shell script must resolve to LF under
+  `scripts/lib/sumela-gitattributes.list` (a `sumela-` name already does;
+  `tests/test_setup_gitattributes.sh` checks it); a line added there needs a migration step for
+  existing installs.
+- **Tests are discovered.** `tests/smoke.sh` runs every `tests/test_*.sh`, `test_*.py` and
+  `test_*.ps1` it finds: add a suite there, with no edit to `smoke.sh`.
+- **Instruction text is never silently lost.** In a skill, a memory plugin's `.md` files, a
+  core rule, `.sumela/sumela-prompt.md`, `AGENTS.md.template` or the wiki `_SCHEMA.md`, every
+  removed non-blank line needs a move row, or a retirement row giving its reason and any
+  replacement, under `tests/normative/`.
+  `python3 -I tests/test_normative_floor.py --suggest <slug>` prints the skeleton rows for a
+  unit (`context-handoff`, `sumela-prompt`, ...).
+- **Releases.** A release adds merge pins (`scripts/lib/sumela-merge-pins/`, see its README)
+  for every CORE instruction file whose behavior it changes, and ships its upgrade notes in
+  `scripts/sumela-migrations/` through the notes lint and the end-to-end run
+  (`bash scripts/sumela-migrate.sh lint`, `bash tests/test_migration_notes.sh`). Its
+  `(vX.Y.Z)` CHANGELOG bullet names the retirement counts that
+  `test_normative_floor.py --summary` prints. It goes out as `vX.Y.Z-rc.N` first; the final
+  `vX.Y.Z` tag follows once the candidate is verified.
 
 ## PR Process
 
 1. **Fork** the repository.
-2. **Create a branch** from `main`:
+2. **Create a branch** from `master`:
    ```bash
    git checkout -b feat/your-skill-name
    ```
@@ -106,7 +142,7 @@ Guidelines for adding skills, rules, memory plugins, and improving the framework
    fix(rule): correct phase matrix for backend_standards
    docs(plugin): update qdrant setup instructions
    ```
-6. **Open a PR** against `main` with:
+6. **Open a PR** against `master` with:
    - Description of what the skill/rule/plugin does
    - Which triggers or phases it covers
    - Any new dependencies or prerequisites

@@ -266,21 +266,20 @@ In **team** governance mode, `/evolve`'s rule/skill/schema changes don't land di
 
 ### C.5. Staying Current
 
-Pull framework improvements without losing your project's customizations:
+One person upgrades SumelaOS for the team: their agent does it from a clone of the new release and opens one pull request (see [Upgrading with an agent](#upgrading-with-an-agent)). Everyone else gets it with a normal `git pull` once that pull request is merged. When a release has setup steps for each developer, `bash scripts/status.sh` counts them and names the command that lists them (`bash scripts/sumela-migrate.sh plan --scope developer`), and your agent can walk you through them.
 
-```bash
-bash scripts/update.sh --dry-run    # preview
-bash scripts/update.sh              # apply (diff + consent per changed core file)
-```
+After a pull, the git hooks print a one-line notice when a newer SumelaOS release exists. It names this upgrade procedure, or says to merge your base branch when that branch already has the newer release. The base branch is the first ref in `git config sumela.baseRefs`, else `origin/HEAD`.
 
-It refreshes the framework **core** and never touches your **overlay** (AGENTS.md, stack rules, wiki, registries, governance/CI choices, `.sumela/local.md`). See [Upgrading SumelaOS](#upgrading-sumelaos-core-vs-overlay).
+Do not upgrade by running the `scripts/update.sh` in your checkout: the updater must come from the new release, not from your older copy.
+
+The upgrade refreshes the framework **core** and never overwrites your **overlay** (AGENTS.md, stack rules, wiki, registries, governance/CI choices, `.sumela/local.md`); the few changes it makes there, each with your consent, are listed in [Upgrading SumelaOS](#upgrading-sumelaos-core-vs-overlay).
 
 ### C.6. Check Health Anytime
 
 One read-only command tells you whether your install is healthy and what (if anything) needs attention. It changes nothing — every flagged item lists the single command that fixes it (`update.sh`, `setup`, or `/evolve`):
 
 ```bash
-bash scripts/status.sh        # or: pwsh scripts/status.ps1
+bash scripts/status.sh        # Windows: powershell -NoProfile -File scripts/status.ps1
 ```
 
 It reports framework version + governance mode, structure validity, skill-registry drift, IDE-mirror drift, pending `_improvement-queue/` signals, whether git hooks are wired, and which memory plugins are installed. Exit `0` = healthy, `1` = at least one item needs attention. Good first thing to run after cloning, after a pull, or whenever something feels off.
@@ -390,23 +389,33 @@ sumela-validate:
 ### Upgrading SumelaOS (core vs overlay)
 
 The framework evolves. To pull CORE improvements without clobbering your project's
-OVERLAY, run the updater (it never touches your AGENTS.md, stack rules, wiki,
-registries, governance/CI choices, or `.sumela/local.md`):
+OVERLAY (your AGENTS.md, stack rules, wiki, registries, governance/CI choices and
+`.sumela/local.md`), have your agent upgrade it: see
+[Upgrading with an agent](#upgrading-with-an-agent). It follows the new release's
+`scripts/sumela-migrations/README.md` and runs that release's updater, never the copy in
+your project. In an agent's shell the updater only plans; the plan is applied after you
+approve it:
 
 ```bash
-bash scripts/update.sh --dry-run    # preview what would change
-bash scripts/update.sh              # apply (diff + consent for any locally-changed core file)
-powershell -NoProfile -File scripts/update.ps1   # Windows: the same updater, through Git Bash
-# (blocked by the execution policy? see step 0 of scripts/sumela-migrations/README.md)
+# <tmp> is a clone of the new release, checked out at its tag
+bash <tmp>/scripts/update.sh --source <tmp> --plan     # dry run: writes only .sumela/.upgrade/
+powershell -NoProfile -File <tmp>/scripts/update.ps1 -SourceDir <tmp> -Plan   # Windows: the same updater, through Git Bash
+# (blocked by the execution policy? see step 0 of that README)
 ```
 
 - **CORE** (refreshed): `sumela-prompt.md`, `skills/`, `git-hooks/`, the seven
   universal rules, `scripts/*`, `docs/second-brain/template/`, and installed
-  memory-plugins. Version-gated on `.sumela/VERSION`.
-- **OVERLAY** (never touched): `AGENTS.md`, `RULE_REGISTRY.md`, `SKILL_REGISTRY.md`,
+  memory-plugins. Version-gated on `.sumela/VERSION`. Each file is decided against
+  the release you have: a file you never changed is updated, your own changes are kept
+  or merged in, and where yours and the release's overlap the file waits for your
+  decision, your copy untouched.
+- **OVERLAY** (never overwritten): `AGENTS.md`, `RULE_REGISTRY.md`, `SKILL_REGISTRY.md`,
   your stack rules (`backend_standards.md`, …, `operational_excellence_maintenance.md`),
   `docs/second-brain/wiki/*`, `.sumela/local.md`, `.gitignore`/`.gitattributes`,
-  IDE pointers, CODEOWNERS, CI workflow.
+  IDE pointers, CODEOWNERS, CI workflow. With your consent, an upgrade only adds the
+  framework's missing `.gitignore` lines (the updater) and copies changed skill descriptions
+  into `SKILL_REGISTRY.md`; the v0.20.0 upgrade also adds LF lines for the framework's scripts
+  and hooks to `.gitattributes` (migration step 0.20.0-02, not the updater).
 - `update.sh` also offers to refresh your **live** `docs/second-brain/wiki/_SCHEMA.md`
   from the updated template (diff + consent) — no manual copy needed.
 - After an update that added/removed skills or rules, reconcile the registries
@@ -417,6 +426,63 @@ powershell -NoProfile -File scripts/update.ps1   # Windows: the same updater, th
 `.sumela/mirrors.conf` (copy `.sumela/mirrors.conf.example`) and run
 `scripts/sync-mirrors.sh` to regenerate them from `sumela-prompt.md` (`--init` scaffolds
 a missing one). Pre-commit and CI run `sync-mirrors.sh --check` to fail on drift.
+
+### Upgrading with an agent
+
+Give your agent this one line, with the version you want:
+
+> Upgrade SumelaOS to vX.Y.Z: fetch the release into a temporary clone, read
+> `scripts/sumela-migrations/README.md` there, and follow it. Show me the plan first, ask
+> before each consent step, verify every step, and open one PR.
+
+**On Windows, first:** install Git for Windows; the PowerShell updater runs the bash updater
+through its Git Bash. If PowerShell blocks scripts (the default on Windows clients; see
+`Get-ExecutionPolicy -List`), the agent runs the bash commands through Git Bash, or asks you
+to allow `RemoteSigned` for your user. It never uses `-ExecutionPolicy Bypass`.
+
+**What it asks you.** The agent works in a separate worktree on a new upgrade branch, and asks
+before every step that changes something:
+
+- which branch to start from, and the prefix for the branch name;
+- once for the whole plan, after showing it to you and before anything is written;
+- for each instruction file (a skill, a rule, the prompt) where your changes were merged with
+  the release's: it shows the result against your copy and against the release's;
+- for each file that waits for you: keep yours, take a merge you edited, or take the
+  release's copy (you type its path to confirm); for a retired file you had changed, keep it,
+  or drop it once your lines are moved to its successor (you type its path to confirm);
+- separately for your live `_SCHEMA.md`, for the Qdrant memory migration when that plugin is
+  installed, and before syncing skill descriptions in `SKILL_REGISTRY.md` (security-related
+  skills are named);
+- before re-syncing the IDE mirror files listed in `.sumela/mirrors.conf`;
+- for v0.20.0, before adding LF lines for the framework's scripts and hooks to
+  `.gitattributes`;
+- before the commit and the pull request. Nothing is pushed to your base branch.
+
+**How you know it worked.** Every step is checked by what it produced, and a failed check
+stops the run until it is fixed. At the end `update.sh --verify-applied` prints
+`verified: upgrade complete <version>`, the structure validation passes, and the pull request
+carries the plan summary and each check's output.
+
+**Undoing it.** Before the pull request is merged, the agent rolls the steps back in reverse
+order (`sumela-migrate rollback <id> --confirmed-by-user`); rolling back the first step
+removes the upgrade worktree and its branch. After the merge, `git revert -m 1 <merge commit>`
+undoes it. **Except v0.20.0, which rolls forward:** reverting it brings back the old updater,
+which overwrites your changes. Fix forward with a patch release instead.
+
+**Never run an older `update.sh` (or `update.ps1`)**, including the copy in your project:
+always the release clone's, `bash <tmp>/scripts/update.sh --source <tmp>`. An older `update.sh`
+from v0.7.2 on, run against v0.20.0 or newer, only writes a plan; an `update.sh` before v0.7.2
+or an older `update.ps1` still overwrites the files you changed and stamps VERSION. If that happened and you have not
+committed it, set its writes aside first, from the project root, then upgrade as above:
+
+```bash
+git stash push --include-untracked -m "older SumelaOS updater" -- .sumela scripts docs/second-brain/template
+```
+
+If the result was committed, `bash <tmp>/scripts/update.sh --source <tmp> --recover-forks`
+(PowerShell: `-RecoverForks`) plans bringing your changed files back from before that commit.
+Review the plan, apply it with `--apply-plan` (settle any file that waits with `--resolve`),
+and commit.
 
 ### Wiki Hygiene Rules
 
@@ -586,11 +652,11 @@ Install SumelaOS in `packages/app/` (a `.sumela/` there) and run setup from that
 
 ### Org-shared rules (`.sumela-shared/rules/`)
 
-Rules every package must obey shouldn't be copy-pasted into each install. Put them **once** in `.sumela-shared/rules/*.md` at the repo (or monorepo) root. Setup and `update.sh` then run `sync-shared-rules.py`, which for each install:
+Rules every package must obey shouldn't be copy-pasted into each install. Put them **once** in `.sumela-shared/rules/*.md` at the repo (or monorepo) root. Setup then runs `sync-shared-rules.py` (an agent-run upgrade does not: after one, run `python3 scripts/sync-shared-rules.py`), which for each install:
 
 - copies each shared rule into `<install>/.sumela/rules/<name>.md` (with a managed-marker header — edit the **source** in `.sumela-shared/rules/`, then re-sync; never edit the copy);
 - registers it in that install's `RULE_REGISTRY.md` as a **universal** rule (`applies_phases="all"`), so the normal rule loader picks it up in every phase — no phase/stack judgement needed.
 
-`scripts/status.sh` reports shared-rule drift, and `bash scripts/sync-shared-rules.py` (or re-running `update.sh` / `setup.sh`) brings an install back in sync. A shared rule whose source is later removed is **reported, not auto-deleted** (retire it and its registry entry by hand). Project- and stack-specific rules still belong in each install and go through `/evolve`.
+`scripts/status.sh` reports shared-rule drift, and `python3 scripts/sync-shared-rules.py` (or re-running `setup.sh`) brings an install back in sync. A shared rule whose source is later removed is **reported, not auto-deleted** (retire it and its registry entry by hand). Project- and stack-specific rules still belong in each install and go through `/evolve`.
 
 Resolution is **nearest-ancestor**: each install uses the closest `.sumela-shared/rules/` above it. A nested `.sumela-shared/` (e.g. under `packages/`) **shadows** the monorepo-root one for the packages beneath it — there is no inheritance/merge across levels, so keep shared rules at a single level unless you intend that override.

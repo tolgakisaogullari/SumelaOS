@@ -50,7 +50,7 @@ Set up the SumelaOS agent framework in this project. Do everything automatically
 STEP 1 — Copy the framework into this project.
 Prefer the bundled bootstrap — it clones the repo, copies .sumela/, scripts/, EVERY IDE pointer template, and the second-brain template, then cleans up the clone:
   • macOS/Linux:  curl -sSL https://raw.githubusercontent.com/tolgakisaogullari/SumelaOS/master/scripts/bootstrap.sh | bash
-  • Windows:      git clone --depth 1 https://github.com/tolgakisaogullari/SumelaOS.git "$env:TEMP\SumelaOS"; pwsh "$env:TEMP\SumelaOS\scripts\bootstrap.ps1"; Remove-Item "$env:TEMP\SumelaOS" -Recurse -Force
+  • Windows:      git clone --depth 1 https://github.com/tolgakisaogullari/SumelaOS.git "$env:TEMP\SumelaOS"; powershell -NoProfile -File "$env:TEMP\SumelaOS\scripts\bootstrap.ps1"; Remove-Item "$env:TEMP\SumelaOS" -Recurse -Force
 If you cannot run a script, do it manually: clone the repo to a temp dir, then copy into this project's root — .sumela/, scripts/, AGENTS.md.template, ALL IDE pointer templates (CLAUDE.md.template, .clinerules.template, .cursor/, .kilocode/, .trae/, .opencode/), and docs/second-brain/template/ (as docs/second-brain/template/). Then delete the temp clone. Do NOT copy framework-meta files (.git/, .github/, tests/, README.md, CHANGELOG.md, CONTRIBUTING.md, LICENSE).
 
 STEP 2 — Run /initSumela. In a fresh project your IDE may NOT yet register this as a slash command (it lives in .sumela/skills/, and AGENTS.md does not exist yet — /initSumela generates it), so if "/initSumela" does not resolve, just READ and FOLLOW .sumela/skills/init-sumela/SKILL.md directly. In a single pass it:
@@ -95,7 +95,7 @@ curl -sSL https://raw.githubusercontent.com/tolgakisaogullari/SumelaOS/master/sc
 
 # Windows/PowerShell
 git clone --depth 1 https://github.com/tolgakisaogullari/SumelaOS.git $env:TEMP\SumelaOS
-pwsh $env:TEMP\SumelaOS\scripts\bootstrap.ps1   # copies .sumela/, scripts/, all IDE templates, second-brain
+powershell -NoProfile -File $env:TEMP\SumelaOS\scripts\bootstrap.ps1   # copies .sumela/, scripts/, all IDE templates, second-brain
 Remove-Item $env:TEMP\SumelaOS -Recurse -Force
 ```
 
@@ -110,7 +110,7 @@ for Docker/Ollama/graphify):
 
 ```bash
 bash scripts/setup-memory.sh --plugins qdrant-session-memory,graphify-code-graph
-# Windows: pwsh scripts/setup-memory.ps1 -Plugins qdrant-session-memory,graphify-code-graph
+# Windows: powershell -NoProfile -File scripts/setup-memory.ps1 -Plugins qdrant-session-memory,graphify-code-graph
 ```
 
 Or just ask your agent to "add the Qdrant and Graphify memory plugins." Re-running
@@ -130,7 +130,7 @@ it anytime is safe (idempotent).
 - **Team-ready** — git-native shared session memory, conflict-free wiki, and per-developer language overrides (see [Working as a Team](#working-as-a-team))
 - **Governed learning** — in team mode, `/evolve` routes rule/skill/schema changes through a reviewed pull request (CODEOWNERS)
 - **Enforced structure** — `validate-structure.sh` runs via a pre-commit hook and an opt-in CI workflow, so the contract can't silently drift. Without Python 3 the hook still runs and still passes, but the registry/skill-count reconcile inside it is skipped — so on a Python-less machine it checks *less*, quietly. CI has Python, so drift is caught there.
-- **Versioned upgrades** — `update.sh` refreshes the framework core without touching your project's overlay; `sync-mirrors.sh` keeps verbatim IDE mirrors in lockstep
+- **Versioned upgrades** — your agent upgrades the framework core from the new release in one pull request, merging it with your own changes to core files and never overwriting your project's overlay; `sync-mirrors.sh` keeps verbatim IDE mirrors in lockstep
 
 ## Working as a Team
 
@@ -143,7 +143,7 @@ SumelaOS started as a single-developer tool; these layers make the same setup sa
 | **Governed self-improvement** | `governance: solo \| team` in `AGENTS.md`. In **team** mode, `/evolve` routes changes to the agent-control surface (rules, skills, prompt, schema) through a **pull request** reviewed by `CODEOWNERS` — one developer's learning can't become everyone's standard without review. Lower-stakes wiki/context changes still apply directly. |
 | **Enforcement** | A `pre-commit` hook runs the structure validation (and an IDE-mirror drift check) before commits touching the agent surface; an **opt-in** GitHub Actions workflow (`setup.sh --ci`) runs the same on push/PR. Bypass a commit with `git commit --no-verify`. |
 | **Per-developer config** | Each developer overrides **only** their interaction language and active business **domain(s)** via a gitignored `.sumela/local.md` (copy `.sumela/local.md.example`) — set fastest by running `/onboardSumela` on a fresh clone. Code naming/documentation languages and the domain **taxonomy** stay team-wide for consistency. |
-| **Versioned upgrades** | `.sumela/VERSION` + `scripts/update.sh` (and `.ps1`) refresh the framework **core** (prompt, skills, scripts, hooks, universal rules, templates) from upstream — with a per-file diff and your consent — while never touching your **overlay** (AGENTS.md, stack rules, wiki, registries, governance/CI choices). |
+| **Versioned upgrades** | `.sumela/VERSION` + `scripts/update.sh` refresh the framework **core** (prompt, skills, scripts, hooks, universal rules, templates) from upstream while never overwriting your **overlay** (AGENTS.md, stack rules, wiki, registries, governance/CI choices): with your consent, an upgrade only adds the framework's missing lines to `.gitignore` (and, in v0.20.0, LF lines to `.gitattributes`), copies drifted skill descriptions into `SKILL_REGISTRY.md`, and merges your live `_SCHEMA.md` with the new template. Each core file is decided by a three-way merge against the release you have: files you never changed are updated, your own changes are kept or merged in, and an overlap waits for your decision with your copy untouched. Your agent runs the upgrade from a clone of the new release by its `scripts/sumela-migrations/README.md`: it shows the plan, applies exactly what you approved (without a terminal the updater only plans), verifies each step and opens one pull request. A v0.19 `update.sh` run by mistake against a newer release hands the run to that release's updater, which only writes the plan. On Windows, `update.ps1` runs the same `update.sh` through Git Bash (Git for Windows required). See the [ADOPTION_GUIDE](docs/second-brain/template/ADOPTION_GUIDE.md#upgrading-with-an-agent). |
 | **IDE mirror sync** | Some IDEs need the prompt body verbatim. List those files in `.sumela/mirrors.conf`; `scripts/sync-mirrors.sh` keeps a marker block in each one byte-equal to `sumela-prompt.md`, and pre-commit + CI fail on drift. |
 | **Monorepo-ready** | Install at the repo root **or** a subdir — hooks self-anchor to their install. Multiple installs in one repo auto-promote to a root dispatcher (`.sumela-hooks/`) that runs every install's hooks. Rules shared across packages live once in `.sumela-shared/rules/` and `sync-shared-rules.py` distributes + registers them (universal) into each install. See the [ADOPTION_GUIDE §13](docs/second-brain/template/ADOPTION_GUIDE.md). |
 
@@ -228,15 +228,24 @@ All pointer files are ≤15 lines (the shipped ones are ~9) and redirect to `AGE
 │   ├── setup.sh / setup.ps1        # Interactive setup
 │   ├── bootstrap.sh / bootstrap.ps1 # One-command install
 │   ├── validate-structure.sh       # Structure validation (CI + pre-commit run this)
-│   ├── status.sh / status.ps1      # Read-only health report (version, drift, queue, hooks)
-│   ├── update.sh / update.ps1      # Refresh framework core (keeps your overlay)
+│   ├── status.sh / status.ps1      # Read-only health report (version, drift, queue, hooks, upgrade)
+│   ├── update.sh / update.ps1      # Refresh framework core by three-way merge (.ps1 runs the .sh via Git Bash)
+│   ├── sumela-migrate.sh / .ps1    # Run a release's upgrade notes step by step (consent, verify, ledger, rollback)
+│   ├── sumela-migrations/          # Upgrade notes: README.md (the agent procedure), upgrade.md, <X.Y.Z>.md
+│   ├── sumela-registry-parity.sh / .ps1 # Registry descriptions = skill frontmatter (--check, --sync)
+│   ├── sumela-token-report.sh / .ps1 / .py # Privacy-safe context and quality report from local transcripts
 │   ├── setup-memory.sh / .ps1      # Bring up Qdrant/Ollama/graphify (auto-safe + confirm-invasive)
 │   ├── reconcile-registry.py       # Auto-register on-disk skills into SKILL_REGISTRY.md
 │   ├── sync-shared-rules.py        # Distribute .sumela-shared/rules/ into each install (monorepo)
 │   ├── sync-mirrors.sh / .ps1      # Keep verbatim IDE mirrors in sync
-│   └── auto-update-memory.py       # Memory-stack maintenance orchestrator
+│   ├── auto-update-memory.py       # Memory-stack maintenance orchestrator
+│   └── lib/                        # Shared libraries and lists (upgrade record, state dir, registry,
+│       │                           #   gitignore entries, sumela-gitattributes.list: the LF pins,
+│       │                           #   sumela-eol: the Windows LF re-checkout of pinned files)
+│       └── sumela-merge-pins/      # Text a merged CORE instruction file must or must not contain
 ├── tests/
-│   └── smoke.sh                    # End-to-end setup test (run + idempotency); CI runs it
+│   ├── smoke.sh                    # End-to-end setup test (run + idempotency); CI runs it
+│   └── test_*.sh / .py / .ps1      # Suites smoke.sh discovers and runs (no edit to smoke.sh)
 ├── .github/workflows/
 │   └── sumela-validate.yml         # Opt-in CI: structure + smoke test
 ├── .sumela/

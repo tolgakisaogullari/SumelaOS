@@ -19,18 +19,19 @@ findings were applied; these minor ones were not.
 | R1-13b | R13b-13 | Small accuracy gaps: XDG wording, handoff-file fallback scope, a hidden missing-handoff note, no re-read of the saved result |
 | R1-03 | F8 | The `files` reader turns non-array shapes into paths (only the visible part was applied) |
 | ~~R1-03~~ | ~~F9~~ | ~~An interrupted record write leaves a temp file that is not gitignored~~ — resolved in R1-07 (`.sumela/*.sumela-tmp.*` in the gitignore list) |
-| R1-31 | review 4 | Filtering `_tasks/`/`_team/` deletions leaves points indexed before v0.20.0 un-pruned until R1-38's `--reconcile`; R1-38 must narrow this filter when closed records become ingestible, and the 0.20.0 notes should say existing `_tasks/`/`_team/` pages stop being indexed |
+| R1-31 | review 4 | Filtering `_tasks/`/`_team/` deletions leaves points indexed before v0.20.0 un-pruned until R1-38's `--reconcile`; R1-38 must narrow this filter when closed records become ingestible (the 0.20.0 notes now say existing `_tasks/`/`_team/` pages stop being indexed, R1-14) |
 | R1-08 | verify-2 #1 | Test gap: no lint case for a quote opened mid-word (`--source a"b --check"`); the code refuses it, but mutant `sh_quote_in_word` survives — add the case to both suites |
 | R1-08 | verify-2 #2 | Nit: URL normalisation treats a local `x` and `x.git` as the same repository, so `--trust-origin` cannot name a local `x.git` fork of upstream `x` (safe: the plan is refused) |
 | R1-03 | via R1-04 | The provenance library does not clean up its own scratch directory when interrupted (R1-04 routes template-less `mktemp -d` into its work dir as a workaround) |
 | R1-31 | review 6 | Pre-existing: an extra ingest dir that contains the wiki brings back `_INDEX`, `_LOG`, `_SEARCH_INDEX`, `_SCHEMA` and `_improvement-queue/` (apply the resolved-path exclusion to the wiki-only exclusions too) |
-| R1-11 | review | `context-handoff/SKILL.md` step 3 still says `auto-update-memory.py` "Writes real maintenance/sync results to `_LOG.md`" and warns of `_LOG.md` churn; since R1-11 its status line goes to `.sumela/.memory-sync.log` only. The edit needs a normative-floor retirement row (R1-14 at the latest) |
+| R1-11 | review | `context-handoff/SKILL.md` step 3 still says `auto-update-memory.py` "Writes real maintenance/sync results to `_LOG.md`" and warns of `_LOG.md` churn; since R1-11 its status line goes to `.sumela/.memory-sync.log` only. The edit needs a normative-floor retirement row. Moved to R1-25 (v0.20.1): v0.20.0 changes nothing sessions load, and the stale line only discourages a run that is now harmless |
+| R1-28 | R1-14 | `AGENTS.md.template` ~175 (the **Upgrade:** bullet) still tells agents to run `scripts/update.sh` (or `update.ps1`) and describes the old diff-and-ask flow. In an agent shell a bare run now only plans and exits 2, so it is safe; v0.20.1 (sessions load the file) should point at the agent procedure (`scripts/sumela-migrations/README.md` from a release clone), with its normative rows |
 | R1-15 | R1-10 review | Decide before S1. (1) The §3.3 gate rule, which `--compare` follows literally, fails identical data at §6.1's minimum samples: a 5 pp margin on a 10% share needs about 200 sessions a side (identical 3 of 30 for Q14 gives an upper bound of 13 pp; identical 16 of 20 for Q16 fails too), and an absolute floor fails unless the interval's lower end clears it (A4 19 of 20, A15 28 of 30 fail). Options: wider margins, larger samples, or a different interval level. (2) Q14 reads exit codes only (§4.G). A run whose exit code a pipe or a later command decides (`\| tail` without pipefail, `; echo`, `&& git commit`) is now unclassified rather than a pass. The flagship's test runs are usually piped, so Q14 may stay `insufficient_sample` there unless test commands set pipefail. The Day-0 Q14 share came from output markers, so a comparison with it is loose. A rejected or `<tool_use_error>` test call still counts as a fail |
-| R1-05 | rev1 M1 | `scripts/lib/sumela-gitignore.list` ignores `.sumela/*.sumela-tmp.*` only, so a temporary file in a nested CORE directory or `scripts/` can be committed. Change the line to `*.sumela-tmp.*` (the list is shared with setup and both shells, whose suites the R1-05 fix did not run); `update.sh` now removes such leftovers at a run's first write |
-| R1-14 | R1-05 rev2 14 | `ADOPTION_GUIDE.md` (~272-273, ~397-399) and `status.sh` (~45, ~109; `status.ps1` alike) still say a bare `bash scripts/update.sh` applies: in an agent shell it plans and exits 2. The `--resolve` advice at `status.sh` ~68, ~71 should name `--source` (rev2 5) |
+| R1-05 | rev1 M1 | `scripts/lib/sumela-gitignore.list` ignores `.sumela/*.sumela-tmp.*` only, so a temporary file in a nested CORE directory or `scripts/` can be committed. Change the line to `*.sumela-tmp.*` (the list is shared with setup and both shells, whose suites the R1-05 fix did not run); `update.sh` now removes such leftovers at a run's first write. Since R1-14, `scripts/lib/sumela-eol.{sh,ps1}` also write `<file>.sumela-tmp.<pid>` beside pinned files under `scripts/` and `.sumela/**` (removed on exit) |
 | R1-05 | rev2 5 | `--resolve` still acquires the source for every take (`merged` needs the release's merge pins, the stamp its commit), so offline it exits 1. It now clones the release the rows wait for, and upgrade-03 names `{SRC}`; skipping the clone for local, keep and drop would need the pins and the commit from the plan |
 | R1-05 | rev2 16 | Per-row cost left: `classify` and `local_of` run in a `$( )` subshell per candidate, and `same_text` forks `cmp`/`tr`; the pending, exec-bit and symlink sets are precomputed now. A `classify` that sets a variable saves about two forks a row on Git for Windows |
 | R1-05 | verify M-a | `--undo-plan` can put the pre-run bytes back over a committed upgrade when the developer committed the run's write together with an edit of their own and then edited the file again: HEAD holds neither `wrote` blob, so the entry stays. Nothing is lost (the current file goes to `.sumela/.upgrade/undone/`); a refinement could rebuild it with `git merge-file <HEAD's copy> <pre-run> <wrote>` |
+| R1-15 | R1-14 docs | Decide before the final tag. A pre-0.20 `update.ps1` (which the hand-off guard cannot stop) run against v0.20.0 stamps VERSION 0.20.0; once that is committed, `--recover-forks` plans the merge-back, but `sumela-migrate plan --source` then reports "already at v0.20.0: no repo steps", so 0.20.0-02 and upgrade-04 to -06 never run for that project. Options: a `plan --from <version>` (or reading the version from the commit before the stamp), or naming those steps by id in the recovery text |
 
 ## B. Pre-existing defects found during Release 1 work
 
@@ -43,13 +44,15 @@ findings were applied; these minor ones were not.
    (ASCII-only, removed from the exemption list). **Fixed in R1-11:** `status.ps1` (ASCII-only,
    its em dashes printed from `[char]0x2014`; removed from the exemption list). **Fixed in
    R1-06:** `update.ps1` (now an ASCII-only wrapper that runs `update.sh` through Git Bash;
-   removed from the exemption list). Remaining: `sync-mirrors.ps1` needs a task.
-1b. **MUST FIX BEFORE v0.20.0 SHIPS — `setup.ps1` writes ANSI on Windows PowerShell 5.1.** Now
-   that 5.1 can parse it, its ~50 `Get-Content`/`Set-Content`/`Add-Content` calls use 5.1's
-   default ANSI encoding: template copies survive byte for byte, but text the script itself
-   writes (em-dash markers, non-ASCII project values) lands as cp1252, and validate's
-   post-setup marker check would flag the `.gitignore` marker. Replace them with
-   `[IO.File]` UTF-8-without-BOM reads/writes (R1-07 follow-up; assign to R1-14 at the latest).
+   removed from the exemption list). **Fixed in R1-14:** `sync-mirrors.ps1` (ASCII-only, UTF-8
+   `[IO.File]` IO, `tests/test_sync_mirrors.ps1` checks it against `sync-mirrors.sh` byte for byte);
+   the CI exemption list is now empty. Left open: on Windows, Windows Python makes
+   `sync-mirrors.sh` write CRLF while the `.ps1` writes LF (the twin test strips CRs there).
+   Also fixed in R1-14: `setup.ps1` ran `setup-memory.ps1` through `pwsh` by name, which stops
+   setup on a machine with only 5.1; it now uses the running host (its exit code is still unchecked).
+1b. ~~`setup.ps1` writes ANSI on Windows PowerShell 5.1~~ — **fixed in R1-14:** every text read
+   and write (55 calls, `Select-String` included) goes through `[IO.File]` UTF-8-without-BOM
+   helpers; `tests/test_setup_encoding.ps1` scans for bare calls and emulates 5.1's cp1252 default.
 1c. **Tests talk to the real local Qdrant.** Setup/update fixtures (incl. smoke's setup runs)
    create collections on `localhost:6333` when Qdrant is up; about 19 all-empty test groups
    (`inst-*`, `proj-*`, `skipall-*`, `applyall-*`, `a-*` …) were found on the maintainer's
@@ -82,15 +85,20 @@ findings were applied; these minor ones were not.
    apply the same rule, with a stub-awk test like R1-07's. Two more Git Bash traits for tests
    (found by the Windows CI): grep does not see the CR of a CRLF line (count CRs with `tr -cd '\r'`),
    and `$( )` turns CRLF into LF (map CR to a visible character before capturing).
-8. **Hooks checked out with CRLF on Windows**: a v0.19 install on Windows (core.autocrlf=true)
-   has CRLF hook scripts (`env: bash\r`), which the R1-08 e2e hit through a rollback's
-   `git checkout`. R1-12's eol pins fix new checkouts; existing installs need the pins plus a
-   re-checkout of the hooks during the upgrade (decide in R1-14's notes). **The same holds for
-   a consumer's `scripts/*.sh`** (R1-06 review): setup writes no eol rule into the consumer's
-   `.gitattributes` (only the union rule, `setup.sh` ~970), so a Windows teammate's clone has a
-   CRLF `scripts/update.sh`, which bash cannot run. `update.ps1` now refuses it (exit 1, naming
-   the remedy) instead of letting bash fail with exit 2; R1-14 must make setup and the 0.20.0
-   notes add `*.sh text eol=lf` (and the hooks' pin) to consumers' `.gitattributes`.
+8. ~~Hooks and `scripts/*.sh` checked out with CRLF in Windows consumers~~ — **fixed in R1-14:**
+   `scripts/lib/sumela-gitattributes.list` (framework paths only, never a repo-wide `*.sh`) is written
+   by both setups for new installs; existing installs get it through repo step 0.20.0-02 and each
+   Windows developer re-checks out the pinned CRLF files with step 0.20.0-03. Left open:
+   - `update.sh` reconciles `.gitignore` but not these lines, so a later framework script under
+     `scripts/` whose name lacks the `sumela-` prefix needs a list line (tests/test_setup_gitattributes.sh
+     fails until it has one) plus a migration step, unless the updater learns to reconcile them.
+   - In a monorepo (two or more installs), setup copies `_dispatch.sh` to `<git root>/.sumela-hooks/`
+     (four extension-less hooks it asks you to commit); a subdirectory install's `.gitattributes`
+     cannot pin them and 0.20.0-03 scans only `scripts/` and `.sumela/`, so a Windows teammate's
+     CRLF copies break every hook while the step verifies (R1-14 review round 2, rated important;
+     re-running setup re-copies them as LF). Needs a root-level pin written by setup plus a step.
+   - `sumela-eol` treats OneDrive cloud placeholders (reparse points) as missing, and a
+     sparse-checkout gap gets the wrong advice (`git checkout -- <path>`) and never verifies.
 
 ## C. Operational notes
 
