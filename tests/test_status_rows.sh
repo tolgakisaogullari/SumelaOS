@@ -7,9 +7,13 @@
 #                                            with a "status: pending" line (5 files, 3 pending
 #                                            -> 3; CRLF read as LF; README.md never counted)
 #   t_partial_upgrade_attention              partial_upgrade in the provenance record is
-#                                            attention naming bash scripts/update.sh, and so is
-#                                            pending_rerun (the updater's exit 6); a complete
-#                                            record is ok; an unreadable one is info
+#                                            attention naming the release clone's updater with
+#                                            --source and --resolve, and pending_rerun (the
+#                                            updater's exit 6) is attention naming it with
+#                                            --source; neither names a bare bash
+#                                            scripts/update.sh (in an agent's shell it only
+#                                            plans); a complete record is ok; an unreadable one
+#                                            is info
 #   t_pending_steps_info                     pending migration steps (sumela-migrate.sh status)
 #                                            are info naming bash scripts/sumela-migrate.sh plan,
 #                                            and the exit code stays 0; status writes nothing
@@ -141,7 +145,8 @@ same "the fixture record says partial" true "$(cd "$I" && . scripts/lib/sumela-p
 run_status "$I"
 UROWS="$(row "$OUT" "Upgrade")"
 has "partial_upgrade is attention" "$UROWS" "attention partial upgrade: files wait for your decision"
-has "the attention names the resume command" "$UROWS" "resume: bash scripts/update.sh"
+has "the attention names the resume command" "$UROWS" "resume: bash <release clone>/scripts/update.sh --source <release clone> --resolve <path> --take <choice>, for each file in .sumela/.upgrade/unresolved.tsv"
+hasnt "partial upgrade: no bare update.sh" "$UROWS" "bash scripts/update.sh"
 same "partial upgrade: one attention" 1 "$(n_attention "$OUT")"
 same "partial upgrade: exit 1" 1 "$RC"
 # The updater's exit 6: it installed a new updater, which must finish the upgrade.
@@ -151,7 +156,8 @@ same "the fixture record says pending_rerun, not partial" "true false" \
 run_status "$I"
 UROWS="$(row "$OUT" "Upgrade")"
 has "pending_rerun is attention" "$UROWS" "attention unfinished upgrade: a new updater was installed and must run once more"
-has "the rerun attention names the resume command" "$UROWS" "(.sumela/.last-update.json) — resume: bash scripts/update.sh"
+has "the rerun attention names the resume command" "$UROWS" "(.sumela/.last-update.json) — resume: bash <release clone>/scripts/update.sh --source <release clone> (without a terminal it plans; then --apply-plan)"
+hasnt "pending rerun: no bare update.sh" "$UROWS" "bash scripts/update.sh"
 hasnt "pending_rerun is not called partial" "$UROWS" "partial upgrade"
 same "pending rerun: one attention" 1 "$(n_attention "$OUT")"
 same "pending rerun: exit 1" 1 "$RC"
@@ -242,7 +248,9 @@ same "a clean install exits 0" 0 "$RC"
 has "a clean install is Healthy" "$OUT" "Healthy. Nothing needs attention."
 same "no attention row" 0 "$(n_attention "$OUT")"
 UROWS="$(row "$OUT" "Upgrade")"
-has "no record yet is info" "$UROWS" "info      no upgrade recorded (.sumela/.last-update.json is written by bash scripts/update.sh)"
+has "no record yet is info" "$UROWS" "info      no upgrade recorded (.sumela/.last-update.json is written by the updater)"
+has "the version row names the agent procedure" "$(row "$OUT" "Framework")" "(to upgrade: ask your agent to follow the release's scripts/sumela-migrations/README.md)"
+hasnt "a clean install names no bare update.sh" "$OUT" "bash scripts/update.sh"
 has "no pending steps is ok" "$UROWS" "ok        no pending migration steps"
 has "parity is ok" "$(row "$OUT" "Skill registry")" "ok        skill descriptions match their frontmatter (2 checked)"
 has "the queue is ok" "$(row "$OUT" "Improvement queue")" "ok        no pending signals"

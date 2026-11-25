@@ -5,7 +5,10 @@
 #   counted), t_partial_upgrade_attention (written by Write-SumelaRecord; pending_rerun, the
 #   updater's exit 6, is attention too; complete is ok, unreadable is info), t_pending_steps_info (sumela-migrate.ps1 status; exit code unchanged;
 #   status writes nothing), t_parity_attention_names_fixer (sumela-registry-parity.ps1 -Check;
-#   unparseable-only names the hand fix), t_exit_code_unchanged_on_clean_fixture.
+#   unparseable-only names the hand fix), t_exit_code_unchanged_on_clean_fixture,
+#   t_advice_names_the_running_host (status.ps1's host selection evaluated for PSEdition Desktop,
+#   Core and none; no advice line names a host of its own; the cases above pin the form for the
+#   host this suite runs on).
 #
 # Labels and fixtures are ASCII: Windows PowerShell 5.1 reads a BOM-less script in the ANSI code
 # page. The assertions never span the em dash status prints: a console code page may not hold it.
@@ -37,6 +40,9 @@ function Hasnt([string]$label, [string]$text, [string]$unwanted) {
 $utf8 = New-Object System.Text.UTF8Encoding $false
 $onWindows = [string]::Equals([string]$env:OS, 'Windows_NT', [StringComparison]::Ordinal)
 $hostExe = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+# status.ps1 runs on this same host, so its advice names it: pwsh under PowerShell 7, powershell
+# under Windows PowerShell.
+$hostRun = if ([string]::Equals([string]$PSVersionTable.PSEdition, 'Core', [StringComparison]::Ordinal)) { 'pwsh -NoProfile -File' } else { 'powershell -NoProfile -File' }
 $LF = [string][char]10
 $CR = [string][char]13
 [Environment]::SetEnvironmentVariable('GIT_AUTHOR_DATE', '2026-10-14T00:00:00 +0000')
@@ -133,6 +139,19 @@ function New-Imp([string]$Dir, [string]$Name, [string]$StatusLine) {
 . (Join-Path $repoRoot 'scripts/lib/sumela-provenance.ps1')
 
 try {
+    Write-Host 't_advice_names_the_running_host'
+    $src = [IO.File]::ReadAllLines((Join-Path $repoRoot 'scripts/status.ps1'))
+    $sel = @($src | Where-Object { $_ -cmatch '^\$psRun = ' })
+    Same 'status.ps1 picks the advised host on one line' 1 $sel.Count
+    $expr = $sel[0].Substring(9)
+    Same 'the selection reads PSEdition once' 1 (([regex]::Matches($expr, [regex]::Escape('$PSVersionTable.PSEdition'))).Count)
+    $pick = [scriptblock]::Create('param($e) ' + $expr.Replace('$PSVersionTable.PSEdition', '$e'))
+    Same 'PSEdition Desktop (Windows PowerShell 5.1) advises powershell' 'powershell -NoProfile -File' ([string](& $pick 'Desktop'))
+    Same 'PSEdition Core (PowerShell 7) advises pwsh' 'pwsh -NoProfile -File' ([string](& $pick 'Core'))
+    Same 'no PSEdition (Windows PowerShell 5.0 and older) advises powershell' 'powershell -NoProfile -File' ([string](& $pick $null))
+    $fixed = @($src | Where-Object { (-not $_.TrimStart().StartsWith('#', [StringComparison]::Ordinal)) -and ($_ -cmatch '\b(pwsh|powershell) (-NoProfile|-File|scripts/)') -and ($_ -cnotmatch '^\$psRun = ') })
+    Same 'no advice line names a host of its own' '' ([string]::Join(' | ', $fixed))
+
     Write-Host 't_pending_counts_status_line_only'
     $i = $work + '/queue'; New-Install $i
     $q = $i + '/docs/second-brain/wiki/_improvement-queue'
@@ -168,7 +187,8 @@ try {
     Invoke-Status $i
     $rows = Get-Rows $out 'Upgrade'
     Has 'partial_upgrade is attention' $rows 'attention partial upgrade: files wait for your decision'
-    Has 'the attention names the resume command' $rows 'resume: powershell -NoProfile -File scripts/update.ps1'
+    Has 'the attention names the resume command' $rows ('resume: ' + $hostRun + ' <release clone>/scripts/update.ps1 -SourceDir <release clone> -Resolve <path> -Take <choice>, for each file in .sumela/.upgrade/unresolved.tsv')
+    Hasnt 'partial upgrade: no bare update.ps1' $rows '-File scripts/update.ps1'
     Same 'partial upgrade: one attention' 1 (Get-AttentionCount $out)
     Same 'partial upgrade: exit 1' 1 $rc
     # The updater's exit 6: it installed a new updater, which must finish the upgrade.
@@ -178,7 +198,8 @@ try {
     Invoke-Status $i
     $rows = Get-Rows $out 'Upgrade'
     Has 'pending_rerun is attention' $rows 'attention unfinished upgrade: a new updater was installed and must run once more'
-    Has 'the rerun attention names the resume command' $rows 'resume: powershell -NoProfile -File scripts/update.ps1'
+    Has 'the rerun attention names the resume command' $rows ('resume: ' + $hostRun + ' <release clone>/scripts/update.ps1 -SourceDir <release clone> (without a terminal it plans; then -ApplyPlan)')
+    Hasnt 'pending rerun: no bare update.ps1' $rows '-File scripts/update.ps1'
     Hasnt 'pending_rerun is not called partial' $rows 'partial upgrade'
     Same 'pending rerun: one attention' 1 (Get-AttentionCount $out)
     Same 'pending rerun: exit 1' 1 $rc
@@ -212,7 +233,7 @@ try {
     Invoke-Status $i
     $rows = Get-Rows $out 'Upgrade'
     Has 'pending steps are info' $rows 'info      2 migration step(s) pending (0 repo, 2 developer)'
-    Has "the info names the runner's plan" $rows 'see: pwsh scripts/sumela-migrate.ps1 plan'
+    Has "the info names the runner's plan" $rows ('see: ' + $hostRun + ' scripts/sumela-migrate.ps1 plan')
     Same 'pending steps: no attention' 0 (Get-AttentionCount $out)
     Same 'pending steps: exit 0' 0 $rc
     Has 'pending steps: Healthy' $out 'Healthy. Nothing needs attention.'
@@ -222,7 +243,7 @@ try {
     Get-ChildItem -LiteralPath ($n + '/.git') -Recurse -Force -File | ForEach-Object { $_.IsReadOnly = $false }
     [IO.Directory]::Delete($n + '/.git', $true)
     Invoke-Status $n
-    Has 'no git: the steps are not read (info)' (Get-Rows $out 'Upgrade') 'info      migration steps not read (pwsh scripts/sumela-migrate.ps1 status: exit 1)'
+    Has 'no git: the steps are not read (info)' (Get-Rows $out 'Upgrade') ('info      migration steps not read (' + $hostRun + ' scripts/sumela-migrate.ps1 status: exit 1)')
     Same 'no git: exit 0' 0 $rc
 
     Write-Host 't_parity_attention_names_fixer'
@@ -234,7 +255,7 @@ try {
     $rows = Get-Rows $out 'Skill registry'
     Has "the drifted entry's row is shown" $rows '  DRIFT       beta  .sumela/skills/beta/SKILL.md'
     Has 'drift is attention' $rows 'attention 1 skill description(s) drifted from their frontmatter'
-    Has 'the attention names -Sync' $rows 'fix: pwsh scripts/sumela-registry-parity.ps1 -Sync'
+    Has 'the attention names -Sync' $rows ('fix: ' + $hostRun + ' scripts/sumela-registry-parity.ps1 -Sync')
     Same 'drift: one attention' 1 (Get-AttentionCount $out)
     Same 'drift: exit 1' 1 $rc
     Same 'status never syncs the registry' $before ([Convert]::ToBase64String([IO.File]::ReadAllBytes($reg)))
@@ -244,7 +265,7 @@ try {
     $rows = Get-Rows $out 'Skill registry'
     Has 'unparseable: its row is shown' $rows '  UNPARSEABLE alpha'
     Has 'unparseable: attention with the hand fix' $rows 'attention 1 registry entry(ies) unparseable'
-    Hasnt 'unparseable: no fix: line' $rows 'fix: pwsh scripts/sumela-registry-parity.ps1 -Sync'
+    Hasnt 'unparseable: no fix: line' $rows ('fix: ' + $hostRun + ' scripts/sumela-registry-parity.ps1 -Sync')
     Same 'unparseable: exit 1' 1 $rc
 
     Write-Host 't_exit_code_unchanged_on_clean_fixture'
@@ -254,7 +275,9 @@ try {
     Has 'a clean install is Healthy' $out 'Healthy. Nothing needs attention.'
     Same 'no attention row' 0 (Get-AttentionCount $out)
     $rows = Get-Rows $out 'Upgrade'
-    Has 'no record yet is info' $rows 'info      no upgrade recorded (.sumela/.last-update.json is written by powershell -NoProfile -File scripts/update.ps1)'
+    Has 'no record yet is info' $rows 'info      no upgrade recorded (.sumela/.last-update.json is written by the updater)'
+    Has 'the version row names the agent procedure' (Get-Rows $out 'Framework') "(to upgrade: ask your agent to follow the release's scripts/sumela-migrations/README.md)"
+    Hasnt 'a clean install names no bare update.ps1' $out '-File scripts/update.ps1'
     Has 'no pending steps is ok' $rows 'ok        no pending migration steps'
     Has 'parity is ok' (Get-Rows $out 'Skill registry') 'ok        skill descriptions match their frontmatter (2 checked)'
     Has 'the queue is ok' (Get-Rows $out 'Improvement queue') 'ok        no pending signals'

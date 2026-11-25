@@ -42,9 +42,9 @@ echo "${BOLD}SumelaOS status${RESET}  ($ROOT)"
 section "Framework"
 if [ -f "$ROOT/.sumela/VERSION" ]; then
   ver="$(head -1 "$ROOT/.sumela/VERSION" | tr -d ' \t\r\n')"
-  info "version ${ver:-unknown}  (check for upgrades: bash scripts/update.sh)"
+  info "version ${ver:-unknown}  (to upgrade: ask your agent to follow the release's scripts/sumela-migrations/README.md)"
 else
-  attention ".sumela/VERSION missing — reinstall the core (bash scripts/setup.sh) or run update.sh"
+  attention ".sumela/VERSION missing — restore it from git: git checkout -- .sumela/VERSION"
 fi
 if [ -f "$ROOT/AGENTS.md" ]; then
   gov="$(grep -ioE '^[[:space:]]*governance:[[:space:]]*(solo|team)' "$ROOT/AGENTS.md" 2>/dev/null | head -1 | awk -F: '{gsub(/ /,"",$2); print $2}')"
@@ -58,17 +58,17 @@ if [ -f "$SCRIPTS_DIR/lib/sumela-provenance.sh" ]; then
   . "$SCRIPTS_DIR/lib/sumela-provenance.sh"
   rec="$ROOT/.sumela/.last-update.json"
   if [ ! -f "$rec" ]; then
-    info "no upgrade recorded (.sumela/.last-update.json is written by bash scripts/update.sh)"
+    info "no upgrade recorded (.sumela/.last-update.json is written by the updater)"
   else
     rec_err="$(mktemp)"
     partial="$(sumela_record_get partial_upgrade "$rec" 2>"$rec_err")"; rec_rc=$?
     if [ "$rec_rc" -eq 3 ]; then
       info "cannot read .sumela/.last-update.json: $(head -1 "$rec_err") (update.sh treats it as absent)"
     elif [ "$partial" = true ]; then
-      attention "partial upgrade: files wait for your decision (.sumela/.last-update.json) — resume: bash scripts/update.sh"
+      attention "partial upgrade: files wait for your decision (.sumela/.last-update.json) — resume: bash <release clone>/scripts/update.sh --source <release clone> --resolve <path> --take <choice>, for each file in .sumela/.upgrade/unresolved.tsv"
     elif [ "$(sumela_record_get pending_rerun "$rec" 2>/dev/null)" = true ]; then
       # update.sh exit 6: it installed a new scripts/update.sh, which must finish the upgrade.
-      attention "unfinished upgrade: a new updater was installed and must run once more (.sumela/.last-update.json) — resume: bash scripts/update.sh"
+      attention "unfinished upgrade: a new updater was installed and must run once more (.sumela/.last-update.json) — resume: bash <release clone>/scripts/update.sh --source <release clone> (without a terminal it plans; then --apply-plan)"
     else
       ok "no partial upgrade (.sumela/.last-update.json)"
     fi
@@ -106,7 +106,7 @@ if [ -f "$SCRIPTS_DIR/validate-structure.sh" ]; then
   if [ "$struct_rc" -eq 0 ]; then
     ok "${summary:-structure valid}"
   else
-    attention "${summary:-structure invalid} — see: bash scripts/validate-structure.sh  (fix: bash scripts/update.sh)"
+    attention "${summary:-structure invalid} — see: bash scripts/validate-structure.sh  (missing framework files: bash <release clone>/scripts/update.sh --source <release clone> --plan --force, then --apply-plan)"
   fi
 else
   info "validate-structure.sh not present — skipped"

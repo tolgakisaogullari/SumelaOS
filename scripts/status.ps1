@@ -24,6 +24,10 @@ $haveBash = [bool](Get-Command bash -ErrorAction SilentlyContinue)
 # The PowerShell twins of the readers below write straight to the console, so they run in a
 # child process of this host for their output to be captured.
 $psExe = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+# Every command this report advises runs on the host that printed it: Windows has no pwsh by
+# default, and Windows PowerShell (PSEdition Desktop; 5.0 and older have no PSEdition) is
+# powershell. tests/test_status_rows.ps1 evaluates this line for both editions.
+$psRun = if ([string]::Equals([string]$PSVersionTable.PSEdition, 'Core', [StringComparison]::Ordinal)) { 'pwsh -NoProfile -File' } else { 'powershell -NoProfile -File' }
 $dash = [string][char]0x2014
 
 $script:attention = 0
@@ -39,9 +43,9 @@ Section "Framework"
 $verPath = Join-Path $root ".sumela/VERSION"
 if (Test-Path $verPath) {
     $ver = (Get-Content $verPath | Select-Object -First 1).Trim()
-    Info "version $ver  (check for upgrades: powershell -NoProfile -File scripts/update.ps1)"
+    Info "version $ver  (to upgrade: ask your agent to follow the release's scripts/sumela-migrations/README.md)"
 } else {
-    Attn ".sumela/VERSION missing $dash reinstall the core (setup) or run update.ps1"
+    Attn ".sumela/VERSION missing $dash restore it from git: git checkout -- .sumela/VERSION"
 }
 $agents = Join-Path $root "AGENTS.md"
 if (Test-Path $agents) {
@@ -57,7 +61,7 @@ if (Test-Path -LiteralPath $provLib) {
     . $provLib
     $rec = Join-Path $root ".sumela/.last-update.json"
     if (-not (Test-Path -LiteralPath $rec)) {
-        Info "no upgrade recorded (.sumela/.last-update.json is written by powershell -NoProfile -File scripts/update.ps1)"
+        Info "no upgrade recorded (.sumela/.last-update.json is written by the updater)"
     } else {
         $recWarn = $null
         $partial = @(Get-SumelaRecordValue -Key 'partial_upgrade' -Record $rec -WarningVariable recWarn -WarningAction SilentlyContinue)
@@ -65,10 +69,10 @@ if (Test-Path -LiteralPath $provLib) {
         if ($recWarn) {
             Info ("cannot read .sumela/.last-update.json: " + $recWarn[0].Message + " (update treats it as absent)")
         } elseif (($partial.Count -eq 1) -and [string]::Equals([string]$partial[0], 'true', [StringComparison]::Ordinal)) {
-            Attn "partial upgrade: files wait for your decision (.sumela/.last-update.json) $dash resume: powershell -NoProfile -File scripts/update.ps1"
+            Attn "partial upgrade: files wait for your decision (.sumela/.last-update.json) $dash resume: $psRun <release clone>/scripts/update.ps1 -SourceDir <release clone> -Resolve <path> -Take <choice>, for each file in .sumela/.upgrade/unresolved.tsv"
         } elseif (($rerun.Count -eq 1) -and [string]::Equals([string]$rerun[0], 'true', [StringComparison]::Ordinal)) {
             # The updater's exit 6: it installed a new updater, which must finish the upgrade.
-            Attn "unfinished upgrade: a new updater was installed and must run once more (.sumela/.last-update.json) $dash resume: powershell -NoProfile -File scripts/update.ps1"
+            Attn "unfinished upgrade: a new updater was installed and must run once more (.sumela/.last-update.json) $dash resume: $psRun <release clone>/scripts/update.ps1 -SourceDir <release clone> (without a terminal it plans; then -ApplyPlan)"
         } else {
             Ok "no partial upgrade (.sumela/.last-update.json)"
         }
@@ -91,14 +95,14 @@ if (Test-Path -LiteralPath $migPs) {
         $migRepo = [int]$migN.Groups[1].Value
         $migDev = [int]$migN.Groups[2].Value
         if (($migRepo + $migDev) -gt 0) {
-            Info "$($migRepo + $migDev) migration step(s) pending ($migRepo repo, $migDev developer) $dash see: pwsh scripts/sumela-migrate.ps1 plan"
+            Info "$($migRepo + $migDev) migration step(s) pending ($migRepo repo, $migDev developer) $dash see: $psRun scripts/sumela-migrate.ps1 plan"
         } else {
             Ok "no pending migration steps"
         }
     } else {
         $migAll | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | Select-Object -First 3 |
             ForEach-Object { Write-Host "  $($_.ToString().Trim())" }
-        Info "migration steps not read (pwsh scripts/sumela-migrate.ps1 status: exit $migRc)"
+        Info "migration steps not read ($psRun scripts/sumela-migrate.ps1 status: exit $migRc)"
     }
 } else {
     Info "sumela-migrate.ps1 not present $dash migration steps skipped"
@@ -112,7 +116,7 @@ if ((Test-Path $validator) -and $haveBash) {
     $rc = $LASTEXITCODE
     $summary = ($out | Select-String -Pattern 'All .* checks passed|check.* failed|FAIL' | Select-Object -Last 1)
     if ($rc -eq 0) { Ok ($(if ($summary) { $summary.Line.Trim() } else { "structure valid" })) }
-    else { Attn (($(if ($summary) { $summary.Line.Trim() } else { "structure invalid" })) + " $dash see: bash scripts/validate-structure.sh  (fix: update)") }
+    else { Attn (($(if ($summary) { $summary.Line.Trim() } else { "structure invalid" })) + " $dash see: bash scripts/validate-structure.sh  (missing framework files: $psRun <release clone>/scripts/update.ps1 -SourceDir <release clone> -Plan -Force, then -ApplyPlan)") }
 } else {
     Info "validate-structure.sh / bash unavailable $dash skipped"
 }
@@ -150,13 +154,13 @@ if (Test-Path -LiteralPath $parityPs) {
         $parUnp = $parRows.Count - $parFix
         if ($parFix -gt 0) {
             $parHand = if ($parUnp -gt 0) { "; $parUnp unparseable: fix those by hand, as each row says" } else { "" }
-            Attn "$parFix skill description(s) drifted from their frontmatter $dash fix: pwsh scripts/sumela-registry-parity.ps1 -Sync$parHand"
+            Attn "$parFix skill description(s) drifted from their frontmatter $dash fix: $psRun scripts/sumela-registry-parity.ps1 -Sync$parHand"
         } else {
             Attn "$parUnp registry entry(ies) unparseable $dash fix them by hand, as each row says (-Sync never rewrites them)"
         }
     } else {
         $parOut | Select-Object -First 3 | ForEach-Object { Write-Host "  $($_.Trim())" }
-        Attn "skill-description parity not checked (exit $parRc) $dash see: pwsh scripts/sumela-registry-parity.ps1 -Check"
+        Attn "skill-description parity not checked (exit $parRc) $dash see: $psRun scripts/sumela-registry-parity.ps1 -Check"
     }
 } else {
     Info "sumela-registry-parity.ps1 not present $dash description parity skipped"
@@ -186,7 +190,9 @@ $syncPs = Join-Path $scriptsDir "sync-mirrors.ps1"
 if ((Test-Path $conf) -and (Test-Path $syncPs)) {
     & $syncPs -Check *> $null
     if ($LASTEXITCODE -eq 0) { Ok "all configured mirrors match .sumela/sumela-prompt.md" }
-    else { Attn "a mirror has drifted $dash fix: pwsh scripts/sync-mirrors.ps1  (also enforced by pre-commit)" }
+    else {
+        Attn "a mirror has drifted $dash fix: $psRun scripts/sync-mirrors.ps1  (also enforced by pre-commit)"
+    }
 } else {
     Info "no .sumela/mirrors.conf $dash no IDE mirrors configured"
 }
@@ -230,12 +236,12 @@ if ($isGit) {
         if ((Test-Path $installsFile) -and ((Get-Content $installsFile) -contains $regEntry)) {
             Ok "core.hooksPath = $hp (multi-install dispatcher; this install registered)"
         } else {
-            Attn "dispatcher active but this install isn't registered $dash fix: pwsh scripts/setup.ps1 -HooksOnly (or run /onboardSumela)"
+            Attn "dispatcher active but this install isn't registered $dash fix: $psRun scripts/setup.ps1 -HooksOnly (or run /onboardSumela)"
         }
     } elseif ($hp) {
-        Attn "core.hooksPath = '$hp' (not this install) $dash fix: pwsh scripts/setup.ps1 -HooksOnly (or run /onboardSumela)"
+        Attn "core.hooksPath = '$hp' (not this install) $dash fix: $psRun scripts/setup.ps1 -HooksOnly (or run /onboardSumela)"
     } else {
-        Attn "hooks not wired $dash fix: pwsh scripts/setup.ps1 -HooksOnly (or run /onboardSumela)"
+        Attn "hooks not wired $dash fix: $psRun scripts/setup.ps1 -HooksOnly (or run /onboardSumela)"
     }
 } else {
     Info "not a git repository $dash hooks skipped"
