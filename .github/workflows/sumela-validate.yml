@@ -16,7 +16,7 @@ name: SumelaOS Validate
 # "0 suites" and passes until its suites exist. For a failing suite a runner prints every
 # failure line with the lines after it, then the tail, and leaves git's line-ending warnings
 # out. The full log of each failing suite is kept for 7 days as the run's artifact
-# "windows-fixture-logs-attempt-<N>", one folder per step.
+# "windows-fixture-logs-<lane>-attempt-<N>", one folder per step.
 #
 # Not on GitHub? See docs/second-brain/template/ADOPTION_GUIDE.md for a GitLab CI
 # / Azure Pipelines equivalent (both just run the same script).
@@ -74,24 +74,26 @@ jobs:
           }
           if ($bad) { exit 1 } else { Write-Host "PowerShell scripts parse clean ($($files.Count) tracked *.ps1 files)." }
 
-  # One Windows job per lane, in parallel: run in sequence, the four lanes outgrew one job's
-  # time limit (the first run was cancelled at 60 minutes, mid-suite).
+  # One Windows job per lane, in parallel: run in sequence, the lanes outgrew one job's time
+  # limit (the first run was cancelled at 60 minutes, mid-suite). tr-TR runs its PowerShell and
+  # its Git Bash suites in two lanes: together they outran the time limit (the Git Bash suites
+  # alone take about 85 minutes).
   windows:
     name: windows (${{ matrix.lane }})
     runs-on: windows-latest
-    timeout-minutes: 90                   # per lane; a hung suite must not hold the runner for the 6-hour default
+    timeout-minutes: 120                  # per lane (the Git Bash suites take about 85); a hung suite must not hold the runner for the 6-hour default
     strategy:
       fail-fast: false                    # one push reports every lane
       matrix:
-        lane: [powershell-5.1, pwsh-7, git-bash, tr-TR]
+        lane: [powershell-5.1, pwsh-7, git-bash, tr-TR, tr-TR-git-bash]
     steps:
       - uses: actions/checkout@v4
         id: checkout
         with: { fetch-depth: 0 }
 
       # Within a lane, each step after the first also runs when an earlier one failed. None runs
-      # after a failed checkout or a cancelled run, and the two tr-TR steps run only after the
-      # culture step has proved its setting.
+      # after a failed checkout or a cancelled run, and each tr-TR lane's suites run only after
+      # the culture step has proved its setting.
       - name: PowerShell script parse check (Windows PowerShell 5.1)
         if: ${{ matrix.lane == 'powershell-5.1' }}
         shell: powershell
@@ -162,7 +164,7 @@ jobs:
 
       - name: Set the user culture to tr-TR for the steps below      # "I".ToLower() is "ı" there
         id: culture
-        if: ${{ matrix.lane == 'tr-TR' && !cancelled() && steps.checkout.outcome == 'success' }}
+        if: ${{ (matrix.lane == 'tr-TR' || matrix.lane == 'tr-TR-git-bash') && !cancelled() && steps.checkout.outcome == 'success' }}
         shell: powershell
         run: |
           # A process takes the user culture when it starts. This step keeps its own culture, and
@@ -185,7 +187,7 @@ jobs:
         run: pwsh -NoProfile -File tests/run-ps-fixtures.ps1 -Culture tr-TR
 
       - name: Bash fixtures under Git Bash, with the PowerShell processes they start under tr-TR   # twin parity
-        if: ${{ matrix.lane == 'tr-TR' && !cancelled() && steps.culture.outcome == 'success' }}
+        if: ${{ matrix.lane == 'tr-TR-git-bash' && !cancelled() && steps.culture.outcome == 'success' }}
         shell: bash
         env: { SUMELA_FIXTURE_LOG_DIR: "${{ runner.temp }}/fixture-logs/git-bash-tr-TR" }
         run: |

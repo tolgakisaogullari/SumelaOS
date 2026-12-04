@@ -89,19 +89,39 @@ param(
 # -WorkingDirectory (-wd) is kept. So is a running session's when it calls this script, unless
 # that session's own command line names this script too (-NoExit -File, or the ISE opened on
 # the file): then the session goes back to the directory it was started in.
+# 5.1 reads the script path on its command line as a pattern too: when the directory part
+# matches another directory that holds a file of the same name, 5.1 can run that file instead,
+# and no line of the named script runs. pwsh 7 runs the named file, so only Windows PowerShell
+# acts on this. A copy run that way finds on the command line an existing file whose path holds
+# [ or ] and, read as a pattern, matches its own path: it stops with exit 1, naming both, before
+# it reads or writes anything. A Windows PowerShell session whose command line names such a file
+# stops the same way if it calls this copy later. A -Command start (Explorer's Run with
+# PowerShell) has the script path inside the command text, not as an argument of its own, so
+# this guard does nothing there.
 $sumelaStartDir = [Environment]::CurrentDirectory
 $sumelaCase = [StringComparison]::Ordinal
 if ([IO.Path]::DirectorySeparatorChar -eq '\') { $sumelaCase = [StringComparison]::OrdinalIgnoreCase }
+$sumelaNamed = $null
 foreach ($sumelaArg in [Environment]::GetCommandLineArgs()) {
     $sumelaKey = $sumelaArg.TrimStart('-', '/').ToLowerInvariant()
     if (($sumelaKey.Length -ge 2) -and ($sumelaKey.Length -lt $sumelaArg.Length) -and (($sumelaKey -eq 'wd') -or 'workingdirectory'.StartsWith($sumelaKey, [StringComparison]::Ordinal))) { break }
-    try { $sumelaSelf = [string]::Equals([IO.Path]::GetFullPath([IO.Path]::Combine($sumelaStartDir, $sumelaArg)), [IO.Path]::GetFullPath($PSCommandPath), $sumelaCase) } catch { continue }
-    if (-not $sumelaSelf) { continue }
+    try { $sumelaFull = [IO.Path]::GetFullPath([IO.Path]::Combine($sumelaStartDir, $sumelaArg)); $sumelaSelf = [string]::Equals($sumelaFull, [IO.Path]::GetFullPath($PSCommandPath), $sumelaCase) } catch { continue }
+    if (-not $sumelaSelf) {
+        try { if (($null -eq $sumelaNamed) -and ($sumelaFull.IndexOfAny([char[]]'[]') -ge 0) -and [IO.File]::Exists($sumelaFull) -and ([IO.Path]::GetFullPath($PSCommandPath) -like $sumelaFull)) { $sumelaNamed = $sumelaFull } } catch { }
+        continue
+    }
+    $sumelaNamed = $null
     if (-not [string]::Equals((Get-Location -PSProvider FileSystem).ProviderPath.TrimEnd('\', '/'), $sumelaStartDir.TrimEnd('\', '/'), $sumelaCase)) {
         try { Set-Location -LiteralPath $sumelaStartDir -ErrorAction Stop }
         catch { [Console]::Error.WriteLine([IO.Path]::GetFileName($PSCommandPath) + ': cannot go back to ' + $sumelaStartDir + ', the directory it was started in: ' + $_.Exception.Message); exit 1 }
     }
     break
+}
+if (($null -ne $sumelaNamed) -and -not [string]::Equals([string]$PSVersionTable.PSEdition, 'Core', [StringComparison]::Ordinal)) {
+    $sumelaWay = 'Run ' + $sumelaNamed + ' with pwsh 7'
+    if ([IO.File]::Exists([IO.Path]::ChangeExtension($sumelaNamed, '.sh'))) { $sumelaWay += ', or ' + [IO.Path]::ChangeExtension($sumelaNamed, '.sh') + ' with Git Bash' }
+    [Console]::Error.WriteLine([IO.Path]::GetFileName($PSCommandPath) + ': stopped before reading anything. The command line names ' + $sumelaNamed + ', but this is ' + $PSCommandPath + ': Windows PowerShell reads the [ ] in that path as a wildcard and can run another file that matches it. ' + $sumelaWay + '.')
+    exit 1
 }
 
 $ErrorActionPreference = "Stop"
@@ -119,10 +139,27 @@ $EmDash = [string][char]0x2014
 # be found on the next run. Each helper keeps what the cmdlet it replaces did, so the newline
 # style is unchanged: lines end with this platform's newline, as Add-Content ends them.
 # Relative paths resolve against PowerShell's location, as the cmdlets resolve them ([IO.File]
-# alone would use the process's working directory). tests/test_setup_encoding.ps1 checks that
-# no other reader or writer comes back.
+# alone would use the process's working directory), and every path then goes through [IO.Path],
+# [IO.File] and [IO.Directory] only: a cmdlet's -Path reads [ ] in a path as a wildcard, and
+# Windows PowerShell 5.1 does not find a relative -LiteralPath when the location holds [ or ].
+# tests/test_setup_encoding.ps1 checks that no other reader or writer comes back.
 $Utf8NoBom = New-Object System.Text.UTF8Encoding $false
-function Get-SetupPath([string]$Path) { return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path) }
+function Get-SetupPath([string]$Path) { return [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location -PSProvider FileSystem).ProviderPath, $Path)) }
+# Whether a file or a directory is there (Test-Path).
+function Test-SetupPath([string]$Path) { $full = Get-SetupPath $Path; return ([IO.File]::Exists($full) -or [IO.Directory]::Exists($full)) }
+# A directory, with any missing parent (New-Item -ItemType Directory -Force).
+function New-SetupDirectory([string]$Path) { [void][IO.Directory]::CreateDirectory((Get-SetupPath $Path)) }
+# [IO.File] does not replace a read-only file, or on Windows a hidden one. Copy-Item -Force and
+# Move-Item -Force do: they clear those attributes of the file in the way first, as this does.
+function Unlock-SetupFile([string]$Full) {
+    if (-not [IO.File]::Exists($Full)) { return }
+    $lock = [int][IO.FileAttributes]::ReadOnly
+    if ([IO.Path]::DirectorySeparatorChar -eq '\') { $lock = $lock -bor [int][IO.FileAttributes]::Hidden }
+    $attr = [int][IO.File]::GetAttributes($Full)
+    if (($attr -band $lock) -ne 0) { [IO.File]::SetAttributes($Full, [IO.FileAttributes]($attr -band (-bnot $lock))) }
+}
+# A file copied over any file already there (Copy-Item -Force).
+function Copy-SetupFile([string]$From, [string]$To) { $dst = Get-SetupPath $To; Unlock-SetupFile $dst; [IO.File]::Copy((Get-SetupPath $From), $dst, $true) }
 # The whole text (Get-Content -Raw); a BOM, if any, is dropped.
 function Read-Utf8Text([string]$Path) { return [IO.File]::ReadAllText((Get-SetupPath $Path), $Utf8NoBom) }
 # The lines (Get-Content): CRLF, LF and CR each end one; a final line end adds no empty line.
@@ -182,29 +219,31 @@ $HooksWired = $false
 function Register-SumelaInstall($gitRoot, $installRel) {   # $installRel "" => repo root
     $reg = Join-Path $gitRoot ".sumela-hooks/installs"
     $entry = if ([string]::IsNullOrEmpty($installRel)) { "." } else { $installRel }
-    if (-not (Test-Path $reg)) { New-Item -ItemType File -Path $reg -Force | Out-Null }
+    if (-not (Test-SetupPath $reg)) { New-SetupDirectory ([IO.Path]::GetDirectoryName((Get-SetupPath $reg))); Write-Utf8Text $reg '' }
     # Whole-line match (parity with bash `grep -qxF`): a substring match would wrongly
     # skip "packages/app" when "packages/app-extra" is already listed.
     if (-not (@(Read-Utf8Lines $reg) -contains $entry)) { Add-Utf8Line $reg $entry }
 }
 function Setup-SumelaDispatch($gitRoot, $installAbs) {     # copy _dispatch.sh as the 4 hooks
     $dh = Join-Path $gitRoot ".sumela-hooks"
-    New-Item -ItemType Directory -Path $dh -Force | Out-Null
+    New-SetupDirectory $dh
     foreach ($hk in @("pre-commit", "post-merge", "post-checkout", "post-commit")) {
-        Copy-Item (Join-Path $installAbs ".sumela/git-hooks/_dispatch.sh") (Join-Path $dh $hk) -Force
+        Copy-SetupFile (Join-Path $installAbs ".sumela/git-hooks/_dispatch.sh") (Join-Path $dh $hk)
     }
 }
 # Wire core.hooksPath for THIS install (unset / already-this-install / existing-dispatcher /
 # other-SumelaOS-install / non-SumelaOS cases). Sets $script:HooksWired. NEVER regenerates
 # config - safe for -HooksOnly (teammate onboarding) as well as the full install flow.
 function Wire-GitHooks {
-    if (Test-Path ".sumela/git-hooks") {
+    if (Test-SetupPath ".sumela/git-hooks") {
         Write-Info "Wiring git hooks (pre-commit validation + memory sync)..."
         $isGitRepo = $false
         try { $null = & git rev-parse --is-inside-work-tree 2>$null; if ($LASTEXITCODE -eq 0) { $isGitRepo = $true } } catch { $isGitRepo = $false }
         if ($isGitRepo) {
             $gitRoot = (& git rev-parse --show-toplevel 2>$null | Out-String).Trim()
-            $installAbs = (Get-Location).Path
+            # The file system path: on a PowerShell drive or a UNC share, (Get-Location).Path is a
+            # PowerShell path that [IO.Path] cannot use.
+            $installAbs = (Get-Location -PSProvider FileSystem).ProviderPath
             # --show-prefix gives cwd relative to the repo root ("packages/app/" or "" at root).
             $installRel = (& git rev-parse --show-prefix 2>$null | Out-String).Trim().TrimEnd('/')
             $hooksRel = if ($installRel) { "$installRel/.sumela/git-hooks" } else { ".sumela/git-hooks" }
@@ -275,7 +314,7 @@ if (-not $HooksOnly) {
 
     $MissingTemplates = @()
     foreach ($tmpl in $RequiredTemplates) {
-        if (-not (Test-Path $tmpl)) {
+        if (-not (Test-SetupPath $tmpl)) {
             $MissingTemplates += $tmpl
         }
     }
@@ -556,10 +595,10 @@ if ($StackArray -contains "backend") {
 # Non-destructive guard: setup.ps1 is the deterministic (greenfield-oriented) path and
 # does NOT do the brownfield merge /initSumela does. Back up a pre-existing AGENTS.md
 # rather than silently clobbering it, and point the user at the merge flow.
-if ((Test-Path "AGENTS.md") -and -not (Test-Utf8Contains "AGENTS.md" "SumelaOS")) {
+if ((Test-SetupPath "AGENTS.md") -and -not (Test-Utf8Contains "AGENTS.md" "SumelaOS")) {
     $agentsBak = "AGENTS.md.bak"
-    if (Test-Path $agentsBak) { $agentsBak = "AGENTS.md.bak.$(Get-Date -Format yyyyMMddHHmmss)" }
-    Copy-Item "AGENTS.md" $agentsBak -Force
+    if (Test-SetupPath $agentsBak) { $agentsBak = "AGENTS.md.bak.$(Get-Date -Format yyyyMMddHHmmss)" }
+    Copy-SetupFile "AGENTS.md" $agentsBak
     Write-Warn "Existing AGENTS.md detected - backed up to $agentsBak (gitignored). For a proper merge of your existing config, use the /initSumela agent flow (brownfield merge) instead of setup.ps1."
 }
 
@@ -683,7 +722,7 @@ foreach ($stack in $StackArray) {
         $ruleName = $StackRuleFileMap[$stack]
         $src = ".sumela/rules/templates/$ruleName.md.$RuleVariant"
         $dst = ".sumela/rules/$ruleName.md"
-        if (Test-Path $src) {
+        if (Test-SetupPath $src) {
             $content = Read-Utf8Text $src
             $content = $content.Replace('{{date_created}}', [string]($DateCreated))
             Write-Utf8Text $dst $content
@@ -701,7 +740,7 @@ foreach ($stack in $StackArray) {
 # Copy operational_excellence_maintenance (always needed)
 $OpSrc = ".sumela/rules/templates/operational_excellence_maintenance.md.$RuleVariant"
 $OpDst = ".sumela/rules/operational_excellence_maintenance.md"
-if (Test-Path $OpSrc) {
+if (Test-SetupPath $OpSrc) {
     $content = Read-Utf8Text $OpSrc
     $content = $content.Replace('{{date_created}}', [string]($DateCreated))
     Write-Utf8Text $OpDst $content
@@ -720,12 +759,12 @@ foreach ($dom in $DomainArray) {
     $domSlug = Get-Slug $dom
     if ([string]::IsNullOrWhiteSpace($domSlug)) { continue }
     $dst = ".sumela/rules/domains/$domSlug.md"
-    if (Test-Path $dst) {
+    if (Test-SetupPath $dst) {
         Write-Info "Domain rule exists, leaving as-is: $dst"
         continue
     }
-    if (Test-Path $DomainTmpl) {
-        New-Item -ItemType Directory -Force -Path ".sumela/rules/domains" | Out-Null
+    if (Test-SetupPath $DomainTmpl) {
+        New-SetupDirectory ".sumela/rules/domains"
         $content = Read-Utf8Text $DomainTmpl
         $content = $content.Replace('{{date_created}}', $DateCreated)
         $content = $content.Replace('{{domain_name}}', $dom)
@@ -739,18 +778,21 @@ foreach ($dom in $DomainArray) {
 
 # Prune orphaned domain rules (re-run with a NARROWER list): quarantine to the gitignored
 # _migration dir rather than leaving them unregistered (which fails parity + blocks commits).
-if (Test-Path ".sumela/rules/domains") {
+if (Test-SetupPath ".sumela/rules/domains") {
     $curSlugs = @()
     foreach ($dom in $DomainArray) {
         $dom = $dom.Trim()
         if ([string]::IsNullOrWhiteSpace($dom)) { continue }
         $curSlugs += (Get-Slug $dom)
     }
-    foreach ($f in (Get-ChildItem ".sumela/rules/domains" -Filter *.md -File)) {
+    foreach ($f in (Get-ChildItem -LiteralPath (Get-SetupPath ".sumela/rules/domains") -Filter *.md -File)) {
         if ($curSlugs -notcontains $f.BaseName) {
             $qdir = ".sumela/_migration/domains-$DateCreated"
-            New-Item -ItemType Directory -Force -Path $qdir | Out-Null
-            Move-Item $f.FullName (Join-Path $qdir $f.Name) -Force
+            New-SetupDirectory $qdir
+            $qdst = Get-SetupPath (Join-Path $qdir $f.Name)
+            Unlock-SetupFile $qdst
+            if ([IO.File]::Exists($qdst)) { [IO.File]::Delete($qdst) }   # Move-Item -Force replaced it
+            [IO.File]::Move($f.FullName, $qdst)
             Write-Warn "Domain '$($f.BaseName)' is no longer in the taxonomy - quarantined to $qdir/ (gitignored). If unintended, move it back and re-add the domain."
         }
     }
@@ -775,10 +817,10 @@ foreach ($ide in $IDEArray) {
     if ($IDEFileMap.ContainsKey($ide)) {
         $dst = $IDEFileMap[$ide].Dst
         $tmpl = $IDEFileMap[$ide].Tmpl
-        if (Test-Path $tmpl) {
+        if (Test-SetupPath $tmpl) {
             $parentDir = Split-Path $dst -Parent
-            if ($parentDir -and -not (Test-Path $parentDir)) {
-                New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
+            if ($parentDir -and -not (Test-SetupPath $parentDir)) {
+                New-SetupDirectory $parentDir
             }
             $content = Read-Utf8Text $tmpl
             $content = $content.Replace('{{project_name}}', [string]($ProjectName))
@@ -808,8 +850,8 @@ $wikiDirs = @(
 )
 
 foreach ($dir in $wikiDirs) {
-    if (-not (Test-Path $dir)) {
-        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    if (-not (Test-SetupPath $dir)) {
+        New-SetupDirectory $dir
     }
 }
 
@@ -832,7 +874,7 @@ $LinkedOnCreate = @("architecture-decisions.md")
 function Test-WikiPageLinked([string]$PageName) {
     $slug = [IO.Path]::GetFileNameWithoutExtension($PageName)
     foreach ($idx in @("docs/second-brain/wiki/_INDEX.md", "docs/second-brain/wiki/_SEARCH_INDEX.md")) {
-        if ((Test-Path $idx) -and (Test-Utf8Contains $idx $slug)) { return $true }
+        if ((Test-SetupPath $idx) -and (Test-Utf8Contains $idx $slug)) { return $true }
     }
     return $false
 }
@@ -841,13 +883,13 @@ foreach ($entry in $WikiTemplates) {
     $src = "docs/second-brain/template/wiki/$($entry.Src)"
     $dst = "docs/second-brain/wiki/$($entry.Dst)"
     $needsLink = $LinkedOnCreate -contains $entry.Dst
-    if (-not (Test-Path $src)) {
+    if (-not (Test-SetupPath $src)) {
         Write-Warn "Template not found: $src - skipping"
     }
-    elseif ((-not (Test-Path $dst)) -and $needsLink -and (-not (Test-WikiPageLinked $entry.Dst))) {
+    elseif ((-not (Test-SetupPath $dst)) -and $needsLink -and (-not (Test-WikiPageLinked $entry.Dst))) {
         Write-Ok "Skipped $dst (indexes do not link it - the first AD write creates page + rows together)"
     }
-    elseif ((Test-Path $dst) -and ($entry.Dst -ne "_SCHEMA.md") -and ($entry.Dst -ne "_improvement-queue/README.md")) {
+    elseif ((Test-SetupPath $dst) -and ($entry.Dst -ne "_SCHEMA.md") -and ($entry.Dst -ne "_improvement-queue/README.md")) {
         # See setup.sh: wiki pages accumulate (sprint state, the AD record, the _LOG
         # ledger) and setup is re-runnable, so never overwrite an existing one.
         # _SCHEMA.md is framework-derived and is the single exception.
@@ -869,11 +911,11 @@ foreach ($entry in $WikiTemplates) {
 # =============================================================================
 Write-Info "Ensuring .gitattributes union-merge for the append-only log..."
 $gitAttrLine = "docs/second-brain/wiki/_LOG.md merge=union"
-if ((Test-Path .gitattributes) -and (Test-Utf8Contains .gitattributes $gitAttrLine)) {
+if ((Test-SetupPath .gitattributes) -and (Test-Utf8Contains .gitattributes $gitAttrLine)) {
     Write-Ok ".gitattributes already has the union-merge rule"
 }
 else {
-    if (Test-Path .gitattributes) { Add-Utf8Line .gitattributes "" }
+    if (Test-SetupPath .gitattributes) { Add-Utf8Line .gitattributes "" }
     Add-Utf8Line .gitattributes "# SumelaOS $EmDash append-only ledger: concurrent log appends combine instead of conflicting"
     Add-Utf8Line .gitattributes $gitAttrLine
     Write-Ok ".gitattributes union-merge rule added"
@@ -884,17 +926,17 @@ else {
 # whole line, so a re-run adds nothing. A later release adds the wiki's own LF line to this block.
 $gitAttrEolMarker = "# SumelaOS $EmDash LF line ends for framework files: bash in WSL, Linux or macOS cannot run them with CRLF"
 $gaListFile = Join-Path $PSScriptRoot "lib/sumela-gitattributes.list"
-if (-not (Test-Path $gaListFile)) {
+if (-not (Test-SetupPath $gaListFile)) {
     Write-Warn "scripts/lib/sumela-gitattributes.list missing - skipping the line-ending rules"
 }
 else {
-    $gaHave = if (Test-Path .gitattributes) { @(Read-Utf8Lines .gitattributes) } else { @() }
+    $gaHave = if (Test-SetupPath .gitattributes) { @(Read-Utf8Lines .gitattributes) } else { @() }
     $gaMissing = @(Read-Utf8Lines $gaListFile | Where-Object { $_ -notmatch '^\s*(#|$)' } | Where-Object { $gaHave -cnotcontains $_ })
     if ($gaMissing.Count -eq 0) {
         Write-Ok ".gitattributes already pins the framework's scripts and hooks to LF"
     }
     else {
-        $gaText = if (Test-Path .gitattributes) { Read-Utf8Text .gitattributes } else { "" }
+        $gaText = if (Test-SetupPath .gitattributes) { Read-Utf8Text .gitattributes } else { "" }
         if ($gaHave -cnotcontains $gitAttrEolMarker) {
             if ($gaText.Length -gt 0) { Add-Utf8Line .gitattributes "" }
             Add-Utf8Line .gitattributes $gitAttrEolMarker
@@ -916,15 +958,15 @@ $gitignoreMarker = "# SumelaOS $EmDash per-developer / runtime artifacts"
 # (scripts/lib/sumela-gitignore.list), so new entries can't reach fresh installs while
 # silently missing on the upgrade path.
 $giListFile = Join-Path $PSScriptRoot "lib/sumela-gitignore.list"
-if (-not (Test-Path $giListFile)) {
+if (-not (Test-SetupPath $giListFile)) {
     Write-Warn "scripts/lib/sumela-gitignore.list missing - skipping .gitignore artifact seeding"
 }
 else {
     $giPatterns = Read-Utf8Lines $giListFile | Where-Object { $_ -notmatch '^\s*(#|$)' } | ForEach-Object { $_.Trim() }
     # First-time: grouped, marked block. Guard on the stable marker so re-runs and the
     # framework repo's own .gitignore don't duplicate it.
-    if (-not ((Test-Path .gitignore) -and (Test-Utf8Contains .gitignore $gitignoreMarker))) {
-        if ((Test-Path .gitignore) -and ((Get-Item -Force .gitignore).Length -gt 0)) { Add-Utf8Line .gitignore "" }
+    if (-not ((Test-SetupPath .gitignore) -and (Test-Utf8Contains .gitignore $gitignoreMarker))) {
+        if ((Test-SetupPath .gitignore) -and ((New-Object IO.FileInfo (Get-SetupPath .gitignore)).Length -gt 0)) { Add-Utf8Line .gitignore "" }
         Add-Utf8Line .gitignore "$gitignoreMarker (never commit)"
         foreach ($ln in $giPatterns) { Add-Utf8Line .gitignore $ln }
         Write-Ok ".gitignore SumelaOS block added"
@@ -934,7 +976,7 @@ else {
     # idempotent and never duplicates; never touches the user's own lines.
     $added = 0
     foreach ($ln in $giPatterns) {
-        $giNow = if (Test-Path .gitignore) { Read-Utf8Lines .gitignore } else { @() }
+        $giNow = if (Test-SetupPath .gitignore) { Read-Utf8Lines .gitignore } else { @() }
         if ($giNow -cnotcontains $ln) { Add-Utf8Line .gitignore $ln; $added++ }
     }
     if ($added -gt 0) { Write-Ok ".gitignore backfilled (+$added managed entries)" } else { Write-Ok ".gitignore already covers per-developer artifacts" }
@@ -944,10 +986,10 @@ else {
 # (not a single content line) so all patterns land even when the project already
 # ignored `.env`. The pre-commit hook adds a gitleaks scan on top if it's installed.
 $secretMarker = "# SumelaOS $EmDash common secret files"
-if ((Test-Path .gitignore) -and (Test-Utf8Contains .gitignore $secretMarker)) {
+if ((Test-SetupPath .gitignore) -and (Test-Utf8Contains .gitignore $secretMarker)) {
     Write-Ok ".gitignore already covers secret files"
 } else {
-    if ((Test-Path .gitignore) -and ((Get-Item -Force .gitignore).Length -gt 0)) { Add-Utf8Line .gitignore "" }
+    if ((Test-SetupPath .gitignore) -and ((New-Object IO.FileInfo (Get-SetupPath .gitignore)).Length -gt 0)) { Add-Utf8Line .gitignore "" }
     Add-Utf8Line .gitignore "$secretMarker (never commit; see .sumela/rules/security_protocol.md)"
     Add-Utf8Line .gitignore ".env"
     Add-Utf8Line .gitignore ".env.*"
@@ -976,10 +1018,10 @@ if ((Test-Path .gitignore) -and (Test-Utf8Contains .gitignore $secretMarker)) {
 if ($PluginArray.Count -gt 0) {
     Write-Info "Registering memory plugins in SKILL_REGISTRY.md..."
     $regLib = Join-Path $PSScriptRoot "lib/sumela-registry.ps1"
-    if (-not (Test-Path $regLib)) {
+    if (-not (Test-SetupPath $regLib)) {
         Write-Warn "scripts/lib/sumela-registry.ps1 missing - memory plugins not registered (re-run bootstrap)"
     }
-    elseif (-not (Test-Path ".sumela/SKILL_REGISTRY.md")) {
+    elseif (-not (Test-SetupPath ".sumela/SKILL_REGISTRY.md")) {
         Write-Warn ".sumela/SKILL_REGISTRY.md not found - memory plugins not registered"
     }
     else {
@@ -988,7 +1030,7 @@ if ($PluginArray.Count -gt 0) {
         foreach ($plugin in $PluginArray) {
             $plugin = $plugin.Trim()
             $skillPath = ".sumela/memory-plugins/$plugin/SKILL.md"
-            if (-not (Test-Path $skillPath)) { Write-Warn "Plugin SKILL.md not found: $skillPath"; continue }
+            if (-not (Test-SetupPath $skillPath)) { Write-Warn "Plugin SKILL.md not found: $skillPath"; continue }
             $res = Register-SumelaRegistryPlugin -Root $installRoot -Name $plugin
             if ($res.Code -eq 0) { Write-Ok "Registered plugin: $plugin" }
             elseif ($res.Code -eq 5) { Write-Info "Plugin already registered: $plugin - skipping" }   # the shipped registry may list it
@@ -1014,7 +1056,7 @@ if ($PluginArray.Count -gt 0) {
 # than the one the user chose. When it fails (exit not 0: no Python, say), setup says so and names
 # the command that runs it again, then goes on: memory is optional, so this is a warning like the
 # other optional parts' and setup's exit code stays as it was (setup.sh does the same).
-if ($PluginArray.Count -gt 0 -and (Test-Path "scripts/setup-memory.ps1") -and (-not $env:SUMELA_SKIP_MEMORY_SETUP)) {
+if ($PluginArray.Count -gt 0 -and (Test-SetupPath "scripts/setup-memory.ps1") -and (-not $env:SUMELA_SKIP_MEMORY_SETUP)) {
     $memList = ($PluginArray | ForEach-Object { $_.Trim() }) -join ","
     Write-Info "Setting up the memory runtime (auto-installs safe deps; asks before invasive steps)..."
     $psExe = Get-PowerShellExe
@@ -1044,12 +1086,12 @@ if ($Governance -eq "team") {
     Write-Info "Ensuring CODEOWNERS covers the agent-control surface (team mode)..."
     $codeownersFile = ".github/CODEOWNERS"
     $codeownersMarker = "# SumelaOS agent-control surface"
-    if ((Test-Path $codeownersFile) -and (Test-Utf8Contains $codeownersFile $codeownersMarker)) {
+    if ((Test-SetupPath $codeownersFile) -and (Test-Utf8Contains $codeownersFile $codeownersMarker)) {
         Write-Ok "CODEOWNERS already covers the agent-control surface"
     }
     else {
-        if (-not (Test-Path ".github")) { New-Item -ItemType Directory -Path ".github" -Force | Out-Null }
-        if ((Test-Path $codeownersFile) -and ((Get-Item -Force $codeownersFile).Length -gt 0)) { Add-Utf8Line $codeownersFile "" }
+        if (-not (Test-SetupPath ".github")) { New-SetupDirectory ".github" }
+        if ((Test-SetupPath $codeownersFile) -and ((New-Object IO.FileInfo (Get-SetupPath $codeownersFile)).Length -gt 0)) { Add-Utf8Line $codeownersFile "" }
         Add-Utf8Line $codeownersFile "$codeownersMarker $EmDash changes here alter every developer's agent."
         Add-Utf8Line $codeownersFile "# Replace @OWNER with your team/maintainer handle (e.g. @org/maintainers)."
         Add-Utf8Line $codeownersFile "/AGENTS.md                          @OWNER"
@@ -1069,12 +1111,12 @@ if ($Governance -eq "team") {
 # =============================================================================
 if ($WithCi) {
     $ciFile = ".github/workflows/sumela-validate.yml"
-    if (Test-Path $ciFile) {
+    if (Test-SetupPath $ciFile) {
         Write-Ok "CI workflow already present ($ciFile)"
     }
     else {
         Write-Info "Adding CI validation workflow ($ciFile)..."
-        if (-not (Test-Path ".github/workflows")) { New-Item -ItemType Directory -Path ".github/workflows" -Force | Out-Null }
+        if (-not (Test-SetupPath ".github/workflows")) { New-SetupDirectory ".github/workflows" }
         $ciContent = @'
 name: SumelaOS Validate
 
@@ -1128,7 +1170,7 @@ jobs:
 # 7f. SYNC ORG-SHARED RULES (monorepo - no-op unless .sumela-shared/rules/ exists)
 # =============================================================================
 $syncShared = "scripts/sync-shared-rules.py"
-if ((Test-Path $syncShared) -and (Get-Command python3 -ErrorAction SilentlyContinue)) {
+if ((Test-SetupPath $syncShared) -and (Get-Command python3 -ErrorAction SilentlyContinue)) {
     $shrOut = & python3 $syncShared --check 2>&1 | Out-String
     if ($shrOut -notmatch 'no \.sumela-shared/rules') {
         Write-Info "Syncing org-shared rules from .sumela-shared/rules/ ..."

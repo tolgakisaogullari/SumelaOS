@@ -9,7 +9,11 @@
 #        update.sh starts in the install root; also from a path with [ ] and from a directory named
 #        con, where Windows PowerShell 5.1 can start in its own program directory (run there, and run
 #        as 5.1 starts there, through a shim started with -File); on Windows a con run may instead
-#        stop with exit 1, naming the directory, before update.sh runs
+#        stop with exit 1, naming the directory, before update.sh runs; a relative -SourceDir keeps
+#        the [ ] of the location; a release clone under [ ] that matches another clone: the copy
+#        of update.ps1 that 5.1 runs there stops with exit 1, naming both, before any update.sh
+#        runs (simulated on every host, under pwsh 7 with that copy's edition test taken out, and
+#        the plain start under 5.1)
 #   t02  update.sh's exit code comes back unchanged, 0 to 6; its stdout and stderr stay apart
 #   t03  values reach update.sh intact: paths with spaces, quotes, [1], non-ASCII and non-BMP
 #        letters and U+FF02; *, {a,b}, ~, @file and a URL with ?, &, %, !, $ and a backtick
@@ -267,6 +271,55 @@ function t01_parameter_map {
             RcIs "${label}: exit 0" 0
             Same 't01: ... a relative -SourceDir is resolved from the consumer' (Join-Lines @('--source', $rel, '--status')) (Get-Argv $rel)
             Same 't01: ... and update.sh starts in its install root' 'install root' (Get-Stub $rel 'cwd.txt')
+        }
+    }
+
+    # A relative -SourceDir that keeps the [ ] of the location (../rel2 from c[1]/consumer; the
+    # ../../rel above leaves it): update.ps1 joins it to the location before PowerShell resolves
+    # it. This case guards the result; it does not show the join is needed: it passes without the
+    # join on macOS, and whether Windows PowerShell 5.1 would fail without it is not known.
+    Clear-Stub $rel
+    Invoke-Wrapper -Dir "$work/t01/c[1]/consumer" -Script $stub -WArgs @('-SourceDir', '../rel2', '-Status')
+    RcIs 't01: a relative -SourceDir under a path with [ ]: exit 0' 0
+    Same 't01: ... it keeps the [ ] of the consumer''s path' (Join-Lines @('--source', "$work/t01/c[1]/rel2", '--status')) (Get-Argv $rel)
+
+    # A release clone whose path holds [ ] that matches one other clone: Windows PowerShell 5.1
+    # likely runs the other clone's update.ps1 instead (the Windows CI log fits this for status.ps1,
+    # whose start guard is the same: its starts read the sibling install), and that copy stops with
+    # exit 1, naming both, before any update.sh runs. pwsh 7 runs the named file, so the stop acts
+    # under Windows PowerShell only. The pick shim runs the file 5.1 picks, on every host: it reads
+    # the directory part as a wildcard pattern and, when that matches one directory, runs the file
+    # of that name there. Under pwsh 7 the edition test is taken out of the other clone's copy, so
+    # that copy stops as it does under 5.1.
+    $pick = "$work/start-as-51-runs.ps1"
+    Write-Text $pick ("param([string]`$Script)`n`$Script = [IO.Path]::GetFullPath([IO.Path]::Combine([Environment]::CurrentDirectory, `$Script))`n" +
+        "`$dirs = @(Get-Item -Path ([IO.Path]::GetDirectoryName(`$Script)) -ErrorAction SilentlyContinue)`n" +
+        "if (`$dirs.Count -eq 1) { `$Script = [IO.Path]::Combine(`$dirs[0].FullName, [IO.Path]::GetFileName(`$Script)) }`n& `$Script @args`nexit `$LASTEXITCODE`n")
+    $relA = "$work/t01/r[12]"; $relB = "$work/t01/r1"
+    New-StubRelease $relA; New-StubRelease $relB
+    $core = [string]::Equals([string]$PSVersionTable.PSEdition, 'Core', $ord)
+    if ($core) {
+        $stopLine = 'if (($null -ne $sumelaNamed) -and -not [string]::Equals([string]$PSVersionTable.PSEdition, ''Core'', [StringComparison]::Ordinal)) {'
+        $t = [IO.File]::ReadAllText("$relB/scripts/update.ps1")
+        Same 't01: update.ps1 holds the guard''s stop line once' 1 ($t.Split(@($stopLine), [StringSplitOptions]::None).Count - 1)
+        Write-Text "$relB/scripts/update.ps1" $t.Replace($stopLine, 'if ($null -ne $sumelaNamed) {')
+    }
+    foreach ($how in @('started', 'run as Windows PowerShell 5.1 runs it')) {
+        Clear-Stub $relA; Clear-Stub $relB
+        $label = "t01: a release clone under [ ] that matches another clone, $how"
+        $argList = @('-NoProfile', '-NonInteractive', '-File', "$relA/scripts/update.ps1", '-Status')
+        if ($how -ne 'started') { $argList = @('-NoProfile', '-NonInteractive', '-File', $pick, "$relA/scripts/update.ps1", '-Status') }
+        Invoke-Proc -Exe $psHost -ArgList $argList -Dir $con
+        if (($how -ne 'started') -or -not $core) {
+            RcIs "${label}: the other clone's update.ps1 stops: exit 1" 1
+            Has 't01: ... naming the update.ps1 the command line names' $script:err.Replace('\', '/') '/t01/r[12]/scripts/update.ps1, but this is '
+            Has 't01: ... and itself' $script:err.Replace('\', '/') '/t01/r1/scripts/update.ps1: Windows PowerShell reads the [ ] in that path as a wildcard and can run another file that matches it.'
+            NotRun 't01: ... before the named clone''s update.sh runs' $relA
+            NotRun 't01: ... and before its own runs' $relB
+        } else {
+            RcIs "${label}: exit 0" 0
+            Same 't01: ... the named clone''s update.sh runs' '--status' (Get-Argv $relA)
+            NotRun 't01: ... and never the other clone''s' $relB
         }
     }
 }

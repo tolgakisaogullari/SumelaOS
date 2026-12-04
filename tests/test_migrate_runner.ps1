@@ -491,6 +491,21 @@ try {
     Invoke-Mig $repoRoot @('lint', "$bad/0.20.1.md")
     RcIs 'CRLF notes lint clean' 0
     Has '...and parse to the same steps' $script:out '0.20.1.md: ok (2 steps)'
+    # Relative notes files named in a session whose location is not its process directory (the
+    # runner called from a running session): each is read from the location, as the bash runner
+    # reads it from $PWD ([IO.File] alone reads from the process directory), here one whose path
+    # holds [ ], and named as given.
+    $brn = "$work/br[1]/notes"; Copy-Notes $notes $brn
+    $cmd = "Set-Location -LiteralPath '" + $brn.Replace("'", "''") + "'; & '" + $runner.Replace("'", "''") + "' lint ./0.20.0.md 0.20.1.md; exit `$LASTEXITCODE"
+    & {
+        $ErrorActionPreference = 'Continue'
+        Push-Location -LiteralPath $work
+        try { $o = & $psHost -NoProfile -Command $cmd 2>&1; $script:rc = $LASTEXITCODE } finally { Pop-Location }
+        $script:out = [string]::Join("`n", @($o | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+    }
+    RcIs 'relative notes named in a session elsewhere lint clean' 0
+    Has '...each read from the session''s location and named as given' $script:out './0.20.0.md: ok (3 steps)'
+    Has '...a bare name too' $script:out './0.20.1.md: ok (2 steps)'
     $inv = "$work/inv-notes"; Write-Generic $inv; Write-Text "$inv/0.20.0.md" (Get-Block ($full.Replace("verify: bash scripts/x.sh --check`n", '').Replace('0.21.0', '0.20.0')))
     New-Release "$work/inv-rel" '0.20.0' 'v0.20.0' $inv
     New-Project "$work/inv-proj" '0.19.0' '' "$work/inv-rel"

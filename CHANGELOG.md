@@ -583,17 +583,32 @@ check can detect a newer upstream via `git ls-remote --tags`.
   of failing). Windows has no `pwsh` by default, so setup starts `setup-memory.ps1` with the host
   it runs on, and `status.ps1` advises commands in that host's form.
 
-- **The PowerShell scripts work in a directory whose path holds `[` or `]` (v0.20.0).** Windows
-  PowerShell 5.1 reads the directory it is started in as a wildcard pattern. When the path holds
-  `[` or `]`, 5.1 starts in its own program directory, in another directory the pattern matches,
-  or elsewhere, so a script could work on the wrong one (`status.ps1` could report on another
-  install). Every PowerShell script under `scripts/` that is not dot-sourced now goes back to the
-  directory it was started in when its own command line names it (a `-File` start), and keeps a
-  location set with pwsh 7's `-WorkingDirectory`. When it cannot go back, as may happen in a
-  directory named like a device such as `con`, it stops with exit 1 and names that directory.
-  On every host, `status.ps1` and `setup-memory.ps1` also missed an install whose path holds `[`
-  or `]`, because a cmdlet's `-Path` reads them as a wildcard. They now find it, and `status.ps1`
-  tests and reads every path below it literally (`-LiteralPath`).
+- **The PowerShell scripts in a directory whose path holds `[` or `]` work on that directory, or
+  stop (v0.20.0).** Windows PowerShell 5.1 reads the directory it is started in as a wildcard
+  pattern. When the path holds `[` or `]`, 5.1 starts in its own program directory, in another
+  directory the pattern matches, or elsewhere, so a script could work on the wrong one
+  (`status.ps1` could report on another install). Every PowerShell script under `scripts/` that
+  is not dot-sourced now goes back to the directory it was started in when its own command line
+  names it (a `-File` start), and keeps a location set with pwsh 7's `-WorkingDirectory`. When it
+  cannot go back, as may happen in a directory named like a device such as `con`, it stops with
+  exit 1 and names that directory. 5.1 reads the script path on its command line the same way:
+  when its directory part matches another directory that holds a file of the same name
+  (`app[12]` beside `app1`), 5.1 can run that file, another install's copy of the script, and
+  then no line of the script you named runs. When the path is an argument of its own (a `-File`
+  start, or a wrapper that passes it on), that copy stops under Windows PowerShell with exit 1
+  before it reads or writes anything, and names both paths: run the named script with pwsh 7,
+  which runs the file it is given, or its bash twin in Git Bash. A `-Command` start, such as
+  Explorer's Run with PowerShell, is not covered: the path is inside the command text, so the
+  script neither goes back nor stops. Only a copy from v0.20.0 on carries this check; an older
+  copy works on the directory 5.1 started in. On every host, `status.ps1`, `setup-memory.ps1`
+  and `setup.ps1` also missed an install whose path holds `[` or `]`, or files in it, because a
+  cmdlet's `-Path` reads them as a wildcard: `setup.ps1` skipped the LF pins and the
+  `.gitignore` block, and its closing validation failed. Under 5.1, `setup-memory.ps1` still
+  reported its plugin missing there: 5.1 did not find a relative `-LiteralPath` under `[` or
+  `]`. These scripts and `bootstrap.ps1` now build every path from the install (or the current
+  location) and use it as an absolute path; `update.ps1` joins a relative `-SourceDir` to the
+  location before it resolves it, and the migration runner's `lint` reads a relative notes file
+  from the current location, not from the process directory.
 
 - **The framework's bash scripts and hooks stay LF in Windows checkouts (v0.20.0).** With
   `core.autocrlf=true`, Git for Windows' default, they are checked out with CRLF: Git Bash still

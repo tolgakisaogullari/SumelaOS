@@ -427,9 +427,11 @@ echo "== t_eol_ps_bracketed_path"
 # [ ] in it unconverted.
 if [ -z "$PWSH" ]; then echo "  SKIP  pwsh unavailable"; else
   BR="$WORK/br[1]/proj"; mkdir -p "$BR"; eol_files "$BR"
-  if g init -q "$BR" && g -C "$BR" config core.autocrlf false && g -C "$BR" add -A && g -C "$BR" commit -qm base &&
-    g -C "$BR" config core.autocrlf true && (cd "$BR" && git ls-files -z | xargs -0 rm -f && g checkout -q -- .) &&
-    add_lf_pins "$BR" && g -C "$BR" add -A && g -C "$BR" commit -qm pins; then
+  # git runs inside the directory, never given it as an argument: Git Bash does not convert a /c/
+  # path that holds [ ], and git.exe would read it as C:\c\...
+  if (cd "$BR" && g init -q && g config core.autocrlf false && g add -A && g commit -qm base &&
+      g config core.autocrlf true && git ls-files -z | xargs -0 rm -f && g checkout -q -- .) &&
+    add_lf_pins "$BR" && (cd "$BR" && g add -A && g commit -qm pins); then
     printf '%s\n' 'param([string]$Script, [string]$Location)' \
       'if (-not $Location) { $Location = [IO.Path]::GetDirectoryName([Diagnostics.Process]::GetCurrentProcess().MainModule.FileName) }' \
       'Set-Location -LiteralPath $Location' '& $Script @args' 'exit $LASTEXITCODE' > "$WORK/start-elsewhere.ps1"

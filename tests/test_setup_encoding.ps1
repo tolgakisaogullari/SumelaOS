@@ -35,10 +35,20 @@
 #                                 setup did not finish, names the command that runs it again on
 #                                 this host, goes on, and exits as the run above did
 #   t_memory_setup_bracketed_path  the real setup-memory.ps1 in a project whose path holds [ ]:
-#                                 it finds the install, the plugin and the registry (registers
-#                                 the plugin), also when the run starts in this host's program
-#                                 directory as Windows PowerShell 5.1 starts there (a shim
-#                                 started with -File)
+#                                 it finds the install, both plugins, a requirements file and the
+#                                 registry (registers the plugins), also when the run starts in
+#                                 this host's program directory as Windows PowerShell 5.1 starts
+#                                 there (a shim started with -File)
+#   t_setup_bracketed_path        setup.ps1 in a project whose path holds [ ]: the same output, exit
+#                                 code and files as in one whose path does not, over two runs (the
+#                                 second moves a dropped domain's rule, over a read-only one moved
+#                                 there earlier the same day)
+#   t_setup_dispatcher_from_a_drive  setup.ps1 -HooksOnly with SumelaOS's hook dispatcher, run from
+#                                 a session whose location is a PowerShell drive: it registers and
+#                                 refreshes the four hooks, a read-only one among them
+#   t_bootstrap_bracketed_path    bootstrap.ps1 in a project whose path holds [ ] (git a stand-in
+#                                 whose clone copies a small tree): every file and placeholder lands;
+#                                 a second run replaces a file made read-only
 #
 # Keep this file ASCII-only: the non-ASCII fixture text is built from char codes.
 # Run:  pwsh -NoProfile -File tests/test_setup_encoding.ps1   (or: powershell -NoProfile -File ...)
@@ -384,10 +394,13 @@ try {
     # -----------------------------------------------------------------------------------------
     Write-Host '== t_memory_setup_bracketed_path'
     # The real setup-memory.ps1 finds an install whose path holds [ ] (a cmdlet's -Path reads [1]
-    # as a wildcard), the plugin and the registry under it, also when the run starts where Windows
-    # PowerShell 5.1 starts in such a directory (its own program directory; simulated by a shim
-    # started with -File, so the command line names setup-memory.ps1). Ollama and Qdrant are
-    # pointed at a closed port; nothing is installed (no requirements.txt).
+    # as a wildcard), the plugins, their requirements files and the registry under it, also when
+    # the run starts where Windows PowerShell 5.1 starts in such a directory (its own program
+    # directory; simulated by a shim started with -File, so the command line names
+    # setup-memory.ps1). On the 5.1 lane this case failed while setup-memory.ps1 tested paths
+    # relative to the install with -LiteralPath, which 5.1 does not find under [ ]. Ollama and
+    # Qdrant are pointed at a closed port; the requirements files are empty, so pip installs
+    # nothing (it may also be missing or refuse: either outcome shows the file was found).
     $shim = Join-Path $work 'start-elsewhere.ps1'
     [IO.File]::WriteAllText($shim, ('param([string]$Script, [string]$Location)' + "`n" + 'Set-Location -LiteralPath $Location' + "`n" + '& $Script @args' + "`n" + 'exit $LASTEXITCODE' + "`n"), $utf8)
     $memEnv = @{ QDRANT_HOST = '127.0.0.1'; QDRANT_PORT = '1'; OLLAMA_HOST = '127.0.0.1:1' }
@@ -399,22 +412,156 @@ try {
             [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dst))
             [IO.File]::Copy((Join-Path $repoRoot $f), $dst, $true)
         }
-        $plug = Join-Path $fx '.sumela/memory-plugins/qdrant-session-memory'
-        [void][IO.Directory]::CreateDirectory($plug)
-        [IO.File]::WriteAllText((Join-Path $plug 'SKILL.md'), ("---`nname: qdrant-session-memory`ndescription: Use when a session needs memory.`n---`n`n# Memory`n"), $utf8)
+        foreach ($pn in @('qdrant-session-memory', 'graphify-code-graph')) {
+            $plug = Join-Path $fx ".sumela/memory-plugins/$pn"
+            [void][IO.Directory]::CreateDirectory($plug)
+            [IO.File]::WriteAllText((Join-Path $plug 'SKILL.md'), ("---`nname: $pn`ndescription: Use when a session needs $pn.`n---`n`n# Memory`n"), $utf8)
+            [IO.File]::WriteAllText((Join-Path $plug 'requirements.txt'), '', $utf8)
+        }
         [IO.File]::WriteAllText((Join-Path $fx '.sumela/SKILL_REGISTRY.md'), ("<skills_system priority=`"1`">`n<available_skills>`n`n</available_skills>`n</skills_system>`n"), $utf8)
         $sm = Join-Path $fx 'scripts/setup-memory.ps1'
         if ($how -eq 'started there') { $a = @('-NoProfile', '-NonInteractive', '-File', $sm) } else { $a = @('-NoProfile', '-NonInteractive', '-File', $shim, $sm, $hostDir) }
-        $r = Invoke-Child -Exe $hostExe -ArgList ($a + @('-Plugins', 'qdrant-session-memory', '-NonInteractive')) -Dir $fx -Env $memEnv
+        $r = Invoke-Child -Exe $hostExe -ArgList ($a + @('-Plugins', 'qdrant-session-memory,graphify-code-graph', '-NonInteractive')) -Dir $fx -Env $memEnv
         $label = "setup-memory.ps1 in a path with [ ], $($how)"
         Same "${label}: exit 0" 0 $r.Code
         if ($r.Out.Replace('\', '/').IndexOf(('SumelaOS memory setup  (' ), [StringComparison]::Ordinal) -ge 0 -and
             $r.Out.Replace('\', '/').IndexOf(('/br[1]/' + $how.Replace(' ', '-').Replace('.', '') + ')'), [StringComparison]::Ordinal) -ge 0) { Ok '...the install is found' }
         else { Bad "...the install is found: $($r.Out.Trim()) $($r.Err.Trim())" }
-        if ($r.Out.IndexOf('Registered qdrant-session-memory in SKILL_REGISTRY.md', [StringComparison]::Ordinal) -ge 0) { Ok '...the plugin is found and registered' }
-        else { Bad "...the plugin is found and registered: $($r.Out.Trim())" }
+        foreach ($pn in @('qdrant-session-memory', 'graphify-code-graph')) {
+            if ($r.Out.IndexOf("Registered $pn in SKILL_REGISTRY.md", [StringComparison]::Ordinal) -ge 0) { Ok "...the plugin $pn is found and registered" }
+            else { Bad "...the plugin $pn is found and registered: $($r.Out.Trim())" }
+        }
         if ($r.Out.IndexOf('Qdrant session memory', [StringComparison]::Ordinal) -ge 0) { Ok '...its section runs' } else { Bad '...its section runs' }
+        $reqSeen = ($r.Out.IndexOf('Python deps installed (', [StringComparison]::Ordinal) -ge 0) -or ($r.Out.IndexOf('pip install failed - run: ', [StringComparison]::Ordinal) -ge 0)
+        if ($reqSeen) { Ok '...its requirements file is found' } else { Bad "...its requirements file is found: $($r.Out.Trim())" }
+        if ($r.Out.IndexOf('Graphify code graph', [StringComparison]::Ordinal) -ge 0) { Ok '...the graphify section runs' } else { Bad '...the graphify section runs' }
     }
+
+    # -----------------------------------------------------------------------------------------
+    Write-Host '== t_setup_bracketed_path'
+    # setup.ps1 in a project whose path holds [ ] does what it does in one whose path does not: the
+    # same output, exit code and files. A cmdlet's -Path reads [ ] in a path as a wildcard on every
+    # host (setup.ps1 reported the lists under scripts/lib/ missing, and the closing validation
+    # failed), and Windows PowerShell 5.1 does not find a relative -LiteralPath under [ ]. Team
+    # mode, two domains, two IDEs, a plugin and the CI workflow; a second run with one domain
+    # moves the dropped domain's rule to .sumela/_migration/ in both. There a read-only copy of
+    # that rule, moved there earlier the same day, is replaced, as Move-Item -Force replaced it
+    # (only Windows refuses to delete a read-only file, so only there does this case bite).
+    $pair = @((New-Project (Join-Path $work 'brset/plain')), (New-Project (Join-Path $work 'brset/br[1]')))
+    $today = ''
+    $setupRuns = @(
+        @('-NonInteractive', '-ProjectName', 'Bracket', '-Governance', 'team', '-Domains', 'billing,auth', '-IDEs', 'claude,cursor', '-Plugins', 'qdrant-session-memory', '-Ci'),
+        @('-NonInteractive', '-ProjectName', 'Bracket', '-Governance', 'team', '-Domains', 'billing', '-IDEs', 'claude,cursor', '-Plugins', 'qdrant-session-memory', '-Ci'))
+    $n = 0
+    foreach ($ra in $setupRuns) {
+        $n++
+        $res = @()
+        if ($n -eq 2) {
+            $today = Get-Date -Format 'yyyy-MM-dd'
+            foreach ($fx in $pair) {
+                $q = Join-Path $fx ".sumela/_migration/domains-$today/auth.md"
+                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($q))
+                [IO.File]::WriteAllText($q, "old`n", $utf8)
+                [IO.File]::SetAttributes($q, [IO.FileAttributes]::ReadOnly)
+            }
+        }
+        foreach ($fx in $pair) {
+            $r = Invoke-Child -Exe $hostExe -ArgList (@('-NoProfile', '-NonInteractive', '-File', (Join-Path $fx 'scripts/setup.ps1')) + $ra) -Dir $fx -Env @{ QDRANT_HOST = '127.0.0.1'; QDRANT_PORT = '1' }
+            $files = @([IO.Directory]::GetFiles($fx, '*', [IO.SearchOption]::AllDirectories) | ForEach-Object { $_.Substring($fx.Length).Replace('\', '/') } |
+                Where-Object { -not $_.StartsWith('/.git/', [StringComparison]::Ordinal) })
+            [Array]::Sort($files, [StringComparer]::Ordinal)
+            $res += [pscustomobject]@{ Code = $r.Code; Out = $r.Out.Replace('\', '/').Replace($fx.Replace('\', '/'), '<project>'); Files = [string]::Join("`n", $files) }
+        }
+        Same "run ${n}: setup.ps1 under [ ] exits as it does elsewhere" $res[0].Code $res[1].Code
+        $want = $res[0].Out.Split([char]10); $got = $res[1].Out.Split([char]10); $diff = ''
+        for ($k = 0; $k -lt [Math]::Max($want.Length, $got.Length); $k++) {
+            $w = if ($k -lt $want.Length) { $want[$k] } else { '(none)' }; $g = if ($k -lt $got.Length) { $got[$k] } else { '(none)' }
+            if (-not [string]::Equals($w, $g, [StringComparison]::Ordinal)) { $diff = "line $($k + 1): elsewhere '$w', under [ ] '$g'"; break }
+        }
+        Same '...prints what it prints elsewhere' '' $diff
+        Same '...and leaves the same files' $res[0].Files $res[1].Files
+        if ($n -eq 1) {
+            if ($res[1].Out.IndexOf("[OK]   .gitattributes pins the framework's scripts and hooks to LF", [StringComparison]::Ordinal) -ge 0) { Ok '...the LF pins are written from scripts/lib/' }
+            else { Bad '...the LF pins are written from scripts/lib/' }
+        } elseif ([string]::Equals($today, (Get-Date -Format 'yyyy-MM-dd'), [StringComparison]::Ordinal)) {
+            $mig = Join-Path $pair[1] '.sumela/_migration'
+            $moved = 0; if ([IO.Directory]::Exists($mig)) { $moved = @([IO.Directory]::GetFiles($mig, 'auth.md', [IO.SearchOption]::AllDirectories)).Count }
+            Same '...the dropped domain''s rule is moved to .sumela/_migration/' 1 $moved
+            $q = Join-Path $mig "domains-$today/auth.md"
+            if ([IO.File]::Exists($q) -and -not [string]::Equals([IO.File]::ReadAllText($q), "old`n", [StringComparison]::Ordinal)) { Ok '...over the read-only one moved there earlier the same day' }
+            else { Bad '...over the read-only one moved there earlier the same day' }
+        } else { Write-Host '  SKIP  ...the dropped domain''s rule is moved to .sumela/_migration/ (the date changed during the run)' }
+    }
+
+    # -----------------------------------------------------------------------------------------
+    Write-Host '== t_setup_dispatcher_from_a_drive'
+    # setup.ps1 -HooksOnly in a project whose core.hooksPath is SumelaOS's hook dispatcher
+    # (.sumela-hooks), called from a session whose location is a PowerShell drive: it copies the
+    # dispatcher from the install's file system path ((Get-Location).Path would be the drive's
+    # path, which [IO.Path] cannot use; a UNC location on Windows is the same case), and it
+    # replaces a hook that is read-only, as Copy-Item -Force did.
+    $fx = New-Project (Join-Path $work 'drive/proj')
+    tgit -C $fx config core.hooksPath .sumela-hooks | Out-Null
+    $hooks = Join-Path $fx '.sumela-hooks'
+    [void][IO.Directory]::CreateDirectory($hooks)
+    [IO.File]::WriteAllText((Join-Path $hooks 'pre-commit'), "old`n", $utf8)
+    [IO.File]::SetAttributes((Join-Path $hooks 'pre-commit'), [IO.FileAttributes]::ReadOnly)
+    $driver = Join-Path $work 'from-a-drive.ps1'
+    [IO.File]::WriteAllText($driver, ('param([string]$Root)' + "`n" + 'New-PSDrive -Name SumelaPJ -PSProvider FileSystem -Root $Root | Out-Null' + "`n" +
+        'Set-Location SumelaPJ:/' + "`n" + '& ([IO.Path]::Combine($Root, ''scripts'', ''setup.ps1'')) -HooksOnly' + "`n" + 'exit $LASTEXITCODE' + "`n"), $utf8)
+    $r = Invoke-Child -Exe $hostExe -ArgList @('-NoProfile', '-NonInteractive', '-File', $driver, $fx) -Dir $work
+    Same 'setup.ps1 -HooksOnly from a PowerShell drive: exit 0' 0 $r.Code
+    if ($r.Out.IndexOf('Registered this install with the existing SumelaOS hook dispatcher', [StringComparison]::Ordinal) -ge 0) { Ok '...it registers this install with the dispatcher' }
+    else { Bad "...it registers this install with the dispatcher: $($r.Out.Trim()) $($r.Err.Trim())" }
+    $disp = [IO.File]::ReadAllText((Join-Path $fx '.sumela/git-hooks/_dispatch.sh'))
+    $stale = @(@('pre-commit', 'post-merge', 'post-checkout', 'post-commit') | Where-Object { $hp = Join-Path $hooks $_; -not ([IO.File]::Exists($hp) -and [string]::Equals([IO.File]::ReadAllText($hp), $disp, [StringComparison]::Ordinal)) })
+    Same '...each of the four hooks is the dispatcher, the read-only one replaced' '' ($stale -join ' ')
+    $listed = @(); if ([IO.File]::Exists((Join-Path $hooks 'installs'))) { $listed = @([IO.File]::ReadAllLines((Join-Path $hooks 'installs'))) }
+    Same '...and the install is listed' '.' ($listed -join ' ')
+
+    # -----------------------------------------------------------------------------------------
+    Write-Host '== t_bootstrap_bracketed_path'
+    # bootstrap.ps1 copies the framework into a project whose path holds [ ]: every path it uses is
+    # absolute and goes through [IO.Path], [IO.File] and [IO.Directory] (Windows PowerShell 5.1 does
+    # not find a relative -LiteralPath under [ ]). This case guards the result; it passed with the
+    # relative Copy-Item and New-Item calls too on macOS, and whether those failed under 5.1 is not
+    # known. git is a stand-in first on PATH whose clone copies a small release tree, so nothing is
+    # fetched.
+    $bootSrc = Join-Path $work 'boot-src'
+    $bootFiles = @('.sumela/VERSION', 'scripts/setup.ps1', 'CLAUDE.md.template', '.cursor/rules/00-agent.md.template', 'docs/second-brain/template/wiki/_SCHEMA.md')
+    foreach ($f in $bootFiles) {
+        $p = Join-Path $bootSrc $f
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($p))
+        [IO.File]::WriteAllText($p, "$f`n", $utf8)
+    }
+    $fakeGit = Join-Path $work 'fake-git'
+    [void][IO.Directory]::CreateDirectory($fakeGit)
+    if ($onWindows) {
+        [IO.File]::WriteAllText((Join-Path $fakeGit 'git.cmd'), "@echo off`r`nxcopy /E /I /Q /H /Y `"%FAKE_CLONE_SRC%`" `"%~5`" >nul`r`nexit /b %ERRORLEVEL%`r`n", $latin1)
+    } else {
+        [IO.File]::WriteAllText((Join-Path $fakeGit 'git'), "#!/bin/sh`ncp -R `"`$FAKE_CLONE_SRC`" `"`$5`"`n", $latin1)
+        & chmod +x (Join-Path $fakeGit 'git')
+    }
+    $bootTmp = Join-Path $work 'boot-tmp'
+    [void][IO.Directory]::CreateDirectory($bootTmp)
+    $proj = Join-Path $work 'boot/p[1]'
+    [void][IO.Directory]::CreateDirectory($proj)
+    $r = Invoke-Child -Exe $hostExe -ArgList @('-NoProfile', '-NonInteractive', '-File', (Join-Path $repoRoot 'scripts/bootstrap.ps1')) -Dir $proj `
+        -Env @{ PATH = $fakeGit + [IO.Path]::PathSeparator + $env:PATH; FAKE_CLONE_SRC = $bootSrc; TEMP = $bootTmp }
+    Same 'bootstrap.ps1 in a path with [ ]: exit 0' 0 $r.Code
+    $missing = @(($bootFiles + @('docs/second-brain/template/raw_sources/.gitkeep', 'docs/second-brain/template/artifacts/plans/.gitkeep',
+        'docs/second-brain/template/artifacts/specs/.gitkeep')) | Where-Object { -not [IO.File]::Exists((Join-Path $proj $_)) })
+    Same '...every file of the clone and each placeholder lands in the project' '' ($missing -join ' ')
+    Same '...and the clone is removed' 0 @([IO.Directory]::GetDirectories($bootTmp)).Count
+    # A second run replaces a file the first one copied, also when it is read-only (a workspace
+    # whose tracked files are read-only), as Copy-Item -Force did; a read-only placeholder stays.
+    $ro = @('scripts/setup.ps1', 'docs/second-brain/template/raw_sources/.gitkeep')
+    foreach ($f in $ro) { [IO.File]::SetAttributes((Join-Path $proj $f), [IO.FileAttributes]::ReadOnly) }
+    [IO.File]::WriteAllText((Join-Path $bootSrc 'scripts/setup.ps1'), "second`n", $utf8)
+    $r = Invoke-Child -Exe $hostExe -ArgList @('-NoProfile', '-NonInteractive', '-File', (Join-Path $repoRoot 'scripts/bootstrap.ps1')) -Dir $proj `
+        -Env @{ PATH = $fakeGit + [IO.Path]::PathSeparator + $env:PATH; FAKE_CLONE_SRC = $bootSrc; TEMP = $bootTmp }
+    Same 'bootstrap.ps1 again, over a read-only copy: exit 0' 0 $r.Code
+    Same '...the read-only file is replaced' "second`n" ([IO.File]::ReadAllText((Join-Path $proj 'scripts/setup.ps1')))
 }
 finally {
     Remove-Tree $work

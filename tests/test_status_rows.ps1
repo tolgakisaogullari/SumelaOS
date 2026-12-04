@@ -17,8 +17,13 @@
 #   directory [ ] matches, an install itself, and from the drive's root for [ ] that matches
 #   several; status.ps1, named by its full path or relative to the install, reads the install it
 #   was started in, and under 5.1 the plain start is the real case; on Windows a directory named
-#   con may instead stop it with exit 1, naming the directory; called from a session elsewhere it
-#   keeps that location; a start directory it cannot go back to stops it with exit 1).
+#   con may instead stop it with exit 1, naming the directory; where [ ] matches one other
+#   install, the copy of status.ps1 that 5.1 runs there stops with exit 1, naming both copies,
+#   before it reads any install: simulated on every host (under pwsh 7 with that copy's edition
+#   test taken out), and under 5.1 every start of that case; called from a session elsewhere it
+#   keeps that location, also when that session was started on another status.ps1 whose path
+#   holds [ ], and under pwsh 7 also when that path, read as a pattern, matches it; a start
+#   directory it cannot go back to stops it with exit 1).
 #
 # Labels and fixtures are ASCII: Windows PowerShell 5.1 reads a BOM-less script in the ANSI code
 # page. The assertions never span the em dash status prints: a console code page may not hold it.
@@ -121,10 +126,31 @@ function New-Install([string]$Dir, [switch]$NoGit) {
 # The start of a script that Windows PowerShell 5.1 does not start where it was started (see the
 # guard in scripts/status.ps1), on any host: started with -File, so its command line names the
 # script as a -File start of the script does, this shim moves to <Location> and runs the script.
-# A relative <Script> is named from the process directory, as -File names it.
+# A relative <Script> is named from the process directory, as -File names it. Under 5.1 its &
+# likely reads [ ] in the path as 5.1's -File does, so there it can run another copy too (the
+# Windows CI log fits this: its starts read the sibling install as the plain starts did).
 $startShim = $work + '/start-elsewhere.ps1'
 Write-Utf8 $startShim ([string]::Join($LF, @('param([string]$Script, [string]$Location)', '$Script = [IO.Path]::GetFullPath([IO.Path]::Combine([Environment]::CurrentDirectory, $Script))',
     'Set-Location -LiteralPath $Location', '& $Script @args', 'exit $LASTEXITCODE')) + $LF)
+# The start of a script whose path holds [ ] as Windows PowerShell 5.1 runs it, on any host: 5.1
+# reads the directory part as a wildcard pattern and, when that matches one other directory, runs
+# the file of that name there. This shim, started with -File as the one above, picks the file that
+# way, moves to <Location> and runs the file it picked; pwsh 7 runs the named file.
+$pickShim = $work + '/start-as-51-runs.ps1'
+Write-Utf8 $pickShim ([string]::Join($LF, @('param([string]$Script, [string]$Location)', '$Script = [IO.Path]::GetFullPath([IO.Path]::Combine([Environment]::CurrentDirectory, $Script))',
+    '$dirs = @(Get-Item -Path ([IO.Path]::GetDirectoryName($Script)) -ErrorAction SilentlyContinue)',
+    'if ($dirs.Count -eq 1) { $Script = [IO.Path]::Combine($dirs[0].FullName, [IO.Path]::GetFileName($Script)) }',
+    'Set-Location -LiteralPath $Location', '& $Script @args', 'exit $LASTEXITCODE')) + $LF)
+# The guard's stop acts under Windows PowerShell only: pwsh 7 runs the named file. Under pwsh 7 a
+# case that simulates 5.1's pick takes the edition test out of the copy the pick shim runs, so that
+# copy stops as it does under 5.1.
+$stopLine = 'if (($null -ne $sumelaNamed) -and -not [string]::Equals([string]$PSVersionTable.PSEdition, ''Core'', [StringComparison]::Ordinal)) {'
+function Set-StopAsUnder51([string]$File) {
+    $t = [IO.File]::ReadAllText($File)
+    $at = $t.IndexOf($stopLine, [StringComparison]::Ordinal)
+    if (($at -lt 0) -or ($t.IndexOf($stopLine, $at + 1, [StringComparison]::Ordinal) -ge 0)) { Bad "$File holds the guard's stop line once"; return }
+    Write-Utf8 $File $t.Replace($stopLine, 'if ($null -ne $sumelaNamed) {')
+}
 $hostDir = [IO.Path]::GetDirectoryName($hostExe)
 function Invoke-Status([string]$Dir, [string]$StartIn = '', [string]$CallIn = '', [string]$WorkDir = '') {
     # status.ps1 in its own process of this host, started in <Dir> (the process directory):
@@ -377,14 +403,15 @@ try {
     Same 'the entry points are read from scripts/ (status.ps1 among them)' $true $entries.Contains('status.ps1')
     function Get-Guard([string]$Path) {
         # The guard as text, from the comment lines right above "$sumelaStartDir = " through the
-        # foreach over the command line, and the top-level statements above it that read the
-        # location; $null without it.
+        # foreach over the command line and the stop right after it (when 5.1 ran another copy),
+        # and the top-level statements above it that read the location; $null without it.
         $ast = [Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$null)
         $top = @($ast.EndBlock.Statements)
         for ($k = 0; $k -lt $top.Count; $k++) {
             if (-not $top[$k].Extent.Text.StartsWith('$sumelaStartDir = ', [StringComparison]::Ordinal)) { continue }
             $end = $k
             while (($end -lt $top.Count - 1) -and -not $top[$end].Extent.Text.StartsWith('foreach ($sumelaArg in ', [StringComparison]::Ordinal)) { $end++ }
+            if (($end -lt $top.Count - 1) -and $top[$end + 1].Extent.Text.StartsWith('if (($null -ne $sumelaNamed) ', [StringComparison]::Ordinal)) { $end++ }
             $lines = [IO.File]::ReadAllText($Path).Replace($CR, '').Split([char]10)
             $first = $top[$k].Extent.StartLineNumber - 1
             while (($first -gt 0) -and $lines[$first - 1].StartsWith('#', [StringComparison]::Ordinal)) { $first-- }
@@ -399,6 +426,7 @@ try {
     }
     $guardText = (Get-Guard (Join-Path $scriptsSrc 'status.ps1')).Text
     Has 'status.ps1''s guard goes back to the process directory on a fresh start' $guardText 'Set-Location -LiteralPath $sumelaStartDir -ErrorAction Stop'
+    Has '...and stops, under Windows PowerShell only, when 5.1 ran another copy of the script' $guardText ($stopLine + $LF)
     foreach ($f in $entries) {
         $g = Get-Guard (Join-Path $scriptsSrc $f)
         if ($null -eq $g) { Bad "scripts/$f carries the 5.1 start-directory guard (it has none: put status.ps1's guard, its comment included, first, after any param block)"; continue }
@@ -471,19 +499,31 @@ try {
     # Windows PowerShell 5.1 does not always start in the directory it was started in; status.ps1
     # then goes back there, and a call from a running session keeps that session's location. Each
     # case starts status.ps1 in an install (the process directory) with the location where 5.1
-    # leaves it, through the shim on every host; under 5.1 the plain start after it is the real
-    # case. Each start names status.ps1 by its full path, and once more relative to the install,
-    # as status's advice names it. The first line names the install status.ps1 reads.
+    # leaves it, through the start shim on every host, and with the file 5.1 runs, through the pick
+    # shim; under 5.1 the plain start after them is the real case. Each start names status.ps1 by
+    # its full path, and once more relative to the install, as status's advice names it. The first
+    # line names the install status.ps1 reads.
     $sd = $work + '/sd'
-    function Test-Start([string]$Label, [string]$Dir, [string]$Loc, [int]$WantRc, [switch]$MayRefuse) {
+    $onCore = [string]::Equals([string]$PSVersionTable.PSEdition, 'Core', [StringComparison]::Ordinal)
+    function Test-Start([string]$Label, [string]$Dir, [string]$Loc, [int]$WantRc, [switch]$MayRefuse, [string]$OtherCopy = '') {
         # -MayRefuse (only a directory named con): on Windows, no process may start there, or the
         # host may not enter it. Then status.ps1 must stop with exit 1 and name it before it reads
         # any install, which is safe too.
+        # -OtherCopy <dir>: the one other directory the [ ] in <Dir> matches, an install too. Run as
+        # 5.1 runs it (the pick shim, on every host; under pwsh 7 the caller has taken the edition
+        # test out of that copy), and under 5.1 also with -File or the start shim's &, the copy of
+        # status.ps1 in <dir> runs instead. It must stop with exit 1, naming the script the command
+        # line names and itself, before it reads any install. pwsh 7 runs the named file, so there
+        # the other starts read <Dir>.
         $tail = $Dir.Substring($work.Length) + ')'
         $refuse = $MayRefuse -and $onWindows
-        foreach ($how in @('as 5.1 leaves it', 'as 5.1 leaves it, named relative to it', 'started there', 'started there, named relative to it')) {
+        foreach ($how in @('as 5.1 leaves it', 'as 5.1 leaves it, named relative to it', 'started there', 'started there, named relative to it',
+                'as 5.1 runs it', 'as 5.1 runs it, named relative to it')) {
             $file = if ($how.EndsWith(', named relative to it', [StringComparison]::Ordinal)) { 'scripts/status.ps1' } else { $Dir + '/scripts/status.ps1' }
-            if ($how.StartsWith('as 5.1', [StringComparison]::Ordinal)) { Start-Status $Dir @('-File', $startShim, $file, $Loc) } else { Start-Status $Dir @('-File', $file) }
+            $picked = $how.StartsWith('as 5.1 runs', [StringComparison]::Ordinal)
+            if ($picked) { Start-Status $Dir @('-File', $pickShim, $file, $Loc) }
+            elseif ($how.StartsWith('as 5.1', [StringComparison]::Ordinal)) { Start-Status $Dir @('-File', $startShim, $file, $Loc) }
+            else { Start-Status $Dir @('-File', $file) }
             if ($null -ne $script:startError) {
                 if ($refuse) { Write-Host "  SKIP  ${Label}, ${how}: no process starts there on this Windows ($($script:startError))" }
                 else { Bad "${Label}, ${how}: a process starts there ($($script:startError))" }
@@ -491,6 +531,14 @@ try {
             }
             if ($refuse -and ($script:errOut.IndexOf('status.ps1: cannot go back to ', [StringComparison]::Ordinal) -ge 0)) {
                 Has "${Label}, ${how}: this Windows cannot enter it, and status.ps1 stops, naming it" $script:errOut.Replace('\', '/') ($tail.TrimEnd(')') + ', the directory it was started in: ')
+                Same '...exit 1' 1 $script:rc
+                Hasnt '...before it reads any install' $script:out 'SumelaOS status'
+                continue
+            }
+            if ($OtherCopy -and ($picked -or -not $onCore)) {
+                $e = $script:errOut.Replace('\', '/')
+                Has "${Label}, ${how}: the other directory's copy runs and stops, naming the script the command line names" $e ($Dir.Substring($work.Length) + '/scripts/status.ps1, but this is ')
+                Has '...and itself' $e ($OtherCopy.Substring($work.Length) + '/scripts/status.ps1: Windows PowerShell reads the [ ] in that path as a wildcard and can run another file that matches it.')
                 Same '...exit 1' 1 $script:rc
                 Hasnt '...before it reads any install' $script:out 'SumelaOS status'
                 continue
@@ -506,10 +554,14 @@ try {
     $i = $sd + '/one[1]/app'; New-Install $i
     Test-Start 'a path with [ ] that matches nothing' $i $hostDir 0
     # [ ] that matches exactly one other directory: 5.1 starts in that one, here another install
-    # (with a pending signal, so reading it would also change the exit code).
+    # (with a pending signal, so reading it would also change the exit code). Before the stop, every
+    # 5.1 start of this case read that install on the Windows CI lane; the likely reason, which this
+    # case assumes, is that 5.1 ran that install's copy of status.ps1. That copy now stops. Under
+    # pwsh 7 its edition test is taken out, so the pick shim's starts stop as they do under 5.1.
     $i = $sd + '/app[12]'; New-Install $i
     $sib = $sd + '/app1'; New-Install $sib; New-Imp $sib 'IMP-20261007-abcd.md' 'status: pending'
-    Test-Start 'a path with [ ] that matches one other directory' $i $sib 0
+    if ($onCore) { Set-StopAsUnder51 ($sib + '/scripts/status.ps1') }
+    Test-Start 'a path with [ ] that matches one other directory' $i $sib 0 -OtherCopy $sib
     # [ ] that matches several directories: 5.1 stays elsewhere, here the root of the drive.
     $i = $sd + '/multi[ab]'; New-Install $i
     foreach ($d in @('multia', 'multib')) { [void][IO.Directory]::CreateDirectory($sd + '/' + $d) }
@@ -532,6 +584,31 @@ try {
     if ($head.EndsWith('/sd/session-b)', [StringComparison]::Ordinal)) { Ok 'called from a session elsewhere: status.ps1 keeps the location it was called from' }
     else { Bad "called from a session elsewhere: status.ps1 keeps the location it was called from (got '$head')" }
     Same '...exit 1 (that install''s pending signal)' 1 $rc
+    # Called from a session started on another file named status.ps1 whose path holds [ ] (it
+    # calls this one): this copy's path does not match that path read as a pattern, so 5.1 did not
+    # run it in place of that file, and it keeps the session's location.
+    $o = $sd + '/other[1]/scripts/status.ps1'
+    Write-Utf8 $o ("Set-Location -LiteralPath '" + $b.Replace("'", "''") + "'" + $LF + "& '" + ($a + '/scripts/status.ps1').Replace("'", "''") + "'" + $LF + 'exit $LASTEXITCODE' + $LF)
+    Start-Status $a @('-File', $o)
+    $head = $script:out.Split([char]10)[0].Replace('\', '/')
+    if ($head.EndsWith('/sd/session-b)', [StringComparison]::Ordinal)) { Ok 'called from a session started on another status.ps1 under [ ]: status.ps1 keeps the location it was called from' }
+    else { Bad "called from a session started on another status.ps1 under [ ]: status.ps1 keeps the location it was called from (got '$head'; $($script:errOut))" }
+    Same '...exit 1 (that install''s pending signal)' 1 $script:rc
+    # pwsh 7 runs the file it is named, so the stop is for Windows PowerShell only. A pwsh 7 session
+    # started on core[1]/scripts/status.ps1, a path with [ ] that matches core1, calls core1's
+    # copy: that copy does not stop, and it reads the session's location. Under 5.1 that start runs
+    # core1's copy itself, which stops (the app[12] case above).
+    if ($onCore) {
+        $c1 = $sd + '/core1'; New-Install $c1
+        $o = $sd + '/core[1]/scripts/status.ps1'
+        Write-Utf8 $o ("Set-Location -LiteralPath '" + $b.Replace("'", "''") + "'" + $LF + "& '" + ($c1 + '/scripts/status.ps1').Replace("'", "''") + "'" + $LF + 'exit $LASTEXITCODE' + $LF)
+        Start-Status $a @('-File', $o)
+        $head = $script:out.Split([char]10)[0].Replace('\', '/')
+        if ($head.EndsWith('/sd/session-b)', [StringComparison]::Ordinal)) { Ok 'pwsh 7, called from a session started on a status.ps1 under [ ] that matches it: status.ps1 keeps the location it was called from' }
+        else { Bad "pwsh 7, called from a session started on a status.ps1 under [ ] that matches it: status.ps1 keeps the location it was called from (got '$head'; $($script:errOut))" }
+        Same '...exit 1 (that install''s pending signal)' 1 $script:rc
+        Hasnt '...and does not stop' $script:errOut 'stopped before reading anything'
+    } else { Write-Host '  SKIP  called from a pwsh 7 session started on a status.ps1 under [ ] that matches it (pwsh 7 only)' }
     # pwsh 7's -WorkingDirectory names the location to start in, and status.ps1 keeps it (Windows
     # PowerShell has no such switch).
     if ([string]::Equals([string]$PSVersionTable.PSEdition, 'Core', [StringComparison]::Ordinal)) {
