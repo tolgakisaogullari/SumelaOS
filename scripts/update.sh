@@ -324,10 +324,13 @@ verify_tree() {  # <out-dir> <list>: every listed file was written; prints the f
 # materialize <git-dir> <tree-ish> <out-dir> <path>... -> 0 complete, 1 unknown tree-ish,
 # 2 not readable in full. <out-dir>.ls lists the tree's files ("<mode><TAB><path>").
 materialize() {
-  local g="$1" t="$2" out="$3" present top miss
+  local g="$1" t="$2" n="$2" out="$3" present top miss
   shift 3
-  # "$t", not "$t^{tree}": peeling is not parsed after a path ("HEAD:<prefix>/^{tree}" fails)
-  git -C "$g" rev-parse -q --verify "$t" >/dev/null || return 1
+  # "$t", not "$t^{tree}": peeling is not parsed after a path ("HEAD:<prefix>/^{tree}" fails).
+  # Its object id from here on, never a name: Git for Windows' MSYS2 hands git.exe an argument with
+  # a '/' before a ':' that a '.' follows as a path list, so refs/tags/v1.2.3:.sumela would arrive
+  # as refs\tags\v1.2.3;.sumela and the tree would look empty.
+  t="$(git -C "$g" rev-parse -q --verify "$t")" || return 1
   # From the top of the work tree: run in a monorepo subdirectory, git would prefix the
   # pathspecs with that subdirectory, and ".sumela" would never match inside HEAD:<prefix>.
   top="$(git -C "$g" rev-parse --show-toplevel)" || return 2
@@ -338,17 +341,20 @@ materialize() {
   # shellcheck disable=SC2086  # $present: CORE paths, which hold no spaces
   tree_list "$top" "$t" "$out.ls" $present || return 2
   # shellcheck disable=SC2086
-  { git -C "$top" archive --format=tar -o "$WORK/t.tar" "$t" -- $present && tar -xf "$WORK/t.tar" -C "$out" && rm -f "$WORK/t.tar"; } || return 2
+  # tar reads the archive from standard input: GNU tar takes an archive name like C:/x (a TMPDIR set in Windows form) for host:path.
+  { git -C "$top" archive --format=tar -o "$WORK/t.tar" "$t" -- $present && tar -xf - -C "$out" < "$WORK/t.tar" && rm -f "$WORK/t.tar"; } || return 2
   # git archive honors the tree's export-ignore attributes: a tree it cannot reproduce in full is not used.
-  if ! miss="$(verify_tree "$out" "$out.ls")"; then err "git archive left $miss out of $t (an export-ignore attribute?)"; return 2; fi
+  if ! miss="$(verify_tree "$out" "$out.ls")"; then err "git archive left $miss out of $n (an export-ignore attribute?)"; return 2; fi
 }
 # materialize_index: the same, through a temporary index and checkout-index, so attributes of the
 # tree itself (export-ignore, export-subst, which git archive honors) never apply. Used for HEAD,
 # whose .gitattributes is the project's own. The real index is never touched.
 materialize_index() {
-  local g="$1" t="$2" out="$3" present top miss idx="$WORK/head.index"
+  local g="$1" t="$2" n="$2" out="$3" present top miss idx="$WORK/head.index"
   shift 3
-  git -C "$g" rev-parse -q --verify "$t" >/dev/null || return 1
+  # The object id, as in materialize. Defensive only: today's callers pass HEAD:<prefix> and
+  # <commit id>:<prefix>, which MSYS2 leaves alone; a later caller naming a ref with a '/' would not be.
+  t="$(git -C "$g" rev-parse -q --verify "$t")" || return 1
   top="$(git -C "$g" rev-parse --show-toplevel)" || return 2
   present="$(present_paths "$top" "$t" "$@")"
   mkdir -p "$out" || return 2
@@ -359,7 +365,7 @@ materialize_index() {
   rm -f "$idx"
   GIT_INDEX_FILE="$idx" git -C "$top" update-index -z --index-info < "$out.ls.z" || return 2
   GIT_INDEX_FILE="$idx" git -C "$top" checkout-index -a -f --prefix="$out/" || return 2
-  if ! miss="$(verify_tree "$out" "$out.ls")"; then err "could not read $miss from $t"; return 2; fi
+  if ! miss="$(verify_tree "$out" "$out.ls")"; then err "could not read $miss from $n"; return 2; fi
 }
 listed() { p="$2" LC_ALL=C awk -F '\t' 'BEGIN { p = ENVIRON["p"] } $2 == p { f = 1; exit } END { exit !f }' "$1"; }   # <list> <path>
 have_rev() { git -C "$SRC" rev-parse -q --verify "$1^{commit}" >/dev/null; }
@@ -1044,14 +1050,16 @@ fi
 
 # A branch cut before the upgrade landed must merge its base, not upgrade a second time [RU-C2].
 base_has_release() {  # the first configured base (sumela.baseRefs, else origin/HEAD) above the installed version
-  local base rest bv
+  local base rest bc bv
   [ "$IN_GIT" = true ] || return 1
   read -r base rest <<EOF
 $(git -C "$ROOT" config --local --get sumela.baseRefs 2>/dev/null | tr -d '\r')
 EOF
   [ -n "$base" ] || base=origin/HEAD
-  git -C "$ROOT" rev-parse -q --verify "$base^{commit}" >/dev/null 2>&1 || return 1
-  bv="$(git -C "$ROOT" show "$base:${PREFIX}.sumela/VERSION" 2>/dev/null | tr -d '[:space:]')"
+  # The commit id, never "$base:<path>": Git for Windows' MSYS2 hands git.exe origin/HEAD:.sumela/VERSION
+  # as the path list origin\HEAD;.sumela\VERSION (see materialize), and the base would look empty.
+  bc="$(git -C "$ROOT" rev-parse -q --verify "$base^{commit}" 2>/dev/null)" && [ -n "$bc" ] || return 1
+  bv="$(git -C "$ROOT" show "$bc:${PREFIX}.sumela/VERSION" 2>/dev/null | tr -d '[:space:]')"
   # Above the installed version, even below this release: upgrading here would diverge from the base.
   [ -n "$bv" ] && ver_gt "$bv" "$BASE_VER" || return 1
   err "$base already has SumelaOS v$bv and this branch is on v$BASE_VER (this release is v$SRC_VER): merge the base instead (git merge $base);"
@@ -2599,6 +2607,9 @@ if [ "$MODE" != apply-plan ] && [ -f "$ROOT/scripts/sync-shared-rules.py" ] && h
     _shr_paths=""
     if [ "$do_shr" = true ]; then
       while IFS= read -r _l; do
+        # Python on Windows ends each line in CR LF, and the capture keeps those CRs (Git Bash drops
+        # at most the last): org.md<CR> names no rule, and the sync would go unrecorded for --undo-plan.
+        _l="${_l%$'\r'}"
         case "$_l" in
           "  shared rule out of date: "*) _n="${_l#  shared rule out of date: }"
             case "$_n" in ''|*/*|.|..) do_shr=false ;; *) _shr_paths="$_shr_paths$NL.sumela/rules/$_n" ;; esac ;;

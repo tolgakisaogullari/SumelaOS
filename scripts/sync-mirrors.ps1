@@ -14,7 +14,31 @@
 #>
 param([switch]$Check, [switch]$Init)
 
-$mode = if ($Check) { "check" } elseif ($Init) { "init" } else { "sync" }
+# Windows PowerShell 5.1 does not always start in the directory it is started in. It reads that
+# path as a wildcard pattern: with [ or ] in it, 5.1 starts in its own program directory, in
+# another directory the pattern matches, or elsewhere. A path whose last part is a device name
+# (con, nul, aux, prn, com1, lpt1 and the like) can leave it in its program directory too. The
+# process directory still names the right one. When the command line started this script (it
+# names the script), go back there, and stop if that fails. A location asked for with pwsh 7's
+# -WorkingDirectory (-wd) is kept. So is a running session's when it calls this script, unless
+# that session's own command line names this script too (-NoExit -File, or the ISE opened on
+# the file): then the session goes back to the directory it was started in.
+$sumelaStartDir = [Environment]::CurrentDirectory
+$sumelaCase = [StringComparison]::Ordinal
+if ([IO.Path]::DirectorySeparatorChar -eq '\') { $sumelaCase = [StringComparison]::OrdinalIgnoreCase }
+foreach ($sumelaArg in [Environment]::GetCommandLineArgs()) {
+    $sumelaKey = $sumelaArg.TrimStart('-', '/').ToLowerInvariant()
+    if (($sumelaKey.Length -ge 2) -and ($sumelaKey.Length -lt $sumelaArg.Length) -and (($sumelaKey -eq 'wd') -or 'workingdirectory'.StartsWith($sumelaKey, [StringComparison]::Ordinal))) { break }
+    try { $sumelaSelf = [string]::Equals([IO.Path]::GetFullPath([IO.Path]::Combine($sumelaStartDir, $sumelaArg)), [IO.Path]::GetFullPath($PSCommandPath), $sumelaCase) } catch { continue }
+    if (-not $sumelaSelf) { continue }
+    if (-not [string]::Equals((Get-Location -PSProvider FileSystem).ProviderPath.TrimEnd('\', '/'), $sumelaStartDir.TrimEnd('\', '/'), $sumelaCase)) {
+        try { Set-Location -LiteralPath $sumelaStartDir -ErrorAction Stop }
+        catch { [Console]::Error.WriteLine([IO.Path]::GetFileName($PSCommandPath) + ': cannot go back to ' + $sumelaStartDir + ', the directory it was started in: ' + $_.Exception.Message); exit 1 }
+    }
+    break
+}
+
+$mode =if ($Check) { "check" } elseif ($Init) { "init" } else { "sync" }
 $dash = [string][char]0x2014
 $utf8 = New-Object System.Text.UTF8Encoding $false
 # Decoding throws on bytes that are not UTF-8, as Python's utf-8 codec does in sync-mirrors.sh:
@@ -37,7 +61,7 @@ function Write-MirrorText([string]$Path, [string]$Text) { [IO.File]::WriteAllTex
 # Paths go through [IO.Path] and [IO.File] only: a cmdlet's -Path would read [ ] * ? in a
 # directory name as a wildcard.
 function Test-Exists([string]$Path) { return ([IO.File]::Exists($Path) -or [IO.Directory]::Exists($Path)) }
-$root = (Get-Location -PSProvider FileSystem).ProviderPath
+$root =(Get-Location -PSProvider FileSystem).ProviderPath
 while (-not [IO.Directory]::Exists([IO.Path]::Combine($root, '.sumela'))) {
     $up = [IO.Path]::GetDirectoryName($root)
     if ([string]::IsNullOrEmpty($up)) { break }

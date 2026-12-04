@@ -83,6 +83,19 @@ export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=Te
 # Fixture commits skip the hooks: the e2e checks the notes, not the project's pre-commit.
 g() { git -c commit.gpgsign=false -c tag.gpgsign=false -c core.hooksPath="$WORK/no-hooks" -c init.defaultBranch=main "$@"; }
 PWSH="$(command -v pwsh 2>/dev/null || true)"
+# npath <path>: a path for a PowerShell command string, in the host's own form. Git Bash converts
+# a whole argument that is a path (/c/x becomes C:/x) but never a path inside a -Command string,
+# which pwsh would read as \c\x on the current drive.
+npath() { if [ "$ON_WINDOWS" = true ]; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
+# A step's PowerShell line, as the PowerShell runner runs it (sumela-migrate.ps1 Invoke-StepLine):
+# `powershell` is Windows PowerShell where it is on PATH, else this host, named from inside
+# PowerShell (no bash path in the string); a line that fails without an exit code exits 1, never 0.
+PS_STEP_PRE='try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }; if (-not (Get-Command powershell -CommandType Application -ErrorAction SilentlyContinue)) { function global:powershell { & ([Diagnostics.Process]::GetCurrentProcess().MainModule.FileName) @args } }; $global:LASTEXITCODE = 0'
+PS_STEP_POST='if (-not $?) { if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; exit 1 }; exit $LASTEXITCODE'
+# ps_step <line>: runs it from the current directory with $PWSH.
+ps_step() { "$PWSH" -NoProfile -NonInteractive -Command "$PS_STEP_PRE
+$1
+$PS_STEP_POST"; }
 
 vkey() { LC_ALL=C awk -v v="$1" 'BEGIN { sub(/-rc\.[0-9]+$/, "", v); split(v, a, "."); printf "%06d.%06d.%06d\n", a[1], a[2], a[3] }'; }
 TREE_VERSION="$(tr -d ' \t\r\n' < "$REPO_ROOT/.sumela/VERSION")"
@@ -203,10 +216,10 @@ lf_case() {  # <label> <shell: bash|pwsh>
   if [ "$sh" = pwsh ]; then run="$(step_line 0.20.0-03 run.ps1)"; verify="$(step_line 0.20.0-03 verify.ps1)"
   else run="$(step_line 0.20.0-03 run)"; verify="$(step_line 0.20.0-03 verify)"; fi
   if [ -z "$run" ] || [ -z "$verify" ]; then bad "[$label] 0.20.0-03 has its $sh run and verify lines"; return; fi
-  # step <line> [dir]: as the runner runs it (the PowerShell runner defines powershell when it is not on PATH)
+  # step <line> [dir]: as the runner runs it (ps_step: the PowerShell runner's way)
   step() {
     local at="${2:-$d}"
-    if [ "$sh" = pwsh ]; then (cd "$at" && "$PWSH" -NoProfile -NonInteractive -Command "function powershell { & '$PWSH' @args }; $1; exit \$LASTEXITCODE" 2>&1)
+    if [ "$sh" = pwsh ]; then (cd "$at" && ps_step "$1" 2>&1)
     else (cd "$at" && bash -c "$1" 2>&1); fi
   }
   lf_fixture "$d" || { bad "[$label] the fixture"; return; }
@@ -221,9 +234,16 @@ lf_case() {  # <label> <shell: bash|pwsh>
   nt="$(printf '040000 tree %s\tpackages\n' "$nt" | git -C "$d" mktree)"
   g -C "$d" worktree add -q --detach "$none" "$(git -C "$d" commit-tree -m "no install" "$nt")" >/dev/null 2>&1 || bad "[$label] the worktree without SumelaOS"
   same "[$label] the fixture checks every pinned file out with CRLF, in every worktree" "8 8 8" "$(pinned_crs "$d") $(pinned_crs "$wt") $(pinned_crs "$old")"
-  ( cd "$d" && .sumela/git-hooks/pre-commit ) > /dev/null 2>&1 && bad "[$label] …so the CRLF hook cannot run" || ok "[$label] …so the CRLF hook cannot run"
+  if [ "$ON_WINDOWS" = true ]; then
+    # Not checkable here: Git for Windows' bash runs a CRLF script (its runtime ends a #! line at the
+    # CR, and its parser drops every CR). The pins are for a bash on the same working tree that does
+    # not: WSL, a container, a Linux host. Every check below still holds here.
+    echo "  NOTE  [$label] Git Bash runs a hook checked out with CRLF (MSYS2 drops the CRs): that precondition is checked off Windows"
+  else
+    ( cd "$d" && .sumela/git-hooks/pre-commit ) > /dev/null 2>&1 && bad "[$label] …so the CRLF hook cannot run" || ok "[$label] …so the CRLF hook cannot run"
+  fi
   out="$(step "$verify")"; rc=$?
-  [ "$rc" != 0 ] && ok "[$label] verify fails while the checkout lacks the pins" || bad "[$label] verify fails while the checkout lacks the pins (exit $rc: $out)"
+  case "$rc $out" in "1 "*"this checkout lacks the LF pins of repo step 0.20.0-02"*) ok "[$label] verify fails while the checkout lacks the pins, saying so" ;; *) bad "[$label] verify fails while the checkout lacks the pins, saying so ($rc: $out)" ;; esac
   add_lf_pins "$d" && g -C "$d" add .gitattributes && g -C "$d" commit -qm "the upgrade's pins" || bad "[$label] the pins commit"
   g -C "$wt" merge -q --ff-only main || bad "[$label] the worktree merges the upgrade"
   out="$(step "$verify")"
@@ -235,7 +255,7 @@ lf_case() {  # <label> <shell: bash|pwsh>
   # A local change: this worktree is refused and untouched; the other one is still done.
   printf 'echo local\r\n' >> "$d/scripts/status.sh"; cp "$d/scripts/status.sh" "$WORK/lf-$label.snap"
   out="$(step "$run")"; rc=$?
-  same "[$label] run refuses while a pinned file has a local change" 1 "$rc"
+  case "$rc $out" in "1 "*"refused, nothing was changed"*) ok "[$label] run refuses while a pinned file has a local change" ;; *) bad "[$label] run refuses while a pinned file has a local change ($rc: $out)" ;; esac
   case "$out" in *"refused, nothing was changed"*"has local changes: scripts/status.sh"*) ok "[$label] …naming the file" ;; *) bad "[$label] …naming the file ($out)" ;; esac
   if cmp -s "$d/scripts/status.sh" "$WORK/lf-$label.snap" && [ "$(pinned_crs "$d")" = 8 ]; then ok "[$label] …and touches nothing in that worktree"; else bad "[$label] …and touches nothing in that worktree"; fi
   same "[$label] …while the other worktree that has the pins is done, and the old one is left" "0 8" "$(pinned_crs "$wt") $(pinned_crs "$old")"
@@ -245,7 +265,7 @@ lf_case() {  # <label> <shell: bash|pwsh>
   g -C "$d" update-index --assume-unchanged scripts/update.sh
   printf 'echo mine\r\n' >> "$d/scripts/update.sh"; cp "$d/scripts/update.sh" "$WORK/lf-$label.snap"
   out="$(step "$run")"; rc=$?
-  same "[$label] run refuses a pinned file hidden by assume-unchanged" 1 "$rc"
+  case "$rc $out" in "1 "*"refused, nothing was changed"*) ok "[$label] run refuses a pinned file hidden by assume-unchanged" ;; *) bad "[$label] run refuses a pinned file hidden by assume-unchanged ($rc: $out)" ;; esac
   case "$out" in *"hidden from git status (flag h"*"scripts/update.sh"*) ok "[$label] …naming it" ;; *) bad "[$label] …naming it ($out)" ;; esac
   cmp -s "$d/scripts/update.sh" "$WORK/lf-$label.snap" && ok "[$label] …and the hidden change is kept" || bad "[$label] …and the hidden change is kept"
   g -C "$d" update-index --no-assume-unchanged scripts/update.sh; g -C "$d" checkout -q -- scripts/update.sh
@@ -297,7 +317,7 @@ lf_case() {  # <label> <shell: bash|pwsh>
   out="$(step "$verify")"; rc=$?
   case "$rc $out" in "1 "*"missing from .gitattributes: .sumela/git-hooks/* text eol=lf"*) ok "[$label] verify fails while a pin line is missing, naming it" ;; *) bad "[$label] verify fails while a pin line is missing, naming it ($rc: $out)" ;; esac
   out="$(step "$run")"; rc=$?
-  same "[$label] …and run refuses to start" 1 "$rc"
+  case "$rc $out" in "1 "*"missing from .gitattributes: .sumela/git-hooks/* text eol=lf"*) ok "[$label] …and run refuses to start, naming it" ;; *) bad "[$label] …and run refuses to start, naming it ($rc: $out)" ;; esac
   cp "$WORK/lf-$label.ga" "$d/.gitattributes"
 
   # A file that cannot be rewritten (its directory is read-only) is left as it was; the others are
@@ -308,7 +328,7 @@ lf_case() {  # <label> <shell: bash|pwsh>
     cp "$d/$f" "$WORK/lf-$label.snap"; chmod a-w "$d/.sumela/skills/my skill" "$d/.sumela/skills/c/run.sh"
     out="$(step "$run")"; rc=$?
     chmod u+w "$d/.sumela/skills/my skill" "$d/.sumela/skills/c/run.sh"
-    same "[$label] files that cannot be rewritten: run exits 1" 1 "$rc"
+    case "$rc $out" in "1 "*"not rewritten, left as it was"*) ok "[$label] files that cannot be rewritten: run exits 1" ;; *) bad "[$label] files that cannot be rewritten: run exits 1 ($rc: $out)" ;; esac
     case "$out" in *"checked out again with LF: 4 files"*"not rewritten, left as it was (read-only): .sumela/skills/c/run.sh"*) ok "[$label] …names a read-only file as such and rewrites the 4 others" ;; *) bad "[$label] …names a read-only file as such and rewrites the 4 others ($out)" ;; esac
     case "$out" in *"not rewritten, left as it was: $f"*) ok "[$label] …and names the one in a read-only directory" ;; *) bad "[$label] …and names the one in a read-only directory ($out)" ;; esac
     case "$out" in *"ermission denied"*) bad "[$label] …with no stray shell error ($out)" ;; *) ok "[$label] …with no stray shell error" ;; esac
@@ -340,6 +360,12 @@ lf_case() {  # <label> <shell: bash|pwsh>
   out="$(step "$run" "$wt")"; rc=$?
   case "$rc $out" in "0 "*"crlf=0: nothing to check out again"*) ok "[$label] a second run, from the other worktree, finds nothing to do" ;; *) bad "[$label] a second run, from the other worktree, finds nothing to do ($rc: $out)" ;; esac
 }
+if [ -n "$PWSH" ]; then
+  # The harness itself: a PowerShell line's `powershell` runs, and its exit code (or a line that
+  # cannot run at all) reaches the caller, so no check below passes on a line that never ran.
+  same "the PowerShell step harness runs powershell and passes its exit code on" 3 "$(ps_step 'powershell -NoProfile -NonInteractive -Command exit 3' > /dev/null 2>&1; echo $?)"
+  same "…and a line that cannot run exits 1, not 0" 1 "$(ps_step 'sumela-no-such-command --check' > /dev/null 2>&1; echo $?)"
+fi
 lf_case bash bash
 if [ -n "$PWSH" ]; then lf_case pwsh pwsh; else echo "  SKIP  0.20.0-03's PowerShell lines (pwsh unavailable)"; fi
 
@@ -374,7 +400,7 @@ prefix_case() {  # <label> <shell: bash|pwsh> <kind: mono|multi>
   g -C "$d" add -A && g -C "$d" commit -qm pins
   if [ "$kind" = mono ]; then printf '#!/bin/sh\necho staged by the user\r\n' > "$d/scripts/update.sh"; g -C "$d" add scripts/update.sh; fi
   before="$(snap_tree "$d")"; local st_before; st_before="$(git -C "$d" status --porcelain)"
-  if [ "$sh" = pwsh ]; then out="$(cd "$d/packages/app" && "$PWSH" -NoProfile -NonInteractive -Command "function powershell { & '$PWSH' @args }; $run; exit \$LASTEXITCODE" 2>&1)"; rc=$?
+  if [ "$sh" = pwsh ]; then out="$(cd "$d/packages/app" && ps_step "$run" 2>&1)"; rc=$?
   else out="$(cd "$d/packages/app" && bash -c "$run" 2>&1)"; rc=$?; fi
   same "[$label] run in packages/app exits 0" 0 "$rc"
   case "$out" in *"checked out again with LF: 4 files"*) ok "[$label] …rewriting its 4 CRLF files" ;; *) bad "[$label] …rewriting its 4 CRLF files ($out)" ;; esac
@@ -391,6 +417,31 @@ prefix_case mono-bash bash mono
 prefix_case multi-bash bash multi
 if [ -n "$PWSH" ]; then prefix_case mono-pwsh pwsh mono; prefix_case multi-pwsh pwsh multi; fi
 
+echo "== t_eol_ps_bracketed_path"
+# Windows PowerShell 5.1 started in a directory whose path holds [ or ] starts in its own program
+# directory, while the process directory still names the right one: sumela-eol.ps1 goes back there
+# before any git call. Under Git Bash on Windows the step's own lines run 5.1 so; the first check
+# starts as 5.1 does there, emulated with this host: a shim started with -File (its command line
+# names sumela-eol.ps1, as a -File start of it does) moves to the host's program directory and
+# runs the script. Its paths go over in the host's form (npath): Git Bash leaves an argument with
+# [ ] in it unconverted.
+if [ -z "$PWSH" ]; then echo "  SKIP  pwsh unavailable"; else
+  BR="$WORK/br[1]/proj"; mkdir -p "$BR"; eol_files "$BR"
+  if g init -q "$BR" && g -C "$BR" config core.autocrlf false && g -C "$BR" add -A && g -C "$BR" commit -qm base &&
+    g -C "$BR" config core.autocrlf true && (cd "$BR" && git ls-files -z | xargs -0 rm -f && g checkout -q -- .) &&
+    add_lf_pins "$BR" && g -C "$BR" add -A && g -C "$BR" commit -qm pins; then
+    printf '%s\n' 'param([string]$Script, [string]$Location)' \
+      'if (-not $Location) { $Location = [IO.Path]::GetDirectoryName([Diagnostics.Process]::GetCurrentProcess().MainModule.FileName) }' \
+      'Set-Location -LiteralPath $Location' '& $Script @args' 'exit $LASTEXITCODE' > "$WORK/start-elsewhere.ps1"
+    out="$(cd "$BR" && "$PWSH" -NoProfile -NonInteractive -File "$(npath "$WORK/start-elsewhere.ps1")" "$(npath "$BR/scripts/lib/sumela-eol.ps1")" "" -Check -AllWorktrees 2>&1)"; rc=$?
+    same "a path with [ ], from where Windows PowerShell 5.1 starts there (its program directory): -Check counts the checkout's CRLF files" "0 crlf=4 missing=0 unreadable=0 pending=0" "$rc $(last_line "$out")"
+    out="$(cd "$BR" && ps_step "$(step_line 0.20.0-03 run.ps1)" 2>&1)"; rc=$?
+    case "$rc $out" in "0 "*"checked out again with LF: 4 files"*) ok "…the step's PowerShell run line rewrites them there" ;; *) bad "…the step's PowerShell run line rewrites them there ($rc: $out)" ;; esac
+    out="$(cd "$BR" && ps_step "$(step_line 0.20.0-03 verify.ps1)" 2>&1)"; rc=$?
+    same "…and its verify line then passes" "0 crlf=0 missing=0 unreadable=0 pending=0" "$rc $(last_line "$out")"
+  else bad "a path with [ ]: the fixture"; fi
+fi
+
 echo "== t_eol_ps_replace_recovery"
 # sumela-eol.ps1 after a replace attempt (simulated: Windows' ReplaceFile can fail with 1176 or
 # 1177 after it removed the original): the checked copy is moved into place, or the temporary copy
@@ -398,9 +449,10 @@ echo "== t_eol_ps_replace_recovery"
 # still there, and a copy that cannot be removed is reported.
 if [ -z "$PWSH" ]; then echo "  SKIP  pwsh unavailable"; else
   R2="$WORK/replace"; mkdir -p "$R2/ro"
+  EOL_PS="$(npath "$REPO_ROOT/scripts/lib/sumela-eol.ps1")"; R2N="$(npath "$R2")"
   out="$("$PWSH" -NoProfile -NonInteractive -Command "& {
-    . '$REPO_ROOT/scripts/lib/sumela-eol.ps1'
-    \$d = '$R2'
+    . '$EOL_PS'
+    \$d = '$R2N'
     [IO.File]::WriteAllText(\"\$d/a\", 'old'); [IO.File]::WriteAllText(\"\$d/a.tmp\", 'new')
     [IO.File]::SetAttributes(\"\$d/a.tmp\", [IO.FileAttributes]::ReadOnly)
     \$s1 = Complete-Replace \"\$d/a\" \"\$d/a.tmp\"
@@ -413,7 +465,7 @@ if [ -z "$PWSH" ]; then echo "  SKIP  pwsh unavailable"; else
   same "file still there: the read-only temporary copy is removed; file gone: the checked copy is moved into place" "kept False moved new" "$out"
   if [ "$ON_WINDOWS" != true ] && [ "$(id -u)" != 0 ]; then
     chmod a-w "$R2/ro"
-    out="$("$PWSH" -NoProfile -NonInteractive -Command ". '$REPO_ROOT/scripts/lib/sumela-eol.ps1'; Complete-Replace '$R2/ro/c' '$R2/ro/c.tmp'" 2>&1)"
+    out="$("$PWSH" -NoProfile -NonInteractive -Command ". '$EOL_PS'; Complete-Replace '$R2N/ro/c' '$R2N/ro/c.tmp'" 2>&1)"
     chmod u+w "$R2/ro"
     same "a temporary copy that cannot be removed is reported as stranded" stranded "$out"
   fi
@@ -610,9 +662,9 @@ g -C "$REL" add -A && g -C "$REL" commit -qm "SumelaOS $TARGET" && g -C "$REL" t
 
 # The v0.19-shaped project: git archive v0.19.0, its own setup.sh, three forked CORE files and
 # a v1 provenance record that lists them (the shape of a project an old updater upgraded). The
-# archive is taken with core.autocrlf=false: v0.19.0 predates the *.sh eol=lf pin, and a CRLF
-# setup.sh would not run (the e2e still checks out every worktree and clone with CRLF under
-# the CI's core.autocrlf=true).
+# archive is taken with core.autocrlf=false: v0.19.0 predates the *.sh eol=lf pin, and bash in
+# WSL, Linux or macOS would not run a CRLF setup.sh (the e2e still checks out every worktree and
+# clone with CRLF under the CI's core.autocrlf=true).
 TEMPLATE="$WORK/template"; mkdir -p "$TEMPLATE"
 g init -q "$TEMPLATE"
 g -C "$REPO_ROOT" -c core.autocrlf=false archive v0.19.0 | tar -x -C "$TEMPLATE"
@@ -627,9 +679,10 @@ for f in $FORKS; do printf '\n<!-- local fork line: %s -->\n' "$f" >> "$TEMPLATE
 printf '# SumelaOS upstream for this fixture\n%s\n' "$REL" > "$TEMPLATE/.sumela/upstream.conf"
 # The project's hooks are not under test (fixture commits skip them), but a step line that runs
 # git in the upgrade worktree (upgrade-04's rollback: git checkout) runs that worktree's copies.
-# A v0.19 checkout has no eol pin, so under the CI's core.autocrlf=true they would be written
-# with CRLF and fail the line ("env: bash\r", exit 127). They are pinned to LF in
-# .git/info/attributes, which every worktree shares; every other file still checks out with CRLF.
+# A v0.19 checkout has no eol pin, so with core.autocrlf=true they would be written with CRLF:
+# Git Bash runs a CRLF hook, but bash in WSL, Linux or macOS would fail the line ("env: bash\r",
+# exit 127). They are pinned to LF in .git/info/attributes, which every worktree shares; every
+# other file still checks out with CRLF.
 printf '.sumela/git-hooks/* text eol=lf\n' > "$TEMPLATE/.git/info/attributes"
 g -C "$TEMPLATE" add -A && g -C "$TEMPLATE" commit -qm "project: configure SumelaOS and fork three files"
 { printf '{\n  "version": "0.19.0",\n  "updated_at": "2026-09-19T10:00:00Z",\n  "pending_rerun": false,\n  "files": [\n'

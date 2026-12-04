@@ -32,6 +32,12 @@ findings were applied; these minor ones were not.
 | R1-05 | rev2 16 | Per-row cost left: `classify` and `local_of` run in a `$( )` subshell per candidate, and `same_text` forks `cmp`/`tr`; the pending, exec-bit and symlink sets are precomputed now. A `classify` that sets a variable saves about two forks a row on Git for Windows |
 | R1-05 | verify M-a | `--undo-plan` can put the pre-run bytes back over a committed upgrade when the developer committed the run's write together with an edit of their own and then edited the file again: HEAD holds neither `wrote` blob, so the entry stays. Nothing is lost (the current file goes to `.sumela/.upgrade/undone/`); a refinement could rebuild it with `git merge-file <HEAD's copy> <pre-run> <wrote>` |
 | R1-15 | R1-14 docs | Decide before the final tag. A pre-0.20 `update.ps1` (which the hand-off guard cannot stop) run against v0.20.0 stamps VERSION 0.20.0; once that is committed, `--recover-forks` plans the merge-back, but `sumela-migrate plan --source` then reports "already at v0.20.0: no repo steps", so 0.20.0-02 and upgrade-04 to -06 never run for that project. Options: a `plan --from <version>` (or reading the version from the commit before the stamp), or naming those steps by id in the recovery text |
+| R1-15 | R1-14 Windows CI | The 5.1 start-directory guard (every `.ps1` under `scripts/` but the dot-sourced libraries) is only simulated on macOS. Read from the Windows lanes' labels: which way each start in a directory named `con` went in `tests/test_status_rows.ps1` t_start_directory and `tests/test_update_merge.ps1` t01 (entered; refused with exit 1, the directory named; or SKIP, no process starts there), and whether 5.1 resolves a relative `-File scripts/status.ps1` started from a `[ ]` or `con` directory against that directory, as the guard assumes (the plain relative starts on the 5.1 lane) |
+| R1-15 | R1-14 Windows CI | Reasoned, not run: the guard compares the script path on the command line with `$PSCommandPath`, each in the form it was given (`GetFullPath` does not expand 8.3 names such as `RUNNER~1`). If 5.1 ever gives the two in different forms, the guard does not fire and the script runs where 5.1 started it. Check on a 5.1 lane whose TEMP is in short form |
+| R1-15 | R1-14 Windows CI | `status.ps1` calls `sync-mirrors.ps1` in its own session (`& $syncPs -Check`). Under 5.1, in an install whose path holds `[ ]`, whether that call finds the script is not verified; t_bracketed_path's IDE-mirrors rows check it on the 5.1 lane. Reasoned: if it fails, `$LASTEXITCODE` still holds an earlier command's code, and the row can say ok or drifted wrongly |
+| R1-15 | R1-14 Windows CI | Reasoned, not run on Windows: upgrade step 0's `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned -Force` skips the yes/no question an agent's shell cannot answer, and a policy set by Group Policy still wins (step 0 says to read the policy again); the guard comment's ISE case (a session opened on the script goes back to the directory it was started in) |
+| R1-04 | R1-14 Windows CI | Test gap: `materialize_index` in `scripts/update.sh` now resolves its `<ref>:<path>` to an object id, as `materialize` does, but only defensively. Its callers pass `HEAD:<prefix>` and `<commit id>:<prefix>`, which MSYS2 leaves alone, so no caller or test passes a ref with a `/` (t82 covers `materialize` and the base checks). A caller that names such a ref needs a t82 case |
+| R1-05 | R1-14 Windows CI | Optional hardening: `scripts/sync-shared-rules.py` prints CR LF on Windows (Python's text-mode stdout). `update.sh` drops the CR since R1-14 (t47); adding `newline="\n"` to its `sys.stdout.reconfigure(...)` would let every reader (`status.sh`, `status.ps1`, `setup.sh`) skip that care |
 
 ## B. Pre-existing defects found during Release 1 work
 
@@ -49,7 +55,8 @@ findings were applied; these minor ones were not.
    the CI exemption list is now empty. Left open: on Windows, Windows Python makes
    `sync-mirrors.sh` write CRLF while the `.ps1` writes LF (the twin test strips CRs there).
    Also fixed in R1-14: `setup.ps1` ran `setup-memory.ps1` through `pwsh` by name, which stops
-   setup on a machine with only 5.1; it now uses the running host (its exit code is still unchecked).
+   setup on a machine with only 5.1; it now uses the running host, and when it fails both setups
+   print a [WARN] line naming the command that runs it again (setup's exit code is unchanged).
 1b. ~~`setup.ps1` writes ANSI on Windows PowerShell 5.1~~ — **fixed in R1-14:** every text read
    and write (55 calls, `Select-String` included) goes through `[IO.File]` UTF-8-without-BOM
    helpers; `tests/test_setup_encoding.ps1` scans for bare calls and emulates 5.1's cp1252 default.
@@ -84,7 +91,9 @@ findings were applied; these minor ones were not.
    `scripts/lib/sumela-provenance.sh`, `scripts/lib/sumela-gitignore.sh`, the hooks — and
    apply the same rule, with a stub-awk test like R1-07's. Two more Git Bash traits for tests
    (found by the Windows CI): grep does not see the CR of a CRLF line (count CRs with `tr -cd '\r'`),
-   and `$( )` turns CRLF into LF (map CR to a visible character before capturing).
+   and `$( )` drops at most the CR of the last line and keeps every other one (map CR to a
+   visible character before capturing; strip it from each line a script parses, as `update.sh`
+   does for the shared-rule sync since the Windows CI failed t47).
 8. ~~Hooks and `scripts/*.sh` checked out with CRLF in Windows consumers~~ — **fixed in R1-14:**
    `scripts/lib/sumela-gitattributes.list` (framework paths only, never a repo-wide `*.sh`) is written
    by both setups for new installs; existing installs get it through repo step 0.20.0-02 and each
@@ -95,8 +104,9 @@ findings were applied; these minor ones were not.
    - In a monorepo (two or more installs), setup copies `_dispatch.sh` to `<git root>/.sumela-hooks/`
      (four extension-less hooks it asks you to commit); a subdirectory install's `.gitattributes`
      cannot pin them and 0.20.0-03 scans only `scripts/` and `.sumela/`, so a Windows teammate's
-     CRLF copies break every hook while the step verifies (R1-14 review round 2, rated important;
-     re-running setup re-copies them as LF). Needs a root-level pin written by setup plus a step.
+     CRLF copies break every hook that bash in WSL or a container runs (Git Bash runs them) while
+     the step verifies (R1-14 review round 2, rated important; re-running setup re-copies them as
+     LF). Needs a root-level pin written by setup plus a step.
    - `sumela-eol` treats OneDrive cloud placeholders (reparse points) as missing, and a
      sparse-checkout gap gets the wrong advice (`git checkout -- <path>`) and never verifies.
 

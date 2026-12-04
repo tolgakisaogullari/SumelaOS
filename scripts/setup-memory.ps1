@@ -21,15 +21,43 @@ param(
     [switch]$NonInteractive
 )
 
+# Windows PowerShell 5.1 does not always start in the directory it is started in. It reads that
+# path as a wildcard pattern: with [ or ] in it, 5.1 starts in its own program directory, in
+# another directory the pattern matches, or elsewhere. A path whose last part is a device name
+# (con, nul, aux, prn, com1, lpt1 and the like) can leave it in its program directory too. The
+# process directory still names the right one. When the command line started this script (it
+# names the script), go back there, and stop if that fails. A location asked for with pwsh 7's
+# -WorkingDirectory (-wd) is kept. So is a running session's when it calls this script, unless
+# that session's own command line names this script too (-NoExit -File, or the ISE opened on
+# the file): then the session goes back to the directory it was started in.
+$sumelaStartDir = [Environment]::CurrentDirectory
+$sumelaCase = [StringComparison]::Ordinal
+if ([IO.Path]::DirectorySeparatorChar -eq '\') { $sumelaCase = [StringComparison]::OrdinalIgnoreCase }
+foreach ($sumelaArg in [Environment]::GetCommandLineArgs()) {
+    $sumelaKey = $sumelaArg.TrimStart('-', '/').ToLowerInvariant()
+    if (($sumelaKey.Length -ge 2) -and ($sumelaKey.Length -lt $sumelaArg.Length) -and (($sumelaKey -eq 'wd') -or 'workingdirectory'.StartsWith($sumelaKey, [StringComparison]::Ordinal))) { break }
+    try { $sumelaSelf = [string]::Equals([IO.Path]::GetFullPath([IO.Path]::Combine($sumelaStartDir, $sumelaArg)), [IO.Path]::GetFullPath($PSCommandPath), $sumelaCase) } catch { continue }
+    if (-not $sumelaSelf) { continue }
+    if (-not [string]::Equals((Get-Location -PSProvider FileSystem).ProviderPath.TrimEnd('\', '/'), $sumelaStartDir.TrimEnd('\', '/'), $sumelaCase)) {
+        try { Set-Location -LiteralPath $sumelaStartDir -ErrorAction Stop }
+        catch { [Console]::Error.WriteLine([IO.Path]::GetFileName($PSCommandPath) + ': cannot go back to ' + $sumelaStartDir + ', the directory it was started in: ' + $_.Exception.Message); exit 1 }
+    }
+    break
+}
+
 $ErrorActionPreference = "Continue"
 
 # --- anchor to the nearest .sumela/ ---
-$root = (Get-Location).Path
-while ((-not (Test-Path (Join-Path $root ".sumela"))) -and ($root -ne (Split-Path $root -Parent))) {
-    $root = Split-Path $root -Parent
+# The install root, through [IO.Path] and [IO.Directory], and every path below it -LiteralPath: a
+# cmdlet's -Path reads [ ] in a directory name as a wildcard.
+$root = (Get-Location -PSProvider FileSystem).ProviderPath
+while (-not [IO.Directory]::Exists([IO.Path]::Combine($root, '.sumela'))) {
+    $up = [IO.Path]::GetDirectoryName($root)
+    if ([string]::IsNullOrEmpty($up)) { break }
+    $root = $up
 }
-if (-not (Test-Path (Join-Path $root ".sumela"))) { Write-Host "setup-memory: no .sumela/ found from here upward."; exit 1 }
-Set-Location $root
+if (-not [IO.Directory]::Exists([IO.Path]::Combine($root, '.sumela'))) { Write-Host "setup-memory: no .sumela/ found from here upward."; exit 1 }
+Set-Location -LiteralPath $root
 
 $plugDir   = ".sumela/memory-plugins"
 $qHost     = if ($env:QDRANT_HOST) { $env:QDRANT_HOST } else { "localhost" }
@@ -62,9 +90,9 @@ function Confirm-Step($msg) {
 # byte of the registry kept, and records the write in the provenance record: Windows
 # PowerShell 5.1's Get-Content and Set-Content would read and write ANSI [RU-M1].
 function Register-Plugin($p) {
-    if (-not (Test-Path ".sumela/SKILL_REGISTRY.md")) { return }
-    $lib = Join-Path $PSScriptRoot "lib/sumela-registry.ps1"
-    if (-not (Test-Path $lib)) { Todo "register $p in SKILL_REGISTRY.md by hand (scripts/lib/sumela-registry.ps1 is missing)"; return }
+    if (-not (Test-Path -LiteralPath ".sumela/SKILL_REGISTRY.md")) { return }
+    $lib = [IO.Path]::Combine($PSScriptRoot, 'lib', 'sumela-registry.ps1')
+    if (-not (Test-Path -LiteralPath $lib)) { Todo "register $p in SKILL_REGISTRY.md by hand (scripts/lib/sumela-registry.ps1 is missing)"; return }
     . $lib
     $res = Register-SumelaRegistryPlugin -Root (Get-Location -PSProvider FileSystem).ProviderPath -Name $p
     if ($res.Code -eq 0) { Ok "Registered $p in SKILL_REGISTRY.md" }
@@ -87,7 +115,7 @@ function Qdrant-Up {
 
 function Want($name) {
     if ($Plugins) { return (",$Plugins," -like "*,$name,*") }
-    return (Test-Path (Join-Path $plugDir $name))
+    return (Test-Path -LiteralPath (Join-Path $plugDir $name))
 }
 
 Write-Host "SumelaOS memory setup  ($root)"
@@ -97,16 +125,16 @@ if ($Plugins) {
     Section "Enable plugins"
     foreach ($p in ($Plugins -split ",")) {
         $p = $p.Trim(); if (-not $p) { continue }
-        if (Test-Path (Join-Path $plugDir $p)) { Register-Plugin $p }
+        if (Test-Path -LiteralPath (Join-Path $plugDir $p)) { Register-Plugin $p }
         else { Todo "Plugin '$p' is not present under $plugDir/ - fetch it first (re-run scripts/bootstrap.ps1, or ask your agent to add it), then re-run this." }
     }
 }
 
 # === Qdrant session memory ===
-if ((Want "qdrant-session-memory") -and (Test-Path (Join-Path $plugDir "qdrant-session-memory"))) {
+if ((Want "qdrant-session-memory") -and (Test-Path -LiteralPath (Join-Path $plugDir "qdrant-session-memory"))) {
     Section "Qdrant session memory"
     $req = Join-Path $plugDir "qdrant-session-memory/requirements.txt"
-    if (Test-Path $req) {
+    if (Test-Path -LiteralPath $req) {
         & $py -m pip install -q -r $req *> $null
         if ($LASTEXITCODE -eq 0) { Ok "Python deps installed ($req)" } else { Todo "pip install failed - run: $py -m pip install -r $req" }
     }
@@ -143,14 +171,14 @@ if ((Want "qdrant-session-memory") -and (Test-Path (Join-Path $plugDir "qdrant-s
 
     if (Qdrant-Up) {
         $s = Join-Path $plugDir "qdrant-session-memory/scripts"
-        if (Test-Path (Join-Path $s "setup-qdrant.py")) {
+        if (Test-Path -LiteralPath (Join-Path $s "setup-qdrant.py")) {
             & $py (Join-Path $s "setup-qdrant.py") *> $null
             if ($LASTEXITCODE -eq 0) { Ok "Qdrant collections ready" } else { Todo "setup-qdrant.py failed - run: $py $s/setup-qdrant.py" }
         }
         # Seed if the wiki dir exists OR the project configured extra ingest dirs.
         $extraDirs = ""
-        if (Test-Path (Join-Path $s "resolve-ingest-dirs.py")) { $extraDirs = (& $py (Join-Path $s "resolve-ingest-dirs.py") 2>$null | Out-String).Trim() }
-        if ((Test-Path (Join-Path $s "ingest-wiki-to-qdrant.py")) -and ((Test-Path "docs/second-brain/wiki") -or $extraDirs)) {
+        if (Test-Path -LiteralPath (Join-Path $s "resolve-ingest-dirs.py")) { $extraDirs = (& $py (Join-Path $s "resolve-ingest-dirs.py") 2>$null | Out-String).Trim() }
+        if ((Test-Path -LiteralPath (Join-Path $s "ingest-wiki-to-qdrant.py")) -and ((Test-Path -LiteralPath "docs/second-brain/wiki") -or $extraDirs)) {
             # Three-valued exit (mirrors setup-memory.sh): 0 seeded, 2 seeded with some
             # pages stale, anything else could not run. Collapsing 2 into the failure
             # branch told the operator seeding was skipped when nearly all of it landed.
@@ -170,10 +198,10 @@ if ((Want "qdrant-session-memory") -and (Test-Path (Join-Path $plugDir "qdrant-s
 }
 
 # === Graphify code graph ===
-if ((Want "graphify-code-graph") -and (Test-Path (Join-Path $plugDir "graphify-code-graph"))) {
+if ((Want "graphify-code-graph") -and (Test-Path -LiteralPath (Join-Path $plugDir "graphify-code-graph"))) {
     Section "Graphify code graph"
     $req = Join-Path $plugDir "graphify-code-graph/requirements.txt"
-    if (Test-Path $req) { & $py -m pip install -q -r $req *> $null; if ($LASTEXITCODE -eq 0) { Ok "Python deps installed ($req)" } else { Info "pip deps skipped" } }
+    if (Test-Path -LiteralPath $req) { & $py -m pip install -q -r $req *> $null; if ($LASTEXITCODE -eq 0) { Ok "Python deps installed ($req)" } else { Info "pip deps skipped" } }
 
     if (Get-Command graphify -ErrorAction SilentlyContinue) {
         Ok "graphify CLI present"
@@ -206,15 +234,15 @@ if ((Want "graphify-code-graph") -and (Test-Path (Join-Path $plugDir "graphify-c
             # BOTH terms matter: exit code catches a failed rebuild, the artifact catches
             # a "clean" exit that produced nothing. The artifact alone would report success
             # whenever a stale graph.json survives a failed rebuild.
-            if (($built -eq 0) -and (Test-Path "graphify-out/graph.json")) {
-                if (Test-Path "graphify-out/graph.html") {
+            if (($built -eq 0) -and (Test-Path -LiteralPath "graphify-out/graph.json")) {
+                if (Test-Path -LiteralPath "graphify-out/graph.html") {
                     Ok "Code graph built (graphify-out/, incl. interactive graph.html)"
                 } else {
                     Ok "Code graph built (graphify-out/graph.json - Tier-2 queries ready)"
                     Info "interactive graph.html not built (graphify skips the viz above ~5000 nodes) - nothing in the query path needs it. Want it anyway: `$env:GRAPHIFY_VIZ_NODE_LIMIT=100000000; graphify cluster-only .   (SUMELA_GRAPHIFY_VIZ=1 covers the pull-time sync only, not this script)"
                 }
             } else {
-                $staleNote = if (Test-Path "graphify-out/graph.json") { "graphify-out/graph.json is stale - left as-is" } else { "no graphify-out/graph.json" }
+                $staleNote = if (Test-Path -LiteralPath "graphify-out/graph.json") { "graphify-out/graph.json is stale - left as-is" } else { "no graphify-out/graph.json" }
                 Todo "build failed (exit $built; $staleNote) - run: graphify update ."
             }
         } else { Todo "Build the code graph: graphify update ." }

@@ -80,6 +80,30 @@ param(
     [switch]$Ci
 )
 
+# Windows PowerShell 5.1 does not always start in the directory it is started in. It reads that
+# path as a wildcard pattern: with [ or ] in it, 5.1 starts in its own program directory, in
+# another directory the pattern matches, or elsewhere. A path whose last part is a device name
+# (con, nul, aux, prn, com1, lpt1 and the like) can leave it in its program directory too. The
+# process directory still names the right one. When the command line started this script (it
+# names the script), go back there, and stop if that fails. A location asked for with pwsh 7's
+# -WorkingDirectory (-wd) is kept. So is a running session's when it calls this script, unless
+# that session's own command line names this script too (-NoExit -File, or the ISE opened on
+# the file): then the session goes back to the directory it was started in.
+$sumelaStartDir = [Environment]::CurrentDirectory
+$sumelaCase = [StringComparison]::Ordinal
+if ([IO.Path]::DirectorySeparatorChar -eq '\') { $sumelaCase = [StringComparison]::OrdinalIgnoreCase }
+foreach ($sumelaArg in [Environment]::GetCommandLineArgs()) {
+    $sumelaKey = $sumelaArg.TrimStart('-', '/').ToLowerInvariant()
+    if (($sumelaKey.Length -ge 2) -and ($sumelaKey.Length -lt $sumelaArg.Length) -and (($sumelaKey -eq 'wd') -or 'workingdirectory'.StartsWith($sumelaKey, [StringComparison]::Ordinal))) { break }
+    try { $sumelaSelf = [string]::Equals([IO.Path]::GetFullPath([IO.Path]::Combine($sumelaStartDir, $sumelaArg)), [IO.Path]::GetFullPath($PSCommandPath), $sumelaCase) } catch { continue }
+    if (-not $sumelaSelf) { continue }
+    if (-not [string]::Equals((Get-Location -PSProvider FileSystem).ProviderPath.TrimEnd('\', '/'), $sumelaStartDir.TrimEnd('\', '/'), $sumelaCase)) {
+        try { Set-Location -LiteralPath $sumelaStartDir -ErrorAction Stop }
+        catch { [Console]::Error.WriteLine([IO.Path]::GetFileName($PSCommandPath) + ': cannot go back to ' + $sumelaStartDir + ', the directory it was started in: ' + $_.Exception.Message); exit 1 }
+    }
+    break
+}
+
 $ErrorActionPreference = "Stop"
 
 # Text this script writes into generated files keeps its em dash (U+2014), byte for byte the
@@ -858,7 +882,7 @@ else {
 # LF line ends for the framework's own scripts and hooks (see setup.sh): the lines of the single
 # source scripts/lib/sumela-gitattributes.list, in its order, under one marker; each matched as a
 # whole line, so a re-run adds nothing. A later release adds the wiki's own LF line to this block.
-$gitAttrEolMarker = "# SumelaOS $EmDash LF line ends for framework files: bash cannot run a script or hook checked out with CRLF"
+$gitAttrEolMarker = "# SumelaOS $EmDash LF line ends for framework files: bash in WSL, Linux or macOS cannot run them with CRLF"
 $gaListFile = Join-Path $PSScriptRoot "lib/sumela-gitattributes.list"
 if (-not (Test-Path $gaListFile)) {
     Write-Warn "scripts/lib/sumela-gitattributes.list missing - skipping the line-ending rules"
@@ -987,7 +1011,9 @@ if ($PluginArray.Count -gt 0) {
 # Ollama model, install the graphify CLI), leaving no manual homework.
 # It runs in a new process of the PowerShell that runs this script, never `pwsh` by name: a
 # machine with only Windows PowerShell 5.1 has no pwsh, and a pwsh on PATH may be another version
-# than the one the user chose. Its exit code is not checked, as before.
+# than the one the user chose. When it fails (exit not 0: no Python, say), setup says so and names
+# the command that runs it again, then goes on: memory is optional, so this is a warning like the
+# other optional parts' and setup's exit code stays as it was (setup.sh does the same).
 if ($PluginArray.Count -gt 0 -and (Test-Path "scripts/setup-memory.ps1") -and (-not $env:SUMELA_SKIP_MEMORY_SETUP)) {
     $memList = ($PluginArray | ForEach-Object { $_.Trim() }) -join ","
     Write-Info "Setting up the memory runtime (auto-installs safe deps; asks before invasive steps)..."
@@ -996,6 +1022,11 @@ if ($PluginArray.Count -gt 0 -and (Test-Path "scripts/setup-memory.ps1") -and (-
         & $psExe -File scripts/setup-memory.ps1 -Plugins $memList -NonInteractive
     } else {
         & $psExe -File scripts/setup-memory.ps1 -Plugins $memList
+    }
+    $memRc = $LASTEXITCODE
+    if ($memRc -ne 0) {
+        $memPs = if ([string]::Equals([string]$PSVersionTable.PSEdition, 'Core', [StringComparison]::Ordinal)) { 'pwsh' } else { 'powershell' }
+        Write-Warn "Memory setup did not finish (setup-memory.ps1 exited $memRc). Run it again: $memPs -NoProfile -File scripts/setup-memory.ps1 -Plugins `"$memList`""
     }
 }
 

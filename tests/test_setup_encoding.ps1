@@ -6,9 +6,9 @@
 # still wrote the text it builds itself in ANSI: the em dash of every marker landed as cp1252
 # 0x97, a Turkish project name lost its letters to best-fit look-alikes, and validate's
 # post-setup check could not find the .gitignore secret-files marker (follow-up B.1b).
-#   t_scripts_are_ascii           setup.ps1, setup-memory.ps1, sync-mirrors.ps1 and
-#                                 lib/sumela-eol.ps1 hold ASCII only (5.1 reads a BOM-less script
-#                                 as ANSI)
+#   t_scripts_are_ascii           setup.ps1, setup-memory.ps1, sync-mirrors.ps1,
+#                                 lib/sumela-eol.ps1 and bootstrap.ps1 hold ASCII only (5.1 reads
+#                                 a BOM-less script as ANSI)
 #   t_no_ansi_file_io             no file read or write through those cmdlets or a > / >>
 #                                 redirection in those three scripts (a redirection to $null and
 #                                 a Select-String over piped strings are not file I/O), and no
@@ -29,7 +29,16 @@
 #                                 edition, from $PSHOME), never a `pwsh` found by name: a machine
 #                                 with only Windows PowerShell 5.1 has none. A fake pwsh first on
 #                                 PATH (with $PSHOME taken off it) must not run; a stub
-#                                 setup-memory.ps1 records its host.
+#                                 setup-memory.ps1 records its host. A run that exits 0 is not
+#                                 named as failed.
+#   t_memory_setup_failure_is_named  a setup-memory.ps1 that exits 3: setup.ps1 says the memory
+#                                 setup did not finish, names the command that runs it again on
+#                                 this host, goes on, and exits as the run above did
+#   t_memory_setup_bracketed_path  the real setup-memory.ps1 in a project whose path holds [ ]:
+#                                 it finds the install, the plugin and the registry (registers
+#                                 the plugin), also when the run starts in this host's program
+#                                 directory as Windows PowerShell 5.1 starts there (a shim
+#                                 started with -File)
 #
 # Keep this file ASCII-only: the non-ASCII fixture text is built from char codes.
 # Run:  pwsh -NoProfile -File tests/test_setup_encoding.ps1   (or: powershell -NoProfile -File ...)
@@ -160,7 +169,7 @@ Write-Host "setup.ps1 text encoding ($($PSVersionTable.PSEdition) $($PSVersionTa
 try {
     # -----------------------------------------------------------------------------------------
     Write-Host '== t_scripts_are_ascii'
-    foreach ($f in @($setupPs1, $setupMemoryPs1, $syncMirrorsPs1, $eolPs1)) {
+    foreach ($f in @($setupPs1, $setupMemoryPs1, $syncMirrorsPs1, $eolPs1, (Join-Path $repoRoot 'scripts/bootstrap.ps1'))) {
         $hi = 0
         foreach ($b in [IO.File]::ReadAllBytes($f)) { if ($b -gt 127) { $hi++ } }
         Same "$([IO.Path]::GetFileName($f)) holds no byte above 127" 0 $hi
@@ -353,6 +362,58 @@ try {
             Same '...with the plugins and -NonInteractive' 'qdrant-session-memory|True' ($f[2] + '|' + $f[3])
         }
         if ($r.Out.IndexOf('Wiring git hooks', [StringComparison]::Ordinal) -ge 0) { Ok 'setup.ps1 goes on after the memory step' } else { Bad "setup.ps1 goes on after the memory step (exit $($r.Code))" }
+        if ($r.Out.IndexOf('Memory setup did not finish', [StringComparison]::Ordinal) -lt 0) { Ok '...and says nothing of it when it exits 0' } else { Bad '...and says nothing of it when it exits 0' }
+    }
+    $okCode = $r.Code
+
+    # -----------------------------------------------------------------------------------------
+    Write-Host '== t_memory_setup_failure_is_named'
+    # setup-memory.ps1 exits 3 (a stub): setup.ps1 says the memory setup did not finish, names the
+    # command that runs it again on this host, and goes on; its exit code is the one the same run
+    # gets when the memory setup succeeds (above).
+    $fx = New-Project (Join-Path $work 'memfail')
+    [IO.File]::WriteAllText((Join-Path $fx 'scripts/setup-memory.ps1'), ('param([string]$Plugins, [switch]$NonInteractive)' + "`n" + 'exit 3' + "`n"), $utf8)
+    $r = Invoke-Child -Exe $hostExe -ArgList @('-NoProfile', '-NonInteractive', '-File', $hostWrapper, '-Setup', (Join-Path $fx 'scripts/setup.ps1')) -Dir $fx -Env $hostEnv
+    $rerun = if ([string]::Equals([string]$PSVersionTable.PSEdition, 'Core', [StringComparison]::Ordinal)) { 'pwsh' } else { 'powershell' }
+    $want = '[WARN] Memory setup did not finish (setup-memory.ps1 exited 3). Run it again: ' + $rerun + ' -NoProfile -File scripts/setup-memory.ps1 -Plugins "qdrant-session-memory"'
+    if ($r.Out.IndexOf($want, [StringComparison]::Ordinal) -ge 0) { Ok 'a failed memory setup is named, with the command that runs it again' }
+    else { Bad "a failed memory setup is named, with the command that runs it again (exit $($r.Code)): $(@($r.Out.Split([char]10) | Where-Object { $_ -match 'emory' }) -join ' | ')" }
+    if ($r.Out.IndexOf('Wiring git hooks', [StringComparison]::Ordinal) -ge 0) { Ok '...setup.ps1 goes on' } else { Bad "...setup.ps1 goes on (exit $($r.Code))" }
+    Same '...and its exit code is the one a run whose memory setup succeeds gets' $okCode $r.Code
+
+    # -----------------------------------------------------------------------------------------
+    Write-Host '== t_memory_setup_bracketed_path'
+    # The real setup-memory.ps1 finds an install whose path holds [ ] (a cmdlet's -Path reads [1]
+    # as a wildcard), the plugin and the registry under it, also when the run starts where Windows
+    # PowerShell 5.1 starts in such a directory (its own program directory; simulated by a shim
+    # started with -File, so the command line names setup-memory.ps1). Ollama and Qdrant are
+    # pointed at a closed port; nothing is installed (no requirements.txt).
+    $shim = Join-Path $work 'start-elsewhere.ps1'
+    [IO.File]::WriteAllText($shim, ('param([string]$Script, [string]$Location)' + "`n" + 'Set-Location -LiteralPath $Location' + "`n" + '& $Script @args' + "`n" + 'exit $LASTEXITCODE' + "`n"), $utf8)
+    $memEnv = @{ QDRANT_HOST = '127.0.0.1'; QDRANT_PORT = '1'; OLLAMA_HOST = '127.0.0.1:1' }
+    $hostDir = [IO.Path]::GetDirectoryName($hostExe)
+    foreach ($how in @('started there', 'as 5.1 starts there')) {
+        $fx = Join-Path $work ('br[1]/' + $how.Replace(' ', '-').Replace('.', ''))
+        foreach ($f in @('scripts/setup-memory.ps1', 'scripts/lib/sumela-registry.ps1', 'scripts/lib/sumela-provenance.ps1', 'scripts/lib/sumela-state.ps1')) {
+            $dst = Join-Path $fx $f
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dst))
+            [IO.File]::Copy((Join-Path $repoRoot $f), $dst, $true)
+        }
+        $plug = Join-Path $fx '.sumela/memory-plugins/qdrant-session-memory'
+        [void][IO.Directory]::CreateDirectory($plug)
+        [IO.File]::WriteAllText((Join-Path $plug 'SKILL.md'), ("---`nname: qdrant-session-memory`ndescription: Use when a session needs memory.`n---`n`n# Memory`n"), $utf8)
+        [IO.File]::WriteAllText((Join-Path $fx '.sumela/SKILL_REGISTRY.md'), ("<skills_system priority=`"1`">`n<available_skills>`n`n</available_skills>`n</skills_system>`n"), $utf8)
+        $sm = Join-Path $fx 'scripts/setup-memory.ps1'
+        if ($how -eq 'started there') { $a = @('-NoProfile', '-NonInteractive', '-File', $sm) } else { $a = @('-NoProfile', '-NonInteractive', '-File', $shim, $sm, $hostDir) }
+        $r = Invoke-Child -Exe $hostExe -ArgList ($a + @('-Plugins', 'qdrant-session-memory', '-NonInteractive')) -Dir $fx -Env $memEnv
+        $label = "setup-memory.ps1 in a path with [ ], $($how)"
+        Same "${label}: exit 0" 0 $r.Code
+        if ($r.Out.Replace('\', '/').IndexOf(('SumelaOS memory setup  (' ), [StringComparison]::Ordinal) -ge 0 -and
+            $r.Out.Replace('\', '/').IndexOf(('/br[1]/' + $how.Replace(' ', '-').Replace('.', '') + ')'), [StringComparison]::Ordinal) -ge 0) { Ok '...the install is found' }
+        else { Bad "...the install is found: $($r.Out.Trim()) $($r.Err.Trim())" }
+        if ($r.Out.IndexOf('Registered qdrant-session-memory in SKILL_REGISTRY.md', [StringComparison]::Ordinal) -ge 0) { Ok '...the plugin is found and registered' }
+        else { Bad "...the plugin is found and registered: $($r.Out.Trim())" }
+        if ($r.Out.IndexOf('Qdrant session memory', [StringComparison]::Ordinal) -ge 0) { Ok '...its section runs' } else { Bad '...its section runs' }
     }
 }
 finally {

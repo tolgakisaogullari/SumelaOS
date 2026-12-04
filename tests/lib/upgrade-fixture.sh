@@ -25,6 +25,10 @@
 #       .gitignore with the runtime entries, a repository README outside a subdirectory install).
 #       Committed. The install directory is <dir>[/<install-subdir>].
 #   fx_commit <dir> [<message>]                       commits every change in the repository
+#   fx_exec <dir> <path>...                           makes <path> executable in the work tree and
+#                                                     in the index (a release then ships 100755,
+#                                                     also where core.fileMode is false)
+#   fx_np <path>                                      <path> as native git takes it (see below)
 #   fx_updater_stub <file> <label> [--v020]           a stand-in updater; --v020 marks it v0.20.0+
 #   fx_set_line <file> <n> <text>                     replaces line n (LF; the file keeps its mode)
 #   fx_del_line <file> <n>                            deletes line n
@@ -54,10 +58,19 @@ export GIT_CONFIG_NOSYSTEM=1
 
 fx_lines() { local i=1; while [ "$i" -le "$2" ]; do printf '%s line %d\n' "$1" "$i"; i=$((i + 1)); done; }
 
+# Git Bash: native git reads a /c/... path only through MSYS2's argument conversion, which skips an
+# argument holding a quote or a backtick (/c/.../O'Neil c): every path handed to git goes through
+# fx_np, whose mixed form (C:/...) needs no conversion, as the updater's native_path does. Bash's
+# own tools keep the path as given; tar reads its archive from stdin, as GNU tar takes an archive
+# name with a ':' (C:/...) for a remote host. Elsewhere (no cygpath) fx_np prints the path as is.
+fx_np() { if command -v cygpath >/dev/null 2>&1; then cygpath -m -- "$1"; else printf '%s' "$1"; fi; }
+
 fx_git_init() {  # <dir>: a repository with a local identity and no hooks
-  mkdir -p "$1" && git -C "$1" init -q -b main && git -C "$1" config user.email fixture@example.com &&
-    git -C "$1" config user.name Fixture && git -C "$1" config commit.gpgsign false &&
-    mkdir -p "$1/.git/fx-no-hooks" && git -C "$1" config core.hooksPath "$1/.git/fx-no-hooks"
+  local g
+  mkdir -p "$1" && g="$(fx_np "$1")" || return 1
+  git -C "$g" init -q -b main && git -C "$g" config user.email fixture@example.com &&
+    git -C "$g" config user.name Fixture && git -C "$g" config commit.gpgsign false &&
+    mkdir -p "$1/.git/fx-no-hooks" && git -C "$g" config core.hooksPath "$g/.git/fx-no-hooks"
 }
 
 fx_updater_stub() {  # <file> <label> [--v020]: a stand-in scripts/update.sh; --v020 carries the
@@ -88,12 +101,21 @@ fx_upstream() {  # <dir>
 }
 
 fx_release() {  # <dir> <version> [--no-tag]
+  local g; g="$(fx_np "$1")"
   echo "$2" > "$1/.sumela/VERSION"
-  git -C "$1" add -A . && git -C "$1" commit -q -m "release $2" || return 1
-  [ "${3:-}" = --no-tag ] || git -C "$1" tag "v$2"
+  git -C "$g" add -A . && git -C "$g" commit -q -m "release $2" || return 1
+  [ "${3:-}" = --no-tag ] || git -C "$g" tag "v$2"
 }
 
-fx_commit() { git -C "$1" add -A . && git -C "$1" commit -q -m "${2:-change}"; }
+fx_commit() { local g; g="$(fx_np "$1")"; git -C "$g" add -A . && git -C "$g" commit -q -m "${2:-change}"; }
+
+# Git for Windows sets core.fileMode=false: git add takes no executable bit from a file, the index
+# has to be told (as a release committed on Linux or macOS holds it).
+fx_exec() {  # <dir> <path>...
+  local g="$1"; shift
+  ( cd "$g" && chmod 755 "$@" ) && g="$(fx_np "$g")" &&
+    git -C "$g" add -- "$@" && git -C "$g" update-index --chmod=+x -- "$@"
+}
 
 fx_consumer() {  # <dir> <upstream> <tree-ish> [<install-subdir>]
   local d="$1" up="$2" ref="$3" sub="${4:-}" inst tarball
@@ -101,8 +123,8 @@ fx_consumer() {  # <dir> <upstream> <tree-ish> [<install-subdir>]
   fx_git_init "$d" || return 1
   mkdir -p "$inst" || return 1
   tarball="$d.fixture.tar"
-  git -C "$up" archive --format=tar -o "$tarball" "$ref" -- .sumela scripts docs/second-brain/template &&
-    tar -xf "$tarball" -C "$inst" && rm -f "$tarball" || return 1
+  git -C "$(fx_np "$up")" archive --format=tar -o "$(fx_np "$tarball")" "$ref" -- .sumela scripts docs/second-brain/template &&
+    tar -xf - -C "$inst" < "$tarball" && rm -f "$tarball" || return 1
   rm -f "$inst/.sumela/SKILL_REGISTRY.md"
   echo "consumer registry" > "$inst/.sumela/SKILL_REGISTRY.md"
   echo "consumer agents file" > "$inst/AGENTS.md"
@@ -148,8 +170,8 @@ fx_old_updater_pass() {  # <install> <upstream> <tree-ish> <path>...
   shift 3
   tmp="$inst.fixture-old"
   rm -rf "$tmp"; mkdir -p "$tmp"
-  git -C "$up" archive --format=tar -o "$tmp.tar" "$ref" -- .sumela scripts docs/second-brain/template &&
-    tar -xf "$tmp.tar" -C "$tmp" && rm -f "$tmp.tar" || return 1
+  git -C "$(fx_np "$up")" archive --format=tar -o "$(fx_np "$tmp.tar")" "$ref" -- .sumela scripts docs/second-brain/template &&
+    tar -xf - -C "$tmp" < "$tmp.tar" && rm -f "$tmp.tar" || return 1
   for p in "$@"; do cp "$tmp/$p" "$inst/$p" || return 1; done
   cp "$tmp/.sumela/VERSION" "$inst/.sumela/VERSION"
   fx_record_v1 "$inst" "$(tr -d '[:space:]' < "$tmp/.sumela/VERSION")" "$@"

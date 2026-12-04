@@ -12,7 +12,8 @@
 # by artifact, both ledgers, the trust checks (clean clone, upstream origin or -TrustOrigin,
 # ls-remote outside the clone, no fsmonitor, regular notes blobs only, credentials never printed,
 # control characters refused), the state kept until the merge, the path quoting, the run.ps1 / Git Bash routing
-# [RU-I13] and twin parity with the bash runner: the same decision, in the same words, for every
+# [RU-I13] (from pwsh on Windows, a line that starts powershell follows Windows PowerShell's own
+# policy, asked once, and one that starts pwsh or & does not; simulated elsewhere) and twin parity with the bash runner: the same decision, in the same words, for every
 # Windows spelling of a local origin (simulated elsewhere) and for a checkout git cannot use;
 # CRLF state files read as LF ones; trees removed with the runner's Remove-Tree, which deletes
 # read-only git objects. A step that throws is reported as a failure and the result still printed.
@@ -1066,6 +1067,111 @@ expect: equals:ok
     Has '...the PowerShell line' $script:out '$ & "${env:SUMELA_MIGRATE_ROOT}/tools/step.ps1" via-ps'
     Invoke-Mig "$work/rp2" @('record', '0.20.0-01', 'done'); RcIs '...and verifies with verify.ps1' 0
     Has '...which wrote the artifact' (Read-Text "$work/rp2/order.log") 'via-ps'
+
+    Write-Host '== t_windows_powershell_policy_routes_through_git_bash'
+    # pwsh 7 keeps an execution policy of its own on Windows, and a step line that starts powershell
+    # runs under Windows PowerShell's: a runner that is not Windows PowerShell asks that one, once
+    # (powershell -NoProfile -Command Get-ExecutionPolicy), and Restricted or AllSigned there sends
+    # the step to Git Bash. On Windows the real answer decides. Elsewhere Windows is simulated:
+    # OS=Windows_NT, a powershell on PATH that answers the policy each case sets (and runs anything
+    # else on this host), and a git whose --exec-path names a layout whose bin/bash.exe is bash.
+    $wpn = "$work/wpp-notes"
+    Write-Text "$wpn/0.20.0.md" @'
+```sumela-step
+id: 0.20.0-01
+title: A step whose PowerShell lines start Windows PowerShell
+scope: developer
+when: first-session
+consent: confirm
+run: bash "{ROOT}/tools/step.sh" via-bash
+run.ps1: powershell -NoProfile -File "{ROOT}/tools/step.ps1" via-ps
+verify: bash "{ROOT}/tools/check.sh" via-bash
+verify.ps1: powershell -NoProfile -File "{ROOT}/tools/check.ps1" via-ps
+expect: equals:ok
+```
+'@
+    $bashLine = '$ bash "${SUMELA_MIGRATE_ROOT}/tools/step.sh" via-bash'
+    $psLine = '$ powershell -NoProfile -File "${env:SUMELA_MIGRATE_ROOT}/tools/step.ps1" via-ps'
+    if ($onWindows) {
+        New-Project "$work/wpp" '0.20.0' $wpn
+        $ErrorActionPreference = 'Continue'
+        $real = ([string](& powershell -NoProfile -Command Get-ExecutionPolicy)).Trim()
+        $ErrorActionPreference = 'Stop'
+        $toBash = @('Restricted', 'AllSigned') -contains $real
+        Invoke-Mig "$work/wpp" @('run', '0.20.0-01')
+        RcIs "Windows PowerShell's policy here is ${real}: the step runs" 0
+        if ($toBash) { Has '...through Git Bash, with its bash line' $script:out $bashLine } else { Has '...with its PowerShell line' $script:out $psLine }
+        Invoke-Mig "$work/wpp" @('record', '0.20.0-01', 'done'); RcIs '...and verifies by the same route' 0
+    } else {
+        $fk = "$work/fakeps"
+        Write-Text "$fk/bin/powershell" @'
+#!/bin/sh
+# Windows PowerShell, simulated: asked its policy, it answers FAKE_POLICY and logs the question;
+# anything else runs on the suite's host.
+if [ "$*" = "-NoProfile -Command Get-ExecutionPolicy" ]; then echo asked >> "$FAKE_LOG"; printf '%s\n' "$FAKE_POLICY"; exit 0; fi
+exec "$REAL_PS" "$@"
+'@
+        Write-Text "$fk/bin/git" @'
+#!/bin/sh
+# git, whose --exec-path names the simulated Git for Windows layout (FAKE_EXEC)
+if [ "$1" = --exec-path ]; then printf '%s\n' "$FAKE_EXEC"; exit 0; fi
+exec "$REAL_GIT" "$@"
+'@
+        & chmod +x "$fk/bin/powershell" "$fk/bin/git"
+        [void][IO.Directory]::CreateDirectory("$fk/git/mingw64/libexec/git-core"); [void][IO.Directory]::CreateDirectory("$fk/git/bin")
+        & ln -s $script:bash "$fk/git/bin/bash.exe"
+        $realGit = (Get-Command git -CommandType Application | Select-Object -First 1).Source
+        $log = "$fk/asked.log"
+        function Get-FakeEnv([string]$policy, [switch]$Windows) {
+            $e = @{ PATH = "$fk/bin:$($env:PATH)"; FAKE_POLICY = $policy; FAKE_LOG = $log; REAL_PS = $psHost; REAL_GIT = $realGit; FAKE_EXEC = "$fk/git/mingw64/libexec/git-core" }
+            if ($Windows) { $e['OS'] = 'Windows_NT'; $e['LOCALAPPDATA'] = "$work/wpp-localappdata" }
+            return $e
+        }
+        foreach ($case in @(@('Restricted', $true), @('AllSigned', $true), @('RemoteSigned', $false))) {
+            $pol = $case[0]; $p = "$work/wpp-" + $pol.ToLowerInvariant(); New-Project $p '0.20.0' $wpn
+            if ([IO.File]::Exists($log)) { [IO.File]::Delete($log) }
+            Invoke-Mig $p @('run', '0.20.0-01') (Get-FakeEnv $pol -Windows)
+            RcIs "simulated Windows, a pwsh runner, Windows PowerShell's policy ${pol}: the step runs" 0
+            if ($case[1]) {
+                Has '...through Git Bash, with its bash line' $script:out $bashLine
+                Has '...which wrote the artifact' (Read-Text "$p/order.log") 'via-bash'
+            } else {
+                Has '...with its PowerShell line' $script:out $psLine
+                Has '...which wrote the artifact' (Read-Text "$p/order.log") 'via-ps'
+            }
+            Same '...Windows PowerShell was asked once' 'asked' (Read-Text $log).Trim()
+            [IO.File]::Delete($log)
+            Invoke-Mig $p @('verify', '0.20.0-01') (Get-FakeEnv $pol -Windows)
+            RcIs '...verify passes by the same route' 0
+            Same '...asking once for its two reads of the verify line' 'asked' (Read-Text $log).Trim()
+        }
+        # Only a line that starts powershell runs under Windows PowerShell's policy. A line that
+        # starts pwsh or & runs on pwsh, whose own policy the runner reads already: Windows
+        # PowerShell is never asked, and the PowerShell line runs.
+        Write-Text "$fk/bin/pwsh" "#!/bin/sh`nexec `"`$REAL_PS`" `"`$@`"`n"
+        & chmod +x "$fk/bin/pwsh"
+        $pwn = "$work/wpp-pwsh-notes"
+        Write-Text "$pwn/0.20.0.md" ((Read-Text "$wpn/0.20.0.md").Replace('.ps1: powershell ', '.ps1: pwsh '))
+        foreach ($case in @(@('pwsh', $pwn, '$ pwsh -NoProfile -File "${env:SUMELA_MIGRATE_ROOT}/tools/step.ps1" via-ps'),
+                @('&', $rp, '$ & "${env:SUMELA_MIGRATE_ROOT}/tools/step.ps1" via-ps'))) {
+            $p = "$work/wpp-starts-" + $(if ($case[0] -eq '&') { 'amp' } else { $case[0] }); New-Project $p '0.20.0' $case[1]
+            if ([IO.File]::Exists($log)) { [IO.File]::Delete($log) }
+            Invoke-Mig $p @('run', '0.20.0-01') (Get-FakeEnv 'Restricted' -Windows)
+            RcIs "simulated Windows, Windows PowerShell's policy Restricted, a PowerShell line that starts $($case[0]): the step runs" 0
+            Has '...with its PowerShell line' $script:out $case[2]
+            Has '...which wrote the artifact' (Read-Text "$p/order.log") 'via-ps'
+            Invoke-Mig $p @('verify', '0.20.0-01') (Get-FakeEnv 'Restricted' -Windows)
+            RcIs '...verify passes with its PowerShell line too' 0
+            Same '...and Windows PowerShell is never asked' '' (Read-Text $log)
+        }
+        # Off Windows nothing changes: the runner never asks, and the PowerShell line runs.
+        $p = "$work/wpp-off"; New-Project $p '0.20.0' $wpn
+        if ([IO.File]::Exists($log)) { [IO.File]::Delete($log) }
+        Invoke-Mig $p @('run', '0.20.0-01') (Get-FakeEnv 'Restricted')
+        RcIs 'not on Windows, a powershell that would answer Restricted: the step runs' 0
+        Has '...with its PowerShell line' $script:out $psLine
+        Same '...and the runner never asks it' '' (Read-Text $log)
+    }
 
     Write-Host '== t_remove_tree'
     # Git writes its objects read-only and Windows will not delete a read-only file: a plain

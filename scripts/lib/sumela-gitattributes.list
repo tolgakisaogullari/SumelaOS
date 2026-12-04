@@ -3,12 +3,13 @@
 # One attribute line per line; '#' comments and blank lines are ignored.
 #
 # LF line ends for the framework's own shell scripts and git hooks. Git for Windows defaults to
-# core.autocrlf=true, which checks text out with CRLF: bash then cannot run a script
-# ($'\r': command not found) or an extension-less hook (env: bash\r). Only framework paths are
-# pinned (.sumela/, the sumela-* names and the framework's own files in scripts/), never a
-# repo-wide *.sh: a project's own scripts are its own. A new framework shell script under
-# scripts/ needs a line here unless its name starts with sumela- (tests/test_setup_gitattributes.sh
-# fails until it has one), and existing installs then need a migration step that adds it.
+# core.autocrlf=true, which checks text out with CRLF. Git Bash still runs such a script, but bash
+# in WSL, Linux or macOS cannot run one ($'\r': command not found) or an extension-less hook
+# (env: bash\r). Only framework paths are pinned (.sumela/, the sumela-* names and the
+# framework's own files in scripts/), never a repo-wide *.sh: a project's own scripts are its own.
+# A new framework shell script under scripts/ needs a line here unless its name starts with
+# sumela- (tests/test_setup_gitattributes.sh fails until it has one), and existing installs then
+# need a migration step that adds it.
 .sumela/git-hooks/* text eol=lf
 .sumela/**/*.sh text eol=lf
 scripts/sumela-*.sh text eol=lf

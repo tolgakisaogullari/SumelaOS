@@ -50,7 +50,9 @@ check can detect a newer upstream via `git ls-remote --tags`.
   per-developer ledger, and rolls it back; the agent asks you before each step that needs
   consent, and `status` counts the pending steps. Every release's notes pass a lint and an
   end-to-end run on a v0.19-shaped project. The one-line instruction is in the ADOPTION_GUIDE
-  ("Upgrading with an agent").
+  ("Upgrading with an agent"). On Windows, the runner and step 0 of the procedure read Windows
+  PowerShell's own execution policy, which pwsh 7 does not share: while it is Restricted or
+  AllSigned, a step runs its bash line through Git Bash instead of its `powershell` line.
 
 - **`update.ps1` runs `update.sh` through Git Bash (v0.20.0).** A PowerShell port is a second
   updater to keep in step, and every safety fix above must hold on Windows too. The wrapper maps
@@ -581,9 +583,22 @@ check can detect a newer upstream via `git ls-remote --tags`.
   of failing). Windows has no `pwsh` by default, so setup starts `setup-memory.ps1` with the host
   it runs on, and `status.ps1` advises commands in that host's form.
 
-- **Windows checkouts no longer break the framework's bash scripts and hooks (v0.20.0).** With
-  `core.autocrlf=true`, Git for Windows' default, they are checked out with CRLF, which bash
-  cannot run (`env: bash\r`). `scripts/lib/sumela-gitattributes.list` pins them to LF and names
+- **The PowerShell scripts work in a directory whose path holds `[` or `]` (v0.20.0).** Windows
+  PowerShell 5.1 reads the directory it is started in as a wildcard pattern. When the path holds
+  `[` or `]`, 5.1 starts in its own program directory, in another directory the pattern matches,
+  or elsewhere, so a script could work on the wrong one (`status.ps1` could report on another
+  install). Every PowerShell script under `scripts/` that is not dot-sourced now goes back to the
+  directory it was started in when its own command line names it (a `-File` start), and keeps a
+  location set with pwsh 7's `-WorkingDirectory`. When it cannot go back, as may happen in a
+  directory named like a device such as `con`, it stops with exit 1 and names that directory.
+  On every host, `status.ps1` and `setup-memory.ps1` also missed an install whose path holds `[`
+  or `]`, because a cmdlet's `-Path` reads them as a wildcard. They now find it, and `status.ps1`
+  tests and reads every path below it literally (`-LiteralPath`).
+
+- **The framework's bash scripts and hooks stay LF in Windows checkouts (v0.20.0).** With
+  `core.autocrlf=true`, Git for Windows' default, they are checked out with CRLF: Git Bash still
+  runs them, but bash in WSL, a container, Linux or macOS on the same working tree cannot
+  (`env: bash\r`). `scripts/lib/sumela-gitattributes.list` pins them to LF and names
   framework paths only (the hooks, `.sumela/**/*.sh`, `scripts/sumela-*.sh`,
   `scripts/lib/sumela-*.sh` and the framework's own scripts), never a project's own `*.sh`. Setup
   writes the pins for a new install. The updater never touches `.gitattributes`: for an existing
@@ -596,6 +611,32 @@ check can detect a newer upstream via `git ls-remote --tags`.
   while a pinned file is missing, unreadable or still has CRs, or a worktree's branch does not have
   the pins yet (`scripts/lib/sumela-eol.sh` and `.ps1`, which also handle subdirectory installs).
   `update.ps1` refuses a CRLF `update.sh` and names that command.
+
+- **`--recover-forks` and the "merge the base instead" advice work under Git Bash (v0.20.0).**
+  Git for Windows' MSYS2 rewrites some `<ref>:<path>` arguments into a Windows path list before
+  `git.exe` sees them: `origin/HEAD:.sumela/VERSION` arrived as `origin\HEAD;.sumela\VERSION`.
+  Under Git Bash or `update.ps1`, `--recover-forks` therefore could not read the base release, so
+  every overwritten fork became a review row instead of being kept or merged. For a base ref with
+  a `/` (`origin/HEAD`, `origin/main`) and an install at the top of its repository, `--plan` did
+  not refuse (exit 5) to upgrade a branch whose base already has the release, and the pull-time
+  notice advised an upgrade instead of `merge <base>`. The updater and the hooks now resolve the
+  ref to its object id first.
+
+- **An org-shared rule the updater syncs is recorded on Windows too (v0.20.0).** Python on
+  Windows ends each line of `sync-shared-rules.py --check` in CR LF, and the updater kept the CR
+  in the rule's name, which then named no file. A rule you had edited and the sync overwrote was
+  left out of the record: `--undo-plan` could not put your edit back and `--stage` did not stage
+  the rule. The updater now drops the CR.
+
+- **The updater reads a release's tree when `TMPDIR` is in Windows form (v0.20.0).** GNU tar
+  takes an archive name with a `:` for a remote `host:path`, so with `TMPDIR` set as `C:/...`
+  `update.sh` could not unpack the release's tree and stopped, changing nothing. tar now reads
+  the archive from standard input.
+
+- **Setup says when the memory setup did not finish (v0.20.0).** `setup.sh` and `setup.ps1` run
+  `setup-memory` for the plugins you chose, and ignored its exit code: when it stopped early (no
+  Python, say), setup's own output never mentioned it. They now print a `[WARN]` line with the
+  command that runs it again, then go on. Memory is optional, so setup's exit code is unchanged.
 
 - **A page moved inside the wiki is re-indexed instead of kept stale (v0.20.0).** The sync hooks'
   diffs followed renames, so a moved page kept its points under the old path. They now run with

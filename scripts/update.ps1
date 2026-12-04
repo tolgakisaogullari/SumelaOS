@@ -41,7 +41,8 @@
     (C:/x); no value may hold a double quote, and only a path a backslash.
 
     Nothing runs (exit 1) when the update.sh beside this file predates v0.20.0, or when it or
-    its library has CRLF line ends, which bash cannot run (a checkout with core.autocrlf=true).
+    its library has CRLF line ends (a checkout with core.autocrlf=true, before developer step
+    0.20.0-03): update.ps1 runs them only in their LF form, the one every bash runs.
 
     Git Bash: on Windows <git --exec-path>/../../../bin/bash.exe or .../usr/bin/bash.exe, never
     bash from PATH (which may be WSL); elsewhere bash from PATH. Without it nothing runs.
@@ -83,6 +84,31 @@ param(
     [switch]$AllowDirtySource,
     [switch]$AllowUntaggedSource
 )
+
+# Windows PowerShell 5.1 does not always start in the directory it is started in. It reads that
+# path as a wildcard pattern: with [ or ] in it, 5.1 starts in its own program directory, in
+# another directory the pattern matches, or elsewhere. A path whose last part is a device name
+# (con, nul, aux, prn, com1, lpt1 and the like) can leave it in its program directory too. The
+# process directory still names the right one. When the command line started this script (it
+# names the script), go back there, and stop if that fails. A location asked for with pwsh 7's
+# -WorkingDirectory (-wd) is kept. So is a running session's when it calls this script, unless
+# that session's own command line names this script too (-NoExit -File, or the ISE opened on
+# the file): then the session goes back to the directory it was started in.
+$sumelaStartDir = [Environment]::CurrentDirectory
+$sumelaCase = [StringComparison]::Ordinal
+if ([IO.Path]::DirectorySeparatorChar -eq '\') { $sumelaCase = [StringComparison]::OrdinalIgnoreCase }
+foreach ($sumelaArg in [Environment]::GetCommandLineArgs()) {
+    $sumelaKey = $sumelaArg.TrimStart('-', '/').ToLowerInvariant()
+    if (($sumelaKey.Length -ge 2) -and ($sumelaKey.Length -lt $sumelaArg.Length) -and (($sumelaKey -eq 'wd') -or 'workingdirectory'.StartsWith($sumelaKey, [StringComparison]::Ordinal))) { break }
+    try { $sumelaSelf = [string]::Equals([IO.Path]::GetFullPath([IO.Path]::Combine($sumelaStartDir, $sumelaArg)), [IO.Path]::GetFullPath($PSCommandPath), $sumelaCase) } catch { continue }
+    if (-not $sumelaSelf) { continue }
+    if (-not [string]::Equals((Get-Location -PSProvider FileSystem).ProviderPath.TrimEnd('\', '/'), $sumelaStartDir.TrimEnd('\', '/'), $sumelaCase)) {
+        try { Set-Location -LiteralPath $sumelaStartDir -ErrorAction Stop }
+        catch { [Console]::Error.WriteLine([IO.Path]::GetFileName($PSCommandPath) + ': cannot go back to ' + $sumelaStartDir + ', the directory it was started in: ' + $_.Exception.Message); exit 1 }
+    }
+    break
+}
+
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ord = [StringComparison]::Ordinal
@@ -213,7 +239,8 @@ try {
     foreach ($s in @($updater, $lib)) {
         if (-not [IO.File]::Exists($s)) { continue }
         if ([Array]::IndexOf([IO.File]::ReadAllBytes($s), [byte]13) -ge 0) {
-            Stop-Update ("$s has CRLF line ends (checked out with core.autocrlf=true?), which bash cannot run; nothing was run. " +
+            Stop-Update ("$s has CRLF line ends (checked out with core.autocrlf=true, before developer step 0.20.0-03?); " +
+                'nothing was run: update.ps1 runs update.sh and its library only in their LF form, the one every bash runs. ' +
                 'Check the framework''s scripts out again with LF line ends, in every worktree: powershell -NoProfile -File ' +
                 'scripts/lib/sumela-eol.ps1 -Recheckout -AllWorktrees (it needs the LF pins that migration step 0.20.0-02 adds ' +
                 'to .gitattributes). Or run a release clone''s update.ps1 with -SourceDir <release clone> instead.')

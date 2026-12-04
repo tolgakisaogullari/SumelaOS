@@ -21,6 +21,30 @@
 # Culture-independent: the invariant culture, ordinal comparisons only.
 # Keep this file ASCII-only: Windows PowerShell 5.1 reads a script without a BOM as ANSI.
 
+# Windows PowerShell 5.1 does not always start in the directory it is started in. It reads that
+# path as a wildcard pattern: with [ or ] in it, 5.1 starts in its own program directory, in
+# another directory the pattern matches, or elsewhere. A path whose last part is a device name
+# (con, nul, aux, prn, com1, lpt1 and the like) can leave it in its program directory too. The
+# process directory still names the right one. When the command line started this script (it
+# names the script), go back there, and stop if that fails. A location asked for with pwsh 7's
+# -WorkingDirectory (-wd) is kept. So is a running session's when it calls this script, unless
+# that session's own command line names this script too (-NoExit -File, or the ISE opened on
+# the file): then the session goes back to the directory it was started in.
+$sumelaStartDir = [Environment]::CurrentDirectory
+$sumelaCase = [StringComparison]::Ordinal
+if ([IO.Path]::DirectorySeparatorChar -eq '\') { $sumelaCase = [StringComparison]::OrdinalIgnoreCase }
+foreach ($sumelaArg in [Environment]::GetCommandLineArgs()) {
+    $sumelaKey = $sumelaArg.TrimStart('-', '/').ToLowerInvariant()
+    if (($sumelaKey.Length -ge 2) -and ($sumelaKey.Length -lt $sumelaArg.Length) -and (($sumelaKey -eq 'wd') -or 'workingdirectory'.StartsWith($sumelaKey, [StringComparison]::Ordinal))) { break }
+    try { $sumelaSelf = [string]::Equals([IO.Path]::GetFullPath([IO.Path]::Combine($sumelaStartDir, $sumelaArg)), [IO.Path]::GetFullPath($PSCommandPath), $sumelaCase) } catch { continue }
+    if (-not $sumelaSelf) { continue }
+    if (-not [string]::Equals((Get-Location -PSProvider FileSystem).ProviderPath.TrimEnd('\', '/'), $sumelaStartDir.TrimEnd('\', '/'), $sumelaCase)) {
+        try { Set-Location -LiteralPath $sumelaStartDir -ErrorAction Stop }
+        catch { [Console]::Error.WriteLine([IO.Path]::GetFileName($PSCommandPath) + ': cannot go back to ' + $sumelaStartDir + ', the directory it was started in: ' + $_.Exception.Message); exit 1 }
+    }
+    break
+}
+
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $invariant = [System.Globalization.CultureInfo]::InvariantCulture
@@ -28,7 +52,7 @@ $invariant = [System.Globalization.CultureInfo]::InvariantCulture
 [System.Threading.Thread]::CurrentThread.CurrentUICulture = $invariant
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
 
-$me = 'sumela-registry-parity'
+$me ='sumela-registry-parity'
 # The one line that differs from the bash twin's output: the fixer is named in this twin's spelling.
 $fixer = 'powershell -NoProfile -File scripts/sumela-registry-parity.ps1 -Sync'
 $fixerYes = $fixer + ' -Yes'

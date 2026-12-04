@@ -8,7 +8,17 @@
 #   unparseable-only names the hand fix), t_exit_code_unchanged_on_clean_fixture,
 #   t_advice_names_the_running_host (status.ps1's host selection evaluated for PSEdition Desktop,
 #   Core and none; no advice line names a host of its own; the cases above pin the form for the
-#   host this suite runs on).
+#   host this suite runs on), t_bracketed_path (every scripts/*.ps1 entry point carries the 5.1
+#   start-directory guard, status.ps1's text, before any location read; an install whose path
+#   holds [ ] is found and reads clean, also from where Windows PowerShell 5.1 starts in such a
+#   directory; every row status.ps1 reads through -LiteralPath finds its file there),
+#   t_start_directory (started where 5.1 leaves it, simulated on every host: from its program
+#   directory for [ ] that matches nothing and for a directory named con, from the one other
+#   directory [ ] matches, an install itself, and from the drive's root for [ ] that matches
+#   several; status.ps1, named by its full path or relative to the install, reads the install it
+#   was started in, and under 5.1 the plain start is the real case; on Windows a directory named
+#   con may instead stop it with exit 1, naming the directory; called from a session elsewhere it
+#   keeps that location; a start directory it cannot go back to stops it with exit 1).
 #
 # Labels and fixtures are ASCII: Windows PowerShell 5.1 reads a BOM-less script in the ANSI code
 # page. The assertions never span the em dash status prints: a console code page may not hold it.
@@ -83,10 +93,10 @@ $registryLines = @(
     '<skill activation="lazy">', '<name>beta</name>', '<description>Use when beta work starts.</description>',
     '<path>.sumela/skills/beta/SKILL.md</path>', '</skill>', '',
     '</available_skills>', '</skills_system>')
-function New-Install([string]$Dir) {
+function New-Install([string]$Dir, [switch]$NoGit) {
     # The bash suite's mkinstall: a clean install at v0.20.0 with status's scripts, the parity and
     # migration twins and their libraries; two skills in parity; an improvement queue with no
-    # pending signal; every other section info. A git repository with one commit.
+    # pending signal; every other section info. A git repository with one commit (-NoGit: none).
     Write-Utf8 (Join-Path $Dir '.sumela/VERSION') ('0.20.0' + $LF)
     [void][IO.Directory]::CreateDirectory((Join-Path $Dir 'scripts'))
     foreach ($f in @('status.sh', 'status.ps1', 'sumela-registry-parity.sh', 'sumela-registry-parity.ps1', 'sumela-migrate.sh', 'sumela-migrate.ps1')) {
@@ -100,6 +110,7 @@ function New-Install([string]$Dir) {
     Write-Utf8 (Join-Path $Dir '.sumela/SKILL_REGISTRY.md') (([string]::Join($LF, $registryLines)) + $LF)
     Write-Utf8 (Join-Path $Dir 'docs/second-brain/wiki/_improvement-queue/README.md') ('# Queue' + $LF + $LF + 'Example entry:' + $LF + $LF + 'status: pending' + $LF)
     Write-Utf8 (Join-Path $Dir '.gitignore') ('.sumela/.last-update.json' + $LF)
+    if ($NoGit) { return }
     tgit -C $Dir init -q -b main | Out-Null
     tgit -C $Dir config user.email t@example.com | Out-Null
     tgit -C $Dir config user.name Test | Out-Null
@@ -107,17 +118,68 @@ function New-Install([string]$Dir) {
     tgit -C $Dir add -A | Out-Null
     tgit -C $Dir commit -qm init | Out-Null
 }
-function Invoke-Status([string]$Dir) {
-    # status.ps1 in its own process of this host, from <Dir>: $script:out (LF lines), $script:rc.
+# The start of a script that Windows PowerShell 5.1 does not start where it was started (see the
+# guard in scripts/status.ps1), on any host: started with -File, so its command line names the
+# script as a -File start of the script does, this shim moves to <Location> and runs the script.
+# A relative <Script> is named from the process directory, as -File names it.
+$startShim = $work + '/start-elsewhere.ps1'
+Write-Utf8 $startShim ([string]::Join($LF, @('param([string]$Script, [string]$Location)', '$Script = [IO.Path]::GetFullPath([IO.Path]::Combine([Environment]::CurrentDirectory, $Script))',
+    'Set-Location -LiteralPath $Location', '& $Script @args', 'exit $LASTEXITCODE')) + $LF)
+$hostDir = [IO.Path]::GetDirectoryName($hostExe)
+function Invoke-Status([string]$Dir, [string]$StartIn = '', [string]$CallIn = '', [string]$WorkDir = '') {
+    # status.ps1 in its own process of this host, started in <Dir> (the process directory):
+    # $script:out (LF lines), $script:rc, $script:errOut. -StartIn <loc>: started as 5.1 starts
+    # when it does not start in <Dir>, at <loc> (the shim above). -CallIn <loc>: called from a
+    # running session whose location is <loc> (pwsh -Command, which names no script). -WorkDir
+    # <loc>: started with pwsh 7's -WorkingDirectory <loc>.
     Push-Location -LiteralPath $Dir
     try {
         $ErrorActionPreference = 'Continue'
-        $o = & $hostExe -NoProfile -File (Join-Path $Dir 'scripts/status.ps1') 2>&1
+        $ps1 = Join-Path $Dir 'scripts/status.ps1'
+        if ($StartIn) {
+            $o = & $hostExe -NoProfile -File $startShim $ps1 $StartIn 2>&1
+        } elseif ($WorkDir) {
+            $o = & $hostExe -NoProfile -WorkingDirectory $WorkDir -File $ps1 2>&1
+        } elseif ($CallIn) {
+            $cmd = 'Set-Location -LiteralPath ''' + $CallIn.Replace("'", "''") + '''; & ''' + $ps1.Replace("'", "''") + '''; exit $LASTEXITCODE'
+            $o = & $hostExe -NoProfile -Command $cmd 2>&1
+        } else {
+            $o = & $hostExe -NoProfile -File $ps1 2>&1
+        }
         $script:rc = $LASTEXITCODE
         $script:out = [string]::Join($LF, @($o | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
+        # What it wrote to stderr: status.ps1 captures or discards every tool's stderr, so any line
+        # here is an error of its own (a cmdlet that could not read a path, say).
+        $script:errOut = [string]::Join($LF, @($o | Where-Object { $_ -is [Management.Automation.ErrorRecord] } | ForEach-Object { ([string]$_).TrimEnd([char]13) }))
     } finally {
         Pop-Location
     }
+}
+function Start-Status([string]$Dir, [string[]]$ArgList) {
+    # A new process of this host, run as <host> -NoProfile <ArgList>, its process directory <Dir>,
+    # without this process entering <Dir> (Windows PowerShell may not enter a directory named
+    # con): $script:out (stdout, LF lines), $script:errOut (stderr), $script:rc, and
+    # $script:startError, why no process could start there ($null when one did).
+    $script:out = ''; $script:errOut = ''; $script:rc = -1; $script:startError = $null
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $hostExe
+    $psi.WorkingDirectory = $Dir
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+    $all = @('-NoProfile') + $ArgList
+    if ($null -ne $psi.PSObject.Properties['ArgumentList']) { foreach ($a in $all) { $psi.ArgumentList.Add($a) } }
+    else {
+        # Windows PowerShell 5.1's .NET has no ArgumentList: the command line its C runtime splits
+        # back into the list (a quote and the backslashes before it, or at the end, escaped).
+        $psi.Arguments = [string]::Join(' ', @($all | ForEach-Object { '"' + ([regex]::Replace($_, '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"' }))
+    }
+    try { $p = [Diagnostics.Process]::Start($psi) } catch { $script:startError = $_.Exception.Message; return }
+    $p.StandardInput.Close()
+    $o = $p.StandardOutput.ReadToEndAsync(); $e = $p.StandardError.ReadToEndAsync()
+    $p.WaitForExit()
+    $script:rc = $p.ExitCode
+    $script:out = $o.Result.Replace($CR, '').TrimEnd([char]10)
+    $script:errOut = $e.Result.Replace($CR, '').TrimEnd([char]10)
 }
 function Get-Rows([string]$Text, [string]$Section) {
     # The rows of one section: the lines after its title, up to the next blank line.
@@ -288,6 +350,210 @@ try {
         $prev = $l
     }
     Same 'the sections, in order' 'Framework|Upgrade|Structure|Skill registry|Shared rules|IDE mirrors|Improvement queue|Git hooks|Secret scanning|Memory plugins' ([string]::Join('|', $titles.ToArray()))
+
+    Write-Host 't_bracketed_path'
+    # Every .ps1 under scripts/ is an entry point that a user, an agent, a migration step or another
+    # script starts with -File, except the dot-sourced libraries listed here (each header says
+    # "Dot-source it"; their callers carry the guard). The entry points are read from disk, so a
+    # new one is checked without editing this list. Each carries the same guard (where Windows
+    # PowerShell 5.1 does not start in the directory it was started in, it goes back there; see
+    # t_start_directory), its comment and code status.ps1's, before anything reads the location:
+    # no top-level statement above it does (function definitions run nothing there).
+    $scriptsSrc = Join-Path $repoRoot 'scripts'
+    $libraries = @('lib/sumela-provenance.ps1', 'lib/sumela-registry.ps1', 'lib/sumela-state.ps1')
+    foreach ($f in $libraries) {
+        $p = Join-Path $scriptsSrc $f
+        $isLib = [IO.File]::Exists($p) -and ([IO.File]::ReadAllText($p).IndexOf('Dot-source it', [StringComparison]::Ordinal) -ge 0)
+        if ($isLib) { Ok "scripts/$f is a dot-sourced library" } else { Bad "scripts/$f is a dot-sourced library (missing, or its header does not say 'Dot-source it')" }
+    }
+    $entries = New-Object System.Collections.Generic.List[string]
+    foreach ($p in [IO.Directory]::GetFiles($scriptsSrc, '*.ps1', [IO.SearchOption]::AllDirectories)) {
+        # .NET Framework's *.ps1 also matches *.ps1xml.
+        if (-not $p.EndsWith('.ps1', [StringComparison]::OrdinalIgnoreCase)) { continue }
+        $rel = $p.Substring($scriptsSrc.Length).TrimStart([char[]]'\/').Replace('\', '/')
+        if ([Array]::IndexOf($libraries, $rel) -lt 0) { $entries.Add($rel) }
+    }
+    $entries.Sort([StringComparer]::Ordinal)
+    Same 'the entry points are read from scripts/ (status.ps1 among them)' $true $entries.Contains('status.ps1')
+    function Get-Guard([string]$Path) {
+        # The guard as text, from the comment lines right above "$sumelaStartDir = " through the
+        # foreach over the command line, and the top-level statements above it that read the
+        # location; $null without it.
+        $ast = [Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$null)
+        $top = @($ast.EndBlock.Statements)
+        for ($k = 0; $k -lt $top.Count; $k++) {
+            if (-not $top[$k].Extent.Text.StartsWith('$sumelaStartDir = ', [StringComparison]::Ordinal)) { continue }
+            $end = $k
+            while (($end -lt $top.Count - 1) -and -not $top[$end].Extent.Text.StartsWith('foreach ($sumelaArg in ', [StringComparison]::Ordinal)) { $end++ }
+            $lines = [IO.File]::ReadAllText($Path).Replace($CR, '').Split([char]10)
+            $first = $top[$k].Extent.StartLineNumber - 1
+            while (($first -gt 0) -and $lines[$first - 1].StartsWith('#', [StringComparison]::Ordinal)) { $first-- }
+            $above = @()
+            if ($k -gt 0) {
+                $above = @($top[0..($k - 1)] | Where-Object { ($_ -isnot [Management.Automation.Language.FunctionDefinitionAst]) -and
+                    ($_.Extent.Text -match '(Get|Set|Push)-Location|GetUnresolvedProviderPath|Resolve-Path|Test-Path|Get-ChildItem|Get-Content|Copy-Item|New-Item|Join-Path|\$PWD|CurrentDirectory') } | ForEach-Object { $_.Extent.Text })
+            }
+            return [pscustomobject]@{ Text = [string]::Join($LF, $lines[$first..($top[$end].Extent.EndLineNumber - 1)]); Above = $above }
+        }
+        return $null
+    }
+    $guardText = (Get-Guard (Join-Path $scriptsSrc 'status.ps1')).Text
+    Has 'status.ps1''s guard goes back to the process directory on a fresh start' $guardText 'Set-Location -LiteralPath $sumelaStartDir -ErrorAction Stop'
+    foreach ($f in $entries) {
+        $g = Get-Guard (Join-Path $scriptsSrc $f)
+        if ($null -eq $g) { Bad "scripts/$f carries the 5.1 start-directory guard (it has none: put status.ps1's guard, its comment included, first, after any param block)"; continue }
+        $same = [string]::Equals($g.Text, $guardText, [StringComparison]::Ordinal)
+        if ($same -and $g.Above.Count -eq 0) { Ok "scripts/$f carries the 5.1 start-directory guard, before any location read" }
+        else { Bad "scripts/$f carries the 5.1 start-directory guard, before any location read (same text: $same; read above it: $($g.Above -join ' | '))" }
+    }
+    # An install whose path holds [ ] is found (a cmdlet's -Path reads [1] as a wildcard) and reads
+    # as a clean install anywhere else does. Windows PowerShell 5.1 started there starts in its own
+    # program directory, so under 5.1 the first run is that case; the second starts as 5.1 does.
+    $i = $work + '/br[1]/clean'; New-Install $i
+    foreach ($how in @('started there', 'from where Windows PowerShell 5.1 starts there (its program directory)')) {
+        if ($how -eq 'started there') { Invoke-Status $i } else { Invoke-Status $i -StartIn $hostDir }
+        Has "a path with [ ], $($how): the install is found" $out.Replace('\', '/') '/br[1]/clean)'
+        Same '...exit 0' 0 $rc
+        Same '...no error output' '' $errOut
+        Has '...Healthy' $out 'Healthy. Nothing needs attention.'
+        Has '...its version is read' (Get-Rows $out 'Framework') 'info      version 0.20.0'
+        Has '...its migration steps are read' (Get-Rows $out 'Upgrade') 'ok        no pending migration steps'
+        Has '...its descriptions are checked' (Get-Rows $out 'Skill registry') 'ok        skill descriptions match their frontmatter (2 checked)'
+        Has '...its queue is read' (Get-Rows $out 'Improvement queue') 'ok        no pending signals'
+    }
+    # Every other row status.ps1 reads through -LiteralPath, under a path with [ ]: a -Path read
+    # finds nothing there, and the row turns silently into its "absent" or "skipped" form, so each
+    # assertion names the form a found file gives. The rows that run bash or python3 are checked
+    # where status.ps1 finds them: any outcome but "unavailable" (python3 may be a stub there).
+    $haveBash = [bool](Get-Command bash -ErrorAction SilentlyContinue)
+    $havePy3 = [bool](Get-Command python3 -ErrorAction SilentlyContinue)
+    $i = $work + '/br[2]/full'; New-Install $i
+    Write-Utf8 ($i + '/AGENTS.md') ('# Agents' + $LF + $LF + 'governance: team' + $LF)
+    Push-Location -LiteralPath $i
+    try { Write-SumelaRecord -Version '0.20.0' -State complete -Record ($i + '/.sumela/.last-update.json') -WarningAction SilentlyContinue } finally { Pop-Location }
+    Write-Utf8 ($i + '/scripts/validate-structure.sh') ('echo "All 1 checks passed"' + $LF)
+    Write-Utf8 ($i + '/scripts/reconcile-registry.py') ('print("in sync")' + $LF)
+    Write-Utf8 ($i + '/scripts/sync-shared-rules.py') ('print("no .sumela-shared/rules/ above this install")' + $LF)
+    [IO.File]::Copy((Join-Path $scriptsSrc 'sync-mirrors.ps1'), ($i + '/scripts/sync-mirrors.ps1'))
+    Write-Utf8 ($i + '/.sumela/sumela-prompt.md') ('Prompt body.' + $LF)
+    Write-Utf8 ($i + '/.sumela/mirrors.conf') ('MIRROR.md' + $LF)
+    Write-Utf8 ($i + '/MIRROR.md') ('<!-- SUMELA-MIRROR:BEGIN -->' + $LF + 'Prompt body.' + $LF + '<!-- SUMELA-MIRROR:END -->' + $LF)
+    Write-Utf8 ($i + '/.sumela/git-hooks/pre-commit') ('#!/bin/sh' + $LF)
+    tgit -C $i config core.hooksPath .sumela/git-hooks | Out-Null
+    Write-Utf8 ($i + '/.sumela/memory-plugins/qdrant-session-memory/scripts/resolve-ingest-dirs.py') ('print("docs/extra")' + $LF)
+    Invoke-Status $i
+    Same 'a path with [ ], every optional file present: no error output' '' $errOut
+    Has '...AGENTS.md is read (governance)' (Get-Rows $out 'Framework') 'info      governance: team'
+    Has '...the upgrade record is read' (Get-Rows $out 'Upgrade') 'ok        no partial upgrade (.sumela/.last-update.json)'
+    Has '...the mirrors are checked' (Get-Rows $out 'IDE mirrors') 'ok        all configured mirrors match .sumela/sumela-prompt.md'
+    Has '...the hooks directory is found' (Get-Rows $out 'Git hooks') 'ok        core.hooksPath = .sumela/git-hooks (validation + memory-sync active)'
+    Has '...the memory plugins are listed' (Get-Rows $out 'Memory plugins') 'info      installed: qdrant-session-memory'
+    if ($haveBash) { Hasnt '...validate-structure.sh is run' (Get-Rows $out 'Structure') 'validate-structure.sh / bash unavailable' }
+    else { Write-Host '  SKIP  ...validate-structure.sh is run (no bash here)' }
+    if ($havePy3) {
+        Hasnt '...reconcile-registry.py is run' (Get-Rows $out 'Skill registry') 'reconcile-registry.py / python3 unavailable'
+        Hasnt '...sync-shared-rules.py is run' (Get-Rows $out 'Shared rules') 'sync-shared-rules.py / python3 unavailable'
+        Has '...the ingest resolver is run' (Get-Rows $out 'Memory plugins') 'extra ingest dir'
+    } else { Write-Host '  SKIP  ...reconcile-registry.py, sync-shared-rules.py and the ingest resolver are run (no python3 here)' }
+    # The multi-install dispatcher's registration file, a drifted mirror and a pending signal.
+    tgit -C $i config core.hooksPath .sumela-hooks | Out-Null
+    Write-Utf8 ($i + '/.sumela-hooks/installs') ('.' + $LF)
+    Write-Utf8 ($i + '/MIRROR.md') ('<!-- SUMELA-MIRROR:BEGIN -->' + $LF + 'Old body.' + $LF + '<!-- SUMELA-MIRROR:END -->' + $LF)
+    New-Imp $i 'IMP-20261006-ffff.md' 'status: pending'
+    Invoke-Status $i
+    Same 'a path with [ ], the dispatcher, drift and a signal: no error output' '' $errOut
+    Has '...the dispatcher finds this install registered' (Get-Rows $out 'Git hooks') 'ok        core.hooksPath = .sumela-hooks (multi-install dispatcher; this install registered)'
+    Has '...the drifted mirror is attention' (Get-Rows $out 'IDE mirrors') 'attention a mirror has drifted'
+    Has '...the pending signal is counted' (Get-Rows $out 'Improvement queue') 'attention 1 pending signal(s)'
+    Same '...exit 1' 1 $rc
+
+    Write-Host 't_start_directory'
+    # Windows PowerShell 5.1 does not always start in the directory it was started in; status.ps1
+    # then goes back there, and a call from a running session keeps that session's location. Each
+    # case starts status.ps1 in an install (the process directory) with the location where 5.1
+    # leaves it, through the shim on every host; under 5.1 the plain start after it is the real
+    # case. Each start names status.ps1 by its full path, and once more relative to the install,
+    # as status's advice names it. The first line names the install status.ps1 reads.
+    $sd = $work + '/sd'
+    function Test-Start([string]$Label, [string]$Dir, [string]$Loc, [int]$WantRc, [switch]$MayRefuse) {
+        # -MayRefuse (only a directory named con): on Windows, no process may start there, or the
+        # host may not enter it. Then status.ps1 must stop with exit 1 and name it before it reads
+        # any install, which is safe too.
+        $tail = $Dir.Substring($work.Length) + ')'
+        $refuse = $MayRefuse -and $onWindows
+        foreach ($how in @('as 5.1 leaves it', 'as 5.1 leaves it, named relative to it', 'started there', 'started there, named relative to it')) {
+            $file = if ($how.EndsWith(', named relative to it', [StringComparison]::Ordinal)) { 'scripts/status.ps1' } else { $Dir + '/scripts/status.ps1' }
+            if ($how.StartsWith('as 5.1', [StringComparison]::Ordinal)) { Start-Status $Dir @('-File', $startShim, $file, $Loc) } else { Start-Status $Dir @('-File', $file) }
+            if ($null -ne $script:startError) {
+                if ($refuse) { Write-Host "  SKIP  ${Label}, ${how}: no process starts there on this Windows ($($script:startError))" }
+                else { Bad "${Label}, ${how}: a process starts there ($($script:startError))" }
+                continue
+            }
+            if ($refuse -and ($script:errOut.IndexOf('status.ps1: cannot go back to ', [StringComparison]::Ordinal) -ge 0)) {
+                Has "${Label}, ${how}: this Windows cannot enter it, and status.ps1 stops, naming it" $script:errOut.Replace('\', '/') ($tail.TrimEnd(')') + ', the directory it was started in: ')
+                Same '...exit 1' 1 $script:rc
+                Hasnt '...before it reads any install' $script:out 'SumelaOS status'
+                continue
+            }
+            $head = $script:out.Split([char]10)[0].Replace('\', '/')
+            if ($head.EndsWith($tail, [StringComparison]::Ordinal)) { Ok "${Label}, ${how}: status.ps1 reads the install it was started in" }
+            else { Bad "${Label}, ${how}: status.ps1 reads the install it was started in (wanted '...$tail', got '$head'; $($script:errOut))" }
+            Same "...exit $WantRc" $WantRc $script:rc
+            Same '...no error output' '' $script:errOut
+        }
+    }
+    # [ ] that matches no directory: 5.1 starts in its own program directory.
+    $i = $sd + '/one[1]/app'; New-Install $i
+    Test-Start 'a path with [ ] that matches nothing' $i $hostDir 0
+    # [ ] that matches exactly one other directory: 5.1 starts in that one, here another install
+    # (with a pending signal, so reading it would also change the exit code).
+    $i = $sd + '/app[12]'; New-Install $i
+    $sib = $sd + '/app1'; New-Install $sib; New-Imp $sib 'IMP-20261007-abcd.md' 'status: pending'
+    Test-Start 'a path with [ ] that matches one other directory' $i $sib 0
+    # [ ] that matches several directories: 5.1 stays elsewhere, here the root of the drive.
+    $i = $sd + '/multi[ab]'; New-Install $i
+    foreach ($d in @('multia', 'multib')) { [void][IO.Directory]::CreateDirectory($sd + '/' + $d) }
+    Test-Start 'a path with [ ] that matches several directories' $i ([IO.Path]::GetPathRoot($i)) 0
+    # A last part that is a device name: 5.1 can start in its own program directory. No git
+    # repository here (Git for Windows may not enter it either): status.ps1 reads it all the same.
+    # A Windows that cannot make such a directory skips the case.
+    $i = $sd + '/con'
+    $why = $null
+    try { New-Install $i -NoGit } catch { $why = $_.Exception.Message }
+    if ($null -eq $why) { Test-Start 'a directory named con' $i $hostDir 0 -MayRefuse }
+    elseif ($onWindows) { Write-Host "  SKIP  a directory named con: this Windows cannot make one ($why)" }
+    else { Bad "a directory named con can be made ($why)" }
+    # Called from a running session (pwsh -Command names no script), in another install than the
+    # process directory: status.ps1 reads the install of the location it was called from.
+    $a = $sd + '/session-a'; New-Install $a
+    $b = $sd + '/session-b'; New-Install $b; New-Imp $b 'IMP-20261008-abcd.md' 'status: pending'
+    Invoke-Status $a -CallIn $b
+    $head = $out.Split([char]10)[0].Replace('\', '/')
+    if ($head.EndsWith('/sd/session-b)', [StringComparison]::Ordinal)) { Ok 'called from a session elsewhere: status.ps1 keeps the location it was called from' }
+    else { Bad "called from a session elsewhere: status.ps1 keeps the location it was called from (got '$head')" }
+    Same '...exit 1 (that install''s pending signal)' 1 $rc
+    # pwsh 7's -WorkingDirectory names the location to start in, and status.ps1 keeps it (Windows
+    # PowerShell has no such switch).
+    if ([string]::Equals([string]$PSVersionTable.PSEdition, 'Core', [StringComparison]::Ordinal)) {
+        Invoke-Status $a -WorkDir $b
+        $head = $out.Split([char]10)[0].Replace('\', '/')
+        if ($head.EndsWith('/sd/session-b)', [StringComparison]::Ordinal)) { Ok 'started with -WorkingDirectory: status.ps1 keeps the location it names' }
+        else { Bad "started with -WorkingDirectory: status.ps1 keeps the location it names (got '$head')" }
+        Same '...exit 1 (that install''s pending signal)' 1 $rc
+    } else { Write-Host '  SKIP  started with -WorkingDirectory (pwsh 7 only)' }
+    # When it cannot go back (Set-Location fails, as it may on Windows for a device name),
+    # status.ps1 stops (exit 1) and names the directory, rather than read the install where it is.
+    # Simulated on every host: the shim makes Set-Location throw for the directory the process
+    # started in, which only the guard asks for, and move as usual to any other.
+    $i = $sd + '/refused'; New-Install $i -NoGit
+    $refuseShim = $work + '/start-refused.ps1'
+    Write-Utf8 $refuseShim ([string]::Join($LF, @('param([string]$Script, [string]$Location)', '$global:refusedDir = [Environment]::CurrentDirectory', 'Set-Location -LiteralPath $Location',
+        'function global:Set-Location { [CmdletBinding()] param([string]$LiteralPath) if ([string]::Equals($LiteralPath, $global:refusedDir, [StringComparison]::Ordinal)) { throw "no entry: $LiteralPath" }; Microsoft.PowerShell.Management\Set-Location -LiteralPath $LiteralPath }',
+        '& $Script', 'exit $LASTEXITCODE')) + $LF)
+    Start-Status $i @('-File', $refuseShim, ($i + '/scripts/status.ps1'), $a)
+    Same 'a start directory it cannot go back to: exit 1' 1 $script:rc
+    Has '...naming it as the directory it was started in' $script:errOut.Replace('\', '/') '/sd/refused, the directory it was started in: no entry: '
+    Hasnt '...before it reads any install' $script:out 'SumelaOS status'
 } finally {
     # git writes its object files read-only: clear that first, or Windows refuses the delete.
     if ([IO.Directory]::Exists($work)) {

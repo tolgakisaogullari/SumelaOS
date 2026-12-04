@@ -28,8 +28,9 @@
 #                                            callers show each condition of the guard
 #   t_notice_says_merge_when_base_has_it     sumela.baseRefs' first ref, else origin/HEAD, is past
 #                                            this branch (at, between or above the newest release),
-#                                            CRLF, 0.9 vs 0.10, a subdirectory install; a partial
-#                                            clone never fetches for it
+#                                            CRLF, 0.9 vs 0.10, a subdirectory install, a git that
+#                                            gets its arguments as Git for Windows' does (MSYS2
+#                                            conversion); a partial clone never fetches for it
 #   t_notice_names_procedure_otherwise       the migration README, never a bare update.sh, also
 #                                            under a caller's set -eo pipefail
 #   t_notice_ignores_rc_tags                 a release candidate in the cache, or among the
@@ -53,6 +54,8 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 HOOK_LIB="$REPO_ROOT/.sumela/git-hooks/_lib.sh"
 GI_LIB="$REPO_ROOT/scripts/lib/sumela-gitignore.sh"
 [ -f "$HOOK_LIB" ] && [ -f "$GI_LIB" ] || { echo "FAIL: $HOOK_LIB or $GI_LIB is missing"; exit 1; }
+# shellcheck source=lib/msys-argconv.sh
+. "$SCRIPT_DIR/lib/msys-argconv.sh"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/test_old_updater_handoff.XXXXXX")"   # a template: macOS mktemp ignores TMPDIR without one
 trap 'cd / 2>/dev/null; rm -rf "$WORK"' EXIT
@@ -418,6 +421,11 @@ g -C "$r" config --unset sumela.baseRefs; g -C "$r" checkout -q main   # the clo
 g clone -q "$r" "$WORK/n1c" && g -C "$WORK/n1c" checkout -q -b topic origin/feature; g -C "$r" checkout -q feature
 cache "$WORK/n1c" "" 0.20.0
 same "n1: no sumela.baseRefs: origin/HEAD" "$(merge_line 0.20.0 origin/HEAD 0.19.0)" "$(notice "$WORK/n1c" "")"
+# Git for Windows' MSYS2 hands git.exe origin/HEAD:.sumela/VERSION as a path list: the base is read by its id.
+msys_git_shim "$WORK/msys-bin" "$WORK/msys.converted"
+same "n1: ... also when git gets its arguments as on Git for Windows (MSYS2)" "$(merge_line 0.20.0 origin/HEAD 0.19.0)" \
+  "$(notice "$WORK/n1c" "" "PATH=$WORK/msys-bin:$PATH")"
+same "n1: ... no argument reached git in a form MSYS2 rewrites" "" "$(cat "$WORK/msys.converted" 2>/dev/null)"
 r="$WORK/n1m"; notice_repo "$r" 0.19.0 apps/web; g -C "$r" checkout -q -b feature; on_main "$r" apps/web 0.20.0
 g -C "$r" config sumela.baseRefs main; cache "$r" apps/web 0.20.0
 same "n1: an install in a subdirectory reads the base's <prefix>.sumela/VERSION" "$(merge_line 0.20.0 main 0.19.0)" "$(notice "$r" apps/web)"
@@ -431,7 +439,12 @@ if git_at_least 2 44; then
   g -C "$o" config uploadpack.allowFilter true
   p="$WORK/n1p"; g clone -q --filter=blob:none "$(file_url "$o")" "$p" 2>/dev/null
   g -C "$p" config sumela.baseRefs origin/main; cache "$p" "" 0.20.0
-  missing_blob() { ! GIT_NO_LAZY_FETCH=1 git -C "$p" cat-file -e origin/main:.sumela/VERSION 2>/dev/null; }
+  # Through the commit id, as the product reads it: MSYS2 hands git.exe origin/main:.sumela/VERSION as a
+  # path list. A base that does not resolve counts as present, so the fixture check below fails loudly.
+  missing_blob() {
+    _id=$(GIT_NO_LAZY_FETCH=1 git -C "$p" rev-parse -q --verify 'origin/main^{commit}') || return 1
+    ! GIT_NO_LAZY_FETCH=1 git -C "$p" cat-file -e "$_id:.sumela/VERSION" 2>/dev/null
+  }
   if [ -f "$p/.sumela/git-hooks/_lib.sh" ] && missing_blob; then
     same "n1: a partial clone without the base's VERSION blob: the procedure" "$(proc_line 0.20.0 0.19.0)" "$(notice "$p" "")"
     if missing_blob; then ok "n1: ... and nothing was fetched"; else bad "n1: ... and nothing was fetched"; fi

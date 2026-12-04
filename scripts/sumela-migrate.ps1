@@ -38,8 +38,10 @@
     <git --exec-path>/../../../bin/bash.exe or .../usr/bin/bash.exe (never bash from PATH on
     Windows, which may be WSL). Scripts count as blocked when PSExecutionPolicyPreference (which
     a step's process inherits) or, on Windows, the effective execution policy is Restricted or
-    AllSigned [RU-I13]. A PowerShell line that calls `powershell` on a host without Windows
-    PowerShell runs it with this host instead.
+    AllSigned [RU-I13]. pwsh 7 keeps a policy of its own: run from it on Windows, a line that
+    starts powershell is also checked against Windows PowerShell's effective policy, asked once
+    (powershell -NoProfile -Command Get-ExecutionPolicy). A PowerShell line that calls
+    `powershell` on a host without Windows PowerShell runs it with this host instead.
 
     The state file, the ledgers and every output line are the bash runner's, byte for byte.
 
@@ -60,6 +62,31 @@ param(
     [switch]$ConfirmedByUser,
     [switch]$AllowUntagged
 )
+
+# Windows PowerShell 5.1 does not always start in the directory it is started in. It reads that
+# path as a wildcard pattern: with [ or ] in it, 5.1 starts in its own program directory, in
+# another directory the pattern matches, or elsewhere. A path whose last part is a device name
+# (con, nul, aux, prn, com1, lpt1 and the like) can leave it in its program directory too. The
+# process directory still names the right one. When the command line started this script (it
+# names the script), go back there, and stop if that fails. A location asked for with pwsh 7's
+# -WorkingDirectory (-wd) is kept. So is a running session's when it calls this script, unless
+# that session's own command line names this script too (-NoExit -File, or the ISE opened on
+# the file): then the session goes back to the directory it was started in.
+$sumelaStartDir = [Environment]::CurrentDirectory
+$sumelaCase = [StringComparison]::Ordinal
+if ([IO.Path]::DirectorySeparatorChar -eq '\') { $sumelaCase = [StringComparison]::OrdinalIgnoreCase }
+foreach ($sumelaArg in [Environment]::GetCommandLineArgs()) {
+    $sumelaKey = $sumelaArg.TrimStart('-', '/').ToLowerInvariant()
+    if (($sumelaKey.Length -ge 2) -and ($sumelaKey.Length -lt $sumelaArg.Length) -and (($sumelaKey -eq 'wd') -or 'workingdirectory'.StartsWith($sumelaKey, [StringComparison]::Ordinal))) { break }
+    try { $sumelaSelf = [string]::Equals([IO.Path]::GetFullPath([IO.Path]::Combine($sumelaStartDir, $sumelaArg)), [IO.Path]::GetFullPath($PSCommandPath), $sumelaCase) } catch { continue }
+    if (-not $sumelaSelf) { continue }
+    if (-not [string]::Equals((Get-Location -PSProvider FileSystem).ProviderPath.TrimEnd('\', '/'), $sumelaStartDir.TrimEnd('\', '/'), $sumelaCase)) {
+        try { Set-Location -LiteralPath $sumelaStartDir -ErrorAction Stop }
+        catch { [Console]::Error.WriteLine([IO.Path]::GetFileName($PSCommandPath) + ': cannot go back to ' + $sumelaStartDir + ', the directory it was started in: ' + $_.Exception.Message); exit 1 }
+    }
+    break
+}
+
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $invariant = [Globalization.CultureInfo]::InvariantCulture
@@ -1317,8 +1344,32 @@ function Find-GitBash {
     }
     return $null
 }
+$script:winPsPolicy = $null
+function Test-WinPsBlocked([string]$raw) {
+    # True when, on Windows, a host other than Windows PowerShell would run a line that starts
+    # powershell, and Windows PowerShell's own effective policy is Restricted or AllSigned. pwsh 7
+    # keeps a policy of its own, which is all Get-ExecutionPolicy reads there; so Windows
+    # PowerShell is asked, once (powershell -NoProfile -Command Get-ExecutionPolicy, which
+    # inherits PSExecutionPolicyPreference as the step's process would). An answer that cannot be
+    # read changes nothing.
+    if (-not $script:onWindows) { return $false }
+    if (-not [string]::Equals([string]$PSVersionTable.PSEdition, 'Core', $ord)) { return $false }
+    if (-not [regex]::IsMatch($raw, '^\s*powershell(\.exe)?(\s|\z)', ([Text.RegularExpressions.RegexOptions]::IgnoreCase -bor [Text.RegularExpressions.RegexOptions]::CultureInvariant))) { return $false }
+    if ($null -eq $script:winPsPolicy) {
+        $script:winPsPolicy = ''
+        if (Get-Command powershell -CommandType Application -ErrorAction SilentlyContinue) {
+            $r = Invoke-Native -Exe 'powershell' -ArgList @('-NoProfile', '-Command', 'Get-ExecutionPolicy')
+            if (($r.ExitCode -eq 0) -and (@($r.Lines).Count -gt 0)) { $script:winPsPolicy = ([string]$r.Lines[-1]).Trim() }
+        }
+    }
+    foreach ($b in @('Restricted', 'AllSigned')) { if (EqI $script:winPsPolicy $b) { return $true } }
+    return $false
+}
 function Get-HostExe { return [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName }
-function Test-UsesPs([string]$key) { return ((Get-Field $script:step ($key + '.ps1')) -and -not (Test-ScriptsBlocked)) }
+function Test-UsesPs([string]$key) {
+    $raw = Get-Field $script:step ($key + '.ps1')
+    return ($raw -and -not (Test-ScriptsBlocked) -and -not (Test-WinPsBlocked $raw))
+}
 function Get-StepLine([string]$key) {
     # -> @{ Line; Raw; Route = powershell|git-bash } for a run/verify/rollback key
     if (Test-UsesPs $key) { $raw = Get-Field $script:step ($key + '.ps1'); return [pscustomobject]@{ Line = (Convert-PsCmd $raw); Raw = $raw; Route = 'powershell' } }

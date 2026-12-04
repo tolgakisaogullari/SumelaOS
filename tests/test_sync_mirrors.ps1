@@ -19,7 +19,9 @@
 #                                      run stops with exit 1 before the next mirror, as the bash
 #                                      twin's Python stops
 #   t_bracketed_path                   a project whose path holds [ ] is found and checked (no
-#                                      cmdlet reads its path as a wildcard)
+#                                      cmdlet reads its path as a wildcard), also when the run
+#                                      starts where Windows PowerShell 5.1 starts in such a
+#                                      directory (its own program directory)
 #   t_twins_agree                      the bash twin (bash and python3, when both are here) writes
 #                                      the same bytes for -Init and sync, and the two -Check each
 #                                      other's output; on Windows the twins are compared without CRs
@@ -100,9 +102,14 @@ $work = Join-Path ([IO.Path]::GetTempPath()) ('sumela-mirrors-' + [guid]::NewGui
 [void][IO.Directory]::CreateDirectory($work)
 $work = (Resolve-Path -LiteralPath $work).ProviderPath
 # The child runs the tool with 5.1's ANSI default for the text cmdlets emulated under pwsh 7.
+# -Start51: it first moves to where Windows PowerShell 5.1 starts when the directory it is started
+# in holds [ or ] (its own program directory; the process directory still names the real one).
+# The wrapper is started with -File and its command line names the tool, as a -File start of the
+# tool does: the tool's guard takes the run for a fresh start.
 $wrapper = Join-Path $work 'run-tool.ps1'
 [IO.File]::WriteAllText($wrapper, ((@(
-    'param([string]$Tool, [string]$Mode)'
+    'param([string]$Tool, [string]$Mode, [switch]$Start51)'
+    'if ($Start51) { Set-Location -LiteralPath ([IO.Path]::GetDirectoryName([Diagnostics.Process]::GetCurrentProcess().MainModule.FileName)) }'
     'if ($PSVersionTable.PSVersion.Major -ge 6) {'
     '    $ansi = [Text.Encoding]::GetEncoding(1252)'
     '    foreach ($k in @(''Get-Content:Encoding'', ''Set-Content:Encoding'', ''Add-Content:Encoding'', ''Out-File:Encoding'')) { $global:PSDefaultParameterValues[$k] = $ansi }'
@@ -110,8 +117,10 @@ $wrapper = Join-Path $work 'run-tool.ps1'
     'if ($Mode -eq ''check'') { & $Tool -Check } elseif ($Mode -eq ''init'') { & $Tool -Init } else { & $Tool }'
     'exit $LASTEXITCODE'
 ) -join $LF) + $LF), $utf8)
-function Invoke-Ps([string]$Dir, [string]$Mode) {
-    return Invoke-Child -Exe $hostExe -ArgList @('-NoProfile', '-NonInteractive', '-File', $wrapper, '-Tool', $toolPs, '-Mode', $Mode) -Dir $Dir
+function Invoke-Ps([string]$Dir, [string]$Mode, [switch]$Start51) {
+    $a = @('-NoProfile', '-NonInteractive', '-File', $wrapper, '-Tool', $toolPs, '-Mode', $Mode)
+    if ($Start51) { $a += '-Start51' }
+    return Invoke-Child -Exe $hostExe -ArgList $a -Dir $Dir
 }
 $bash = Find-Bash
 function Invoke-Sh([string]$Dir, [string]$Flag) {
@@ -238,6 +247,11 @@ try {
     foreach ($m in $mirrorList) { Write-Bytes (Join-Path $br $m) $wrapped }
     $r = Invoke-Ps $br 'check'
     Same 'a drifted mirror under a path with [ ]: -Check exits 1' 1 $r.Code
+    if ($r.Out.IndexOf('DRIFT   CLAUDE.md', [StringComparison]::Ordinal) -ge 0) { Ok '...naming it' } else { Bad "...naming it ($($r.Out))" }
+    # Windows PowerShell 5.1 started there starts in its own program directory (on 5.1 the run
+    # above is that case too): the tool goes back to the process directory.
+    $r = Invoke-Ps $br 'check' -Start51
+    Same '...also from where Windows PowerShell 5.1 starts there (its program directory): -Check exits 1' 1 $r.Code
     if ($r.Out.IndexOf('DRIFT   CLAUDE.md', [StringComparison]::Ordinal) -ge 0) { Ok '...naming it' } else { Bad "...naming it ($($r.Out))" }
     Same '...sync exits 0' 0 (Invoke-Ps $br 'sync').Code
     Same '...and writes the expected bytes' $wantSync (Get-ByteText (Join-Path $br 'CLAUDE.md'))

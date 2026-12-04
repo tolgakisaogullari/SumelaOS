@@ -103,7 +103,8 @@
 #   t44  --undo-plan refuses, touching nothing, when a copy from before the run is gone
 #   t45  a temporary file an interrupted write left in a CORE directory is removed
 #   t46  a CORE directory symlinked out of the install is never written through
-#   t47  an org-shared rule the sync rewrote comes back with --undo-plan
+#   t47  an org-shared rule the sync rewrote comes back with --undo-plan, also when python3 ends its
+#        lines in CR LF (as on Windows)
 #   t48  --stage leaves a file the registry sync left as it was (your work in progress) unstaged
 #   t49  a run cut before its stamp never looks like an older updater's pass
 #   t50  --resolve: merged over a file changed since --plan, drop without --confirm-path, a re-tagged release
@@ -142,6 +143,10 @@
 #   t79  --recover-forks never restores a pre-0.20 update.sh or update.ps1 (floor rows)
 #   t80  a relative --source is found from where the updater runs, not from the install root
 #   t81  a run through update.ps1 prints the commands to run next in its PowerShell form
+# Git for Windows:
+#   t82  under MSYS2's argument conversion (a git stand-in on PATH), --recover-forks still reads the
+#        base release and --plan still sees a base that has the release: no <ref>:<path> argument
+#        reaches git in a form MSYS2 rewrites
 # The pty cases need python3 and a Unix pty: skipped otherwise. t28b's shallow part and t32 are
 # skipped on Windows (file:// to an MSYS path), and so is t37's run without Python (a PATH of links).
 #
@@ -157,6 +162,8 @@ PTY="$SCRIPT_DIR/lib/pty_run.py"
 [ -f "$UPDATER" ] || { echo "FAIL: $UPDATER missing"; exit 1; }
 # shellcheck source=lib/upgrade-fixture.sh
 . "$SCRIPT_DIR/lib/upgrade-fixture.sh"
+# shellcheck source=lib/msys-argconv.sh
+. "$SCRIPT_DIR/lib/msys-argconv.sh"
 # shellcheck source=../scripts/lib/sumela-provenance.sh
 . "$REPO_ROOT/scripts/lib/sumela-provenance.sh"
 
@@ -195,6 +202,9 @@ rec_files() { sumela_record_files "$1/.sumela/.last-update.json"; }
 ver_of() { tr -d '[:space:]' < "$1/.sumela/VERSION"; }
 upg() { printf '%s/.sumela/.upgrade/%s' "$1" "$2"; }               # <install> <artifact>
 is_windows() { case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) return 0 ;; esac; return 1; }
+# A path as the updater prints it: on Git Bash it names the install root and --source in the mixed
+# form (cygpath -m: C:/Users/...), which this suite's own paths (/c/Users/...) are not.
+npath() { if command -v cygpath >/dev/null 2>&1; then cygpath -m -- "$1"; else printf '%s' "$1"; fi; }
 pty_available() {
   command -v python3 >/dev/null 2>&1 && ! is_windows || return 1
   python3 -I "$PTY" --timeout 5 -- true >/dev/null 2>&1; [ $? -ne 126 ]
@@ -287,7 +297,7 @@ t04_conflict_keeps_local() {
   same "t04: the record says partial, at the installed version" "true 0.19.0" "$(rec "$c" partial_upgrade) $(rec "$c" version)"
   log_has "t04: the run names the waiting file" "$log" "Partial upgrade: 1 file(s)"
   # The install's own scripts/update.sh may still be a pre-0.20 updater: the hint names this one.
-  log_has "t04: the re-run hint names the running updater and its source" "$log" "bash $UPDATER --source $up"
+  log_has "t04: the re-run hint names the running updater and its source" "$log" "bash $UPDATER --source $(npath "$up")"
 }
 
 # --- t05 ---------------------------------------------------------------------------------
@@ -597,7 +607,7 @@ t16b_updater_change_defers_stamp_until_rerun() {
   absent "t16b: ... never beside the updater, where only a gitignore line would keep it out of a commit" "$c/$U.bak"
   same "t16b: VERSION waits for the re-run" 0.19.0 "$(ver_of "$c")"
   same "t16b: the record says a re-run is pending" "true 0.19.0" "$(rec "$c" pending_rerun) $(rec "$c" version)"
-  log_has "t16b: the run names the new updater, by absolute path" "$log" "bash $c/scripts/update.sh --source $up"
+  log_has "t16b: the run names the new updater, by absolute path" "$log" "bash $(npath "$c")/scripts/update.sh --source $(npath "$up")"
   # An older updater's pass never clears the deferral; the new updater's does. It must keep
   # merging too: the pending record lists files that already hold v0.20.0's bytes.
   fx_update "$c" "$up" "$d/log1b" --yes; rc=$?
@@ -645,7 +655,7 @@ t16h_partial_pass_names_the_new_updater() {
   fx_set_line "$c/$A" 10 "alpha local ten"; fx_commit "$c" fork
   fx_update "$c" "$up" "$d/log1" --yes; rc=$?                                   # this repository's updater: an older one
   expect_rc "t16h: pass 1 is partial (exit 3)" 3 "$rc" "$d/log1"
-  log_has "t16h: the hint names the updater this pass installed" "$d/log1" "bash $c/scripts/update.sh --source $up   (the new updater this run installed)"
+  log_has "t16h: the hint names the updater this pass installed" "$d/log1" "bash $(npath "$c")/scripts/update.sh --source $(npath "$up")   (the new updater this run installed)"
   same "t16h: the record defers to it" "true true" "$(rec "$c" partial_upgrade) $(rec "$c" pending_rerun)"
   if pty_available; then
     fx_env python3 -I "$PTY" --cwd "$c" --log "$d/log2" --expect 'need your decision' --send r \
@@ -2420,9 +2430,25 @@ t46_symlinked_core_dir_is_never_written() {
 }
 
 # --- t47 ---------------------------------------------------------------------------------
+crlf_python_shim() {  # <dir>: a python3 whose output lines end in CR LF, as Python's do on Windows
+  local real; real="$(command -v python3)" || return 1
+  mkdir -p "$1" || return 1
+  { printf '#!/usr/bin/env bash\nreal=%q\n' "$real"
+    cat <<'EOF'
+"$real" "$@" 2>&1 | LC_ALL=C awk -v BINMODE=3 '{ sub(/\r$/, ""); printf "%s\r\n", $0 }'
+exit "${PIPESTATUS[0]}"
+EOF
+  } > "$1/python3" && chmod 755 "$1/python3"
+}
 t47_shared_rules_sync_is_undone() {
-  local d="$WORK/t47" rc; local up="$d/up" c="$d/c" O=.sumela/rules/org.md
   if ! command -v python3 >/dev/null 2>&1; then skip "t47: sync-shared-rules.py needs python3"; return 0; fi
+  shared_rule_sync_is_undone "$WORK/t47" t47
+  # Python on Windows ends each line in CR LF: the rule its --check names is still recorded.
+  crlf_python_shim "$WORK/t47crlf/bin" || { bad "t47: (setup) a python3 that ends its lines in CR LF"; return 0; }
+  PATH="$WORK/t47crlf/bin:$PATH" shared_rule_sync_is_undone "$WORK/t47crlf" "t47 (python3 output in CR LF)"
+}
+shared_rule_sync_is_undone() {  # <dir> <label>
+  local d="$1" t="$2" rc; local up="$1/up" c="$1/c" O=.sumela/rules/org.md
   fx_upstream "$up"; cp "$REPO_ROOT/scripts/sync-shared-rules.py" "$up/scripts/"; fx_release "$up" 0.19.0
   fx_set_line "$up/$G" 25 "gamma upstream twenty-five"; fx_release "$up" 0.20.0
   fx_consumer "$c" "$up" v0.19.0
@@ -2430,13 +2456,13 @@ t47_shared_rules_sync_is_undone() {
   printf '# Org rule\nthe org line\na line this install added\n' > "$c/$O"                 # a synced rule, edited here
   fx_commit "$c" "an org-shared rule, edited here"; cp "$c/$O" "$d/org.before"
   fx_update "$c" "$up" "$d/l1" --yes; rc=$?
-  expect_rc "t47: exit 0" 0 "$rc" "$d/l1"
-  lacks_line "t47: (setup) --yes synced the shared rule over the local edit" "$c/$O" "a line this install added"
-  if LC_ALL=C grep -q "^tracked${TAB}$O${TAB}" "$(upg "$c" applied.tsv)"; then ok "t47: the synced rule is in the manifest"
-  else bad "t47: the synced rule is in the manifest"; fi
+  expect_rc "$t: exit 0" 0 "$rc" "$d/l1"
+  lacks_line "$t: (setup) --yes synced the shared rule over the local edit" "$c/$O" "a line this install added"
+  if LC_ALL=C grep -q "^tracked${TAB}$O${TAB}" "$(upg "$c" applied.tsv)"; then ok "$t: the synced rule is in the manifest"
+  else bad "$t: the synced rule is in the manifest"; fi
   fx_update "$c" "$up" "$d/l2" --undo-plan; rc=$?
-  expect_rc "t47: --undo-plan exits 0" 0 "$rc" "$d/l2"
-  same_bytes "t47: the local edit of the synced rule is back" "$d/org.before" "$c/$O"
+  expect_rc "$t: --undo-plan exits 0" 0 "$rc" "$d/l2"
+  same_bytes "$t: the local edit of the synced rule is back" "$d/org.before" "$c/$O"
 }
 
 # --- t48 ---------------------------------------------------------------------------------
@@ -2572,7 +2598,7 @@ t53_head_moves_mid_upgrade() {
 # --- t54 ---------------------------------------------------------------------------------
 t54_stage_sets_the_executable_bit_without_filemode() {
   local d="$WORK/t54" rc; local up="$d/up" c="$d/c" N=scripts/new-tool.sh
-  base_upstream "$up"; { echo '#!/usr/bin/env bash'; echo 'echo new'; } > "$up/$N"; chmod 755 "$up/$N"; fx_release "$up" 0.20.0
+  base_upstream "$up"; { echo '#!/usr/bin/env bash'; echo 'echo new'; } > "$up/$N"; fx_exec "$up" "$N"; fx_release "$up" 0.20.0
   fx_consumer "$c" "$up" v0.19.0; git -C "$c" config core.fileMode false                 # as Git for Windows sets it
   fx_update "$c" "$up" "$d/l1" --plan; fx_update "$c" "$up" "$d/l2" --apply-plan; rc=$?
   expect_rc "t54: (setup) the upgrade completes" 0 "$rc" "$d/l2"
@@ -2733,7 +2759,7 @@ t59_install_path_with_a_quote() {
 # --- t60 ---------------------------------------------------------------------------------
 t60_executable_bit_without_filemode() {
   local d="$WORK/t60" rc; local up="$d/up" c="$d/c" T=scripts/tool.sh shim="$d/bin"
-  base_upstream "$up"; fx_set_line "$up/$G" 25 "gamma upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_upstream "$up"; fx_exec "$up" "$T"; fx_release "$up" 0.19.0; fx_set_line "$up/$G" 25 "gamma upstream twenty-five"; fx_release "$up" 0.20.0
   fx_consumer "$c" "$up" v0.19.0; git -C "$c" config core.fileMode false
   chmod 644 "$c/$T"; git -C "$c" update-index --chmod=-x -- "$T"; fx_commit "$c" "tool.sh lost its bit"
   # As on Git for Windows: chmod sets nothing, and the working tree keeps no executable bit.
@@ -3035,8 +3061,8 @@ t76_merged_file_edited_before_resolve_needs_one_replan() {
   fx_set_line "$c/$A" 15 "alpha reviewed after the merge"                                  # an edit of the merged file
   fx_update "$c" "$up" "$d/l3" --resolve "$B" --take local; rc=$?
   expect_rc "t76: --resolve after an edit of a merged file refuses (exit 2)" 2 "$rc" "$d/l3"
-  log_has "t76: ... it names the re-plan" "$d/l3" "--source $up --plan"
-  log_has "t76: ... and the re-apply" "$d/l3" "--source $up --apply-plan"
+  log_has "t76: ... it names the re-plan" "$d/l3" "--source $(npath "$up") --plan"
+  log_has "t76: ... and the re-apply" "$d/l3" "--source $(npath "$up") --apply-plan"
   fx_update "$c" "$up" "$d/l4" --plan; fx_update "$c" "$up" "$d/l5" --apply-plan; rc=$?
   expect_rc "t76: re-planned and re-applied, the conflict waits again (exit 3)" 3 "$rc" "$d/l5"
   fx_update "$c" "$up" "$d/l6" --resolve "$B" --take local; rc=$?
@@ -3074,7 +3100,6 @@ release_own_updater() {  # <up>: the release ships this very updater (a run of i
   mkdir -p "$1/scripts/lib"; cp "$REPO_ROOT/scripts/lib/sumela-provenance.sh" "$1/scripts/lib/"
   cp "$UPDATER" "$1/scripts/update.sh"; chmod 755 "$1/scripts/update.sh"; cp "$REPO_ROOT/$W" "$1/$W"
 }
-npath() { if command -v cygpath >/dev/null 2>&1; then cygpath -m -- "$1"; else printf '%s' "$1"; fi; }
 RQ=$'\xe2\x80\x99'   # U+2019, which PowerShell also takes as a single quote
 psq_text() { printf '%s' "$1" | LC_ALL=C sed -e "s/'/''/g" -e "s/$RQ/$RQ$RQ/g"; }   # the inside of a PowerShell '...' string
 ps_host_name() { if command -v cygpath >/dev/null 2>&1; then printf powershell; else printf pwsh; fi; }
@@ -3174,6 +3199,37 @@ t81_commands_in_powershell_form_through_update_ps1() {
   log_has "t81: without update.ps1 the command is bash's" "$d/l3" "Apply it: cd "
 }
 
+# --- t82 ---------------------------------------------------------------------------------
+t82_msys_argument_conversion_changes_nothing() {
+  local d="$WORK/t82" rc; local up="$d/up" c="$d/c" c2="$d/c2" r="$d/remote" shim="$d/bin" conv="$d/converted"
+  base_upstream "$up"; fx_set_line "$up/$A" 25 "alpha upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  fx_set_line "$c/$A" 3 "alpha local three"; fx_commit "$c" fork
+  fx_old_updater_pass "$c" "$up" v0.20.0 "$A"; fx_commit "$c" "upgrade to v0.20.0 (an older updater)"
+  fx_consumer "$c2" "$up" v0.19.0
+  git clone -q "$c2" "$r" && git -C "$r" config user.email fixture@example.com && git -C "$r" config user.name Fixture
+  echo 0.20.0 > "$r/.sumela/VERSION"; git -C "$r" commit -qam "upgrade to v0.20.0, merged"
+  git -C "$c2" remote add origin "$r" && git -C "$c2" fetch -q origin && git -C "$c2" remote set-head origin main >/dev/null
+  msys_git_shim "$shim" "$conv" || { bad "t82: (setup) a git that converts its arguments as MSYS2 does"; return 0; }
+  if ! "$shim/git" -C "$up" cat-file -e refs/tags/v0.19.0:.sumela 2>/dev/null && [ -s "$conv" ]; then
+    ok "t82: (setup) the stand-in rewrites refs/tags/v0.19.0:.sumela, and git no longer finds it"
+  else bad "t82: (setup) the stand-in rewrites refs/tags/v0.19.0:.sumela, and git no longer finds it"; fi
+  : > "$conv"
+  # --recover-forks reads the base release by its tag (refs/tags/v0.19.0).
+  PATH="$shim:$PATH" fx_update "$c" "$up" "$d/l1" --recover-forks; rc=$?
+  expect_rc "t82: --recover-forks plans (exit 0)" 0 "$rc" "$d/l1"
+  log_lacks "t82: ... it reads the base release" "$d/l1" "has no full v0.19.0 tree"
+  same "t82: ... and A's fork is merged back" merge "$(plan_action "$c" "$A")"
+  # --plan reads the base's VERSION: origin/HEAD's, then a configured base's.
+  PATH="$shim:$PATH" fx_update "$c2" "$up" "$d/l2" --plan; rc=$?
+  expect_rc "t82: origin/HEAD already has v0.20.0: --plan refuses (exit 5)" 5 "$rc" "$d/l2"
+  log_has "t82: ... and says what to do" "$d/l2" "merge the base instead"
+  git -C "$c2" config sumela.baseRefs origin/main
+  PATH="$shim:$PATH" fx_update "$c2" "$up" "$d/l3" --plan; rc=$?
+  expect_rc "t82: a configured base that has the release: exit 5" 5 "$rc" "$d/l3"
+  same "t82: no argument reached git in a form MSYS2 rewrites" "" "$(cat "$conv" 2>/dev/null)"
+}
+
 CASES="t01_unmodified_applies t02_fork_kept_when_upstream_unchanged t02b_deleted_file_is_readd_and_yes_never_readds
 t03_clean_merge_keeps_local_lines t04_conflict_keeps_local t04b_rerun_after_partial_keeps_merging
 t04c_no_terminal_never_overwrites t04d_edited_merge_survives_a_rerun t04e_unanswered_gitignore_prompt_adds_nothing
@@ -3216,7 +3272,8 @@ t71_refused_undo_changes_nothing t72_forged_manifest_never_touches_an_overlay_ru
 t74_undo_after_the_commit_and_a_later_edit_refuses t75_resolve_refuses_a_merged_file_back_to_its_base
 t76_merged_file_edited_before_resolve_needs_one_replan t77_plan_check_after_the_stamp_says_complete
 t78_old_update_ps1_is_replaced_floored_or_kept_with_a_warning t79_recover_forks_never_restores_an_old_updater
-t80_relative_source_from_a_subdirectory t81_commands_in_powershell_form_through_update_ps1"
+t80_relative_source_from_a_subdirectory t81_commands_in_powershell_form_through_update_ps1
+t82_msys_argument_conversion_changes_nothing"
 
 echo "scripts/update.sh three-way merge (R1-04), agent mode, undo and rollback (R1-05)"
 for t in $CASES; do

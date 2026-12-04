@@ -6,7 +6,10 @@
 #   t01  every parameter's option, in update.sh's order whatever order they come in (a stub
 #        update.sh writes its argv); -Source is -SourceDir; -Without joins a list; a switch set to
 #        false passes nothing; a relative -SourceDir is resolved from the current location, and
-#        update.sh starts in the install root
+#        update.sh starts in the install root; also from a path with [ ] and from a directory named
+#        con, where Windows PowerShell 5.1 can start in its own program directory (run there, and run
+#        as 5.1 starts there, through a shim started with -File); on Windows a con run may instead
+#        stop with exit 1, naming the directory, before update.sh runs
 #   t02  update.sh's exit code comes back unchanged, 0 to 6; its stdout and stderr stay apart
 #   t03  values reach update.sh intact: paths with spaces, quotes, [1], non-ASCII and non-BMP
 #        letters and U+FF02; *, {a,b}, ~, @file and a URL with ?, &, %, !, $ and a backtick
@@ -26,7 +29,9 @@
 #   t07  the floor marker: update.ps1 holds update.sh's UPDATER_MARK_PS1 and v0.19.0's does not
 #        (the tag must be here); a release that ships it gets a floor row, this one an add row
 #   t08  update.ps1 is ASCII-only without a BOM; on Windows every argument goes in double quotes
-# Runs under Windows PowerShell 5.1 and pwsh 7, and under the tr-TR culture.
+# Runs under Windows PowerShell 5.1 and pwsh 7, and under the tr-TR culture. Only t01 names a
+# fixture directory con: Windows reserves that device name, and Windows PowerShell may not start
+# in such a directory or enter it.
 #
 # Run:  pwsh -NoProfile -File tests/test_update_merge.ps1   (or: powershell -NoProfile -File ...)
 # Exit 0 = all assertions passed, 1 = a failure (printed above). Keep this file ASCII-only.
@@ -82,9 +87,21 @@ function Write-Text([string]$path, [string]$text) {
 }
 function Read-Text([string]$path) { if ([IO.File]::Exists($path)) { return [IO.File]::ReadAllText($path, $utf8).Replace("`r", '') }; return $null }
 function Remove-Work([string]$dir) {
-    # git writes its objects read-only, which Windows will not delete as they are.
+    # git writes its objects read-only, which Windows will not delete as they are. A link (a
+    # junction, a symbolic link) is removed itself and never walked into: what it points at is
+    # not the suite's (t05 links Git's own usr/), and .NET's recursive delete fails on a junction.
     if (-not [IO.Directory]::Exists($dir)) { return }
-    foreach ($f in [IO.Directory]::GetFiles($dir, '*', [IO.SearchOption]::AllDirectories)) { [IO.File]::SetAttributes($f, [IO.FileAttributes]::Normal) }
+    $todo = New-Object System.Collections.Generic.Stack[string]
+    $todo.Push($dir)
+    while ($todo.Count -gt 0) {
+        $d = $todo.Pop()
+        foreach ($f in [IO.Directory]::GetFiles($d)) { [IO.File]::SetAttributes($f, [IO.FileAttributes]::Normal) }
+        foreach ($s in [IO.Directory]::GetDirectories($d)) {
+            if (([IO.File]::GetAttributes($s) -band [IO.FileAttributes]::ReparsePoint) -eq 0) { $todo.Push($s) }
+            elseif ($onWindows) { [IO.Directory]::Delete($s) }
+            else { [IO.File]::Delete($s) }
+        }
+    }
     [IO.Directory]::Delete($dir, $true)
 }
 function Get-Listing([string]$dir) {
@@ -159,7 +176,7 @@ $stubText = @'
 # A stand-in for a v0.20.0+ update.sh (it names sumela_record_write) that records how it was run.
 d="$(cd "$(dirname "$0")" && pwd)"
 for a in "$@"; do printf '%s\n' "$a"; done > "$d/argv.txt"
-cat ./root.txt > "$d/cwd.txt" 2>/dev/null || echo "not the install root" > "$d/cwd.txt"
+cat ./root.txt > "$d/cwd.txt" 2>/dev/null || echo "not the install root: $(pwd -W 2>/dev/null || pwd -P)" > "$d/cwd.txt"
 if [ -t 0 ]; then echo terminal > "$d/stdin.txt"; else echo no-terminal > "$d/stdin.txt"; cat > "$d/stdin-bytes"; fi
 echo "stub stdout"
 echo "stub stderr" >&2
@@ -183,7 +200,7 @@ function Clear-Stub([string]$rel) { foreach ($n in @('argv.txt', 'cwd.txt', 'std
 function Join-Lines([string[]]$l) { return [string]::Join("`n", $l) }
 
 function t01_parameter_map {
-    $rel = "$work/t01/rel"; $con = "$work/t01/con"
+    $rel = "$work/t01/rel"; $con = "$work/t01/consumer"
     New-StubRelease $rel; New-StubConsumer $con
     $stub = "$rel/scripts/update.ps1"
     $given = @('-AllowUntaggedSource', '-From', 'abc123', '-Stage', '-Take', 'merged', '-Status', '-Yes', '-RollbackTo', '0.19.0',
@@ -217,10 +234,45 @@ function t01_parameter_map {
     Invoke-Proc -Exe $psHost -ArgList @('-NoProfile', '-NonInteractive', '-Command', $cmd) -Dir $con
     RcIs 't01: called from PowerShell: exit 0' 0
     Same 't01: -Without joins its list; -Plan:$false passes nothing' (Join-Lines @('--without', 'schema,readd', '--status')) (Get-Argv $rel)
+
+    # Where Windows PowerShell 5.1 does not start in the directory it was started in, update.ps1
+    # goes back there. A consumer whose path holds [ ] (5.1 starts in its own program directory)
+    # and one named con, a device name (5.1 can start there too): under 5.1 the first run of each
+    # is that case; the second starts as 5.1 does, on every host, through a shim started with -File
+    # (so the command line names update.ps1) that moves to the program directory and runs it.
+    # Only for con, and only on Windows, may a run instead find that no process starts there, or
+    # stop with exit 1 because the host cannot enter it, naming it, before update.sh runs: that is
+    # safe too.
+    $shim = "$work/start-elsewhere.ps1"
+    Write-Text $shim "param([string]`$Script, [string]`$Location)`nSet-Location -LiteralPath `$Location`n& `$Script @args`nexit `$LASTEXITCODE`n"
+    $hostDir = [IO.Path]::GetDirectoryName($psHost)
+    foreach ($case in @(@('a path with [ ]', "$work/t01/c[1]/consumer", '../../rel'), @('a consumer named con', "$work/t01/con", '../rel'))) {
+        $what = $case[0]; $dir = $case[1]
+        $mayRefuse = $onWindows -and $dir.EndsWith('/con', $ord)
+        try { New-StubConsumer $dir }
+        catch { if ($mayRefuse) { Write-Host "  SKIP  t01: ${what}: this Windows cannot make one ($($_.Exception.Message))"; continue }; throw }
+        foreach ($how in @('started in', 'run from where Windows PowerShell 5.1 starts in')) {
+            Clear-Stub $rel
+            $label = "t01: $how $what"
+            $argList = @('-NoProfile', '-NonInteractive', '-File', $stub, '-SourceDir', $case[2], '-Status')
+            if ($how -ne 'started in') { $label += ' (its program directory)'; $argList = @('-NoProfile', '-NonInteractive', '-File', $shim, $stub, $hostDir, '-SourceDir', $case[2], '-Status') }
+            try { Invoke-Proc -Exe $psHost -ArgList $argList -Dir $dir }
+            catch { if ($mayRefuse) { Write-Host "  SKIP  ${label}: no process starts there on this Windows ($($_.Exception.Message))"; continue }; throw }
+            if ($mayRefuse -and ($script:err.IndexOf('update.ps1: cannot go back to ', $ord) -ge 0)) {
+                Has "${label}: this Windows cannot enter it, and update.ps1 stops, naming it" $script:err.Replace('\', '/') '/t01/con, the directory it was started in: '
+                RcIs 't01: ... exit 1' 1
+                NotRun 't01: ... before update.sh runs' $rel
+                continue
+            }
+            RcIs "${label}: exit 0" 0
+            Same 't01: ... a relative -SourceDir is resolved from the consumer' (Join-Lines @('--source', $rel, '--status')) (Get-Argv $rel)
+            Same 't01: ... and update.sh starts in its install root' 'install root' (Get-Stub $rel 'cwd.txt')
+        }
+    }
 }
 
 function t02_exit_codes {
-    $rel = "$work/t02/rel"; $con = "$work/t02/con"
+    $rel = "$work/t02/rel"; $con = "$work/t02/consumer"
     New-StubRelease $rel; New-StubConsumer $con
     foreach ($code in 0..6) {
         Write-Text "$rel/scripts/rc" ([string]$code)
@@ -249,7 +301,7 @@ function t03_special_values {
 }
 
 function t04_stdin_reaches_update_sh {
-    $rel = "$work/t04/rel"; $con = "$work/t04/con"
+    $rel = "$work/t04/rel"; $con = "$work/t04/consumer"
     New-StubRelease $rel; New-StubConsumer $con
     Invoke-Wrapper -Dir $con -Script "$rel/scripts/update.ps1" -Stdin "an answer $([char]0x00E9)`nand a second line`n"
     Same 't04: with stdin redirected, update.sh sees no terminal' 'no-terminal' (Get-Stub $rel 'stdin.txt')
@@ -264,7 +316,7 @@ function t04_stdin_reaches_update_sh {
 }
 
 function t05_refusals {
-    $rel = "$work/t05/rel"; $con = "$work/t05/con"
+    $rel = "$work/t05/rel"; $con = "$work/t05/consumer"
     New-StubRelease $rel; New-StubConsumer $con
     $stub = "$rel/scripts/update.ps1"
     $before = Get-Listing $con
@@ -298,7 +350,7 @@ function t05_refusals {
     [IO.File]::WriteAllText("$crlf/scripts/update.sh", ([IO.File]::ReadAllText("$crlf/scripts/update.sh", $utf8)).Replace("`n", "`r`n"), $utf8)
     Invoke-Wrapper -Dir $con -Script "$crlf/scripts/update.ps1" -WArgs @('-Plan')
     RcIs 't05: an update.sh with CRLF line ends: exit 1' 1
-    Has 't05: ... named, with the remedy' $script:err "has CRLF line ends (checked out with core.autocrlf=true?), which bash cannot run; nothing was run."
+    Has 't05: ... named, with the remedy' $script:err "has CRLF line ends (checked out with core.autocrlf=true, before developer step 0.20.0-03?); nothing was run: update.ps1 runs update.sh and its library only in their LF form, the one every bash runs."
     Has 't05: ... the remedy: the LF re-checkout, run directly (the shared ledger may already hold 0.20.0-03)' $script:err 'Check the framework''s scripts out again with LF line ends, in every worktree: powershell -NoProfile -File scripts/lib/sumela-eol.ps1 -Recheckout -AllWorktrees (it needs the LF pins that migration step 0.20.0-02 adds to .gitattributes).'
     Has 't05: ... or the release clone''s updater' $script:err 'Or run a release clone''s update.ps1 with -SourceDir <release clone> instead.'
     NotRun 't05: ... and it never ran' $crlf
@@ -351,11 +403,16 @@ function Test-WindowsGitLayouts([string]$rel, [string]$con, [string]$stub) {
     $fake = "$work/t05/fakegit"; $fakeExec = "$fake/mingw64/libexec/git-core"
     [void][IO.Directory]::CreateDirectory($fakeExec)
     New-Item -ItemType Junction -Path "$fake/usr" -Target $realUsr | Out-Null
-    Write-Text "$fbin/git.cmd" ("@echo " + $fakeExec.Replace('/', '\') + "`r`n")
-    Clear-Stub $rel
-    Invoke-Wrapper -Dir $con -Script $stub -WArgs @('-Status') -Env @{ PATH = "$($fbin.Replace('/', '\'));$sys" }
-    RcIs 't05: Git Bash''s usr/bin/bash.exe runs when bin/bash.exe is missing' 0
-    Same 't05: ... with its tools on PATH' '--status' (Get-Argv $rel)
+    try {
+        Write-Text "$fbin/git.cmd" ("@echo " + $fakeExec.Replace('/', '\') + "`r`n")
+        Clear-Stub $rel
+        Invoke-Wrapper -Dir $con -Script $stub -WArgs @('-Status') -Env @{ PATH = "$($fbin.Replace('/', '\'));$sys" }
+        RcIs 't05: Git Bash''s usr/bin/bash.exe runs when bin/bash.exe is missing' 0
+        Same 't05: ... with its tools on PATH' '--status' (Get-Argv $rel)
+    } finally {
+        # The junction only (a non-recursive delete removes the link, never Git's usr/ it points at).
+        if ([IO.Directory]::Exists("$fake/usr")) { [IO.Directory]::Delete("$fake/usr") }
+    }
     # A layout with neither: named.
     $none = "$work/t05/nogit/mingw64/libexec/git-core"; [void][IO.Directory]::CreateDirectory($none)
     Write-Text "$fbin/git.cmd" ("@echo " + $none.Replace('/', '\') + "`r`n")
@@ -432,6 +489,7 @@ function t06_real_update_sh {
     [void][IO.Directory]::CreateDirectory($d)
     $repo = $repoRoot.Replace('\', '/')
     if (-not (Invoke-Fixture 'v0.19.0''s update.ps1' @('old-ps1', $repo, $old))) { return }
+    $script:oldPs1 = $old   # t07 reads it, whatever fails below
     if (-not (Invoke-Fixture 'the upstream' @('upstream', $up, $repo, $wrapper.Replace('\', '/')))) { return }
     if (-not (Invoke-Fixture 'the upstream with an old update.ps1' @('upstream', $fup, $repo, $old))) { return }
     foreach ($c in @('c1', 'c2', 'c3')) { if (-not (Invoke-Fixture "consumer $c" @('consumer', "$d/$c", $up))) { return } }
@@ -488,7 +546,6 @@ function t06_real_update_sh {
     Invoke-Wrapper -Dir "$d/c4" -WArgs @('-SourceDir', $fup, '-Plan')
     RcIs 't07: -Plan of a release with a v0.19-shaped update.ps1: exit 0' 0
     Same 't07: ... its update.ps1 is a floor row' 'floor' (Get-Row "$d/c4" 'scripts/update.ps1')
-    $script:oldPs1 = $old
 }
 
 function t07_floor_marker {

@@ -10,12 +10,40 @@
     Non-ASCII output characters are built from char codes.
 #>
 
-$root = (Get-Location).Path
-while ((-not (Test-Path (Join-Path $root ".sumela"))) -and ($root -ne (Split-Path $root -Parent)) -and $root) {
-    $root = Split-Path $root -Parent
+# Windows PowerShell 5.1 does not always start in the directory it is started in. It reads that
+# path as a wildcard pattern: with [ or ] in it, 5.1 starts in its own program directory, in
+# another directory the pattern matches, or elsewhere. A path whose last part is a device name
+# (con, nul, aux, prn, com1, lpt1 and the like) can leave it in its program directory too. The
+# process directory still names the right one. When the command line started this script (it
+# names the script), go back there, and stop if that fails. A location asked for with pwsh 7's
+# -WorkingDirectory (-wd) is kept. So is a running session's when it calls this script, unless
+# that session's own command line names this script too (-NoExit -File, or the ISE opened on
+# the file): then the session goes back to the directory it was started in.
+$sumelaStartDir = [Environment]::CurrentDirectory
+$sumelaCase = [StringComparison]::Ordinal
+if ([IO.Path]::DirectorySeparatorChar -eq '\') { $sumelaCase = [StringComparison]::OrdinalIgnoreCase }
+foreach ($sumelaArg in [Environment]::GetCommandLineArgs()) {
+    $sumelaKey = $sumelaArg.TrimStart('-', '/').ToLowerInvariant()
+    if (($sumelaKey.Length -ge 2) -and ($sumelaKey.Length -lt $sumelaArg.Length) -and (($sumelaKey -eq 'wd') -or 'workingdirectory'.StartsWith($sumelaKey, [StringComparison]::Ordinal))) { break }
+    try { $sumelaSelf = [string]::Equals([IO.Path]::GetFullPath([IO.Path]::Combine($sumelaStartDir, $sumelaArg)), [IO.Path]::GetFullPath($PSCommandPath), $sumelaCase) } catch { continue }
+    if (-not $sumelaSelf) { continue }
+    if (-not [string]::Equals((Get-Location -PSProvider FileSystem).ProviderPath.TrimEnd('\', '/'), $sumelaStartDir.TrimEnd('\', '/'), $sumelaCase)) {
+        try { Set-Location -LiteralPath $sumelaStartDir -ErrorAction Stop }
+        catch { [Console]::Error.WriteLine([IO.Path]::GetFileName($PSCommandPath) + ': cannot go back to ' + $sumelaStartDir + ', the directory it was started in: ' + $_.Exception.Message); exit 1 }
+    }
+    break
 }
-if (-not (Test-Path (Join-Path $root ".sumela"))) { Write-Host "status: no .sumela/ found from here upward."; exit 0 }
-Set-Location $root
+
+# The install root, through [IO.Path] and [IO.Directory], and every path below it -LiteralPath: a
+# cmdlet's -Path reads [ ] in a directory name as a wildcard.
+$root = (Get-Location -PSProvider FileSystem).ProviderPath
+while (-not [IO.Directory]::Exists([IO.Path]::Combine($root, '.sumela'))) {
+    $up = [IO.Path]::GetDirectoryName($root)
+    if ([string]::IsNullOrEmpty($up)) { break }
+    $root = $up
+}
+if (-not [IO.Directory]::Exists([IO.Path]::Combine($root, '.sumela'))) { Write-Host "status: no .sumela/ found from here upward."; exit 0 }
+Set-Location -LiteralPath $root
 
 $scriptsDir = Join-Path $root "scripts"
 $wikiPath = if ($env:WIKI_PATH) { $env:WIKI_PATH } else { "docs/second-brain/wiki" }
@@ -41,15 +69,15 @@ Write-Host "SumelaOS status  ($root)"
 # --- 1. Version + governance ------------------------------------------------
 Section "Framework"
 $verPath = Join-Path $root ".sumela/VERSION"
-if (Test-Path $verPath) {
-    $ver = (Get-Content $verPath | Select-Object -First 1).Trim()
+if (Test-Path -LiteralPath $verPath) {
+    $ver = (Get-Content -LiteralPath $verPath | Select-Object -First 1).Trim()
     Info "version $ver  (to upgrade: ask your agent to follow the release's scripts/sumela-migrations/README.md)"
 } else {
     Attn ".sumela/VERSION missing $dash restore it from git: git checkout -- .sumela/VERSION"
 }
 $agents = Join-Path $root "AGENTS.md"
-if (Test-Path $agents) {
-    $gm = Select-String -Path $agents -Pattern '^\s*governance:\s*(solo|team)' -AllMatches | Select-Object -First 1
+if (Test-Path -LiteralPath $agents) {
+    $gm = Select-String -LiteralPath $agents -Pattern '^\s*governance:\s*(solo|team)' -AllMatches | Select-Object -First 1
     if ($gm) { Info ("governance: " + $gm.Matches[0].Groups[1].Value + "  (AGENTS.md " + [char]0xA7 + "8)") }
     else { Info "governance mode not declared in AGENTS.md" }
 }
@@ -111,7 +139,7 @@ if (Test-Path -LiteralPath $migPs) {
 # --- 2. Structure -----------------------------------------------------------
 Section "Structure"
 $validator = Join-Path $scriptsDir "validate-structure.sh"
-if ((Test-Path $validator) -and $haveBash) {
+if ((Test-Path -LiteralPath $validator) -and $haveBash) {
     $out = & bash $validator 2>&1
     $rc = $LASTEXITCODE
     $summary = ($out | Select-String -Pattern 'All .* checks passed|check.* failed|FAIL' | Select-Object -Last 1)
@@ -124,7 +152,7 @@ if ((Test-Path $validator) -and $haveBash) {
 # --- 3. Skill registry drift ------------------------------------------------
 Section "Skill registry"
 $reconcile = Join-Path $scriptsDir "reconcile-registry.py"
-if ((Test-Path $reconcile) -and $havePy3) {
+if ((Test-Path -LiteralPath $reconcile) -and $havePy3) {
     $regOut = & python3 $reconcile --check 2>&1
     if ($LASTEXITCODE -eq 0) {
         Ok "SKILL_REGISTRY.md in sync with skills on disk"
@@ -169,7 +197,7 @@ if (Test-Path -LiteralPath $parityPs) {
 # --- Shared rules (monorepo / org) ------------------------------------------
 Section "Shared rules"
 $shr = Join-Path $scriptsDir "sync-shared-rules.py"
-if ((Test-Path $shr) -and $havePy3) {
+if ((Test-Path -LiteralPath $shr) -and $havePy3) {
     $shrOut = & python3 $shr --check 2>&1 | Out-String
     if ($shrOut -match 'no \.sumela-shared/rules') {
         Info "no org-shared rules configured (.sumela-shared/rules/ above this install)"
@@ -187,7 +215,7 @@ if ((Test-Path $shr) -and $havePy3) {
 Section "IDE mirrors"
 $conf = Join-Path $root ".sumela/mirrors.conf"
 $syncPs = Join-Path $scriptsDir "sync-mirrors.ps1"
-if ((Test-Path $conf) -and (Test-Path $syncPs)) {
+if ((Test-Path -LiteralPath $conf) -and (Test-Path -LiteralPath $syncPs)) {
     & $syncPs -Check *> $null
     if ($LASTEXITCODE -eq 0) { Ok "all configured mirrors match .sumela/sumela-prompt.md" }
     else {
@@ -200,9 +228,9 @@ if ((Test-Path $conf) -and (Test-Path $syncPs)) {
 # --- 5. Improvement queue ---------------------------------------------------
 Section "Improvement queue"
 $qdir = Join-Path $root "$wikiPath/_improvement-queue"
-if (Test-Path $qdir) {
+if (Test-Path -LiteralPath $qdir) {
     # Only open signals: applied, rejected and superseded entries stay in the queue.
-    $pending = @(Get-ChildItem -Path $qdir -Filter 'IMP-*.md' -File -ErrorAction SilentlyContinue |
+    $pending = @(Get-ChildItem -LiteralPath $qdir -Filter 'IMP-*.md' -File -ErrorAction SilentlyContinue |
         Select-String -Pattern '^status: pending' -CaseSensitive -List).Count
     if ($pending -gt 0) { Attn "$pending pending signal(s) $dash review with /evolve" }
     else { Ok "no pending signals" }
@@ -227,13 +255,13 @@ if ($isGit) {
     $expected = if ($instRel) { "$instRel/.sumela/git-hooks" } else { ".sumela/git-hooks" }
     $regEntry = if ($instRel) { $instRel } else { "." }
     $hpLeaf = if ($hp) { ($hp -split '/')[-1] } else { "" }
-    if (-not (Test-Path (Join-Path $root ".sumela/git-hooks"))) {
+    if (-not (Test-Path -LiteralPath (Join-Path $root ".sumela/git-hooks"))) {
         Info "no .sumela/git-hooks present $dash skipped"
     } elseif ($hp -eq $expected) {
         Ok "core.hooksPath = $hp (validation + memory-sync active)"
     } elseif ($hpLeaf -eq ".sumela-hooks") {
         $installsFile = Join-Path $gitRoot ".sumela-hooks/installs"
-        if ((Test-Path $installsFile) -and ((Get-Content $installsFile) -contains $regEntry)) {
+        if ((Test-Path -LiteralPath $installsFile) -and ((Get-Content -LiteralPath $installsFile) -contains $regEntry)) {
             Ok "core.hooksPath = $hp (multi-install dispatcher; this install registered)"
         } else {
             Attn "dispatcher active but this install isn't registered $dash fix: $psRun scripts/setup.ps1 -HooksOnly (or run /onboardSumela)"
@@ -258,8 +286,8 @@ if (Get-Command gitleaks -ErrorAction SilentlyContinue) {
 # --- 8. Memory plugins ------------------------------------------------------
 Section "Memory plugins"
 $plugDir = Join-Path $root ".sumela/memory-plugins"
-if (Test-Path $plugDir) {
-    $names = @(Get-ChildItem -Path $plugDir -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+if (Test-Path -LiteralPath $plugDir) {
+    $names = @(Get-ChildItem -LiteralPath $plugDir -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
     if ($names.Count -gt 0) { Info ("installed: " + ($names -join " ")) }
     else { Info "no memory plugins installed (optional)" }
 } else {
@@ -269,8 +297,8 @@ if (Test-Path $plugDir) {
 # Extra documentation ingest dirs (project-configured; default none).
 $resolver = Join-Path $plugDir "qdrant-session-memory/scripts/resolve-ingest-dirs.py"
 $py = Get-Command python3 -ErrorAction SilentlyContinue
-if ((Test-Path $resolver) -and $py) {
-    Push-Location $root
+if ((Test-Path -LiteralPath $resolver) -and $py) {
+    Push-Location -LiteralPath $root
     $extra = @(& $py.Source $resolver 2>$null | Where-Object { $_ -ne "" })
     Pop-Location
     if ($extra.Count -gt 0) { $extra | ForEach-Object { Ok "extra ingest dir: $_" } }

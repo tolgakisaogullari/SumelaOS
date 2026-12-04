@@ -148,11 +148,12 @@ jobs:
         env: { SUMELA_FIXTURE_LOG_DIR: "${{ runner.temp }}/fixture-logs/git-bash" }
         run: |
           case "$(uname -s)" in MINGW*|MSYS*) ;; *) echo "::error::This step needs Git Bash; uname -s is $(uname -s)"; exit 1 ;; esac
-          # This checkout itself used core.autocrlf=true. bash cannot run a script checked out with
-          # CRLF line endings, and .gitattributes pins scripts and hooks to LF: name any it missed.
+          # This checkout itself used core.autocrlf=true. bash in WSL, Linux or macOS cannot run a script
+          # checked out with CRLF line endings (Git Bash can), and .gitattributes pins scripts and
+          # hooks to LF: name any it missed.
           crlf="$(git ls-files --eol -- '*.sh' '.sumela/git-hooks/' ':!*.md' | awk -F '\t' '$1 ~ /w\/(crlf|mixed)/ { print $2 }')"
           if [ -n "$crlf" ]; then
-            echo "::error::Checked out with CRLF line endings, which bash cannot run. Pin them to LF in .gitattributes:"
+            echo "::error::Checked out with CRLF line endings, which bash in WSL, Linux or macOS cannot run. Pin them to LF in .gitattributes:"
             printf '%s\n' "$crlf"
             exit 1
           fi

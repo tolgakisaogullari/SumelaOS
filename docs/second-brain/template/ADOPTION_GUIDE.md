@@ -436,9 +436,10 @@ Give your agent this one line, with the version you want:
 > before each consent step, verify every step, and open one PR.
 
 **On Windows, first:** install Git for Windows; the PowerShell updater runs the bash updater
-through its Git Bash. If PowerShell blocks scripts (the default on Windows clients; see
-`Get-ExecutionPolicy -List`), the agent runs the bash commands through Git Bash, or asks you
-to allow `RemoteSigned` for your user. It never uses `-ExecutionPolicy Bypass`.
+through its Git Bash. If Windows PowerShell blocks scripts (the default on Windows clients; see
+`powershell -NoProfile -Command Get-ExecutionPolicy -List`, since pwsh 7 keeps a policy of its
+own), the agent runs the bash commands through Git Bash, or asks you to allow `RemoteSigned` for
+your user in Windows PowerShell. It never uses `-ExecutionPolicy Bypass`.
 
 **What it asks you.** The agent works in a separate worktree on a new upgrade branch, and asks
 before every step that changes something:

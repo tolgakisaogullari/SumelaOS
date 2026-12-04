@@ -28,15 +28,20 @@ skipped version's steps in order, and one pull request.
 `bash scripts/sumela-migrate.sh <command>` for developer steps. Run every command from the
 project's checkout (the runner finds the main checkout and the upgrade worktree itself).
 
-0. **Windows only.** Run `Get-ExecutionPolicy -List`. When scripts are blocked (the Windows
-   client default is Restricted), run the bash runner through Git Bash for every command:
+0. **Windows only.** Read Windows PowerShell's execution policy, the one the `powershell`
+   commands here run under: `powershell -NoProfile -Command Get-ExecutionPolicy -List`. pwsh 7
+   keeps a policy of its own, so ask `powershell`, not `pwsh`. When scripts are blocked (the
+   first scope that is not Undefined says Restricted or AllSigned; the Windows client default is
+   Restricted), run the bash runner through Git Bash for every command:
    `"<git --exec-path>/../../../bin/bash.exe" <tmp>/scripts/sumela-migrate.sh <command>` (or
    `…/usr/bin/bash.exe`; never `bash` from PATH, which may be WSL). Each step then runs its bash
-   line. Or offer to set `RemoteSigned` for the current user
-   (`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, after the user agrees). Never use
-   `-ExecutionPolicy Bypass`. An older `update.ps1` cannot be stopped from overwriting forks
-   before it applies; if one ran and its result was committed, step 8 recovers them
-   (`-RecoverForks`).
+   line. Or offer to set `RemoteSigned` for the current user in Windows PowerShell and, once the
+   user agrees, run
+   `powershell -NoProfile -Command "Set-ExecutionPolicy -Scope CurrentUser RemoteSigned -Force"`
+   (`-Force` skips its yes/no question, which your shell may not be able to answer). Then read
+   the policy again: one set by Group Policy still wins. Never use `-ExecutionPolicy Bypass`. An
+   older `update.ps1` cannot be stopped from overwriting forks before it applies; if one ran and
+   its result was committed, step 8 recovers them (`-RecoverForks`).
 1. **Clone.** `GIT_ALLOW_PROTOCOL=https:ssh:git git clone <url> <tmp>`, where `<url>` is the
    project's upstream: the first line of `.sumela/upstream.conf` that is neither blank nor a
    `#` comment, else the framework's own repository,

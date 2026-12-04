@@ -983,12 +983,13 @@ else
 fi
 
 # LF line ends for the framework's own scripts and hooks: a CRLF checkout (Git for Windows'
-# default core.autocrlf=true) leaves bash unable to run them. The lines are the SINGLE SOURCE
-# scripts/lib/sumela-gitattributes.list, written in its order under one marker; setup.ps1 writes
-# the same lines and migration step 0.20.0-02 adds them to an existing install. Each line is
-# matched whole (CRs ignored), so a re-run adds nothing and a line the project already has is
-# not repeated. A later release adds the wiki's own LF line to this block.
-GITATTR_EOL_MARKER="# SumelaOS — LF line ends for framework files: bash cannot run a script or hook checked out with CRLF"
+# default core.autocrlf=true) leaves bash in WSL, Linux or macOS unable to run them (Git Bash
+# runs them). The lines are the SINGLE SOURCE scripts/lib/sumela-gitattributes.list, written in
+# its order under one marker; setup.ps1 writes the same lines and migration step 0.20.0-02 adds
+# them to an existing install. Each line is matched whole (CRs ignored), so a re-run adds nothing
+# and a line the project already has is not repeated. A later release adds the wiki's own LF line
+# to this block.
+GITATTR_EOL_MARKER="# SumelaOS — LF line ends for framework files: bash in WSL, Linux or macOS cannot run them with CRLF"
 _ga_list="$SCRIPT_DIR/lib/sumela-gitattributes.list"
 if [ ! -f "$_ga_list" ]; then
   warn "scripts/lib/sumela-gitattributes.list missing — skipping the line-ending rules"
@@ -1120,15 +1121,23 @@ fi
 # Qdrant/Ollama/graphify by hand. setup-memory.sh closes that: it auto-installs the
 # cheap/safe deps (pip) and confirms-and-runs the invasive ones (start Qdrant via
 # Docker, pull the Ollama model, install the graphify CLI), leaving no manual homework.
+# When it fails (exit not 0: no python3, say), setup says so and names the command that runs it
+# again, then goes on: memory is optional, so this is a warning like the other optional parts'
+# and setup's exit code stays as it was (setup.ps1 does the same).
 if [ ${#PLUGINS[@]} -gt 0 ] && [ -f scripts/setup-memory.sh ] && [ -z "${SUMELA_SKIP_MEMORY_SETUP:-}" ]; then
   MEM_LIST="$(IFS=,; echo "${PLUGINS[*]}")"; MEM_LIST="$(echo "$MEM_LIST" | tr -d ' ')"
   info "Setting up the memory runtime (auto-installs safe deps; asks before invasive steps)..."
+  _mem_rc=0
   if [ "$NON_INTERACTIVE" = true ]; then
     # CI/automation: never start services silently — print exact commands instead.
-    bash scripts/setup-memory.sh --plugins "$MEM_LIST" --non-interactive || true
+    bash scripts/setup-memory.sh --plugins "$MEM_LIST" --non-interactive || _mem_rc=$?
   else
-    bash scripts/setup-memory.sh --plugins "$MEM_LIST" || true
+    bash scripts/setup-memory.sh --plugins "$MEM_LIST" || _mem_rc=$?
   fi
+  if [ "$_mem_rc" -ne 0 ]; then
+    warn "Memory setup did not finish (setup-memory.sh exited $_mem_rc). Run it again: bash scripts/setup-memory.sh --plugins \"$MEM_LIST\""
+  fi
+  unset _mem_rc
 fi
 
 # =============================================================================

@@ -2,9 +2,10 @@
 # -----------------------------------------------------------------------------
 # tests/test_setup_gitattributes.sh — setup pins the framework's scripts and hooks to LF.
 #
-# Git for Windows checks text out with CRLF by default (core.autocrlf=true), and bash cannot run a
-# CRLF script or an extension-less hook ("env: bash\r"). setup.sh and setup.ps1 write the lines of
-# scripts/lib/sumela-gitattributes.list into the project's .gitattributes (follow-up B.8).
+# Git for Windows checks text out with CRLF by default (core.autocrlf=true). Git Bash runs a CRLF
+# script, but bash in WSL, Linux or macOS cannot run one or an extension-less hook ("env: bash\r").
+# setup.sh and setup.ps1 write the lines of scripts/lib/sumela-gitattributes.list into the
+# project's .gitattributes (follow-up B.8).
 #
 #   t_list_pins_every_framework_script   under the list's lines alone, every tracked shell script
 #                                        of the framework (a *.sh, or a file with a shell shebang,
@@ -45,7 +46,7 @@ export SUMELA_SKIP_MEMORY_SETUP=1 QDRANT_HOST=127.0.0.1 QDRANT_PORT=1
 export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=t@example.com
 g() { git -c commit.gpgsign=false -c core.hooksPath="$WORK/no-hooks" -c init.defaultBranch=main "$@"; }
 PWSH="$(command -v pwsh 2>/dev/null || true)"
-MARKER="# SumelaOS — LF line ends for framework files: bash cannot run a script or hook checked out with CRLF"
+MARKER="# SumelaOS — LF line ends for framework files: bash in WSL, Linux or macOS cannot run them with CRLF"
 
 [ -f "$LIST" ] || { echo "FAIL: $LIST missing"; exit 1; }
 list_lines() { tr -d '\r' < "$LIST" | grep -vE '^[[:space:]]*(#|$)'; }
