@@ -21,6 +21,13 @@
 #                                            the release (exit 5) that clone is removed, never a
 #                                            --source checkout
 #   t_real_v019_updater_with_yes_handed_off  the same with --yes
+#   t_real_v019_updater_handed_off_to_a_candidate  the release's tag is only its annotated candidate
+#                                            v<target>-rc.1, in a full clone checked out (detached)
+#                                            at it: the real v0.19.0 updater, with --source (and
+#                                            --yes), is handed off and the plan says it installs a
+#                                            release candidate; through --repo, the old updater's
+#                                            own depth-1 clone never picks the candidate (it plans
+#                                            the newest release, which is the installed one)
 #   t_setup_sourcing_unaffected              setup.sh sources the same library, SRC and ROOT set
 #                                            included: it still reconciles the .gitignore
 #   t_new_updater_not_handed_off             the release's updater (it exports
@@ -302,6 +309,35 @@ if [ "$READY" = true ]; then
   old_run t2 in_dir "$WORK/t2/c" bash scripts/update.sh --source "$REL" --yes
   expect_handed_off "t2 --yes" "$c" "$d/log" "$rc" "$d/before"
 else skip "t_real_v019_updater_with_yes_handed_off (no v0.19.0 tag in this clone)"; fi
+
+# --- t_real_v019_updater_handed_off_to_a_candidate ---------------------------------------------
+echo "== t_real_v019_updater_handed_off_to_a_candidate"
+if [ "$READY" = true ]; then
+  # Before the release is tagged: its commit carries only the annotated candidate, checked out on
+  # purpose in a full clone (README step 1).
+  RELRC="$WORK/release-rc"
+  if g clone -q "$REL" "$RELRC" && g -C "$RELRC" tag -d "v$TARGET" > /dev/null && g -C "$RELRC" tag -a -m "v$TARGET-rc.1" "v$TARGET-rc.1" &&
+     g -C "$RELRC" -c advice.detachedHead=false checkout -q "v$TARGET-rc.1"; then
+    old_run t5 in_dir "$WORK/t5/c" bash scripts/update.sh --source "$RELRC"
+    expect_handed_off "t5 candidate" "$c" "$d/log" "$rc" "$d/before"
+    log_has "t5 candidate: the plan says it installs a release candidate" "$d/log" "Source:   v$TARGET-rc.1, a release candidate"
+    old_run t5y in_dir "$WORK/t5y/c" bash scripts/update.sh --source "$RELRC" --yes
+    expect_handed_off "t5 candidate --yes" "$c" "$d/log" "$rc" "$d/before"
+    log_has "t5 candidate --yes: the plan says it installs a release candidate" "$d/log" "Source:   v$TARGET-rc.1, a release candidate"
+    # Without --source the old updater clones the default branch, depth 1: a candidate at its tip
+    # never counts there; the newest release of that origin is v0.19.0, the installed one.
+    mkdir -p "$WORK/t5r-tmp"
+    old_run t5r in_dir "$WORK/t5r/c" env PATH="$WORK/bin:$PATH" TMPDIR="$WORK/t5r-tmp" \
+      bash scripts/update.sh --repo "$(file_url "$RELRC")"
+    same "t5 candidate --repo: exit 2 (only the plan was written)" 2 "$rc"
+    [ "$rc" = 2 ] || tail_log "$d/log"
+    same "t5 candidate --repo: handed off once" 1 "$(handoffs "$d/log")"
+    expect_untouched "t5 candidate --repo" "$c" "$d/before"
+    log_has "t5 candidate --repo: the old updater's clone installs the newest release" "$d/log" "installing the newest release, v0.19.0"
+    log_has "t5 candidate --repo: ... which is the installed one" "$d/log" "Already on core version 0.19.0"
+    log_lacks "t5 candidate --repo: ... and nothing is installed" "$d/log" "Core updated"
+  else bad "t5: the candidate-only release clone (v$TARGET deleted, v$TARGET-rc.1 annotated, checked out detached)"; fi
+else skip "t_real_v019_updater_handed_off_to_a_candidate (no v0.19.0 tag in this clone)"; fi
 
 # --- t_setup_sourcing_unaffected ------------------------------------------------------------------
 echo "== t_setup_sourcing_unaffected"

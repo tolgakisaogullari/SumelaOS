@@ -6,6 +6,9 @@
 #   updater's exit 6, is attention too; complete is ok, unreadable is info), t_pending_steps_info (sumela-migrate.ps1 status; exit code unchanged;
 #   status writes nothing), t_parity_attention_names_fixer (sumela-registry-parity.ps1 -Check;
 #   unparseable-only names the hand fix), t_exit_code_unchanged_on_clean_fixture,
+#   t_governance_mode_as_setup_writes_it (the line setup renders from AGENTS.md.template is read,
+#   a plain governance: solo too, and no line gives the whole not-declared line with its section
+#   sign, as the bash twin prints it),
 #   t_advice_names_the_running_host (status.ps1's host selection evaluated for PSEdition Desktop,
 #   Core and none; no advice line names a host of its own; the cases above pin the form for the
 #   host this suite runs on), t_bracketed_path (every scripts/*.ps1 entry point carries the 5.1
@@ -217,6 +220,11 @@ function Get-Rows([string]$Text, [string]$Section) {
     }
     return [string]::Join($LF, $rows.ToArray())
 }
+function HasLine([string]$label, [string]$text, [string]$want) {
+    # <want> is one whole line of <text>
+    foreach ($l in $text.Split([char]10)) { if ([string]::Equals($l, $want, [StringComparison]::Ordinal)) { Ok $label; return } }
+    Bad "$label (wanted the line '$want' in:`n$text)"
+}
 function Get-AttentionCount([string]$Text) {
     return @($Text.Split([char]10) | Where-Object { $_.StartsWith('  attention ', [StringComparison]::Ordinal) }).Count
 }
@@ -376,6 +384,25 @@ try {
         $prev = $l
     }
     Same 'the sections, in order' 'Framework|Upgrade|Structure|Skill registry|Shared rules|IDE mirrors|Improvement queue|Git hooks|Secret scanning|Memory plugins' ([string]::Join('|', $titles.ToArray()))
+
+    Write-Host 't_governance_mode_as_setup_writes_it'
+    $i = $work + '/governance'; New-Install $i
+    # The line as setup renders it from the template: a template change breaks this case.
+    $tpl = [IO.File]::ReadAllLines((Join-Path $repoRoot 'AGENTS.md.template'))
+    $gl = @($tpl | Where-Object { $_.Contains('{{governance_mode}}') } | ForEach-Object { $_.Replace('{{governance_mode}}', 'team') } | Where-Object { $_ -match 'governance mode' })
+    Same 'the template renders one governance mode line' 1 $gl.Count
+    $sect = [string][char]0xA7
+    Write-Utf8 ($i + '/AGENTS.md') ('# Agents' + $LF + $LF + '## 8. Governance' + $LF + $LF + $gl[0] + $LF)
+    Invoke-Status $i
+    $rows = Get-Rows $out 'Framework'
+    HasLine 'setup''s governance line is read' $rows ('  info      governance: team  (AGENTS.md ' + $sect + '8)')
+    Hasnt '...and not reported as not declared' $rows 'not declared'
+    Write-Utf8 ($i + '/AGENTS.md') ('# Agents' + $LF + $LF + 'governance: solo' + $LF)
+    Invoke-Status $i
+    HasLine 'a plain governance: line is still read' (Get-Rows $out 'Framework') ('  info      governance: solo  (AGENTS.md ' + $sect + '8)')
+    Write-Utf8 ($i + '/AGENTS.md') ('# Agents' + $LF + $LF + 'No mode here.' + $LF)
+    Invoke-Status $i
+    HasLine 'no line: not declared, naming the section' (Get-Rows $out 'Framework') ('  info      governance mode not declared in AGENTS.md ' + $sect + '8')
 
     Write-Host 't_bracketed_path'
     # Every .ps1 under scripts/ is an entry point that a user, an agent, a migration step or another

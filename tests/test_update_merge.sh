@@ -88,7 +88,11 @@
 #   t25  --rollback-to installs the older release and keeps the v0.20.0+ updater (updater-floor)
 #   t26  a v0.19-shaped consumer (an old updater, 11 forks, a v1 record or none) stamps 0.20.0, 0 overwrites
 #   t33  --plan refuses when the base already has the release (exit 5); after an older updater's
-#        uncommitted pass it says how to set that pass aside before the merge
+#        uncommitted pass it says how to set that pass aside before the merge; a base whose version
+#        the fork point already had is no refusal: one the branch holds (and reverted below on
+#        purpose), also once it moves on by other commits, and one whose procedure ledger of that
+#        version the fork point holds too; one that gets the procedure's upgrade after the fork (a
+#        ledger the fork point lacks), or raises its version again, is
 #   t34  --recover-forks merges back forks an older updater overwrote and committed
 #   t35  --verify-applied checks the result (a tampered kept or merged file fails); --stage stages it
 #   t36  .sumela/.upgrade/ ignores itself, without the .gitignore reconcile
@@ -120,7 +124,8 @@
 #   t59  an install path holding a quote (Git Bash: through cygpath -m)
 #   t60  core.fileMode=false and a chmod that sets nothing: the bit goes to the index at --stage
 #   t61  --stage leaves out a gitignored path with a non-ASCII byte
-#   t62  --apply-plan never migrates the Qdrant collections; the plan names the command
+#   t62  --apply-plan never migrates the Qdrant collections; the plan says no step is needed (the
+#        pull hooks migrate them) and names the command
 #   t63  --resolve settles a carry row with keep, or drop
 #   t64  --apply-plan --without schema,readd declines both, and the result verifies
 #   t65  a plain re-run in a terminal resumes a partial upgrade (pty)
@@ -147,6 +152,25 @@
 #   t82  under MSYS2's argument conversion (a git stand-in on PATH), --recover-forks still reads the
 #        base release and --plan still sees a base that has the release: no <ref>:<path> argument
 #        reaches git in a form MSYS2 rewrites
+# Release candidates and the agent-facing texts (R1-15, v0.20.0-rc.2):
+#   t83  a full clone checked out (detached) at an annotated v<V>-rc.<n> installs that candidate, for a
+#        canary: the plan, plan.tsv and the stamp say so; once v<V> is tagged on the same commit the
+#        install is that release; a later build of v<V> is named with --plan --force, an older one
+#        with "nothing to do", and a depth-1 source that cannot show which says so and names a full clone
+#   t84  a lightweight, malformed or other version's candidate, one elsewhere in the clone, one at a
+#        branch tip, a candidate whose v<V> is another commit, and one at the HEAD of a depth-1 clone
+#        without an origin are refused (exit 1, nothing written), with the commands to run (quoted
+#        for PowerShell through update.ps1; a full clone, and the release's URL where there is no
+#        origin) and never --allow-untagged-source
+#   t85  a shallow clone never installs a candidate at its HEAD: it installs the newest release
+#   t86  the partial-apply text names --resolve, agent-first, before the terminal re-run
+#   t87  --verify-applied names and checks the rows you decided (merged, theirs), CRLF aside;
+#        decisions.tsv rows carry the CR-stripped blob as a fourth field
+#   t88  --help and -h print the usage, anywhere, every option's description in one column; an
+#        unknown option names --help and the running file
+#   t89  a decision of an earlier build of the same version (theirs, local, drop on rc.1) never fails
+#        --verify-applied after a later build (rc.2) wrote, kept or added that file: the file is
+#        checked as the later plan's row
 # The pty cases need python3 and a Unix pty: skipped otherwise. t28b's shallow part and t32 are
 # skipped on Windows (file:// to an MSYS path), and so is t37's run without Python (a PATH of links).
 #
@@ -1491,7 +1515,7 @@ t28b_untagged_source_refused_shallow_clone_resolves_release() {
   fx_consumer "$c" "$up" v0.19.0
   fx_update "$c" "$up" "$d/log1" --yes; rc=$?
   expect_rc "t28b: an untagged HEAD is refused (exit 1)" 1 "$rc" "$d/log1"
-  log_has "t28b: the run says why" "$d/log1" "which is not a release tag there"
+  log_has "t28b: the run says why" "$d/log1" "is neither the release tag v0.21.0"
   same "t28b: nothing is written" "0.19.0 " "$(ver_of "$c") $(git -C "$c" status --porcelain)"
   fx_update "$c" "$up" "$d/log2" --yes --allow-untagged-source; rc=$?
   expect_rc "t28b: --allow-untagged-source installs the HEAD commit" 0 "$rc" "$d/log2"
@@ -1993,6 +2017,54 @@ t33_plan_refuses_when_base_has_release_exit5() {
      git -C "$c" merge -q --ff-only origin/main >/dev/null 2>&1; then ok "t33: ... and with the printed stash command, git merge goes through"
   else bad "t33: ... and with the printed stash command, git merge goes through"; fi
   log_has "t33: ... (that command is printed)" "$d/l6" "stash push --include-untracked -m \"older SumelaOS updater\" -- .sumela scripts docs/second-brain/template"
+  # A branch that already holds its base and went below it on purpose (the migration procedure's
+  # revert of a VERSION commit made outside it): merging the base would change nothing, so --plan
+  # upgrades from where the branch is.
+  local c2="$d/c2" r2="$d/remote2.git"
+  fx_consumer "$c2" "$up" v0.19.0
+  echo 0.20.0 > "$c2/.sumela/VERSION"; fx_commit "$c2" "an older updater's commit: 0.20.0"
+  git clone -q --bare "$c2" "$r2" && git -C "$c2" remote add origin "$r2" && git -C "$c2" fetch -q origin &&
+    git -C "$c2" remote set-head origin main >/dev/null && git -C "$c2" revert --no-edit HEAD >/dev/null || bad "t33: (setup) a base this branch holds, reverted"
+  fx_update "$c2" "$up" "$d/l7" --plan; rc=$?
+  expect_rc "t33: origin/HEAD has v0.20.0 but this branch holds it and reverted it: --plan proceeds (exit 0)" 0 "$rc" "$d/l7"
+  log_lacks "t33: ... no merge-the-base refusal" "$d/l7" "merge the base instead"
+  # The base moving on by other commits (fetched later, an IDE's auto-fetch included) changes nothing
+  # about the version the fork point already had: still no refusal. A base that raises its version
+  # after the fork is merged first (exit 5).
+  local w2="$d/remote2-work"
+  git clone -q "$r2" "$w2" && git -C "$w2" config user.email fixture@example.com && git -C "$w2" config user.name Fixture &&
+    echo other > "$w2/other.txt" && git -C "$w2" add other.txt && git -C "$w2" commit -qm "an unrelated commit" &&
+    git -C "$w2" push -q origin HEAD:main && git -C "$c2" fetch -q origin || bad "t33: (setup) the base moves on by an unrelated commit"
+  fx_update "$c2" "$up" "$d/l8" --plan; rc=$?
+  expect_rc "t33: ... that base moved on by an unrelated commit after the fork: --plan still proceeds (exit 0)" 0 "$rc" "$d/l8"
+  log_lacks "t33: ... no merge-the-base refusal" "$d/l8" "merge the base instead"
+  # The procedure's real upgrade then lands on that base (the older updater's commit undone, an
+  # upgrade commit with its ledger): its VERSION is still the fork point's, but it holds a ledger of
+  # v0.20.0 the fork point lacks, and a second upgrade here would diverge from it (exit 5).
+  git -C "$w2" revert --no-edit HEAD~1 >/dev/null && echo 0.20.0 > "$w2/.sumela/VERSION" &&
+    mkdir -p "$w2/.sumela/migrations-applied" && printf 'status: done\n' > "$w2/.sumela/migrations-applied/upgrade-03@0.20.0" &&
+    git -C "$w2" add -A && git -C "$w2" commit -qm "chore(sumela): upgrade to v0.20.0" &&
+    git -C "$w2" push -q origin HEAD:main && git -C "$c2" fetch -q origin || bad "t33: (setup) the procedure's upgrade lands on the base"
+  fx_update "$c2" "$up" "$d/l8b" --plan; rc=$?
+  expect_rc "t33: ... that base then got the procedure's upgrade (a ledger of v0.20.0 the fork point lacks): exit 5" 5 "$rc" "$d/l8b"
+  log_has "t33: ... merge it first" "$d/l8b" "already has SumelaOS v0.20.0 and this branch is on v0.19.0"
+  log_has "t33: ... (the same refusal)" "$d/l8b" "merge the base instead"
+  echo 0.20.1 > "$w2/.sumela/VERSION" && git -C "$w2" commit -qam "upgrade to v0.20.1" &&
+    git -C "$w2" push -q origin HEAD:main && git -C "$c2" fetch -q origin || bad "t33: (setup) the base raises its version"
+  fx_update "$c2" "$up" "$d/l9" --plan; rc=$?
+  expect_rc "t33: ... that base then raised its version after the fork: exit 5" 5 "$rc" "$d/l9"
+  log_has "t33: ... merge it first" "$d/l9" "already has SumelaOS v0.20.1 and this branch is on v0.19.0"
+  # A ledger the fork point holds too is no refusal: this branch holds the base's procedure upgrade
+  # and went below it on purpose, so a merge changes nothing about it.
+  local c3="$d/c3" r3="$d/remote3.git"
+  fx_consumer "$c3" "$up" v0.19.0
+  echo 0.20.0 > "$c3/.sumela/VERSION"; mkdir -p "$c3/.sumela/migrations-applied"
+  printf 'status: done\n' > "$c3/.sumela/migrations-applied/upgrade-03@0.20.0"; fx_commit "$c3" "chore(sumela): upgrade to v0.20.0"
+  git clone -q --bare "$c3" "$r3" && git -C "$c3" remote add origin "$r3" && git -C "$c3" fetch -q origin &&
+    git -C "$c3" remote set-head origin main >/dev/null && git -C "$c3" revert --no-edit HEAD >/dev/null || bad "t33: (setup) a base with the procedure's upgrade, held and reverted"
+  fx_update "$c3" "$up" "$d/l10" --plan; rc=$?
+  expect_rc "t33: origin/HEAD's ledger of v0.20.0 is the fork point's too: --plan proceeds (exit 0)" 0 "$rc" "$d/l10"
+  log_lacks "t33: ... no merge-the-base refusal" "$d/l10" "merge the base instead"
 }
 
 # --- t34 ---------------------------------------------------------------------------------
@@ -2797,7 +2869,8 @@ t62_apply_plan_never_migrates_qdrant() {
   done
   mkdir -p "$shim"; printf '#!/bin/sh\nexit 0\n' > "$shim/curl"; chmod 755 "$shim/curl"   # a Qdrant that answers
   (cd "$d/c1" && PATH="$shim:$PATH" fx_env "${BASH:-bash}" "$UPDATER" --source "$up" --plan) < /dev/null > "$d/l1" 2>&1
-  log_has "t62: --plan names the migration as a step of its own" "$d/l1" "never migrates the Qdrant collections; to do it: python3 $Q"
+  log_has "t62: --plan says no step is needed" "$d/l1" "no step: each developer's next pull or checkout"
+  log_has "t62: ... and names the command for this machine" "$d/l1" "python3 $Q (--dry-run first)"
   (cd "$d/c1" && PATH="$shim:$PATH" fx_env "${BASH:-bash}" "$UPDATER" --source "$up" --apply-plan) < /dev/null > "$d/l2" 2>&1; rc=$?
   expect_rc "t62: --apply-plan exits 0" 0 "$rc" "$d/l2"
   absent "t62: ... and never runs it" "$d/c1/QDRANT-MIGRATED"
@@ -3192,9 +3265,9 @@ t81_commands_in_powershell_form_through_update_ps1() {
   log_has "t81: a typographic quote in the path is doubled too" "$d/l4" "Apply it: & { Set-Location -LiteralPath '$(psq_text "$(npath "$c2")")' -ErrorAction Stop;"
   (cd "$c" && SUMELA_UPDATER_PS1="$REPO_ROOT/$W" fx_env "${BASH:-bash}" "$UPDATER" --source "$up" --apply-plan) < /dev/null > "$d/l2" 2>&1; rc=$?
   expect_rc "t81: (setup) the conflict waits (exit 3)" 3 "$rc" "$d/l2"
-  log_has "t81: ... the re-run is update.ps1's" "$d/l2" "    $cmd }"
+  log_has "t81: ... the re-run is update.ps1's" "$d/l2" "in a terminal, re-run and answer each question: $cmd }"
   log_has "t81: ... and so is each decision, with -Resolve, -Take and -ConfirmPath" "$d/l2" \
-    "or decide each one: $cmd -Resolve <path> -Take merged|local|theirs } (a carry row: keep|drop; theirs and drop: -ConfirmPath <path>)"
+    "    $cmd -Resolve <path> -Take merged|local|theirs } (a carry row: keep|drop; theirs and drop only with the path the user typed back: -ConfirmPath <path>)"
   fx_update "$c" "$up" "$d/l3" --plan
   log_has "t81: without update.ps1 the command is bash's" "$d/l3" "Apply it: cd "
 }
@@ -3228,6 +3301,336 @@ t82_msys_argument_conversion_changes_nothing() {
   PATH="$shim:$PATH" fx_update "$c2" "$up" "$d/l3" --plan; rc=$?
   expect_rc "t82: a configured base that has the release: exit 5" 5 "$rc" "$d/l3"
   same "t82: no argument reached git in a form MSYS2 rewrites" "" "$(cat "$conv" 2>/dev/null)"
+}
+
+# --- R1-15: release candidates and the agent-facing texts -----------------------------------------
+# rc_fixture <up> <clone>: an upstream released as v0.19.0, then a VERSION 0.20.0 commit tagged only
+# as the annotated candidate v0.20.0-rc.1, and a full clone of it checked out (detached) at that tag
+rc_fixture() {
+  base_upstream "$1" && fx_set_line "$1/$A" 25 "alpha upstream twenty-five" && fx_release "$1" 0.20.0 --no-tag &&
+    git -C "$1" tag -a -m rc v0.20.0-rc.1 && git clone -q "$1" "$2" && git -C "$2" -c advice.detachedHead=false checkout -q v0.20.0-rc.1
+}
+# --- t83 ---------------------------------------------------------------------------------
+t83_rc_tag_at_head_is_a_canary_source() {
+  local d="$WORK/t83" rc sha sha2; local up="$d/up" src="$d/src" c="$d/c" up2="$d/up2" src2="$d/src2" c2="$d/c2"
+  rc_fixture "$up" "$src" || { bad "t83: (setup) the candidate fixture"; return 0; }
+  sha="$(git -C "$up" rev-parse 'v0.20.0-rc.1^{commit}')"
+  fx_consumer "$c" "$up" v0.19.0
+  fx_update "$c" "$src" "$d/l1" --plan; rc=$?
+  expect_rc "t83: --plan from a full clone checked out at the candidate exits 0" 0 "$rc" "$d/l1"
+  same "t83: ... its whole output stays within 2 KB" yes "$([ "$(wc -c < "$d/l1" | tr -d ' ')" -le 2048 ] && echo yes || echo "no: $(wc -c < "$d/l1" | tr -d ' ') bytes")"
+  log_has "t83: ... the summary says it is a candidate, for a canary only" "$d/l1" "Source:   v0.20.0-rc.1, a release candidate"
+  has_line "t83: plan.tsv names the candidate" "$(upg "$c" plan.tsv)" "# candidate v0.20.0-rc.1"
+  has_line "t83: ... and the commit it installs" "$(upg "$c" plan.tsv)" "# version 0.20.0 $sha"
+  same "t83: --plan leaves git status clean" "" "$(git -C "$c" status --porcelain)"
+  fx_update "$c" "$src" "$d/l2" --plan-check; rc=$?
+  expect_rc "t83: --plan-check exits 0" 0 "$rc" "$d/l2"
+  log_has "t83: ... plan ok" "$d/l2" "plan ok"
+  fx_update "$c" "$src" "$d/l3" --apply-plan; rc=$?
+  expect_rc "t83: --apply-plan exits 0" 0 "$rc" "$d/l3"
+  log_has "t83: ... the stamp names the candidate" "$d/l3" "Core updated to 0.20.0 from the release candidate v0.20.0-rc.1"
+  same "t83: VERSION is the candidate's" 0.20.0 "$(ver_of "$c")"
+  same "t83: the record's upstream_commit is the candidate's commit" "$sha" "$(rec "$c" upstream_commit)"
+  fx_update "$c" "$src" "$d/l4" --verify-applied; rc=$?
+  expect_rc "t83: --verify-applied exits 0" 0 "$rc" "$d/l4"
+  # The release, tagged later on the same commit: this install is that release.
+  git -C "$up" tag v0.20.0 "$sha" && git -C "$src" fetch -q --tags origin
+  fx_update "$c" "$src" "$d/l5" --plan; rc=$?
+  expect_rc "t83: v0.20.0 on the same commit: --plan exits 0" 0 "$rc" "$d/l5"
+  log_has "t83: ... already on that version" "$d/l5" "Already on core version 0.20.0"
+  log_has "t83: ... and the upgrade's plan stays" "$d/l5" "The plan of that upgrade stays"
+  log_lacks "t83: ... no other build is named" "$d/l5" "build"
+  fx_update "$c" "$src" "$d/l6" --plan-check
+  log_has "t83: ... --plan-check says applied" "$d/l6" "plan ok: applied"
+  fx_update "$c" "$src" "$d/l7" --verify-applied; rc=$?
+  expect_rc "t83: ... --verify-applied still exits 0" 0 "$rc" "$d/l7"
+  # Another build of the same version: a later candidate on a later commit.
+  rc_fixture "$up2" "$src2" || { bad "t83: (setup) the second candidate fixture"; return 0; }
+  fx_consumer "$c2" "$up2" v0.19.0
+  fx_update "$c2" "$src2" "$d/m1" --plan; fx_update "$c2" "$src2" "$d/m2" --apply-plan; rc=$?
+  expect_rc "t83: (setup) a second install applied from rc.1" 0 "$rc" "$d/m2"
+  fx_set_line "$up2/$G" 25 "gamma rc2 twenty-five"; fx_release "$up2" 0.20.0 --no-tag
+  git -C "$up2" tag -a -m rc2 v0.20.0-rc.2; sha2="$(git -C "$up2" rev-parse 'v0.20.0-rc.2^{commit}')"
+  git -C "$src2" fetch -q --tags origin && git -C "$src2" -c advice.detachedHead=false checkout -q v0.20.0-rc.2
+  fx_update "$c2" "$src2" "$d/m3" --plan; rc=$?
+  expect_rc "t83: a later build of the installed version: --plan exits 0" 0 "$rc" "$d/m3"
+  log_has "t83: ... it says so" "$d/m3" "a later build of v0.20.0"
+  log_has "t83: ... and how to take it" "$d/m3" "--plan --force"
+  fx_update "$c2" "$src2" "$d/m4" --plan --force; rc=$?
+  expect_rc "t83: --plan --force exits 0" 0 "$rc" "$d/m4"
+  same "t83: ... the later build's change is an apply row" apply "$(plan_action "$c2" "$G")"
+  # An older build than the installed one: nothing to do with it.
+  fx_update "$c2" "$src2" "$d/m5" --apply-plan; rc=$?
+  expect_rc "t83: (setup) the later build applied" 0 "$rc" "$d/m5"
+  same "t83: (setup) ... and recorded" "$sha2" "$(rec "$c2" upstream_commit)"
+  git -C "$src2" -c advice.detachedHead=false checkout -q v0.20.0-rc.1
+  fx_update "$c2" "$src2" "$d/m6" --plan; rc=$?
+  expect_rc "t83: an older build of the installed version: --plan exits 0" 0 "$rc" "$d/m6"
+  log_has "t83: ... it says there is nothing to do with it" "$d/m6" "older than, or unrelated to, the installed one"
+  log_lacks "t83: ... and gives no --plan --force advice" "$d/m6" "--plan --force"
+  # The release, tagged on a later commit, from a depth-1 clone (the default run without --source
+  # makes one): the recorded build is not in it, so it cannot say whether the release is a later
+  # build, and names a full clone; a full clone of the same release says.
+  local url
+  fx_set_line "$up2/$A" 26 "alpha release twenty-six"; fx_release "$up2" 0.20.0 --no-tag; git -C "$up2" tag -a -m release v0.20.0
+  url="file://$up2"; is_windows && url="file:///$(npath "$up2")"
+  if git clone -q --depth 1 --branch v0.20.0 "$url" "$d/src3" 2>/dev/null; then
+    fx_update "$c2" "$d/src3" "$d/m7" --plan; rc=$?
+    expect_rc "t83: the release from a depth-1 clone: --plan exits 0" 0 "$rc" "$d/m7"
+    log_has "t83: ... it says this source cannot tell whether it is a later build" "$d/m7" "This source cannot tell whether that is a later build"
+    log_has "t83: ... and names a full clone of the release" "$d/m7" "clone the release in full (git clone <url> <dir>, no --depth, then git -C <dir> checkout v0.20.0)"
+    log_lacks "t83: ... never older or unrelated" "$d/m7" "older than, or unrelated to"
+    log_lacks "t83: ... nor --plan --force" "$d/m7" "--plan --force"
+  elif is_windows; then skip "t83: the depth-1 clone (a file:// URL to an MSYS path)"
+  else bad "t83: (setup) a depth-1 clone of the release"; fi
+  git -C "$src2" fetch -q --tags origin && git -C "$src2" -c advice.detachedHead=false checkout -q v0.20.0
+  fx_update "$c2" "$src2" "$d/m8" --plan; rc=$?
+  expect_rc "t83: the same release from a full clone: --plan exits 0" 0 "$rc" "$d/m8"
+  log_has "t83: ... a later build of v0.20.0" "$d/m8" "a later build of v0.20.0: --plan --force"
+}
+
+# --- t84 ---------------------------------------------------------------------------------
+# t84_refused <label> <install> <log> <exit>: refused, nothing written, no maintainer flag named
+t84_refused() {
+  expect_rc "t84 ($1): refused (exit 1)" 1 "$4" "$3"
+  same "t84 ($1): ... nothing is written" "0.19.0 no plan" "$(ver_of "$2") $([ -e "$(upg "$2" plan.tsv)" ] && echo plan.tsv || echo no plan)"
+  log_lacks "t84 ($1): ... and --allow-untagged-source is not named" "$3" "--allow-untagged-source"
+}
+t84_tag_a() { git -c user.email=fixture@example.com -c user.name=Fixture -c tag.gpgsign=false -C "$1" tag -a -m rc "${@:2}"; }   # <clone> <tag> [<commit>]: an annotated tag made in a clone
+t84_rc_tag_refusals() {
+  local d="$WORK/t84" rc; local up="$d/up" c="$d/c"
+  base_upstream "$up"
+  fx_set_line "$up/$A" 25 "alpha upstream twenty-five"; fx_release "$up" 0.20.0 --no-tag
+  fx_set_line "$up/$G" 25 "gamma upstream twenty-five"; fx_release "$up" 0.20.0 --no-tag
+  fx_consumer "$c" "$up" v0.19.0
+  # a lightweight candidate tag at a detached HEAD
+  git clone -q "$up" "$d/sa" && git -C "$d/sa" tag v0.20.0-rc.1 && git -C "$d/sa" checkout -q --detach || bad "t84 (lightweight): (setup) the clone"
+  fx_update "$c" "$d/sa" "$d/la" --plan; rc=$?
+  t84_refused "lightweight" "$c" "$d/la" "$rc"
+  log_has "t84 (lightweight): ... it says the candidate is a lightweight tag" "$d/la" "v0.20.0-rc.1 at HEAD is a lightweight tag"
+  log_has "t84 (lightweight): ... and how to check the clone out at the release" "$d/la" "git -C $(npath "$d/sa") checkout v0.20.0"
+  # an annotated candidate of another version
+  git clone -q "$up" "$d/sb" && t84_tag_a "$d/sb" v0.21.0-rc.1 && git -C "$d/sb" checkout -q --detach || bad "t84 (another version): (setup) the clone"
+  fx_update "$c" "$d/sb" "$d/lb" --plan; rc=$?
+  t84_refused "another version" "$c" "$d/lb" "$rc"
+  log_has "t84 (another version): ... naming what it installs" "$d/lb" "is neither the release tag v0.20.0 nor an annotated release candidate v0.20.0-rc.<n>"
+  # a malformed candidate suffix
+  git clone -q "$up" "$d/sc" && t84_tag_a "$d/sc" v0.20.0-rc.x && git -C "$d/sc" checkout -q --detach || bad "t84 (rc.x): (setup) the clone"
+  fx_update "$c" "$d/sc" "$d/lc" --plan; rc=$?
+  t84_refused "rc.x" "$c" "$d/lc" "$rc"
+  # an annotated candidate on an earlier commit, HEAD a later VERSION 0.20.0 commit
+  git clone -q "$up" "$d/sd" && t84_tag_a "$d/sd" v0.20.0-rc.1 HEAD~1 && git -C "$d/sd" checkout -q --detach || bad "t84 (candidate elsewhere): (setup) the clone"
+  fx_update "$c" "$d/sd" "$d/ld" --plan; rc=$?
+  t84_refused "candidate elsewhere" "$c" "$d/ld" "$rc"
+  log_has "t84 (candidate elsewhere): ... naming the candidate's checkout" "$d/ld" "checkout v0.20.0-rc.1"
+  log_has "t84 (candidate elsewhere): ... only if the user chose one" "$d/ld" "only if the user chose one"
+  # HEAD at the candidate while v0.20.0 is another commit (a lightweight tag made locally)
+  git clone -q "$up" "$d/se" && t84_tag_a "$d/se" v0.20.0-rc.1 HEAD~1 && git -C "$d/se" tag v0.20.0 HEAD &&
+    git -C "$d/se" -c advice.detachedHead=false checkout -q v0.20.0-rc.1 || bad "t84 (release on another commit): (setup) the clone"
+  fx_update "$c" "$d/se" "$d/le" --plan; rc=$?
+  t84_refused "release on another commit" "$c" "$d/le" "$rc"
+  log_has "t84 (release on another commit): ... naming both" "$d/le" "but v0.20.0 is commit"
+  log_has "t84 (release on another commit): ... and how to drop a tag made locally" "$d/le" "tag -d v0.20.0"
+  # an annotated candidate at the tip of the checked-out branch (a plain full clone)
+  git clone -q "$up" "$d/sf" && t84_tag_a "$d/sf" v0.20.0-rc.1 || bad "t84 (branch tip): (setup) the clone"
+  fx_update "$c" "$d/sf" "$d/lf" --plan; rc=$?
+  t84_refused "branch tip" "$c" "$d/lf" "$rc"
+  log_has "t84 (branch tip): ... it says HEAD is a branch" "$d/lf" "HEAD is the branch main"
+  log_has "t84 (branch tip): ... and how to check the candidate out on purpose" "$d/lf" "checkout v0.20.0-rc.1"
+  # an annotated candidate at the detached HEAD of a depth-1 clone without an origin
+  local url
+  git clone -q "$up" "$d/sg0" && t84_tag_a "$d/sg0" v0.20.0-rc.1 || bad "t84 (shallow, no origin): (setup) the tagged clone"
+  url="file://$d/sg0"; is_windows && url="file:///$(npath "$d/sg0")"
+  if git clone -q --depth 1 --branch v0.20.0-rc.1 "$url" "$d/sg" 2>/dev/null && git -C "$d/sg" remote remove origin; then
+    fx_update "$c" "$d/sg" "$d/lg" --plan; rc=$?
+    t84_refused "shallow, no origin" "$c" "$d/lg" "$rc"
+    log_has "t84 (shallow, no origin): ... it says a candidate installs only from a full clone" "$d/lg" "v0.20.0-rc.1 at HEAD is a release candidate, but this clone is shallow (or git cannot tell): a candidate installs only from a full clone"
+    log_lacks "t84 (shallow, no origin): ... never that the candidate is not at HEAD" "$d/lg" "not at HEAD"
+    log_has "t84 (shallow, no origin): ... and fetches from the release's URL" "$d/lg" "fetch --tags <url>"
+    log_lacks "t84 (shallow, no origin): ... not from an origin it lacks" "$d/lg" "fetch --tags origin"
+  elif is_windows; then skip "t84 (shallow, no origin): the depth-1 clone (a file:// URL to an MSYS path)"
+  else bad "t84 (shallow, no origin): (setup) a depth-1 clone at the candidate"; fi
+  # through update.ps1: the commands quote the source for PowerShell
+  (cd "$c" && SUMELA_UPDATER_PS1="$REPO_ROOT/$W" fx_env "${BASH:-bash}" "$UPDATER" --source "$d/sa" --plan) < /dev/null > "$d/lh" 2>&1; rc=$?
+  t84_refused "through update.ps1" "$c" "$d/lh" "$rc"
+  log_has "t84 (through update.ps1): ... the source in PowerShell quotes" "$d/lh" "git -C '$(psq_text "$(npath "$d/sa")")' checkout v0.20.0"
+}
+
+# --- t85 ---------------------------------------------------------------------------------
+t85_shallow_source_never_installs_a_candidate() {
+  local d="$WORK/t85" rc url; local up="$d/up" c="$d/c" src="$d/shallow"
+  base_upstream "$up"
+  fx_set_line "$up/$A" 25 "alpha upstream twenty-five"; fx_release "$up" 0.20.0
+  fx_set_line "$up/$A" 26 "alpha candidate twenty-six"; fx_release "$up" 0.21.0 --no-tag
+  git -C "$up" tag -a -m rc v0.21.0-rc.1
+  url="file://$up"; is_windows && url="file:///$(npath "$up")"
+  if ! git clone -q --depth 1 "$url" "$src" 2>/dev/null; then
+    if is_windows; then skip "t85: the shallow clone (a file:// URL to an MSYS path)"; return 0; fi
+    bad "t85: (setup) a depth-1 clone of the upstream"; return 0
+  fi
+  # git auto-follows a tag at the tip; fetch it where a git version does not, so the case is exercised.
+  [ "$(git -C "$src" cat-file -t refs/tags/v0.21.0-rc.1 2>/dev/null)" = tag ] ||
+    git -C "$src" fetch -q --depth 1 origin "refs/tags/v0.21.0-rc.1:refs/tags/v0.21.0-rc.1"
+  same "t85: (setup) the shallow clone holds the annotated candidate at its HEAD" "tag true" \
+    "$(git -C "$src" cat-file -t refs/tags/v0.21.0-rc.1 2>/dev/null) $(git -C "$src" rev-parse --is-shallow-repository)"
+  git_shim "$d/bin"
+  fx_consumer "$c" "$up" v0.19.0
+  (cd "$c" && PATH="$d/bin:$PATH" fx_env "${BASH:-bash}" "$UPDATER" --source "$src" --yes) < /dev/null > "$d/log" 2>&1; rc=$?
+  expect_rc "t85: exit 0" 0 "$rc" "$d/log"
+  same "t85: VERSION is the newest release's" 0.20.0 "$(ver_of "$c")"
+  log_has "t85: it installs the newest release" "$d/log" "installing the newest release, v0.20.0"
+  log_has "t85: ... and says a candidate never installs from a shallow clone" "$d/log" "never installs from a shallow clone"
+  lacks_line "t85: no candidate content" "$c/$A" "alpha candidate twenty-six"
+}
+
+# --- t86 ---------------------------------------------------------------------------------
+t86_partial_apply_names_resolve_first() {
+  local d="$WORK/t86" rc lr lt; local up="$d/up" c="$d/c"
+  wide_upstream "$up" conflict; wide_consumer "$c" "$up" conflict
+  fx_update "$c" "$up" "$d/l1" --plan; fx_update "$c" "$up" "$d/l2" --apply-plan; rc=$?
+  expect_rc "t86: (setup) the conflict waits (exit 3)" 3 "$rc" "$d/l2"
+  lr="$(LC_ALL=C grep -n -- '--resolve' "$d/l2" | head -1 | cut -d: -f1)"
+  lt="$(LC_ALL=C grep -n 'in a terminal' "$d/l2" | head -1 | cut -d: -f1)"
+  if [ -n "$lr" ] && [ -n "$lt" ] && [ "$lr" -lt "$lt" ]; then ok "t86: the --resolve command comes before the terminal re-run"
+  else bad "t86: the --resolve command comes before the terminal re-run (--resolve at line ${lr:-none}, the terminal at ${lt:-none})"; tail_log "$d/l2"; fi
+  log_has "t86: ... the agent shows each one to the user" "$d/l2" "Show each one to the user"
+  log_has "t86: ... and takes theirs or drop only with the path the user typed back" "$d/l2" "the path the user typed back"
+}
+
+# --- t87 ---------------------------------------------------------------------------------
+t87_resolve_merge() {  # <install> <line>: the .merge of $A with its conflict block replaced by <line>
+  local m; m="$(upg "$1" "$A.merge")"
+  LC_ALL=C awk -v l="$2" '/^<<<<<<< / { skip = 1; print l; next } skip && /^>>>>>>> / { skip = 0; next } !skip { print }' "$m" > "$1.merge-resolved" &&
+    cat "$1.merge-resolved" > "$m"
+}
+t87_verify_applied_names_and_checks_decided_rows() {
+  local d="$WORK/t87" rc c n; local up="$d/up"
+  base_upstream "$up"; fx_set_line "$up/$A" 10 "alpha upstream ten"; fx_release "$up" 0.20.0
+  for c in "$d/m" "$d/t" "$d/r"; do
+    fx_consumer "$c" "$up" v0.19.0
+    fx_set_line "$c/$A" 10 "alpha local ten"; fx_commit "$c" fork
+    fx_update "$c" "$up" "$c.l1" --plan; fx_update "$c" "$up" "$c.l2" --apply-plan
+  done
+  # merged: the .merge resolved by hand
+  c="$d/m"; t87_resolve_merge "$c" "alpha local ten and upstream ten"
+  fx_update "$c" "$up" "$d/m3" --resolve "$A" --take merged; rc=$?
+  expect_rc "t87: (setup) --take merged stamps" 0 "$rc" "$d/m3"
+  n="$(LC_ALL=C awk -F '\t' '!/^#/ { print NF }' "$(upg "$c" decisions.tsv)" | LC_ALL=C sort -u | tr '\n' ' ')"
+  same "t87: decisions.tsv rows have four tab-separated fields" "4 " "$n"
+  fx_update "$c" "$up" "$d/m4" --verify-applied; rc=$?
+  expect_rc "t87: a decided merge verifies (exit 0)" 0 "$rc" "$d/m4"
+  log_has "t87: ... and is named" "$d/m4" "1 decided by you (merged $A)"
+  echo "a line after the decision" >> "$c/$A"
+  fx_update "$c" "$up" "$d/m5" --verify-applied; rc=$?
+  expect_rc "t87: a change after the decision fails it (exit 3)" 3 "$rc" "$d/m5"
+  log_has "t87: ... named" "$d/m5" "changed since your decision: $A (merged)"
+  # theirs
+  c="$d/t"
+  fx_update "$c" "$up" "$d/t3" --resolve "$A" --take theirs --confirm-path "$A"; rc=$?
+  expect_rc "t87: (setup) --take theirs stamps" 0 "$rc" "$d/t3"
+  fx_update "$c" "$up" "$d/t4" --verify-applied; rc=$?
+  expect_rc "t87: a file taken from upstream by decision verifies (exit 0)" 0 "$rc" "$d/t4"
+  log_has "t87: ... and is named" "$d/t4" "1 decided by you (theirs $A)"
+  echo "a line after the decision" >> "$c/$A"
+  fx_update "$c" "$up" "$d/t5" --verify-applied; rc=$?
+  expect_rc "t87: ... a change after it fails (exit 3)" 3 "$rc" "$d/t5"
+  log_has "t87: ... named" "$d/t5" "changed since your decision: $A (theirs)"
+  # A .merge resolved with CRLF line ends, the decided file then rewritten with LF: the same text.
+  c="$d/r"; t87_resolve_merge "$c" "alpha local ten and upstream ten"; fx_crlf "$(upg "$c" "$A.merge")"
+  fx_update "$c" "$up" "$d/r3" --resolve "$A" --take merged; rc=$?
+  expect_rc "t87: (setup) a CRLF merge stamps" 0 "$rc" "$d/r3"
+  tr -d '\r' < "$c/$A" > "$d/r.lf" && cat "$d/r.lf" > "$c/$A"
+  fx_update "$c" "$up" "$d/r4" --verify-applied; rc=$?
+  expect_rc "t87: the decided file with its line ends changed still verifies (exit 0)" 0 "$rc" "$d/r4"
+  log_has "t87: ... and is named" "$d/r4" "1 decided by you (merged $A)"
+}
+
+# --- t88 ---------------------------------------------------------------------------------
+t88_help_lists_the_options() {
+  local d="$WORK/t88" rc a; mkdir -p "$d"
+  for a in --help -h; do
+    (cd "$WORK/cwd" && "${BASH:-bash}" "$UPDATER" "$a") < /dev/null > "$d/l$a" 2>&1; rc=$?
+    expect_rc "t88: $a exits 0 outside any install" 0 "$rc" "$d/l$a"
+    log_has "t88: $a prints the usage" "$d/l$a" "Usage:"
+    log_has "t88: ... --plan" "$d/l$a" "--plan"
+    log_has "t88: ... --recover-forks" "$d/l$a" "--recover-forks"
+    log_has "t88: ... and the exit codes" "$d/l$a" "Exit: 0"
+    # every one-word option of the agent-mode block starts its description in --plan's column
+    same "t88: ... each option's description in one column" 1 \
+      "$(LC_ALL=C awk '/^Agent mode/ { p = 1 } p && /^  --[a-z-]+  +[^ ]/ { match($0, /^  --[a-z-]+  +/); print RLENGTH }' "$d/l$a" | sort -u | wc -l | tr -d ' ')"
+  done
+  (cd "$WORK/cwd" && "${BASH:-bash}" "$UPDATER" --plan --help) < /dev/null > "$d/l3" 2>&1; rc=$?
+  expect_rc "t88: --help wins wherever it stands (--plan --help exits 0)" 0 "$rc" "$d/l3"
+  (cd "$WORK/cwd" && "${BASH:-bash}" "$UPDATER" --bogus) < /dev/null > "$d/l4" 2>&1; rc=$?
+  expect_rc "t88: an unknown option exits 1" 1 "$rc" "$d/l4"
+  log_has "t88: ... naming --help" "$d/l4" "--help lists the options"
+  log_has "t88: ... of the running update.sh" "$d/l4" "bash $(printf '%q' "$UPDATER") --help"
+}
+
+# --- t89 ---------------------------------------------------------------------------------
+# A decision settles a row that waits in the plan it was taken under. A later build of the same
+# version (rc.1, then rc.2) that writes the decided file (apply, add) or keeps it as a plain fork
+# checks it as its own row, never as the earlier decision left it.
+t89_decisions_of_an_earlier_build_never_fail_verify() {
+  local d="$WORK/t89" rc c; local up="$d/up" src="$d/src"
+  base_upstream "$up"
+  fx_set_line "$up/$A" 10 "alpha upstream ten"; fx_set_line "$up/$B" 10 "beta upstream ten"
+  rm -rf "$up/.sumela/skills/gamma"; mkdir -p "$up/scripts/lib"
+  printf '0.20.0\t%s\t%s\n' "$G" "$A" > "$up/scripts/lib/sumela-removed-files.list"
+  fx_release "$up" 0.20.0 --no-tag && git -C "$up" tag -a -m rc1 v0.20.0-rc.1 && git clone -q "$up" "$src" &&
+    git -C "$src" -c advice.detachedHead=false checkout -q v0.20.0-rc.1 || { bad "t89: (setup) the rc.1 fixture"; return 0; }
+  # t: A conflicts, taken from upstream; l: B conflicts, kept, then edited and committed;
+  # p: the retired G, forked here, is a carry row, dropped.
+  fx_consumer "$d/t" "$up" v0.19.0; fx_set_line "$d/t/$A" 10 "alpha local ten"; fx_commit "$d/t" fork
+  fx_consumer "$d/l" "$up" v0.19.0; fx_set_line "$d/l/$B" 10 "beta local ten"; fx_commit "$d/l" fork
+  fx_consumer "$d/p" "$up" v0.19.0; fx_set_line "$d/p/$G" 3 "gamma local three"; fx_commit "$d/p" fork
+  for c in t l p; do
+    fx_update "$d/$c" "$src" "$d/$c.l1" --plan; fx_update "$d/$c" "$src" "$d/$c.l2" --apply-plan; rc=$?
+    expect_rc "t89 ($c): (setup) rc.1's row waits (exit 3)" 3 "$rc" "$d/$c.l2"
+  done
+  fx_update "$d/t" "$src" "$d/t.l3" --resolve "$A" --take theirs --confirm-path "$A"; rc=$?
+  expect_rc "t89 (t): (setup) --take theirs stamps rc.1" 0 "$rc" "$d/t.l3"
+  fx_update "$d/l" "$src" "$d/l.l3" --resolve "$B" --take local; rc=$?
+  expect_rc "t89 (l): (setup) --take local stamps rc.1" 0 "$rc" "$d/l.l3"
+  fx_update "$d/p" "$src" "$d/p.l3" --resolve "$G" --take drop --confirm-path "$G"; rc=$?
+  expect_rc "t89 (p): (setup) --take drop stamps rc.1" 0 "$rc" "$d/p.l3"
+  for c in t l p; do
+    fx_commit "$d/$c" "upgrade to v0.20.0 (rc.1)"
+    fx_update "$d/$c" "$src" "$d/$c.l4" --verify-applied; rc=$?
+    expect_rc "t89 ($c): (setup) rc.1's decision verifies" 0 "$rc" "$d/$c.l4"
+  done
+  fx_set_line "$d/l/$B" 3 "beta local three, after the decision"; fx_commit "$d/l" "edit the kept fork"
+  # rc.2: A changes elsewhere, G is back; B is as rc.1 had it.
+  fx_set_line "$up/$A" 30 "alpha rc2 thirty"; git -C "$up" checkout -q v0.19.0 -- .sumela/skills/gamma
+  fx_release "$up" 0.20.0 --no-tag && git -C "$up" tag -a -m rc2 v0.20.0-rc.2 && git -C "$src" fetch -q --tags origin &&
+    git -C "$src" -c advice.detachedHead=false checkout -q v0.20.0-rc.2 || { bad "t89: (setup) the rc.2 fixture"; return 0; }
+  for c in t l p; do
+    fx_update "$d/$c" "$src" "$d/$c.l5" --plan --force; rc=$?
+    expect_rc "t89 ($c): --plan --force from rc.2 exits 0" 0 "$rc" "$d/$c.l5"
+    fx_update "$d/$c" "$src" "$d/$c.l6" --apply-plan; rc=$?
+    expect_rc "t89 ($c): ... --apply-plan exits 0" 0 "$rc" "$d/$c.l6"
+  done
+  same "t89 (t): rc.2 writes A (an apply row: A is rc.1's copy)" apply "$(plan_action "$d/t" "$A")"
+  has_line "t89 (t): ... A is rc.2's copy" "$d/t/$A" "alpha rc2 thirty"
+  same "t89 (l): rc.2 keeps B (a fork upstream did not change)" keep "$(plan_action "$d/l" "$B")"
+  has_line "t89 (l): ... B keeps the edit made after the decision" "$d/l/$B" "beta local three, after the decision"
+  same "t89 (p): rc.2 adds G back" add "$(plan_action "$d/p" "$G")"
+  exists "t89 (p): ... G is there" "$d/p/$G"
+  for c in t l p; do
+    fx_update "$d/$c" "$src" "$d/$c.l7" --verify-applied; rc=$?
+    expect_rc "t89 ($c): --verify-applied after rc.2 exits 0" 0 "$rc" "$d/$c.l7"
+    log_has "t89 ($c): ... upgrade complete" "$d/$c.l7" "verified: upgrade complete 0.20.0"
+    log_lacks "t89 ($c): ... and names no decision of rc.1's plan as rc.2's" "$d/$c.l7" "decided by you"
+  done
+  # rc.2's own rows are still checked.
+  echo "a line after rc.2" >> "$d/t/$A"
+  fx_update "$d/t" "$src" "$d/t.l8" --verify-applied; rc=$?
+  expect_rc "t89 (t): A changed after rc.2 fails (exit 3)" 3 "$rc" "$d/t.l8"
+  log_has "t89 (t): ... as rc.2's apply row" "$d/t.l8" "no longer as the upgrade left it: $A (apply)"
+  echo "a line after rc.2" >> "$d/l/$B"
+  fx_update "$d/l" "$src" "$d/l.l8" --verify-applied; rc=$?
+  expect_rc "t89 (l): B changed after rc.2 fails (exit 3)" 3 "$rc" "$d/l.l8"
+  log_has "t89 (l): ... as rc.2's kept fork" "$d/l.l8" "changed since the upgrade: $B (kept: fork)"
 }
 
 CASES="t01_unmodified_applies t02_fork_kept_when_upstream_unchanged t02b_deleted_file_is_readd_and_yes_never_readds
@@ -3273,7 +3676,10 @@ t74_undo_after_the_commit_and_a_later_edit_refuses t75_resolve_refuses_a_merged_
 t76_merged_file_edited_before_resolve_needs_one_replan t77_plan_check_after_the_stamp_says_complete
 t78_old_update_ps1_is_replaced_floored_or_kept_with_a_warning t79_recover_forks_never_restores_an_old_updater
 t80_relative_source_from_a_subdirectory t81_commands_in_powershell_form_through_update_ps1
-t82_msys_argument_conversion_changes_nothing"
+t82_msys_argument_conversion_changes_nothing t83_rc_tag_at_head_is_a_canary_source t84_rc_tag_refusals
+t85_shallow_source_never_installs_a_candidate t86_partial_apply_names_resolve_first
+t87_verify_applied_names_and_checks_decided_rows t88_help_lists_the_options
+t89_decisions_of_an_earlier_build_never_fail_verify"
 
 echo "scripts/update.sh three-way merge (R1-04), agent mode, undo and rollback (R1-05)"
 for t in $CASES; do

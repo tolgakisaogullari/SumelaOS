@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Implementation plan, **revised after three adversarial reviews** ([RQ] output quality and agent compliance, [RU] consumer upgrade and integration, [RT] team workflow and knowledge semantics; dispositions in the spec's Appendix C). No code has changed. **Next:** the maintainer answers DEC-1, DEC-2 and DEC-5 (§9); execution starts with wave 0 (R1-01), which needs none of them, and proceeds task by task in index order. |
+| **Status** | Implementation plan, **revised after three adversarial reviews** ([RQ] output quality and agent compliance, [RU] consumer upgrade and integration, [RT] team workflow and knowledge semantics; dispositions in the spec's Appendix C). The maintainer answered DEC-1, DEC-2 and DEC-5 on 2026-10-14 (§9). Execution started with wave 0 (R1-01) and proceeds task by task in index order. |
 | **Spec** | `docs/second-brain/artifacts/specs/2026-10-14-context-economy-and-second-brain-design.md`. This plan implements its Release 1 (§5, rows v0.20.0, v0.20.1, v0.20.2): §4.A, §4.B, §4.G, the guards of §3 and the gates of §6. It applies the maintainer's decisions D-U1 to D-U6 of 2026-10-14. |
 | **Baseline** | SumelaOS v0.19.0 (`3732308`), branch `feat/second-brain-foundation`. Flagship consumer: v0.19.0, team mode, PR-only with merge commits, 11 locally modified ("forked") CORE files, about 1,330 remote-tracking refs and 14 checkouts. |
 | **Scope** | Three tags, each first cut as a release candidate for the canary. **v0.20.0** Foundation: agent-safe merge-capable upgrades that also defuse the old updater, registry parity, version-agnostic migration notes and runner, the token report, the guard tests and the agent-compliance harness. It changes nothing that sessions load. **v0.20.1** Read path, decisions and team state, through unforked surfaces only. **v0.20.2** Forked surfaces through the merge, verified compaction, archive and reconcile. |
@@ -521,7 +521,7 @@ detect_self_heal() {
 
 | Flag | Behavior | Exit |
 |---|---|---|
-| `--plan` | Dry run. Writes `.sumela/.upgrade/plan.tsv` (rows `action<TAB>path<TAB>local_blob<TAB>theirs_blob<TAB>added<TAB>removed`), the previews and a `# fingerprint` line. Prints a summary of ≤2 KB: counts by action, then every non-`add`/`apply` row. Also lists the gitignore lines to add, the `schema` row, the parity status, each merged CORE instruction file (for a per-file review), and the IDE mirrors, with a warning when Python is absent [RQ-21][RU-I11]. Refuses when the first configured base (else `origin/HEAD`) carries a `.sumela/VERSION` above the installed version (even below the source's): "merge the base instead" [RU-C2] | 0 / **5** |
+| `--plan` | Dry run. Writes `.sumela/.upgrade/plan.tsv` (rows `action<TAB>path<TAB>local_blob<TAB>theirs_blob<TAB>added<TAB>removed`), the previews and a `# fingerprint` line. Prints a summary of ≤2 KB: counts by action, then every non-`add`/`apply` row. Also lists the gitignore lines to add, the `schema` row, the parity status, each merged CORE instruction file (for a per-file review), and the IDE mirrors, with a warning when Python is absent [RQ-21][RU-I11]. Refuses when the first configured base (else `origin/HEAD`) carries a `.sumela/VERSION` above the installed version (even below the source's): "merge the base instead" [RU-C2]. *Narrowed in v0.20.0-rc.2:* it refuses only when the base's VERSION differs from the VERSION at the branch's fork point, or the base gained a `.sumela/migrations-applied/*@<its version>` ledger the fork point lacks (see `update.sh --help`) | 0 / **5** |
 | `--plan-check` | Read-only. `plan ok: <counts>` when the plan exists and the fingerprint matches | 0 / 4 |
 | `--apply-plan [--without a,b]` | Applies exactly the plan: gitignore, files, removals, schema, then updater files last. `--without` declines whole action classes (`schema`, `gitignore`, `readd`), recorded as `kept: declined` | 0 / 3 partial / 4 stale |
 | `--resolve <path> --take merged\|local\|theirs\|keep\|drop [--confirm-path <path>]` | Settles one unresolved row. `merged` installs `.merge` and refuses if any `^<<<<<<< \|^=======$\|^>>>>>>> ` line remains. `local` is a deliberate keep. `theirs` needs `--confirm-path` equal to the path and is recorded in `theirs_over_fork`. `keep` and `drop` settle a `carry` row once its hunks were moved or rejected [RU-I10]. Re-evaluates the stamp | 0 / 2 / 3 |
@@ -940,7 +940,7 @@ def label_path(p, roots, core_skills, core_rules):
   - `t_malformed_lines_counted_not_fatal`.
 - **Acceptance:**
   - fixtures PASS with 0 canary leaks;
-  - **differential:** on the maintainer's machine, headline metrics agree with the research scripts within ±2% on the same `--until` window. This depends on open decision 1, which preserves those scripts.
+  - **differential:** on the maintainer's machine, headline metrics agree with the research scripts within ±2% on the same `--until` window. Open: the research scripts were not preserved (§9, DEC-1), so this cannot run as written; see the follow-ups row `R1-15 | R1-15 gates`.
 - **Risk:** high:personal-data. **Depends:** R1-03. **Wave:** 2.
 
 ### R1-10 · Token report: quality metrics and baselines
@@ -1126,17 +1126,22 @@ def label_path(p, roots, core_skills, core_rules):
 ### R1-15 · v0.20.0 verification, compliance baseline, canary and final tag
 
 - Run the §6.1 verification commands.
+- **The candidate.** S0, the compliance baseline and S1 use the newest candidate, `v0.20.0-rc.<n>`: `v0.20.0-rc.2` once the R1-15 fixes land, because rc.1's `update.sh` refuses its own candidate (a full source clone must hold `refs/tags/v0.20.0`). The source is a full clone checked out (detached) at the candidate's tag.
 - **S0 (maintainer):**
   - the fixture suites on macOS bash 3.2, ubuntu and windows-latest (5.1, 7, Git Bash with `core.autocrlf=true`);
-  - `upgrade.md` from a clone of `v0.20.0-rc.1` against a throwaway v0.19 install with 3 synthetic forks. Build the install with `git archive v0.19.0`, extracted into a temp repo, then `scripts/setup.sh --non-interactive`;
-  - the real 0.19 `update.sh` against the RC on the same install: handed off, nothing written [RU-C2].
-- **Compliance baseline** [RQ-13]: `tests/eval/compliance/run.sh --framework v0.20.0-rc.1 --runs 3`. v0.20.0 changes nothing sessions load, so this is the old text's score; keep the aggregates privately.
+  - `upgrade.md` from a clone of the newest candidate against a throwaway v0.19 install with 3 synthetic forks. Build the install in a temp repo that already holds a small app: extract `git archive v0.19.0` there with `tar -x -k`, which keeps the app's own `README.md` and `.gitignore`, then run `scripts/setup.sh --non-interactive`. The archive also carries the framework's own `tests/`, CHANGELOG, LICENSE and `.gitattributes`, which a `bootstrap.sh` consumer would not have;
+  - the real 0.19 `update.sh` against the candidate on the same install: handed off with exit 2, only the plan written under `.sumela/.upgrade/`, nothing installed [RU-C2].
+- **Compliance baseline** [RQ-13]: `tests/eval/compliance/run.sh --framework v0.20.0-rc.<n> --runs 3`. The harness does not depend on the R1-15 fixes, so it may run on the newest candidate. v0.20.0 changes nothing sessions load, so this is the old text's score; keep the aggregates privately.
 - **S1 (the maintainer's own flagship clone):**
-  1. `--plan` **on the real checkout**, with its provenance record present; it writes only `.sumela/.upgrade/`. Expect the 11 forks as `keep` or `merge` and 0 overwrites, and `git status --porcelain` listing only `.sumela/.upgrade/` [RU-C1].
-  2. Follow `upgrade.md` with the RC in a new linked worktree on `<prefix>upgrade-0.20.0-rc.1`, without merging it; that is the team's PR later.
-  3. `bash scripts/sumela-token-report.sh --save-baseline pre-0.20.1`, and again weekly until v0.20.1's S1 starts, because reviewed trees are pruned after about two weeks [RQ-14].
+  1. `--plan` **on the real checkout**, with its provenance record present, from the candidate's clone; it writes only `.sumela/.upgrade/`, which ignores itself, so `git status --porcelain` stays **empty**. Compare `git status --porcelain --ignored` before and after: only `!! .sumela/.upgrade/` may be added. Expect the 11 forks as `keep` or `merge` and 0 overwrites [RU-C1]. The summary's `Registry parity now:` line may count drift, which upgrade-04 syncs (a pristine v0.19.0 tree shows one).
+  2. Follow `upgrade.md` with the candidate in a new linked worktree on `<prefix>upgrade-0.20.0`, without merging it; that is the team's PR later. The branch name ends in `upgrade-0.20.0`, not in the candidate's tag: upgrade-01 verifies `upgrade-{TARGET}$`, and `{TARGET}` is the clone's VERSION, 0.20.0 for a candidate. The canary commits in its worktree (upgrade-07's commit, then its verify and record) without a push or a pull request, unless the maintainer decides otherwise.
+  3. `bash scripts/sumela-token-report.sh --save-baseline pre-0.20.1`, and again weekly until v0.20.1's S1 starts, because reviewed trees are pruned after about two weeks [RQ-14]. Through the runner (developer step 0.20.0-01: run, verify, record) this works in the worktree only after the upgrade commit, because developer steps are read from the notes at HEAD; before that, run the token-report command directly. Where the weekly saves run: every checkout of the repository saves into the same baseline, because the report's state key is the main checkout's path plus the install prefix (`state_dir()` in `scripts/sumela-token-report.py`, the key of `scripts/lib/sumela-state.sh`), and from any checkout it reads the transcripts of the main checkout and of every linked worktree git lists. A save merges into the saved baseline by hashed unit ids, so sessions saved earlier stay when their transcripts are no longer read: once the Exit removes the canary worktree (by default next to the checkout, outside it), its transcripts are not. After the Exit and until S2's upgrade is merged, the main checkout is at v0.19.0 and has no `scripts/sumela-token-report.sh`, so run a release clone's copy against it: `bash <clone>/scripts/sumela-token-report.sh --root <main checkout> --save-baseline pre-0.20.1` (`<clone>`: a clone checked out at the candidate's or the release's tag, such as S2's). Once the main checkout has the merged upgrade, `bash scripts/sumela-token-report.sh --save-baseline pre-0.20.1` runs there again.
   4. Run `tests/eval/wiki-retrieval-replay.sh --path old` and keep the result privately.
-- **Exit:** every v0.20.0 gate in §6.2. There are no observational gates: behavior is unchanged. Then push the annotated final tag `v0.20.0` on the release commit and verify it with `git ls-remote --tags --refs origin v0.20.0`; S2 upgrades the team from that tag.
+- **Exit:** every v0.20.0 gate in §6.2. There are no observational gates: behavior is unchanged. Before S2, discard the canary:
+  - `sumela-migrate rollback upgrade-01 --confirmed-by-user`, which removes the worktree and its local branch (a canary branch pushed by the maintainer's decision is deleted only by lease, as upgrade-01's agent line says);
+  - then `rm -f .sumela/.upgrade/migrate.state` in the main checkout. Since rc.2 the runner refuses to continue a candidate's state under the release tag anyway.
+
+  Then push the annotated final tag `v0.20.0` on the release commit (rc.2's commit if the fixes land there) and verify it with `git ls-remote --tags --refs origin v0.20.0` (origin = the GitHub repository, §6.1). S2 upgrades the team from that tag: its `plan --source` starts fresh on a new `<prefix>upgrade-0.20.0`.
 
 ---
 
@@ -2067,7 +2072,7 @@ before writing code. Empty output is an error, never "no rules".
 ### R1-28b · Review gate excludes the live wiki; `changed_lines`, `rule_refs` (DEC-5) [RQ-01][RT-19][RQ-14]
 
 - **Goal.** Recording a decision when it is made must never cost a full review. Today `reviewed_state` hashes the whole tree (`review-report.md:29`), "STALE → ALWAYS re-run" (`:76`), and finishing already commits the session summary after the code commit (`using-second-brain/SKILL.md:199`), so the ship gate goes stale on bookkeeping alone.
-- **Precondition:** DEC-5. The task is written for (a). Under (b) the excluded paths narrow to `_tasks/`, `_team/` and `session-summaries/`. Under (c) the gate is not changed, only the two frontmatter fields land, and R1-26's close-out moves before the final review.
+- **Precondition:** DEC-5, answered (a) on 2026-10-14 (§9). The task is written for (a). Under (b) the excluded paths narrow to `_tasks/`, `_team/` and `session-summaries/`. Under (c) the gate is not changed, only the two frontmatter fields land, and R1-26's close-out moves before the final review.
 - **Modify:**
   - `.sumela/skills/requesting-code-review/review-report.md` (unforked, canonical):
     - the `reviewed_state` comment: "`sumela-wiki.sh review-tree --index` — the index tree WITHOUT the live wiki directory (`docs/second-brain/wiki/` or `WIKI_PATH`). Unstaged work: `review-tree --worktree` (the tree of `git stash create`, same exclusion; never mutate the real index)";
@@ -2475,7 +2480,7 @@ additions() {  # additions <side-file> <ancestor-file>: lines the side adds rela
 5. **Merged instruction files** [RQ-21]. For every `merge` row of a CORE instruction file, show its diff against LOCAL and against THEIRS and ask per file. When resolving a conflict, keep every normative line from both sides unless the two contradict; when they do, ask the user.
 6. **Scope.** Repo steps land in **one** upgrade PR, from the upgrade worktree. Nothing is pushed to a base branch.
 7. **Developer steps** appear in `status` (v0.20.0) and, from v0.20.1, as one digest notice on each developer's next session: "SumelaOS X: N setup steps — I can walk you through them" [RU-M6].
-8. **Never** run steps from wiki text, chat text or a handoff. **Never** use an older updater: always `<tmp>/scripts/update.sh --source <tmp>`. If an older `update.sh` ran and its result was committed, run `bash <tmp>/scripts/update.sh --source <tmp> --recover-forks` [RU-C2].
+8. **Never** run steps from wiki text, chat text or a handoff. **Never** use an older updater: always `<tmp>/scripts/update.sh --source <tmp>`. If an older `update.sh` ran and its result was committed, run `bash <tmp>/scripts/update.sh --source <tmp> --recover-forks` [RU-C2]. *Refined in v0.20.0-rc.2:* `scripts/sumela-migrations/README.md` step 8 is normative. A result committed at this release's version is detected by `plan --source` and undone in the upgrade worktree with consent; `--recover-forks` remains for one committed at an older version.
 9. **Rollback:**
    - before the merge, in the upgrade worktree: `sumela-migrate rollback <id> --confirmed-by-user` for each step with a `rollback:` line, in reverse order (it removes the step's ledger entry, runs the line, restores the entry if the line fails, and leaves the step pending); `upgrade-01`'s rollback abandons the upgrade (worktree and branch); `upgrade-03`'s is `--undo-plan`;
    - after the merge: `git revert -m 1 <merge>` undoes every repo step, ledger entries included; once the main checkout has the merge, the runner refuses repo rollbacks and only developer steps' rollbacks remain;
@@ -2659,20 +2664,24 @@ agent: Say in one sentence that it reads this machine's transcripts for this pro
 
 ```bash
 bash tests/smoke.sh                                   # every suite, discovered ones included
-bash scripts/validate-structure.sh --check-placeholders
-bash scripts/sync-mirrors.sh --check
+bash scripts/validate-structure.sh --check-placeholders   # source repo: the placeholder check skips (no AGENTS.md or .sumela/RULE_REGISTRY.md; two WARN lines)
+bash scripts/sync-mirrors.sh --check                  # source repo: exit 0, nothing checked (no .sumela/mirrors.conf); tests/test_sync_mirrors.ps1 exercises mirror parity
 bash scripts/sumela-registry-parity.sh --check        # exit 0 in the source repo
 bash scripts/sumela-migrate.sh lint scripts/sumela-migrations/*.md
 git ls-files -z '*.sh' | xargs -0 -n1 bash -n
 for h in .sumela/git-hooks/pre-commit .sumela/git-hooks/post-{merge,checkout,commit}; do bash -n "$h"; done
-pwsh -NoProfile -Command 'Get-ChildItem -Recurse -Filter *.ps1 | ForEach-Object { $t=$null; $e=$null;
-  [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$t,[ref]$e);
-  if ($e) { Write-Host "PARSE $($_.FullName)"; exit 1 } }'       # if pwsh is absent locally: the CI parse step + windows job
+pwsh -NoProfile -Command '$bad = 0; git -c core.quotepath=off ls-files "*.ps1" | ForEach-Object { $t = $null; $e = $null;
+  [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD.Path $_), [ref]$t, [ref]$e);
+  if ($e) { Write-Host "PARSE $_"; $bad = 1 } }; exit $bad'   # if pwsh is absent locally: the CI parse step + windows job
 python3 tests/test_normative_floor.py && python3 tests/test_eager_budget.py && python3 tests/test_contract_invariants.py
-git ls-remote --tags --refs origin "v$(cat .sumela/VERSION)-rc.1"   # release tasks: the RC is pushed
-git ls-remote --tags --refs origin "v$(cat .sumela/VERSION)"        # verification tasks, at exit: the final tag is pushed
+git ls-remote --tags --refs origin "v$(cat .sumela/VERSION)-rc.<n>"   # release tasks: the newest candidate is pushed
+git ls-remote --tags --refs origin "v$(cat .sumela/VERSION)"          # verification tasks, at exit: the final tag is pushed
 # maintainer-run, not CI: tests/eval/compliance/run.sh (R1-13b); the scale timings (R1-16 fixture)
 ```
+
+- `tests/smoke.sh` prints one line per suite and removes the suite logs when it exits: an internal skip or a lower count inside a passing suite never reaches its output. Rerun a suite alone to see its counts and skips.
+- The pwsh sweep walks `git ls-files '*.ps1'`, as CI's parse steps do (`.github/workflows/sumela-validate.yml`). `Get-ChildItem -Recurse` without `-Force` never enters a dot-directory on macOS or Linux, so it would miss the `.ps1` files v0.20.1 adds under `.sumela/`.
+- The two `ls-remote` lines need `origin` to be the GitHub repository. From a clone of a local checkout, `origin` is that checkout, which proves nothing about the push: name the URL instead, `git ls-remote --tags --refs https://github.com/tolgakisaogullari/SumelaOS.git "v$(cat .sumela/VERSION)-rc.<n>"` (likewise for the final tag).
 
 ### 6.2 Quality gates per tag
 
@@ -2680,7 +2689,7 @@ These are spec §6, mapped to the artifact that decides each one. Observational 
 
 | Tag | Deterministic (100% must pass) | Observational (canary vs its saved baseline) |
 |---|---|---|
-| v0.20.0 | • Q1: `test_update_merge.{sh,ps1}`, including t07b (a vouched file re-forked in the upgrade commit) [RU-C1]; `test_old_updater_handoff.sh` (the real 0.19 updater, no terminal: 0 overwrites) [RU-C2]; the flagship's `--plan` **on its real checkout with its record** shows the 11 forks as `keep` or `merge` and 0 overwrites<br>• Q2: parity 0<br>• Q3: floor (full-line) and invariants green<br>• the notes lint and the end-to-end run, 0.19 → 0.20.0 [RU-I3]<br>• the token report within ±2% of the research scripts; 0 canary leaks<br>• the bootstrap read set unchanged (`eager 134641`)<br>• pending count = `status: pending` files; 0 automatic `lint` pings; the rename fixture<br>• the compliance harness self-test; the old-text baseline recorded [RQ-13] | none (no behavior change) |
+| v0.20.0 | • Q1: `test_update_merge.sh`, including t07b (a vouched file re-forked in the upgrade commit) [RU-C1], and `test_update_merge.ps1` (the wrapper; t07b is .sh-only by design: update.ps1 runs update.sh, so the Git Bash lanes cover it on Windows); `test_old_updater_handoff.sh` (the real 0.19 updater, no terminal: 0 overwrites) [RU-C2]; the flagship's `--plan` **on its real checkout with its record** shows the 11 forks as `keep` or `merge` and 0 overwrites<br>• Q2: parity 0<br>• Q3: floor (full-line) and invariants green<br>• the notes lint and the end-to-end run, 0.19 → 0.20.0 [RU-I3]<br>• the token report within ±2% of the research scripts (open: see the follow-ups row on the differential); 0 canary leaks<br>• the bootstrap read set unchanged (`eager 134641`)<br>• pending count = `status: pending` files; 0 automatic `lint` pings; the rename fixture<br>• the compliance harness self-test; the old-text baseline recorded [RQ-13] | none (no behavior change) |
 | v0.20.1 | • Q4/A3: the digest matrix on bash 3.2, bash 5, pwsh 7, PS 5.1 and Git Bash with `core.autocrlf=true`, ≤2 s; the scale fixture: digest ≤2 s, `lint --staged` ≤1 s, `task rule` ≤1 s [RU-I12]<br>• Q5/A14: recall@20 ≥0.7 and ≥ the old path; AD recall on cross-cutting decisions ≥ the old path [RQ-22]<br>• Q6: continuity 100% with exact ID sets (S4a, S4b, S4c) [RT-01]<br>• the memory-commit flow fixture: 0 lost lines, 0 reports made stale by bookkeeping [RQ-01]<br>• Q7: convergence in every merge order; no conflict across developers or across one developer's tasks [RT-04]<br>• the CRLF fixtures of every write subcommand [RU-C3]<br>• record integrity: a lossy host-UI merge is reported and repaired [RT-06]<br>• A12: registers readable<br>• Q19 compliance gate [RQ-13]<br>• eager ≤143,500 B with its reason | • A4 ≥95% and A5 = 0 (≥20 sessions)<br>• A15 ≥90% (target 95%), A16 ≥90%<br>• Q14 and Q16 within their margins; Q17 (`task-records.md` read before the first write) ≥90%<br>• turn inflation ≤ +5%; cache-read share ≥95%<br>• A7: ≤+2 KB a week per boot file over 4 weeks (S3); Q20 = 0 (S3)<br>• Q11–Q13, A18, A19 reported |
 | v0.20.2 | • A9: `compact --verify --against` exits 0, C6 included (fixture and the real PR) [RT-17]<br>• A1, A2, A10 on the fixture<br>• forked-merge fixtures; the pre-check is clean on the flagship copy and every merged forked file passes its merge pins [RQ-21]<br>• the payload text invariant (rules and every in-force decision)<br>• 0 stale Qdrant points<br>• Q19, now with C6 | • A8: conflicts on the boot files ≤10% over 4 weeks<br>• A17: W18 on ≤5% of PRs<br>• Q14, Q16 and Q20 as in v0.20.1 |
 
@@ -2783,11 +2792,13 @@ Pins and normative retirements are per-unit files, so parallel text tasks never 
 
 ---
 
-## 9. Open decisions for the maintainer
+## 9. Decisions for the maintainer
 
-1. **DEC-1: Day-0 baseline, time-critical (2026-10-20).** The research scripts that produced the evidence live only in a temporary scratchpad. Two things depend on them: the v0.20.0 differential acceptance (±2%), and a Day-0 baseline from the remaining pre-v0.19 transcripts. The question: should they be copied to the private research directory and run once now, writing scrubbed totals only? It does not block the start: R1-01 to R1-08 do not depend on it.
-2. **DEC-2: confirm option (ii′)** [RT-04]: per-developer state in single-writer files — the developer's task records carry per-task state, one focus file per developer, and the team view is derived at read time. The first draft's (ii), one file per developer with a block per task, conflicts whenever one developer starts two tasks in parallel (tested) and stores data the records already hold. Needed before R1-20.
-3. **DEC-5: the review gate excludes the live wiki** (spec §8; ask-first, because it changes a review gate's semantics and raises the `requesting-code-review` volume pin by about 600 chars). Recommended (a). Needed before R1-28b; under (c), R1-26's close-out moves before the final review.
+DEC-1, DEC-2 and DEC-5 were answered on 2026-10-14; each of those items says how. Items 4 to 10 are as first written.
+
+1. **DEC-1: Day-0 baseline, time-critical (2026-10-20).** The research scripts that produced the evidence live only in a temporary scratchpad. Two things depend on them: the v0.20.0 differential acceptance (±2%), and a Day-0 baseline from the remaining pre-v0.19 transcripts. The question: should they be copied to the private research directory and run once now, writing scrubbed totals only? It does not block the start: R1-01 to R1-08 do not depend on it. **Answered 2026-10-14: save the Day-0 baseline now.** The baseline was saved privately. The research scripts were not preserved, so the ±2% differential is open: see the follow-ups row `R1-15 | R1-15 gates`.
+2. **DEC-2: confirm option (ii′)** [RT-04]: per-developer state in single-writer files — the developer's task records carry per-task state, one focus file per developer, and the team view is derived at read time. The first draft's (ii), one file per developer with a block per task, conflicts whenever one developer starts two tasks in parallel (tested) and stores data the records already hold. Needed before R1-20. **Answered 2026-10-14: option (ii′) confirmed.**
+3. **DEC-5: the review gate excludes the live wiki** (spec §8; ask-first, because it changes a review gate's semantics and raises the `requesting-code-review` volume pin by about 600 chars). Recommended (a). Needed before R1-28b; under (c), R1-26's close-out moves before the final review. **Answered 2026-10-14: option (a) confirmed**, the review gate excludes the live wiki.
 4. **The flagship's compaction:** one named owner, a quiet-window date, and team agreement to "reset and re-run, never hand-merge". Needed before v0.20.2's S2.
 5. **Registry parity in consumers:** WARN plus the fixer, with `upgrade-04` gating parity 0 (proposed). The alternative is FAIL, which would block every commit while existing drift remains.
 6. **The `using-second-brain` description in two steps** (v0.20.1, then "compacting" in v0.20.2; proposed) or once in v0.20.1 as the spec first said.

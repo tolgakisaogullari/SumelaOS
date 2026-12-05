@@ -21,7 +21,9 @@
 #   bash scripts/sumela-migrate.sh status [--scope repo|developer]
 #   bash scripts/sumela-migrate.sh lint [<notes.md>...]
 # --trust-origin <url> (plan --source only): the user confirmed a release clone of <url>, which is
-# not the project's upstream; the clone's origin must be <url>, and <url> must confirm the tag.
+# not the project's upstream; the clone's origin must be <url>, and <url> must confirm the tag. For a
+# local repository (a path or file:// URL, the upstream's included) it is the user's consent to git's
+# file transport: <url> must then be the clone's origin exactly as git records it.
 # --allow-untagged (maintainer tests only, and only with SUMELA_MIGRATE_ALLOW_UNTAGGED=1 in the
 # environment) accepts a release clone whose HEAD is not an annotated v<X.Y.Z> or
 # v<X.Y.Z>-rc.<n> tag.
@@ -36,7 +38,12 @@
 # tag; its origin is this project's upstream (.sumela/upstream.conf, else the default below) or
 # the URL the user confirmed (--trust-origin), a local path on Windows in any of its spellings
 # (/c/x, C:\x, file:///C:/x: url_key); and `git ls-remote <that URL> <tag>^{}`, run
-# outside every repository, names HEAD. The clone's own git configuration is not trusted: no
+# outside every repository, names HEAD. A release candidate v<target>-rc.<n> counts only at a
+# detached HEAD (checked out on purpose) of a full clone, and only while that URL has no v<target>
+# (once it has, the candidate is superseded). The ls-remote uses the environment's
+# GIT_ALLOW_PROTOCOL within https, ssh, git and file (https:ssh:git when unset), and git's file
+# transport for a local repository only when the user confirmed that exact path (--trust-origin).
+# The clone's own git configuration is not trusted: no
 # fsmonitor hook, untracked cache or relaxed stat check applies (cgit), and no url.<x>.insteadOf
 # can redirect the ls-remote. Later commands check the same clone offline against the commit
 # and origin plan recorded. Notes are read from the HEAD blobs with cat-file (regular files only,
@@ -56,18 +63,40 @@
 #     the line fails), and so makes the step pending again; a repo rollback needs the upgrade
 #     worktree, and stops once the main checkout reaches the target (after the merge,
 #     git revert -m 1 <merge> undoes the repo steps);
-#   - plan removes migrate.state once the main checkout's VERSION reaches the target (the merge
-#     is in), or once every repo step is recorded and the upgrade worktree is gone; until then it
-#     stays, so the repo rollbacks still work before the merge; status reports nothing pending.
+#   - plan removes migrate.state once the upgrade is complete: the main checkout's committed
+#     VERSION reached the target and the target's ledger is there (.sumela/migrations-applied/
+#     *@<target>: the merged upgrade); or once every repo step is recorded and the upgrade
+#     worktree is gone. Until then it stays, so the repo rollbacks still work before the merge;
+#     status reports nothing pending;
+#   - a committed VERSION that reached the target without that ledger (an updater run outside
+#     this procedure, and committed) is not complete: plan --source plans the repo steps from the
+#     version before that commit, and when the upgrade worktree's history holds it, set, show and
+#     plan print the git revert that undoes it there (keeping the paths it changed outside
+#     SumelaOS), and run, verify and record refuse every repo step after upgrade-01 until that
+#     undo is committed. A VERSION commit the upgrade worktree made itself without its ledgers
+#     (one not in the start commit set worktree= recorded, which the upgrade branch's reflog shows
+#     committed there or the base does not hold) is never undone: they print the commit of those
+#     ledgers instead, and refuse the same way until it is made. One the base brought in after that
+#     start gets the undo, with the ledgers commit named for the case it is the upgrade's own (its
+#     pull request merged into the base). Uncommitted SumelaOS writes in the main checkout are a
+#     warning only: the upgrade runs from what is committed;
+#   - a state recorded from a release candidate never continues under another tag (plan --source
+#     refuses while its worktree exists, and starts afresh once it is gone); a rollback that
+#     removes the worktree, or set worktree= naming another one, clears the procedural entries.
 #
 # Files:
 #   <main checkout>/.sumela/.upgrade/migrate.state   key=value lines: from, target, tag, commit,
 #       clone, url (written by plan --source), prefix, base, branch, worktree (written by set),
-#       and procedural (the recorded ledger: none steps, as <name>:<status> words). The main
-#       checkout is the first entry of `git worktree list`; a resumed or new session reads it.
+#       start (the commit the worktree started from: its HEAD when set worktree= recorded it, kept
+#       when the same worktree, at its path or on the recorded branch at another, is recorded
+#       again; a state written before v0.20.0-rc.2 gets none then), and procedural (the recorded
+#       ledger: none steps, as <name>:<status> words). The main checkout is the first entry of
+#       `git worktree list`; a resumed or new session reads it.
 #   .sumela/migrations-applied/<id>   the repo ledger (tracked; a generic step's file is
-#       upgrade-<NN>@<target>): "status:", "at:" and "version:" lines, added to the provenance
-#       record's "files" (scripts/lib/sumela-provenance.sh). Written in {ROOT}.
+#       upgrade-<NN>@<target>): "status:", "at:", "version:" and "source: <tag> <commit>" lines,
+#       added to the provenance record's "files" (scripts/lib/sumela-provenance.sh). Written in {ROOT}.
+#   <main checkout>/.sumela/.upgrade/unstamp-keep.txt   the paths outside SumelaOS the commit to undo
+#       changed (NUL-separated), for its git revert (see above); written with that text.
 #   <state dir>/migrations.log        the developer ledger, "<id>\t<status>\t<UTC>" per line,
 #       mode 0600 in the 0700 per-developer state directory (scripts/lib/sumela-state.sh).
 #
@@ -667,6 +696,33 @@ url_key() {
     sub(/\/+$/, "", u); sub(/\.git$/, "", u); sub(/\/+$/, "", u)
     print u }'
 }
+# allowed_protocols: the environment's GIT_ALLOW_PROTOCOL within https, ssh, git and file
+# (https:ssh:git when unset or empty); exit 1 when it allows none of them (ext, fd and the like are
+# never passed on).
+allowed_protocols() {
+  local p out="" IFS=:
+  if [ -z "${GIT_ALLOW_PROTOCOL:-}" ]; then printf 'https:ssh:git'; return 0; fi
+  for p in $GIT_ALLOW_PROTOCOL; do
+    case "$p" in https|ssh|git|file) case ":$out:" in *":$p:"*) ;; *) out="${out:+$out:}$p" ;; esac ;; esac
+  done
+  [ -n "$out" ] || return 1
+  printf '%s' "$out"
+}
+# exact_path <path or URL>: the form two spellings must share to count as the same confirmed local
+# path: native (C:/x on Windows), trailing slashes trimmed; nothing else (.git, case) is folded.
+exact_path() {
+  local p; p="$(native_path "$1")"
+  while :; do case "$p" in ?*/) p="${p%/}" ;; *) break ;; esac; done
+  printf '%s' "$p"
+}
+# local_key <path or URL>: the local path it names, in exact_path's form (local_url_path first, so
+# /x and file:///x are one path); a remote URL as exact_path leaves it. For saying whether two
+# spellings name one repository on disk, never for the exact match a confirmation needs.
+local_key() { local p; if p="$(local_url_path "$1")"; then exact_path "$p"; else exact_path "$1"; fi; }
+# dq <string>: a bash double-quoted word (\ " $ and backtick escaped), for a command printed to run
+dq() { printf '"%s"' "$(printf '%s' "$1" | LC_ALL=C sed -e 's/[\\"$`]/\\&/g')"; }
+# head_version <root>: the VERSION committed at the HEAD of <root>'s checkout (CRs and blanks dropped)
+head_version() { git -C "$1" show "HEAD:./.sumela/VERSION" 2>/dev/null | tr -d ' \t\r\n'; }
 upstream_url() {  # this project's upstream: .sumela/upstream.conf's first line, else the default
   local f="$LOCAL_ROOT/.sumela/upstream.conf" u=""
   # Only the ends are trimmed: a local path may hold spaces (a URL holds none).
@@ -708,7 +764,7 @@ locate() {  # sets LOCAL_ROOT, PREFIX, MAIN_ROOT, STATE_FILE, COMMON
 }
 
 # --- State (key=value lines in the main checkout) ----------------------------------------------
-STATE_KEYS="from target tag commit clone url prefix base branch worktree procedural"
+STATE_KEYS="from target tag commit clone url prefix base branch worktree start procedural"
 state_get() {  # <key> -> value (the last line wins); exit 1 when absent
   [ -f "$STATE_FILE" ] || return 1
   LC_ALL=C awk -v k="$1" '{ sub(/\r$/, "") } (p = index($0, "=")) > 1 && substr($0, 1, p - 1) == k { v = substr($0, p + 1); f = 1 } END { if (f) print v; exit !f }' "$STATE_FILE"
@@ -756,25 +812,284 @@ retire_state() {  # <why>: the upgrade is complete; its per-developer state goes
   rm -f "$STATE_FILE" || die "cannot remove $STATE_FILE"
   say "the upgrade to v$TARGET is complete ($1): removed $STATE_FILE"
 }
-main_at_target() {  # the main checkout's VERSION has reached the target (the upgrade is merged there)
+main_at_target() {  # the upgrade is merged in the main checkout: its committed VERSION reached the
+                    # target, and not by a commit outside the procedure (stamped_outside)
   local v
-  v="$(read_version "$MAIN_ROOT")" || return 1
+  v="$(head_version "$MAIN_ROOT")"
   valid_version "$v" || return 1
-  [ "$(vcmp "$v" "$TARGET")" != -1 ]
+  [ "$(vcmp "$v" "$TARGET")" != -1 ] || return 1
+  ! stamped_outside "$MAIN_ROOT" "$TARGET" > /dev/null
+}
+
+# --- A VERSION commit made outside the procedure ----------------------------------------------------
+# stamped_outside <root> <target>: prints "<commit> <from>" and exits 0 when <root>'s committed VERSION
+# is <target>, no ledger of <target> is committed (.sumela/migrations-applied/*@<target>, which the
+# upgrade's own commit carries), and the newest commit that changed VERSION's value (the last 20
+# VERSION commits; one that changed only line ends or blanks is skipped) raised it from <from>,
+# below <target>, to <target>. Committed data only: a ledger the upgrade worktree holds before its
+# commit (upgrade-01's) changes nothing.
+stamped_outside() {
+  local root="$1" t="$2" v c pc p vc
+  v="$(head_version "$root")"
+  valid_version "$v" && [ "$(vcmp "$v" "$t")" = 0 ] || return 1
+  git -C "$root" ls-tree --name-only "HEAD:./.sumela/migrations-applied" 2>/dev/null | tr -d '\r' |
+    LC_ALL=C awk -v s="@$t" 'length($0) > length(s) && substr($0, length($0) - length(s) + 1) == s { f = 1 } END { exit !f }' && return 1
+  while IFS= read -r c; do
+    c="${c%$'\r'}"; [ -n "$c" ] || continue
+    vc="$(git -C "$root" show "$c:./.sumela/VERSION" 2>/dev/null | tr -d ' \t\r\n')"
+    valid_version "$vc" && [ "$(vcmp "$vc" "$t")" = 0 ] || return 1
+    # The first parent, resolved first: no ^ ever sits next to a :path (MSYS2 leaves <sha>:./x alone).
+    p=""
+    if pc="$(git -C "$root" rev-parse -q --verify "$c^1" 2>/dev/null)"; then
+      pc="${pc%$'\r'}"; p="$(git -C "$root" show "$pc:./.sumela/VERSION" 2>/dev/null | tr -d ' \t\r\n')"
+    fi
+    [ "$p" != "$vc" ] || continue
+    if [ -n "$p" ] && valid_version "$p" && [ "$(vcmp "$p" "$t")" = -1 ]; then printf '%s %s\n' "$c" "$p"; return 0; fi
+    return 1
+  done <<EOF
+$(git -C "$root" log --format=%H -n 20 -- .sumela/VERSION 2>/dev/null)
+EOF
+  return 1
+}
+# mirror_outside <root> <commit> <path> <out>: the bytes of <path> (install-relative) at <commit>
+# before its first marked block (the line holding SUMELA-MIRROR:BEGIN, through the next line
+# holding SUMELA-MIRROR:END, as sync-mirrors.sh finds it) into <out>.before, and those after it
+# into <out>.after, exactly: CRs, blank lines and the last line end included (head and tail copy
+# bytes; awk only numbers the lines). Exit 1 when git cannot show the file or it has no such block.
+mirror_outside() {
+  local b e
+  git -C "$1" show "$2:./$3" > "$4" 2>/dev/null || return 1
+  b="$(LC_ALL=C awk 'index($0, "SUMELA-MIRROR:BEGIN") { print NR; exit }' "$4")"
+  [ -n "$b" ] || return 1
+  e="$(LC_ALL=C awk -v b="$b" 'NR > b && index($0, "SUMELA-MIRROR:END") { print NR; exit }' "$4")"
+  [ -n "$e" ] || return 1
+  if [ "$b" -gt 1 ]; then head -n "$((b - 1))" "$4" > "$4.before" || return 1; else : > "$4.before" || return 1; fi
+  tail -n "+$((e + 1))" "$4" > "$4.after"
+}
+# write_unstamp_keep <top> <commit> <from>: the paths <commit> changed (against its first parent)
+# outside SumelaOS into <main checkout>/.sumela/.upgrade/unstamp-keep.txt, NUL-separated and
+# relative to <top>; prints that file when the list is not empty, nothing when it is. A framework
+# path lies under the install and is tracked in the release clone (at HEAD or at v<from>) under
+# .sumela/, scripts/ or docs/second-brain/template/, or is the live docs/second-brain/wiki/_SCHEMA.md,
+# or is an IDE mirror of the prompt that <commit> changed only within its marked block (the mirrors
+# its .sumela/mirrors.conf lists, one install-relative path a line, # comments, as sync-mirrors.sh
+# reads them): it goes back with the prompt it mirrors, so the worktree's pre-commit finds no drift.
+# A listed mirror whose change reaches past its block is the project's too and stays; those are
+# listed in $WORK/unstamp/mirror-kept, top-relative.
+# Only tree listings are read from the clone. It fails closed: when the clone's listing at HEAD
+# cannot be read (the clone is missing or unreadable) or any step fails, it prints why and exits 1,
+# and no undo is offered, since a project's own path under scripts/ would then pass for SumelaOS's
+# and be reverted. A clone without the tag v<from> only lists no path the release retired, which
+# then stays as the commit left it.
+write_unstamp_keep() {
+  local top="$1" c="$2" from="$3" pc clone root m p d="$WORK/unstamp" f="$MAIN_ROOT/.sumela/.upgrade/unstamp-keep.txt"
+  clone="$(state_get clone 2>/dev/null || true)"
+  [ -n "$clone" ] || { printf '%s' "the state records no release clone"; return 1; }
+  [ -d "$clone" ] || { printf '%s' "the release clone $clone is missing"; return 1; }
+  pc="$(git -C "$top" rev-parse -q --verify "$c^1" 2>/dev/null)" || { printf '%s' "git cannot read the parent of ${c:0:12}"; return 1; }
+  pc="${pc%$'\r'}"
+  mkdir -p "$d" || { printf '%s' "cannot create $d"; return 1; }
+  { : > "$d/mirrors" && : > "$d/mirror-kept"; } || { printf '%s' "cannot write $d"; return 1; }
+  git -C "$top" diff --no-renames --name-only -z "$pc" "$c" 2>/dev/null | tr '\000' '\n' > "$d/changed" ||
+    { printf '%s' "git cannot list the paths ${c:0:12} changed"; return 1; }
+  if ! cgit -C "$clone" ls-tree -r --name-only -z HEAD 2>/dev/null | tr '\000' '\n' > "$d/release" || [ ! -s "$d/release" ]; then
+    printf '%s' "git cannot list the files of the release clone $clone"; return 1
+  fi
+  { cgit -C "$clone" ls-tree -r --name-only -z "refs/tags/v$from" 2>/dev/null || true; } | tr '\000' '\n' >> "$d/release" ||
+    { printf '%s' "cannot write $d/release"; return 1; }
+  # The mirrors <commit> changed: B (only within the block, both sides have one) or W (past it:
+  # the part before the block or the part after it differs by any byte, a line moved across the
+  # block, a CR or a blank line included).
+  root="$(join_root "$top" "$PREFIX")"
+  if git -C "$root" show "$c:./.sumela/mirrors.conf" > "$d/mirrors.conf" 2> /dev/null; then
+    # A path as git names it: slashes, no leading ./ (Python on Windows reads either form).
+    tr -d '\r' < "$d/mirrors.conf" | LC_ALL=C sed 's/#.*//; s/^[[:space:]]*//; s/[[:space:]]*$//; s#\\#/#g; s#^\(\./\)*##' |
+      LC_ALL=C awk 'NF && !s[$0]++' > "$d/mirrors.list" ||
+      { printf '%s' "cannot read the mirrors ${c:0:12} lists"; return 1; }
+    while IFS= read -r m; do
+      if [ -n "$PREFIX" ]; then p="$PREFIX/$m"; else p="$m"; fi
+      LC_ALL=C grep -Fxq -- "$p" "$d/changed" || continue
+      if mirror_outside "$root" "$pc" "$m" "$d/mo-a" && mirror_outside "$root" "$c" "$m" "$d/mo-b" &&
+         cmp -s "$d/mo-a.before" "$d/mo-b.before" && cmp -s "$d/mo-a.after" "$d/mo-b.after"; then
+        printf 'B\t%s\n' "$p"
+      else printf 'W\t%s\n' "$p"; fi
+    done < "$d/mirrors.list" > "$d/mirrors" || { printf '%s' "cannot sort the mirrors ${c:0:12} changed"; return 1; }
+  fi
+  MIG_PRE="$PREFIX" LC_ALL=C awk -v kf="$d/mirror-kept" '
+    BEGIN { pre = ENVIRON["MIG_PRE"]; if (pre != "") pre = pre "/" }
+    FILENAME == ARGV[1] { rel[$0] = 1; next }
+    FILENAME == ARGV[2] { mir[substr($0, 3)] = substr($0, 1, 1); next }
+    { p = $0; sub(/\r$/, "", p); if (p == "") next
+      if (mir[p] == "B") next
+      if (pre == "" || substr(p, 1, length(pre)) == pre) {
+        r = substr(p, length(pre) + 1)
+        if (r == "docs/second-brain/wiki/_SCHEMA.md") next
+        if (r ~ /^(\.sumela|scripts|docs\/second-brain\/template)\// && (r in rel)) next
+      }
+      print p
+      if (mir[p] == "W") print p > kf }' "$d/release" "$d/mirrors" "$d/changed" > "$d/keep" || { printf '%s' "cannot sort the paths ${c:0:12} changed"; return 1; }
+  [ -s "$d/keep" ] || return 0
+  [ -d "$(dirname "$f")" ] || { printf '%s' "$(dirname "$f") is missing"; return 1; }
+  tr '\n' '\000' < "$d/keep" > "$f.tmp.$$" && mv -f "$f.tmp.$$" "$f" || { rm -f "$f.tmp.$$"; printf '%s' "cannot write $f"; return 1; }
+  printf '%s' "$(native_path "$f")"
+}
+# upgrade_commit_unledgered <root> <commit>: exit 0 when <commit> is a commit the upgrade worktree
+# made without its ledgers (upgrade-07's git add -- .sumela/migrations-applied/ left out, or a
+# commit before it): the worktree holds, uncommitted, a ledger of a repo step after upgrade-01 (one
+# the gate let record, so the worktree was not stamped then); <commit> is not in the commit the
+# worktree started from (the state's start, which set worktree= records: a stamp the worktree came
+# with is in it); and the upgrade branch's reflog lists <commit> as a commit made on it ("commit:",
+# "commit (amend):" or "commit (initial):"). Such a commit stays put when the upgrade's pull
+# request is merged into the base. start alone cannot tell it from a commit that came into the
+# branch after start otherwise (a merge, a fast-forward or a rebase, from the base or from any
+# other ref: an older updater's stamp a teammate committed there). While the reflog reaches back to
+# start (an entry at start, or its oldest entry is the branch's "branch: Created from"), one it
+# does not list so does not hold, whatever the base holds, and UNLEDGERED_MAYBE is then "merged",
+# so the undo text names both readings. Only a reflog that is missing, expired or truncated (it
+# does not reach back to start) leaves it to the base, read now: <commit> holds when the base does
+# not hold it, and is "merged" when the base holds it or cannot be read. A state without a start
+# (recorded before v0.20.0-rc.2) falls back to the recorded base, read now; UNLEDGERED_MAYBE is then
+# "no-start" when only the base held <commit>. Without either it does not hold.
+UNLEDGERED_MAYBE=""
+upgrade_commit_unledgered() {
+  local root="$1" c="$2" base bc sc l rc br
+  UNLEDGERED_MAYBE=""
+  for l in "$root/.sumela/migrations-applied/"?*"@$TARGET"; do
+    [ -f "$l" ] && [ "${l##*/}" != "upgrade-01@$TARGET" ] && break
+    l=""
+  done
+  [ -n "$l" ] || return 1
+  base="$(state_get base 2>/dev/null || true)"
+  if sc="$(state_get start 2>/dev/null)" && [ -n "$sc" ]; then
+    sc="$(git -C "$root" rev-parse -q --verify "$sc^{commit}" 2>/dev/null)" || return 1
+    sc="${sc%$'\r'}"
+    git -C "$root" merge-base --is-ancestor "$c" "$sc" 2>/dev/null; rc=$?
+    [ "$rc" = 1 ] || return 1
+    br="$(state_get branch 2>/dev/null || true)"
+    if [ -n "$br" ]; then
+      # git log -g lists the newest entry first: the last line read is the oldest entry.
+      case "$(git -C "$root" log -g --format='%H%x09%gs' "refs/heads/$br" -- 2>/dev/null | tr -d '\r' |
+              LC_ALL=C awk -F'\t' -v c="$c" -v s="$sc" '
+                NF < 2 || $1 == "" { next }
+                $1 == c && $2 ~ /^commit( \((amend|initial)\))?:/ { own = 1 }
+                $1 == s { reach = 1 }
+                { last = $2 }
+                END { if (own) print "own"; else if (reach || index(last, "branch: Created from ") == 1) print "merged" }')" in
+        own) return 0 ;;
+        merged) UNLEDGERED_MAYBE=merged; return 1 ;;
+      esac
+    fi
+    if [ -n "$base" ] && bc="$(git -C "$root" rev-parse -q --verify "$base^{commit}" 2>/dev/null)"; then
+      git -C "$root" merge-base --is-ancestor "$c" "${bc%$'\r'}" 2>/dev/null; rc=$?
+      [ "$rc" != 1 ] || return 0
+    fi
+    UNLEDGERED_MAYBE=merged
+    return 1
+  fi
+  [ -n "$base" ] || return 1
+  bc="$(git -C "$root" rev-parse -q --verify "$base^{commit}" 2>/dev/null)" || return 1
+  git -C "$root" merge-base --is-ancestor "$c" "${bc%$'\r'}" 2>/dev/null; rc=$?
+  [ "$rc" = 0 ] && UNLEDGERED_MAYBE=no-start
+  [ "$rc" = 1 ]
+}
+# ledgers_tail <selection file>: the last line of the ledgers text. upgrade-07's (push, verify it
+# again) when the selection lists no pending repo step but upgrade-07, the commit then being
+# upgrade-07's, and every step upgrade-07 requires, directly or through other steps (upgrade-06,
+# upgrade-04, upgrade-03, ...), is met as record done counts it: one declined, or recorded
+# not-applicable, keeps upgrade-07 from being recorded done, so the text does not send the agent
+# to push (a declined step upgrade-07 does not require, such as upgrade-05 without python3, stops
+# neither upgrade-07's commit nor its push); else one that fits any step (the selection of set is
+# none).
+ledgers_tail() {
+  if [ -n "${1:-}" ] && [ -f "$1" ] && [ -f "$TABLE" ] &&
+     LC_ALL=C awk -F'\t' '
+       { sub(/\r$/, "") }
+       FILENAME == ARGV[1] { if ($1 == "K" && $2 == "repo" && $4 == "requires") rq[$3] = $5; next }
+       $1 == "P" && $2 != "upgrade-07" { bad = 1 }
+       $1 == "D" { unmet[$2] = 1 }
+       $1 == "X" && $3 == "recorded" && $4 != "done" && $4 != "done (pre-satisfied)" { unmet[$2] = 1 }
+       END {
+         if (bad) exit 1
+         n = 1; q[1] = "upgrade-07"; seen["upgrade-07"] = 1
+         for (i = 1; i <= n; i++) {
+           m = split(rq[q[i]], r, /[ ,]+/)
+           for (j = 1; j <= m; j++) {
+             if (r[j] == "" || (r[j] in seen)) continue
+             if (r[j] in unmet) exit 1
+             seen[r[j]] = 1; q[++n] = r[j]
+           }
+         }
+       }' "$TABLE" "$1"; then
+    printf '%s\n' "Then push it as upgrade-07 says, and verify upgrade-07 again."
+  else
+    printf '%s\n' "Then run the step that waited for it again, and go on with the steps."
+  fi
+}
+# stamp_note <root> [<selection file>]: when <root>'s history holds such a commit, the text that
+# has the upgrade worktree undo it (several lines); exit 1 otherwise. $TARGET is the target. When
+# the paths to keep cannot be told (write_unstamp_keep fails), the text says why and prints no
+# undo: the gate stays closed until a plan or a show with the release clone prints it. When the
+# upgrade worktree made the commit without its ledgers, the text has them committed instead, and
+# never undoes it; its last line comes from ledgers_tail. When that cannot be told
+# (UNLEDGERED_MAYBE), the undo text says so and names the ledgers commit as the other reading, for
+# the user to choose. Every pathspec it prints is literal
+# (--literal-pathspecs): a project path may hold * ? [. A commit it prints keeps the subject's
+# "upgrade to v<target>" under the repository's own commit-message rules.
+stamp_note() {
+  local root="$1" st c from top m="" keep q lead mk="" tail msg
+  st="$(stamped_outside "$root" "$TARGET")" || return 1
+  c="${st%% *}"; from="${st#* }"
+  msg="   (if the repository's commit-message rules require another form, keep that form and keep upgrade to v$TARGET in the subject)"
+  if upgrade_commit_unledgered "$root" "$c"; then
+    q="$(dq "$root")"
+    printf '%s\n' "the upgrade worktree's VERSION v$TARGET came from commit ${c:0:12}, which holds no ledger of this upgrade (.sumela/migrations-applied/*@$TARGET) while the worktree holds them uncommitted: the upgrade worktree made that commit without its ledgers (git add -- .sumela/migrations-applied/ left out), so it is this procedure's own. Never undo it. Show the user git -C $q status --short -- .sumela/migrations-applied, and on their yes commit the ledgers:"
+    printf '%s\n' "  git -C $q add -- .sumela/migrations-applied/"
+    printf '%s\n' "  git -C $q commit -m \"chore(sumela): ledgers of the upgrade to v$TARGET\""
+    printf '%s\n' "$msg"
+    ledgers_tail "${2:-}"
+    return 0
+  fi
+  top="$(git -C "$root" rev-parse --show-toplevel 2>/dev/null | tr -d '\r')"; top="$(native_path "$top")"
+  git -C "$root" rev-parse -q --verify "$c^2" > /dev/null 2>&1 && m="-m 1 "
+  lead="the upgrade worktree's VERSION v$TARGET came from commit ${c:0:12} without this procedure (no .sumela/migrations-applied/*@$TARGET); your forks are as they were in its parent (v$from)."
+  case "$UNLEDGERED_MAYBE" in
+    no-start) lead="$lead Only the base told that commit from one the upgrade worktree made (the state was recorded before v0.20.0-rc.2 and has no start commit): if the worktree made it and its pull request was merged into the base since, never undo it; commit the ledgers the worktree holds uncommitted instead (git add -- .sumela/migrations-applied/, then a commit)." ;;
+    merged) lead="$lead That commit came into the upgrade branch after the worktree was recorded, and the branch's reflog shows no commit of it made there (a merge, a fast-forward or a rebase brought it, as one of the base or of another branch brings an older updater's commit): if the upgrade worktree made it (a rebase of the upgrade branch rewrote it, or its pull request was merged into the base since), never undo it; commit the ledgers the worktree holds uncommitted instead (git add -- .sumela/migrations-applied/, then a commit)." ;;
+  esac
+  if ! keep="$(write_unstamp_keep "$top" "$c" "$from")"; then
+    printf '%s\n' "$lead Its undo keeps the paths that commit changed outside SumelaOS, and only the release clone's file list tells those from SumelaOS's own: $keep. So no undo is printed now (it would revert the project's own changes in that commit)."
+    printf '%s\n' "Run plan (it clones the release again when it is missing; any other cause is named above): its note then prints the undo, as show of the next step does. The repo steps after upgrade-01 wait until that undo is committed."
+    return 0
+  fi
+  [ ! -s "$WORK/unstamp/mirror-kept" ] || mk="$(LC_ALL=C awk '{ printf "%s%s", s, $0; s = ", " }' "$WORK/unstamp/mirror-kept")"
+  q="$(dq "$top")"
+  printf '%s\n' "$lead Show the user this, and on their yes undo that commit in the worktree as one commit, so the upgrade runs from v$from with your forks:"
+  printf '%s\n' "  git -C $q revert ${m}--no-commit $c"
+  if [ -n "$keep" ]; then
+    printf '%s\n' "  git -C $q --literal-pathspecs checkout --no-overlay HEAD --pathspec-from-file=$(dq "$keep") --pathspec-file-nul"
+    printf '%s\n' "   (the paths that commit changed outside SumelaOS stay as they are)"
+  fi
+  printf '%s\n' "  git -C $q commit -m \"Undo ${c:0:12}, an older SumelaOS updater's commit, before the upgrade to v$TARGET\""
+  printf '%s\n' "$msg"
+  tail="If git reports a conflict (a file changed since that commit), show it to the user, resolve it as they choose, git add it, then commit."
+  [ -z "$mk" ] || tail="$tail The IDE mirror(s) $mk keep that commit's change, which reaches past their marked block: if the commit is refused because they drifted from .sumela/sumela-prompt.md, regenerate them with the worktree's scripts/sync-mirrors.sh (or .ps1), run from $(dq "$root"), git add them, then commit."
+  printf '%s\n' "$tail If a v0.20 updater made that commit, the upgrade gives the same files back, and a file your team decided then (upstream's copy over a fork) waits for that decision again. Then go on with upgrade-02."
 }
 
 # --- The release clone -------------------------------------------------------------------------
 # clone_tag <clone> <target> -> the annotated release tag at HEAD (v<target> preferred over an
-# RC); exit 1 when there is none.
+# RC, which counts only at a detached HEAD: checked out on purpose); exit 1 when there is none.
 clone_tag() {
-  local d="$1" t="$2" head tag pick=""
+  local d="$1" t="$2" head tag pick="" detached=true
   head="$(cgit -C "$d" rev-parse -q --verify "HEAD^{commit}")" || return 1
   head="${head%$'\r'}"
+  cgit -C "$d" symbolic-ref -q HEAD > /dev/null 2>&1 && detached=false
   while IFS= read -r tag; do
     tag="${tag%$'\r'}"
     case "$tag" in
       "v$t") ;;
-      "v$t-rc."*) printf '%s' "${tag#"v$t-rc."}" | LC_ALL=C grep -Eq '^[0-9]+$' || continue ;;
+      "v$t-rc."*) [ "$detached" = true ] || continue
+                  printf '%s' "${tag#"v$t-rc."}" | LC_ALL=C grep -Eq '^[0-9]+$' || continue ;;
       *) continue ;;
     esac
     [ "$(cgit -C "$d" cat-file -t "refs/tags/$tag" 2>/dev/null | tr -d '\r')" = tag ] || continue
@@ -785,6 +1100,24 @@ $(cgit -C "$d" tag --points-at HEAD 2>/dev/null)
 EOF
   [ -n "$pick" ] && printf '%s\n' "$pick"
 }
+# branch_rc_tag <clone> <target> -> "<branch> <tag>": an annotated v<target>-rc.<n> at HEAD while HEAD
+# is a branch (a plain clone whose tip carries it); exit 1 otherwise.
+branch_rc_tag() {
+  local d="$1" t="$2" head tag b
+  b="$(cgit -C "$d" symbolic-ref -q --short HEAD 2>/dev/null | tr -d '\r')" || return 1
+  [ -n "$b" ] || return 1
+  head="$(cgit -C "$d" rev-parse -q --verify "HEAD^{commit}" | tr -d '\r')" || return 1
+  while IFS= read -r tag; do
+    tag="${tag%$'\r'}"
+    case "$tag" in "v$t-rc."*) printf '%s' "${tag#"v$t-rc."}" | LC_ALL=C grep -Eq '^[0-9]+$' || continue ;; *) continue ;; esac
+    [ "$(cgit -C "$d" cat-file -t "refs/tags/$tag" 2>/dev/null | tr -d '\r')" = tag ] || continue
+    [ "$(cgit -C "$d" rev-parse -q --verify "refs/tags/$tag^{commit}" | tr -d '\r')" = "$head" ] || continue
+    printf '%s %s\n' "$b" "$tag"; return 0
+  done <<EOF
+$(cgit -C "$d" tag --points-at HEAD 2>/dev/null)
+EOF
+  return 1
+}
 # shown_url <url>: a URL as it may be printed: without credentials, or "no origin"
 shown_url() { if [ -n "$1" ]; then strip_userinfo "$1"; else printf 'no origin'; fi; }
 # check_clone <clone> <source|state>: refuses (dies) unless the clone is a clean, tagged checkout
@@ -794,7 +1127,8 @@ shown_url() { if [ -n "$1" ]; then strip_userinfo "$1"; else printf 'no origin';
 # origin and HEAD must be the ones plan recorded (offline). Every git call on the clone is cgit.
 # Sets CLONE_TOP, CLONE_TARGET, CLONE_TAG, CLONE_HEAD, CLONE_URL (credentials stripped).
 check_clone() {
-  local d="$1" mode="$2" v dirty hidden origin up trusted peeled rec
+  local d="$1" mode="$2" v dirty hidden origin up trusted peeled rec brc proto lsr rel other cand=false byup=false
+  local -a refs
   has_ctrl "$d" && die "refused: the release clone's path holds a control character (a newline?): clone it to a plain path"
   d="$(native_path "$d")"
   [ -d "$d" ] || die "release clone $d does not exist"
@@ -818,16 +1152,22 @@ check_clone() {
   hidden="$(cgit -C "$CLONE_TOP" ls-files -v | LC_ALL=C grep -E '^[a-zSM] ' | head -3 | tr '\n' ' ')"
   [ -z "$hidden" ] || die "refused: the release clone $CLONE_TOP hides local changes (assume-unchanged or skip-worktree entries): $hidden"
   if CLONE_TAG="$(clone_tag "$CLONE_TOP" "$v")"; then :
+  elif brc="$(branch_rc_tag "$CLONE_TOP" "$v")"; then
+    die "refused: $CLONE_TOP is on the branch ${brc%% *}, whose tip carries the release candidate ${brc#* }: a candidate counts only when checked out on purpose: git -C $(dq "$CLONE_TOP") checkout ${brc#* }"
   elif [ "$ALLOW_UNTAGGED" = true ]; then
     CLONE_TAG=""; warn "--allow-untagged: $CLONE_TOP is not at an annotated v$v tag (maintainer tests only)"
   else
     die "refused: $CLONE_TOP is not at an annotated release tag v$v or v$v-rc.<n> (git -C <clone> checkout v$v; git -C <clone> cat-file -t v$v must print tag)"
   fi
+  case "$CLONE_TAG" in "v$v-rc."*) cand=true ;; esac
+  if [ "$cand" = true ] && [ "$(cgit -C "$CLONE_TOP" rev-parse --is-shallow-repository 2>/dev/null | tr -d '\r')" = true ]; then
+    die "refused: $CLONE_TOP is a shallow clone: a release candidate installs only from a full clone (git clone <url> <dir>, no --depth, then git -C <dir> checkout $CLONE_TAG)"
+  fi
   origin="$(cgit -C "$CLONE_TOP" config --get remote.origin.url 2>/dev/null | tr -d '\r')" || origin=""
   if [ "$mode" = source ]; then
     up="$(upstream_url)"
     if [ -n "$origin" ] && [ "$(url_key "$origin")" = "$(url_key "$up")" ]; then
-      trusted="$up"
+      trusted="$up"; byup=true
     elif [ -n "$origin" ] && [ -n "$TRUST_ORIGIN" ] && [ "$(url_key "$origin")" = "$(url_key "$TRUST_ORIGIN")" ]; then
       trusted="$TRUST_ORIGIN"
       warn "--trust-origin: the clone comes from $(shown_url "$origin"), which the user confirmed (this project's upstream is $(shown_url "$up"))"
@@ -837,14 +1177,53 @@ check_clone() {
       die "refused: the release clone comes from $(shown_url "$origin"), not from this project's upstream $(shown_url "$up") (.sumela/upstream.conf, else $DEFAULT_UPSTREAM): clone the upstream, or pass --trust-origin <url> once the user confirms that source"
     fi
     if [ -n "$CLONE_TAG" ]; then
+      # git's file transport only for a local repository the user confirmed: the exact path the
+      # clone's origin records, given as --trust-origin (also when .sumela/upstream.conf names it).
+      # The tag check then asks that confirmed path itself: the origin match folds a trailing .git
+      # or slash, but /x and /x.git are two repositories on disk. The refusal names the path a
+      # confirmation makes the one asked (the origin's); it and the warning say when upstream.conf
+      # names another one (another path on disk: file:///x and /x are one).
+      proto="$(allowed_protocols)" || die "refused: GIT_ALLOW_PROTOCOL allows none of https, ssh, git, file"
+      if local_url_path "$trusted" > /dev/null; then
+        if [ -n "$TRUST_ORIGIN" ] && [ "$(exact_path "$origin")" = "$(exact_path "$TRUST_ORIGIN")" ]; then
+          [ "$byup" = false ] || [ "$(local_key "$TRUST_ORIGIN")" = "$(local_key "$up")" ] ||
+            warn "--trust-origin: the clone comes from $(shown_url "$origin"), which the user confirmed (this project's upstream is $(shown_url "$up"))"
+          trusted="$TRUST_ORIGIN"
+          case ":$proto:" in *:file:*) ;; *) proto="$proto:file" ;; esac
+        else
+          other=""
+          [ "$byup" = false ] || [ "$(local_key "$up")" = "$(local_key "$origin")" ] ||
+            other=" (.sumela/upstream.conf names $(shown_url "$up"), another path on disk)"
+          case ":$proto:" in
+            *:file:*) ;;
+            *) die "refused: $(shown_url "$origin") is a local repository$other: the tag check asks it over git's file transport, which the runner uses only for a path the user confirmed. Show the user this path and, once they confirm it, pass --trust-origin <path>, written exactly as the clone's origin records it (git -C $(dq "$CLONE_TOP") remote get-url origin: $(shown_url "$origin"))" ;;
+          esac
+        fi
+      fi
+      # A candidate: the same call asks for the release, which supersedes it.
+      refs=("refs/tags/$CLONE_TAG^{}")
+      [ "$cand" = false ] || refs+=("refs/tags/v$v" "refs/tags/v$v^{}")
       # Asked of the trusted URL itself, without credentials (git would print them in its own
       # errors), from outside every repository: the clone's url.<x>.insteadOf cannot redirect it.
       # A local path goes to git in its native form (native_path).
-      peeled="$(cd "$WORK" && GIT_CEILING_DIRECTORIES="$(dirname "$WORK")" GIT_ALLOW_PROTOCOL="${GIT_ALLOW_PROTOCOL:-https:ssh:git}" \
-        git ls-remote -- "$(native_path "$(strip_userinfo "$trusted")")" "refs/tags/$CLONE_TAG^{}" | tr -d '\r')" ||
-        die "refused: cannot ask $(shown_url "$trusted") for $CLONE_TAG (git ls-remote failed; the check needs the network)"
-      peeled="${peeled%%[[:space:]]*}"
+      lsr="$(cd "$WORK" && GIT_CEILING_DIRECTORIES="$(dirname "$WORK")" GIT_ALLOW_PROTOCOL="$proto" \
+        git ls-remote -- "$(native_path "$(strip_userinfo "$trusted")")" "${refs[@]}" | tr -d '\r')" || {
+        if local_url_path "$trusted" > /dev/null; then die "refused: cannot ask $(shown_url "$trusted") for $CLONE_TAG: git ls-remote failed (its message is above)"
+        else die "refused: cannot ask $(shown_url "$trusted") for $CLONE_TAG: git ls-remote failed (its message is above); for a remote URL the check needs the network"; fi
+      }
+      peeled="$(printf '%s\n' "$lsr" | LC_ALL=C awk -v r="refs/tags/$CLONE_TAG^{}" '$2 == r { print $1; exit }')"
       [ "$peeled" = "$CLONE_HEAD" ] || die "refused: $(shown_url "$trusted") says $CLONE_TAG is ${peeled:-absent}, but the clone's HEAD is $CLONE_HEAD"
+      if [ "$cand" = true ]; then
+        rel="$(printf '%s\n' "$lsr" | LC_ALL=C awk -v a="refs/tags/v$v" -v b="refs/tags/v$v^{}" '$2 == b { p = $1 } $2 == a { l = $1 } END { print (p != "" ? p : l) }')"
+        if [ -n "$rel" ] && [ "$rel" != "$CLONE_HEAD" ]; then
+          die "refused: $(shown_url "$trusted") has the release v$v (commit ${rel:0:12}), so the candidate $CLONE_TAG is superseded. Check the clone out at the release, then run plan --source again:
+  git -C $(dq "$CLONE_TOP") fetch --tags origin
+  git -C $(dq "$CLONE_TOP") checkout v$v"
+        elif [ -n "$rel" ]; then
+          die "refused: $(shown_url "$trusted") has the release v$v on this same commit; the clone lacks its tag. Fetch it, then run plan --source again (the runner then upgrades from the release):
+  git -C $(dq "$CLONE_TOP") fetch --tags origin"
+        fi
+      fi
     fi
   else
     rec="$(state_get url || true)"
@@ -855,12 +1234,22 @@ check_clone() {
   CLONE_URL="$(strip_userinfo "$origin")"
 }
 reclone() {  # <path>: the recorded clone is missing; clone the recorded tag again into it
-  local d="$1" url tag
+  local d="$1" url tag proto nolocal=""
+  proto="$(allowed_protocols)" || die "refused: GIT_ALLOW_PROTOCOL allows none of https, ssh, git, file"
   url="$(state_get url)" || url=""
-  [ -n "$url" ] || url="$(upstream_url)"
+  if [ -n "$url" ]; then
+    # The recorded url is the clone's origin, which plan --source checked: a local one was confirmed
+    # (or allowed). It is cloned over git's file transport, never as a local copy.
+    if local_url_path "$url" > /dev/null; then
+      nolocal=--no-local
+      case ":$proto:" in *:file:*) ;; *) proto="$proto:file" ;; esac
+    fi
+  else
+    url="$(upstream_url)"
+  fi
   tag="$(state_get tag)" || tag=""; [ -n "$tag" ] || tag="v$(state_get target)"
   say "the release clone $d is missing: cloning $(strip_userinfo "$url") at $tag again"
-  GIT_ALLOW_PROTOCOL="${GIT_ALLOW_PROTOCOL:-https:ssh:git}" git clone --branch "$tag" -- "$(native_path "$url")" "$(native_path "$d")" ||
+  GIT_ALLOW_PROTOCOL="$proto" git clone ${nolocal:+"$nolocal"} --branch "$tag" -- "$(native_path "$url")" "$(native_path "$d")" ||
     die "cannot clone $(strip_userinfo "$url") at $tag into $d"
 }
 
@@ -974,7 +1363,7 @@ setup_repo() {
     valid_version "$TARGET" || die "$STATE_FILE holds target '$TARGET', not a version: run plan --source <clone> again"
     FROM="$(state_get from)" || die "$STATE_FILE has no from: run plan --source <clone> again"
     if main_at_target; then
-      REPO_DONE="the main checkout is at v$(read_version "$MAIN_ROOT")"
+      REPO_DONE="the main checkout is at v$(head_version "$MAIN_ROOT")"
       REPO_NOTE="the upgrade to v$TARGET is complete ($REPO_DONE)"; return 1
     fi
     clone="$(state_get clone)" || die "$STATE_FILE has no clone: run plan --source <clone> again"
@@ -1012,10 +1401,23 @@ setup_repo() {
 # plan_repo_state: plan --source writes or refreshes the state, once the clone and its notes have
 # been verified. Returns 0, or 2 when the install is already at the release.
 plan_repo_state() {
-  local old_target old_commit wt v
+  local old_target old_commit old_tag wt v wv st rec_ok=false
   if [ -f "$STATE_FILE" ]; then
     old_target="$(state_get target || true)"; old_commit="$(state_get commit || true)"
-    wt="$(state_get worktree || true)"
+    old_tag="$(state_get tag || true)"; wt="$(state_get worktree || true)"
+    # A canary never continues under another tag: S2 upgrades from the release on a fresh state.
+    case "$old_tag" in
+      v*-rc.*)
+        if [ "$old_tag" != "$CLONE_TAG" ]; then
+          if [ -n "$wt" ] && [ -d "$wt" ]; then
+            die "refused: an upgrade to v$old_target from the release candidate $old_tag is in progress in $wt ($STATE_FILE): a canary is discarded before the upgrade from ${CLONE_TAG:-v$CLONE_TARGET}. Once the user agrees, abandon it: rollback upgrade-01 --confirmed-by-user (it removes the worktree and its local branch; a pushed branch: see upgrade-01's agent line), then run plan --source again."
+          fi
+          say "replacing the state of the earlier upgrade to v$old_target from the release candidate $old_tag"
+          rm -f "$STATE_FILE"
+        fi ;;
+    esac
+  fi
+  if [ -f "$STATE_FILE" ]; then
     if [ "$old_target" = "$CLONE_TARGET" ] && { [ -z "$old_commit" ] || [ "$old_commit" = "$CLONE_HEAD" ]; }; then
       if [ "$(state_get clone || true)" != "$(native_path "$CLONE_TOP")" ] || [ "$(state_get tag || true)" != "$CLONE_TAG" ]; then
         say "the upgrade to v$CLONE_TARGET continues from $CLONE_TOP${CLONE_TAG:+ ($CLONE_TAG)}"
@@ -1025,7 +1427,7 @@ plan_repo_state() {
     fi
     TARGET="$old_target"
     if valid_version "$old_target" && main_at_target; then
-      retire_state "the main checkout is at v$(read_version "$MAIN_ROOT")"
+      retire_state "the main checkout is at v$(head_version "$MAIN_ROOT")"
     elif [ -n "$wt" ] && [ -d "$wt" ]; then
       die "an upgrade to v$old_target is in progress in $wt ($STATE_FILE): finish it (plan), or abandon it (rollback upgrade-01 --confirmed-by-user removes its worktree and branch); once its pull request is merged, update the main checkout and run plan --source again"
     else
@@ -1034,11 +1436,30 @@ plan_repo_state() {
     fi
   fi
   TARGET="$CLONE_TARGET"
-  v="$(read_version "$LOCAL_ROOT")" || die "$LOCAL_ROOT/.sumela/VERSION is missing"
-  valid_version "$v" || die "$LOCAL_ROOT/.sumela/VERSION holds '$v', not a version"
+  # What is committed: the upgrade runs in a worktree cut from a commit, never from this working tree.
+  v="$(head_version "$LOCAL_ROOT")"
+  [ -n "$v" ] || die "HEAD has no .sumela/VERSION: commit the install first (the upgrade runs in a worktree cut from a base)"
+  valid_version "$v" || die "HEAD's .sumela/VERSION holds '$v', not a version"
+  wv="$(read_version "$LOCAL_ROOT" || true)"
+  if valid_version "$wv" && [ "$wv" != "$v" ]; then
+    if [ "$(sumela_record_get updater_schema "$LOCAL_ROOT/.sumela/.last-update.json" 2>/dev/null)" = 2 ] &&
+       [ "$(sumela_record_get version "$LOCAL_ROOT/.sumela/.last-update.json" 2>/dev/null)" = "$wv" ] &&
+       [ "$(sumela_record_get partial_upgrade "$LOCAL_ROOT/.sumela/.last-update.json" 2>/dev/null)" != true ]; then rec_ok=true; fi
+    # The commands name the install root: the runner may run from a directory below it.
+    if [ "$rec_ok" = true ]; then
+      warn "this checkout holds an uncommitted update to v$wv (update.sh --apply-plan, not committed): the procedure runs from what is committed, in its own worktree, and does not use it. On the user's yes undo it, from the install root $(dq "$LOCAL_ROOT"), before the merged upgrade is pulled here: bash $(dq "$CLONE_TOP/scripts/update.sh") --source $(dq "$CLONE_TOP") --undo-plan"
+    else
+      warn "this checkout holds uncommitted SumelaOS writes (.sumela/VERSION says v$wv, HEAD v$v), likely an older updater's: the upgrade runs from what is committed, in its own worktree, and does not use them. They must be gone before the merged upgrade is pulled here: show the user git -C $(dq "$LOCAL_ROOT") status --short -- .sumela scripts docs/second-brain/template, and on their yes run git -C $(dq "$LOCAL_ROOT") stash push --include-untracked -m \"SumelaOS writes before the upgrade to v$CLONE_TARGET (may hold your own changes)\" -- .sumela scripts docs/second-brain/template; never drop that stash without their yes."
+    fi
+  fi
   case "$(vcmp "$v" "$CLONE_TARGET")" in
-    0) say "this install is already at v$v: no repo steps (a teammate runs the developer steps: plan --scope developer)"
-       return 2 ;;
+    0) if st="$(stamped_outside "$LOCAL_ROOT" "$CLONE_TARGET")"; then
+         say "this checkout's VERSION v$v came from commit ${st:0:12} without this procedure (no .sumela/migrations-applied/*@$CLONE_TARGET): the repo steps run from v${st#* }, the version before that commit. If the upgrade worktree's base holds that commit too, the runner has it undone there first, after upgrade-01."
+         v="${st#* }"
+       else
+         say "this install is already at v$v: no repo steps (a teammate runs the developer steps: plan --scope developer)"
+         return 2
+       fi ;;
     1) die "the release clone (v$CLONE_TARGET) is older than this install (v$v): refusing (a downgrade is update.sh --rollback-to)" ;;
   esac
   state_write "from=$v" "target=$CLONE_TARGET" "tag=$CLONE_TAG" "commit=$CLONE_HEAD" "clone=$(native_path "$CLONE_TOP")" "url=$CLONE_URL"
@@ -1128,6 +1549,15 @@ need_worktree() {
   fi
   die "$STEP_ID runs in the upgrade worktree, which upgrade-01 creates: follow upgrade-01's agent: line (set worktree=<path>) first"
 }
+# gate_stamp: a repo step after upgrade-01 waits while the upgrade worktree still carries a VERSION
+# commit made outside the procedure (stamp_note): run, verify and record refuse until its undo is
+# committed. A rollback is never gated (upgrade-01's abandons the upgrade).
+gate_stamp() {
+  local note
+  [ "$STEP_SCOPE" = repo ] && [ "$STEP_ID" != upgrade-01 ] && [ "$WT_OK" = true ] || return 0
+  note="$(stamp_note "$RUN_ROOT" "$WORK/sel.tsv")" || return 0
+  die "$STEP_ID cannot run yet: $note"
+}
 
 # --- Running commands ----------------------------------------------------------------------------
 in_step_env() { SUMELA_MIGRATE_SRC="$STEP_SRC" SUMELA_MIGRATE_ROOT="$STEP_ROOT" "$@"; }
@@ -1179,7 +1609,7 @@ verify_step() {
 # write_ledger <id> <status>: repo -> {ROOT}/.sumela/migrations-applied/<name> plus provenance;
 # developer -> one log line. Each write is re-read.
 write_ledger() {
-  local id="$1" status="$2" name dir f at
+  local id="$1" status="$2" name dir f at src_tag src_commit
   at="$(utc_now)"
   if [ "$STEP_SCOPE" = repo ]; then
     if [ "$(field "$id" ledger)" = none ]; then
@@ -1191,7 +1621,8 @@ write_ledger() {
     fi
     name="$(ledger_name "$id")"; dir="$RUN_ROOT/.sumela/migrations-applied"; f="$dir/$name"
     mkdir -p "$dir" || die "cannot create $dir"
-    printf 'status: %s\nat: %s\nversion: %s\n' "$status" "$at" "$TARGET" > "$f.tmp.$$" && mv -f "$f.tmp.$$" "$f" ||
+    src_tag="$(state_get tag 2>/dev/null || true)"; src_commit="$(state_get commit 2>/dev/null || true)"
+    printf 'status: %s\nat: %s\nversion: %s\nsource: %s %s\n' "$status" "$at" "$TARGET" "${src_tag:--}" "${src_commit:--}" > "$f.tmp.$$" && mv -f "$f.tmp.$$" "$f" ||
       { rm -f "$f.tmp.$$"; die "cannot write $f"; }
     [ "$(ledger_status "$id")" = "$status" ] || die "$f does not hold status $status after the write"
     sumela_record_add_files --record "$RUN_ROOT/.sumela/.last-update.json" ".sumela/migrations-applied/$name" ||
@@ -1240,6 +1671,7 @@ cmd_plan() {
       echo "  state: $STATE_FILE"
       echo "  root:  $RUN_ROOT$([ "$WT_OK" = true ] || printf ' (the main checkout: only upgrade-01 runs here)')"
       [ -n "$REPO_NOTE" ] && echo "  note:  $REPO_NOTE"
+      if [ "$WT_OK" = true ] && line="$(stamp_note "$RUN_ROOT" "$WORK/sel-repo.tsv")"; then printf '  note:  %s\n' "$line"; fi
       echo "  pending ($repo_n, in order):"
       print_pending repo "$WORK/sel-repo.tsv"
       line="$(LC_ALL=C awk -F'\t' '$1 == "X" && $3 == "recorded" { printf "%s%s", sep, $2; sep = " " }' "$WORK/sel-repo.tsv")"
@@ -1338,7 +1770,7 @@ refuse_tracking() {
     die "the upgrade branch $2 tracks $up: a push could land there. Remove its upstream (git branch --unset-upstream $2), or create the worktree with git worktree add --no-track"
 }
 cmd_set() {
-  local pair k v top common gitdir br t pairs=() derived_branch="" new_from=""
+  local pair k v top common gitdir br t pairs=() derived_branch="" new_from="" note="" st old_wt="" new_wt="" clear_proc=false new_start="" old_start rec_wt same_wt
   [ "$NARGS" -gt 0 ] || die "set needs <key>=<value> (keys: prefix, base, branch, worktree)"
   [ -f "$STATE_FILE" ] || die "no upgrade in progress: run plan --source <release clone> first"
   t="$(state_get target)" || die "$STATE_FILE has no target"
@@ -1363,7 +1795,9 @@ cmd_set() {
         [ "$common" = "$COMMON" ] || die "$v is a checkout of another repository, not a worktree of this one"
         [ "$gitdir" != "$common" ] || die "$v is the main checkout: the upgrade runs in a new linked worktree (git worktree add --no-track -b <branch> <path> <base>)"
         [ -d "$(join_root "$top" "$PREFIX")/.sumela" ] || die "$v has no $(join_root . "$PREFIX")/.sumela/ install"
-        v="$(native_path "$top")"
+        v="$(native_path "$top")"; new_wt="$v"
+        new_start="$(git -C "$top" rev-parse -q --verify "HEAD^{commit}" 2>/dev/null | tr -d '\r')"
+        [ -n "$new_start" ] || die "git cannot read the commit checked out in $v"
         br="$(git -C "$top" rev-parse --abbrev-ref HEAD 2>/dev/null | tr -d '\r')"
         if [ -n "$br" ] && [ "$br" != HEAD ]; then refuse_tracking "$top" "$br"; derived_branch="$br"; fi
         new_from="$(read_version "$(join_root "$top" "$PREFIX")" || true)" ;;
@@ -1373,16 +1807,55 @@ cmd_set() {
     pairs+=("$k=$v")
   done
   case " ${pairs[*]} " in *" branch="*) ;; *) [ -n "$derived_branch" ] && pairs+=("branch=$derived_branch") ;; esac
+  # start: the commit the worktree starts from (its HEAD now), which tells a VERSION commit the
+  # worktree came with from one made in it (upgrade_commit_unledgered). The same worktree recorded
+  # again (at the same path, or the recorded branch checked out at another path: git worktree move)
+  # keeps the start recorded before while its history still holds it: a commit made in the
+  # worktree since is the procedure's own. A state recorded before v0.20.0-rc.2 has no start: the
+  # same worktree recorded again gets none either (its HEAD may already hold the worktree's own
+  # commit), so the base still decides.
+  if [ -n "$new_wt" ]; then
+    old_start="$(state_get start 2>/dev/null || true)"; rec_wt="$(state_get worktree 2>/dev/null || true)"
+    same_wt=false
+    if [ -n "$rec_wt" ] && { [ "$rec_wt" = "$new_wt" ] ||
+       { [ -n "$derived_branch" ] && [ "$derived_branch" = "$(state_get branch 2>/dev/null || true)" ]; }; }; then same_wt=true; fi
+    if [ "$same_wt" = true ] && [ -z "$old_start" ]; then :
+    elif [ "$same_wt" = true ] && git -C "$new_wt" merge-base --is-ancestor "$old_start" "$new_start" 2>/dev/null; then :
+    else pairs+=("start=$new_start"); fi
+  fi
   # The worktree is cut from the base: its VERSION is the version the upgrade starts from.
   if [ -n "$new_from" ] && valid_version "$new_from" && [ "$new_from" != "$(state_get from)" ]; then
     case "$(vcmp "$new_from" "$t")" in
       -1) pairs+=("from=$new_from"); say "the worktree is at v$new_from: the upgrade now starts from v$new_from" ;;
-      *) ls "$(join_root "$top" "$PREFIX")/.sumela/migrations-applied/"*"@$t" >/dev/null 2>&1 ||
-           warn "the worktree is already at v$new_from (>= v$t): merge the base instead of upgrading (upgrade-02 refuses)" ;;
+      0) TARGET="$t"
+         if st="$(stamped_outside "$(join_root "$top" "$PREFIX")" "$t")"; then
+           # A VERSION commit made outside the procedure: undone in the worktree, the upgrade runs from before it.
+           [ "${st#* }" = "$(state_get from)" ] || pairs+=("from=${st#* }")
+         else
+           ls "$(join_root "$top" "$PREFIX")/.sumela/migrations-applied/"*"@$t" >/dev/null 2>&1 ||
+             warn "the worktree is already at v$new_from (>= v$t): merge the base instead of upgrading (upgrade-02 refuses)"
+         fi ;;
+      *) warn "the worktree is already at v$new_from (>= v$t): merge the base instead of upgrading (upgrade-02 refuses)" ;;
     esac
   fi
+  # The procedural entries (ledger: none) belong to the worktree they were recorded in. set worktree=
+  # is upgrade-01's, before any procedural step of the worktree it records: a worktree recorded now
+  # starts without them, also at the path recorded before (one made again there after the first
+  # was removed), whose recorded steps did nothing in it.
+  if [ -n "$new_wt" ] && [ -n "$(proc_list)" ]; then
+    old_wt="$(state_get worktree 2>/dev/null || true)"; clear_proc=true
+  fi
   state_write "${pairs[@]}"
+  [ "$clear_proc" = false ] || state_drop procedural
   for pair in "${pairs[@]}"; do say "recorded ${pair%%=*}=${pair#*=}"; done
+  if [ "$clear_proc" = true ]; then
+    if [ -n "$old_wt" ]; then say "the recorded steps without a ledger (procedural) belonged to the worktree recorded before at $old_wt: cleared, so they run again in this one"
+    else say "the recorded steps without a ledger (procedural) belonged to no recorded worktree: cleared, so they run again in this one"; fi
+  fi
+  if [ -n "$new_wt" ]; then
+    TARGET="$t"
+    if note="$(stamp_note "$(join_root "$new_wt" "$PREFIX")")"; then printf '%s\n' "$note"; fi
+  fi
 }
 
 cmd_show() {
@@ -1390,6 +1863,9 @@ cmd_show() {
   resolve_step "$id"
   echo "step: $id ($STEP_SCOPE, $(meta "$id" file):$(meta "$id" line))"
   echo "status: $(explain_state)"
+  if [ "$STEP_SCOPE" = repo ] && [ "$id" != upgrade-01 ] && [ "$WT_OK" = true ] && line="$(stamp_note "$RUN_ROOT" "$WORK/sel.tsv")"; then
+    printf 'waiting for: %s\n' "$line"
+  fi
   echo "root: $STEP_ROOT$([ "$STEP_SCOPE" = repo ] && [ "$WT_OK" != true ] && printf ' (no upgrade worktree yet: only upgrade-01 and verify work here)')"
   print_env
   LC_ALL=C awk -F'\t' -v id="$id" '$1 == "K" && $3 == id { print $4 "\t" $5 }' "$TABLE" > "$WORK/show.tsv"
@@ -1418,6 +1894,7 @@ refuse_unselectable() {  # run/record/rollback only touch steps of the current s
 cmd_run() {
   local id="$1" cmd st req rc
   resolve_step "$id"
+  gate_stamp
   refuse_unselectable
   st="$(ledger_status "$id")"
   case "$st" in
@@ -1453,6 +1930,7 @@ cmd_run() {
 
 cmd_verify() {
   resolve_step "$1"
+  gate_stamp
   verify_step "$1"
 }
 
@@ -1460,6 +1938,7 @@ cmd_record() {
   local id="$1" status="${2:-}" rc req
   case "$status" in done|declined|not-applicable) ;; *) die "record needs done, declined or not-applicable" ;; esac
   resolve_step "$id"
+  gate_stamp
   refuse_unselectable
   need_worktree
   if [ "$status" = done ]; then
@@ -1513,8 +1992,8 @@ cmd_rollback() {
     say "$id is pending again"
     wt="$(state_get worktree || true)"
     if [ -n "$wt" ] && [ ! -d "$(join_root "$wt" "$PREFIX")/.sumela" ]; then
-      state_drop worktree branch
-      say "the rollback removed the upgrade worktree $wt: cleared it from $STATE_FILE"
+      state_drop worktree branch start procedural
+      say "the rollback removed the upgrade worktree $wt: cleared it, its branch, its start commit and its procedural steps from $STATE_FILE"
     fi
   elif [ -n "$(ledger_status "$id")" ]; then
     write_ledger "$id" rolled-back

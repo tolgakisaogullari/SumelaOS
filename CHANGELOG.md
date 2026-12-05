@@ -32,8 +32,10 @@ check can detect a newer upstream via `git ls-remote --tags`.
   writes anything; that library now hands the run to the release's own updater in plan mode,
   which writes only `.sumela/.upgrade/` and exits 2. An older `update.sh` and every pre-0.20
   `update.ps1` cannot be stopped that way: they overwrite forks and stamp VERSION. Uncommitted,
-  their writes are set aside with `git stash` before upgrading; committed, `--recover-forks`
-  plans bringing the forks back and `--apply-plan` applies it. The pull-time notice no longer
+  their writes are set aside with `git stash`, on your yes, before upgrading; committed at the
+  release, the procedure's `plan --source` notices the VERSION commit and the upgrade worktree
+  undoes it first (see below); committed at an older version, `--recover-forks` plans bringing
+  the forks back and `--apply-plan` applies it. The pull-time notice no longer
   names a bare `update.sh`: it names the agent procedure, or says `merge <base>` once the base
   branch (the first ref in `git config sumela.baseRefs`, else `origin/HEAD`) has the release,
   and `--plan` refuses (exit 5) to upgrade a branch whose base is already ahead.
@@ -76,6 +78,74 @@ check can detect a newer upstream via `git ls-remote --tags`.
   extra ingest dirs), and the hook no longer re-embeds the whole wiki for changes only there. A
   page already under either directory stops being indexed; its existing points stay until a
   later release reconciles them.
+
+- **The updater installs a release candidate only when you check one out on purpose
+  (v0.20.0).** A canary runs the release candidate before the release is tagged, and the updater
+  refused every candidate. It now installs an annotated `vX.Y.Z-rc.N` from a full clone checked
+  out (detached) at it, and says so in the plan (`Source:`), in `plan.tsv` and in the stamp; once
+  `vX.Y.Z` is tagged on the same commit the install is that release. It never picks a candidate
+  itself (a `--repo` clone, a shallow clone or a branch tip installs releases only), refuses one
+  whose release tag is another commit, and names another build of the installed version
+  (`--plan --force` takes a later one; a shallow source, which cannot show which build it is,
+  says so and names a full clone). Its refusals name the commands to run, quoted for the shell
+  that runs them, instead of a maintainer flag, and `--help` prints the usage.
+
+- **The runner finishes an upgrade an older updater committed (v0.20.0).** A project whose older
+  `update.ps1` stamped the release and committed it looked upgraded, so the runner listed no repo
+  steps and the overwritten forks stayed overwritten. A committed VERSION that reached the
+  release without the procedure's ledger (`.sumela/migrations-applied/*@<release>`) is no longer
+  complete: `plan --source` plans the repo steps from the version before that commit, and in the
+  upgrade worktree `set`, `show` and `plan` print the `git revert` that undoes it (paths it changed
+  outside SumelaOS stay as they are, each restored as that literal path; an IDE mirror it changed
+  only within its marked block, every byte before and after the block as it was, goes back with
+  the prompt it mirrors), which the agent runs on your yes; run, verify and record wait for it.
+  Only the release clone's file list tells those paths from SumelaOS's own, so while that clone
+  is missing or unreadable no undo is printed (it would revert your project's changes in that
+  commit): the next `plan` clones it again and prints it. A VERSION commit the upgrade worktree
+  made itself without its ledgers is never undone, also once its pull request is merged into the
+  base (`set worktree=` records the commit the worktree started from, and the upgrade branch's
+  reflog shows the commit made there): the runner names the missing `git add` and the commit to
+  make instead, and says to push once every step before the commit step is recorded and every
+  step the commit step requires is done (a declined step it does not require, such as
+  upgrade-05, stops no push). A stamp that came into the upgrade branch after that start other
+  than by a commit made there (a fast-forward, a merge commit or a rebase, from your base or any
+  other branch such as `origin/main`) still gets its undo, whatever your base holds, with the
+  ledgers commit named as the other reading for you to choose; only a reflog that no longer
+  reaches back to that start leaves it to your base. Each commit it prints keeps a form your
+  repository's commit-message rules require. The upgrade then merges your forks against the
+  release as any upgrade does (the updater's merge-the-base refusal, exit 5, no longer fires for a
+  base whose version the branch's fork point already had: one the branch holds, also once it
+  moves on by other commits, unless the base got the procedure's own upgrade after the fork, a
+  ledger of that version the fork point lacks), and the pull request carries the undo and the
+  upgrade.
+  `plan --source` and the completion check read the committed VERSION, so uncommitted writes of an
+  older updater are a warning, never the upgrade's base, and its commands name the install root.
+
+- **The runner trusts a candidate, a local source and a canary only as far as asked (v0.20.0).**
+  A release candidate counts only at a detached HEAD of a full clone, and is refused once its
+  origin has the release (check the release out instead). A canary's state never carries into
+  the release's upgrade: `plan --source` refuses while its worktree exists and starts afresh
+  without it, and a rollback of upgrade-01 or recording a worktree (`set worktree=`, a worktree
+  made again at the same path included) clears its procedural steps. A
+  local-path source is asked over git's file transport only for the exact path you confirmed
+  (`--trust-origin`), and that path is the one asked, never another spelling of it in
+  `.sumela/upstream.conf` (the refusal names the clone's origin as the path to confirm, and it
+  and the warning say when `.sumela/upstream.conf` names another; a `file://` spelling of the
+  same path is not another); the environment's
+  `GIT_ALLOW_PROTOCOL` is narrowed to https, ssh, git and file, and a missing local clone is
+  cloned again with `--no-local`. Every repo ledger records its source tag and commit.
+
+- **What an agent is told to do next is what it can do (v0.20.0).** `--verify-applied` names the
+  rows you decided and checks that each still holds your decision, line ends aside
+  (`decisions.tsv` carries the CR-stripped blob); a decision taken under an earlier build of the
+  same version (a release candidate, then the next) whose file the later plan writes, adds back or
+  keeps is checked as that plan's row, never as the old decision left it. A partial apply names `--resolve`, for the agent
+  to run with your choice, before the terminal re-run. The plan's `Memory:` line says no step is
+  needed (each developer's next pull or checkout migrates their own collections). `status`
+  reads the governance mode in the form setup writes it into `AGENTS.md`. `upgrade.md` puts
+  the worktree outside the checkout, shows both instruction-file diffs CRLF-neutrally, deletes a
+  pushed branch only by lease, and its upgrade-01 rollback works for an install in a
+  subdirectory.
 
 - **Nothing sessions load changes in this release (v0.20.0).** No prompt, rule, registry or
   `AGENTS.md` text changed, and no skill text but one description, so agents behave as on

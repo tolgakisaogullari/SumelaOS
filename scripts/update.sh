@@ -23,7 +23,9 @@
 #
 # How each CORE file is decided. Three trees are read from git, never from a working tree, and a
 # tree that cannot be read in full is never used:
-#   THEIRS  the new release: the source's release tag v<version>;
+#   THEIRS  the new release: the source's release tag v<version>, or, from a full clone checked out
+#           (detached) at it, an annotated release candidate v<version>-rc.<n> (a canary; never
+#           chosen by the updater itself);
 #   BASE    upstream at the installed version: the provenance record's upstream_commit
 #           (.sumela/.last-update.json), else the tag v<installed>. It counts only when its own
 #           .sumela/VERSION is the installed version;
@@ -63,6 +65,7 @@
 #   bash scripts/update.sh --source <dir>  # use a local framework git checkout (no clone)
 #   bash scripts/update.sh --dry-run       # show what would happen; write nothing anywhere
 #   bash scripts/update.sh --yes           # apply what needs no decision, without prompts
+#   bash scripts/update.sh --help          # print this usage (-h), wherever it stands; nothing else runs
 #   bash scripts/update.sh --force         # run even if versions match
 #   --rollback-to <X.Y.Z>                  # install that older release, BASE being the installed
 #                                          # one; an updater older than v0.20.0 is never installed
@@ -79,6 +82,9 @@
 #   --plan                 a dry run: writes .sumela/.upgrade/plan.tsv and the previews, prints a
 #                          summary of at most 2 KB. Refused (exit 5) when the first configured base
 #                          (git config sumela.baseRefs, else origin/HEAD) is above the installed version
+#                          and got there after this branch forked from it, or got the migration
+#                          procedure's upgrade (a ledger .sumela/migrations-applied/*@<its version>)
+#                          after that (merge it instead)
 #   --plan-check           "plan ok: <counts>" while the plan still holds for this tree and source
 #   --apply-plan [--without schema,gitignore,readd]
 #                          applies exactly the plan; --without declines whole classes
@@ -106,7 +112,9 @@
 # unresolved.tsv: the rows that wait, tied to the plan they came from; decisions.tsv: what you
 # decided. The outgoing scripts/update.{sh,ps1} is kept as .sumela/.upgrade/scripts/update.*.bak.
 # --apply-plan writes nothing outside the install: it never migrates the Qdrant memory collections
-# (an interactive or --yes run does); the plan names the command when that plugin is installed.
+# (an interactive or --yes run does). No step is needed for them: each developer's next pull or
+# checkout (the post-merge and post-checkout hooks) migrates that developer's local collections once;
+# when that plugin is installed, the plan says so and names the command for this machine.
 #
 # Exit: 0 updated, already current, --dry-run, or a check that passed;
 #       1 error (usage, no install, bad, dirty, untagged or older source, clone failure, a tree
@@ -140,6 +148,15 @@ MODE="" NO_TTY=false WITHOUT="" RESOLVE_PATH="" TAKE="" CONFIRM_PATH="" ROLLBACK
 usage_err() { echo "$1" >&2; exit 1; }
 need_value() { [ "$2" -ge 2 ] || usage_err "$1 needs a value"; }
 set_mode() { [ -z "$MODE" ] || [ "$MODE" = "$1" ] || usage_err "--$MODE and --$1 exclude each other"; MODE="$1"; }
+# The running file, not the install's (possibly older) copy: its usage is the header above.
+UPDATER_SELF="${BASH_SOURCE[0]:-$0}"
+print_usage() {  # the header of the running file, from "# Usage:" to its closing ruler, "# " stripped
+  local u=""
+  [ -n "$UPDATER_SELF" ] && [ -f "$UPDATER_SELF" ] &&
+    u="$(tr -d '\r' < "$UPDATER_SELF" 2>/dev/null | LC_ALL=C awk '/^# Usage:/ { p = 1 } p && /^# -----/ { exit } p { sub(/^# ?/, ""); print }')"
+  if [ -n "$u" ]; then printf '%s\n' "$u"; else echo "usage: see the header of scripts/update.sh"; fi
+}
+for _a in "$@"; do case "$_a" in -h|--help) print_usage; exit 0 ;; esac; done
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --source) need_value "$1" $#; SOURCE_DIR="$2"; shift 2 ;;
@@ -157,7 +174,7 @@ while [[ $# -gt 0 ]]; do
     --from)    need_value "$1" $#; FROM_COMMIT="$2"; shift 2 ;;
     --allow-dirty-source) ALLOW_DIRTY_SOURCE=true; shift ;;         # maintainer tests only [RU-I8]
     --allow-untagged-source) ALLOW_UNTAGGED_SOURCE=true; shift ;;   # maintainer tests only [RU-I6]
-    *) usage_err "Unknown option: $1" ;;
+    *) usage_err "Unknown option: $1 (bash $(printf '%q' "$UPDATER_SELF") --help lists the options)" ;;
   esac
 done
 [ -z "$WITHOUT" ] || [ "$MODE" = apply-plan ] || usage_err "--without goes with --apply-plan"
@@ -215,6 +232,10 @@ fi
 # Git for Windows: native git reads a /c/... path only through MSYS's argument conversion, which
 # skips an argument holding a quote or a backtick (C:\Users\O'Neil). A mixed path (C:/...) needs none.
 native_path() { if command -v cygpath >/dev/null 2>&1; then cygpath -m -- "$1" 2>/dev/null || printf '%s' "$1"; else printf '%s' "$1"; fi; }
+psq() {  # a PowerShell single-quoted string: ', and the typographic quotes it also ends one on, doubled
+  printf "'%s'" "$(printf '%s' "$1" | LC_ALL=C sed -e "s/'/''/g" -e $'s/\xe2\x80\x98/&&/g' -e $'s/\xe2\x80\x99/&&/g' \
+    -e $'s/\xe2\x80\x9a/&&/g' -e $'s/\xe2\x80\x9b/&&/g')"
+}
 ROOT="$(native_path "$ROOT")"
 # A relative --source names a directory from where you ran this, not from the install root.
 case "$SOURCE_DIR" in ''|/*|[A-Za-z]:[\\/]*) ;; *) SOURCE_DIR="$(pwd)/$SOURCE_DIR" ;; esac
@@ -429,6 +450,7 @@ upg_dir() {  # [<dir under .sumela/.upgrade/>]: creates it; .sumela/.upgrade/ ig
 }
 head_commit() { git -C "$ROOT" rev-parse -q --verify HEAD 2>/dev/null || echo -; }
 blob_of() { if [ -f "$1" ]; then git hash-object --no-filters -- "$1"; else echo -; fi; }   # <file> -> its blob, the bytes as they are
+text_blob_of() { if [ -f "$1" ]; then tr -d '\r' < "$1" | git hash-object --no-filters --stdin; else echo -; fi; }   # <file> -> the blob of its bytes without CRs
 root_blobs() {  # <list of paths under the install> -> "<path><TAB><blob>" each, "-" when no regular file
   mkdir -p "$WORK/hb" && _sumela_rec_blobs "$ROOT" "$WORK/hb" "$1" ||
     { err "git cannot hash the install's files: $(_sumela_rec_errline "$WORK/hb/git.err")"; return 1; }
@@ -702,7 +724,7 @@ stale_rows() {
   done 3< "$WORK/st.j"
 }
 verify_applied() {  # the result, not an exit code [RU-M4]
-  local p why lb db n_kept=0 n_merged=0 miss a
+  local p why lb db n_kept=0 n_merged=0 miss a take b tb cb ctb n_dec=0 dec_list
   if [ "$REC_SCHEMA" != 2 ] || [ "$REC_OPEN" = true ]; then echo "not verified: $(status_line | head -1)"; exit 3; fi
   if [ "$(read_ver "$ROOT")" != "$REC_VER" ]; then echo "not verified: .sumela/VERSION says $(read_ver "$ROOT"), the record $REC_VER"; exit 3; fi
   if [ ! -f "$UPG/plan.tsv" ] || [ ! -f "$UPG/local-lines.tsv" ] || [ "$(plan_get kind)" != upgrade ] ||
@@ -710,12 +732,19 @@ verify_applied() {  # the result, not an exit code [RU-M4]
     echo "not verified: .sumela/.upgrade/ holds no plan of the upgrade to $REC_VER to check the files against"; exit 3
   fi
   : > "$WORK/v.bad"
+  # The decisions of this plan: a decision settles a row that waits (conflict, collision, review,
+  # carry), and decisions.tsv outlives the plan it was taken under. A later build of the same version
+  # (a release candidate, then the next) that writes the decided file, adds it back or keeps it as a
+  # fork has its own row for it, checked below as that row; the earlier decision no longer says
+  # what the file holds.
+  : > "$WORK/v.decrows"
+  if [ -f "$UPG/decisions.tsv" ] && [ "$(sed -n 's/^# version //p' "$UPG/decisions.tsv")" = "$REC_VER" ]; then
+    LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { if (!/^#/ && ($1 == "conflict" || $1 == "collision" || $1 == "review" || $1 == "carry")) w[$2] = 1; next }
+      !/^#/ && ($1 in w)' "$UPG/plan.tsv" "$UPG/decisions.tsv" > "$WORK/v.decrows"
+  fi
   # A kept file you decided on (--resolve, or an answer in a terminal) is checked against the file
   # as that decision left it: you may have combined both versions into it first [rev2-1].
-  : > "$WORK/v.dec"
-  if [ -f "$UPG/decisions.tsv" ] && [ "$(sed -n 's/^# version //p' "$UPG/decisions.tsv")" = "$REC_VER" ]; then
-    LC_ALL=C awk -F '\t' '!/^#/ && ($2 == "local" || $2 == "keep") { print $1 "\t" $3 }' "$UPG/decisions.tsv" > "$WORK/v.dec"
-  fi
+  LC_ALL=C awk -F '\t' '$2 == "local" || $2 == "keep" { print $1 "\t" $3 }' "$WORK/v.decrows" > "$WORK/v.dec"
   rec_get kept > "$WORK/v.kept"
   while IFS="$TAB" read -r p why; do
     [ -n "$p" ] || continue
@@ -741,10 +770,42 @@ verify_applied() {  # the result, not an exit code [RU-M4]
   while IFS="$TAB" read -r a p; do
     echo "  no longer as the upgrade left it: $p ($a)"; printf '%s\n' "$p" >> "$WORK/v.bad"
   done < "$WORK/v.stale"
+  # The rows you decided in this plan (--resolve, or an answer in a terminal), each named: merged and
+  # theirs leave the file as the decision wrote it, CRs aside; drop leaves none; local and keep are
+  # the kept files checked above.
+  : > "$WORK/v.decided"
+  if [ -s "$WORK/v.decrows" ]; then
+    while IFS="$TAB" read -r p take b tb; do
+      case "$p" in ''|'#'*) continue ;; esac
+      case "$take" in
+        merged|theirs)
+          n_dec=$((n_dec + 1)); printf '%s %s\n' "$take" "$p" >> "$WORK/v.decided"
+          cb="$(blob_of "$ROOT/$p")"
+          [ "$cb" != - ] && [ "$cb" = "$b" ] && continue
+          ctb="$(text_blob_of "$ROOT/$p")"
+          if [ -z "$tb" ] && [ -n "$b" ] && git -C "$ROOT" cat-file -e "$b" 2>/dev/null; then
+            tb="$(git -C "$ROOT" cat-file blob "$b" | tr -d '\r' | git hash-object --no-filters --stdin)"   # a row written before the fourth field
+          fi
+          [ "$ctb" != - ] && [ -n "$tb" ] && [ "$ctb" = "$tb" ] && continue
+          echo "  changed since your decision: $p ($take)"; printf '%s\n' "$p" >> "$WORK/v.bad" ;;
+        drop)
+          n_dec=$((n_dec + 1)); printf '%s %s\n' "$take" "$p" >> "$WORK/v.decided"
+          [ -e "$ROOT/$p" ] || [ -L "$ROOT/$p" ] || continue
+          echo "  back since your decision: $p (drop)"; printf '%s\n' "$p" >> "$WORK/v.bad" ;;
+        local|keep) n_dec=$((n_dec + 1)); printf '%s %s\n' "$take" "$p" >> "$WORK/v.decided" ;;
+      esac
+    done < "$WORK/v.decrows"
+  fi
   if [ -s "$WORK/v.bad" ]; then
     echo "not verified: the $(LC_ALL=C sort -u "$WORK/v.bad" | wc -l | tr -d ' ') file(s) above no longer hold what the upgrade left"; exit 3
   fi
-  echo "verified: upgrade complete $REC_VER; $n_kept kept unchanged; $n_merged merged keep their local lines"
+  dec_list=""
+  if [ "$n_dec" -gt 0 ]; then
+    # Within about 120 bytes, then "(+N more)" (cap_list's rule; it is defined after this mode runs).
+    dec_list="; $n_dec decided by you ($(LC_ALL=C awk -v cap=120 '{ if (length(s) + length($0) + 2 <= cap) s = s (s != "" ? ", " : "") $0; else more++ }
+      END { printf "%s%s", s, (more ? (s != "" ? " " : "") "(+" more " more)" : "") }' "$WORK/v.decided"))"
+  fi
+  echo "verified: upgrade complete $REC_VER; $n_kept kept unchanged; $n_merged merged keep their local lines$dec_list"
   exit 0
 }
 # exist_filter <list>: the listed paths that are files in the install
@@ -907,7 +968,7 @@ fi
 
 # --- Acquire the framework source -------------------------------------------
 # The source is a git checkout: THEIRS is its release tag's tree, never its working tree.
-SRC_FROM_CLONE=false SRC_TAG=""
+SRC_FROM_CLONE=false SRC_TAG="" SRC_RC_TAG="" RC_STAMP=""
 if [ -n "$SOURCE_DIR" ]; then
   SRC="$(cd "$SOURCE_DIR" 2>/dev/null && pwd)" || { err "--source '$SOURCE_DIR' is not a directory"; exit 1; }
   SRC="$(native_path "$SRC")"
@@ -952,11 +1013,77 @@ fetch_into_src() {
   info "Fetching $1 from the source's origin (best effort) ..."
   GIT_ALLOW_PROTOCOL=https:ssh:git git -C "$SRC" fetch --quiet --depth 1 --no-tags origin "$2" || { warn "could not fetch $1"; return 1; }
 }
+# rc_tag_at_head <version>: the annotated v<version>-rc.<n> tag at the source's HEAD, by the rule of
+# sumela-migrate.sh's clone_tag (the first one git lists); exit 1 when there is none. Detachment is
+# the caller's test (the refusal of a candidate whose release is another commit needs the tag
+# whether HEAD is detached or not).
+rc_tag_at_head() {
+  local head t n
+  head="$(rev_of HEAD)" || return 1
+  while IFS= read -r t; do
+    t="${t%$'\r'}"
+    case "$t" in "v$1-rc."?*) n="${t#"v$1-rc."}" ;; *) continue ;; esac
+    case "$n" in *[!0-9]*) continue ;; esac
+    [ "$(git -C "$SRC" cat-file -t "refs/tags/$t" 2>/dev/null | tr -d '\r')" = tag ] || continue
+    [ "$(rev_of "refs/tags/$t")" = "$head" ] || continue
+    printf '%s\n' "$t"; return 0
+  done <<EOF
+$(git -C "$SRC" tag --points-at HEAD 2>/dev/null)
+EOF
+  return 1
+}
+src_detached() { ! git -C "$SRC" symbolic-ref -q HEAD >/dev/null 2>&1; }
+# src_q <path>: a path as the agent pastes it into the shell that runs this updater: PowerShell
+# quoting under update.ps1 (which names itself in SUMELA_UPDATER_PS1), else bash's.
+src_q() { if [ -n "${SUMELA_UPDATER_PS1:-}" ]; then psq "$(native_path "$1")"; else printf '%q' "$1"; fi; }
+# rc_hint <version>: why no candidate of <version> was taken (one line), or nothing: (a) a
+# v<version>-rc.<n> at HEAD that is lightweight; (b) an annotated one at HEAD while HEAD is a branch;
+# (c) an annotated one at a detached HEAD, which the refusal reaches only when the clone is shallow
+# (without an origin to fetch the release from) or git cannot tell: a candidate installs only from a
+# full clone; (d) else the highest annotated v<version>-rc.<n> elsewhere in the clone (never HEAD's).
+rc_hint() {
+  local v="$1" head t n b q
+  q="$(src_q "$SRC")"
+  head="$(rev_of HEAD)" || return 0
+  while IFS= read -r t; do
+    t="${t%$'\r'}"
+    case "$t" in "v$v-rc."?*) n="${t#"v$v-rc."}" ;; *) continue ;; esac
+    case "$n" in *[!0-9]*) continue ;; esac
+    [ "$(rev_of "refs/tags/$t")" = "$head" ] || continue
+    if [ "$(git -C "$SRC" cat-file -t "refs/tags/$t" 2>/dev/null | tr -d '\r')" != tag ]; then
+      echo "  $t at HEAD is a lightweight tag: a release candidate counts only as the annotated tag the release pushed (git -C $q fetch --tags --force origin replaces it)."
+      return 0
+    fi
+    if ! src_detached; then
+      b="$(git -C "$SRC" symbolic-ref -q --short HEAD 2>/dev/null | tr -d '\r')"
+      echo "  HEAD is the branch $b, whose tip carries the release candidate $t: a candidate is installed only when checked out on purpose, and only if the user chose to canary it: git -C $q checkout $t"
+      return 0
+    fi
+    echo "  $t at HEAD is a release candidate, but this clone is shallow (or git cannot tell): a candidate installs only from a full clone, for a canary only and only if the user chose one (git clone <url> <dir>, no --depth, then git -C <dir> checkout $t); otherwise wait for v$v."
+    return 0
+  done <<EOF
+$(git -C "$SRC" tag --points-at HEAD 2>/dev/null)
+EOF
+  while IFS= read -r t; do
+    t="${t%$'\r'}"
+    case "$t" in "v$v-rc."?*) n="${t#"v$v-rc."}" ;; *) continue ;; esac
+    case "$n" in *[!0-9]*) continue ;; esac
+    [ "$(git -C "$SRC" cat-file -t "refs/tags/$t" 2>/dev/null | tr -d '\r')" = tag ] || continue
+    [ "$(rev_of "refs/tags/$t")" != "$head" ] || continue
+    echo "  $t is a release candidate of v$v in this clone, not at HEAD: for a canary only, and only if the user chose one (git -C $q checkout $t); otherwise wait for v$v."
+    return 0
+  done <<EOF
+$(git -C "$SRC" tag --list "v$v-rc.*" --sort=-v:refname 2>/dev/null)
+EOF
+  return 0
+}
 
 # SRC_REF: the commit THEIRS comes from. A clone sits on its tag. A --source checkout gives the tag
-# of the version its HEAD carries; a shallow one without that tag (the depth-1 clone of the
-# default branch a pre-0.20 updater made) gives the newest release tag of its origin; anything
-# else is refused, unless --allow-untagged-source (maintainer tests) installs the HEAD commit.
+# of the version its HEAD carries; a full clone checked out (detached) at an annotated release
+# candidate of that version gives the candidate (a canary, which the user chose: the updater never
+# picks one itself); a shallow one without the release tag (the depth-1 clone of the default branch
+# a pre-0.20 updater made) gives the newest release tag of its origin; anything else is refused,
+# unless --allow-untagged-source (maintainer tests) installs the HEAD commit.
 if [ "$SRC_FROM_CLONE" = true ]; then
   SRC_REF="$(rev_of HEAD)"; SRC_LABEL="$SRC_TAG"
 else
@@ -971,7 +1098,20 @@ else
   fi
   if have_rev "refs/tags/v$_v"; then
     SRC_REF="$(rev_of "refs/tags/v$_v")"; SRC_LABEL="v$_v"
+    # HEAD at a candidate while the release tag is another commit: which one was meant is not ours to guess.
+    if [ "$SRC_SHALLOW" = false ] && [ -z "$ROLLBACK_TO" ] && [ "$SRC_REF" != "$(rev_of HEAD)" ] &&
+       _rc="$(rc_tag_at_head "$_v")"; then
+      err "The source's HEAD is the release candidate $_rc, but v$_v is commit ${SRC_REF:0:12}, not HEAD: check out the one you mean, then run the updater again. Nothing was changed."
+      echo "  The release: git -C $(src_q "$SRC") checkout v$_v"
+      echo "  If git -C $(src_q "$SRC") cat-file -t v$_v prints commit (a tag made locally, not the release's), delete it: git -C $(src_q "$SRC") tag -d v$_v"
+      echo "  The candidate stays for a canary only, and only if the user chose to canary it."
+      exit 1
+    fi
     [ "$SRC_REF" = "$(rev_of HEAD)" ] || [ -n "$ROLLBACK_TO" ] || info "The source's HEAD is not v$_v: installing the tag's tree, not HEAD's."
+  # [ "$SRC_SHALLOW" = false ]: a git too old for --is-shallow-repository never takes a candidate.
+  elif [ "$SRC_SHALLOW" = false ] && [ -z "$ROLLBACK_TO" ] && src_detached && SRC_RC_TAG="$(rc_tag_at_head "$_v")"; then
+    SRC_REF="$(rev_of HEAD)"; SRC_LABEL="$SRC_RC_TAG"
+    [ "$MODE" = plan ] || warn "The source is the release candidate $SRC_RC_TAG (no v$_v tag there yet): installing it, for a canary only; the team upgrades from v$_v once it is tagged."
   elif [ "$SRC_SHALLOW" = true ] && git -C "$SRC" remote get-url origin >/dev/null 2>&1; then
     if [ "$DRY_RUN" = true ]; then
       err "The source is a shallow clone whose HEAD (v$_v) is not a release, and --dry-run fetches nothing into it."
@@ -984,13 +1124,21 @@ else
     have_rev "refs/tags/$_t" || { err "could not fetch $_t into the source"; exit 1; }
     SRC_REF="$(rev_of "refs/tags/$_t")"; SRC_LABEL="$_t"
     info "The source is a shallow clone at v$_v, which is not a release: installing the newest release, $_t."
+    if _rc="$(rc_tag_at_head "$_v")"; then
+      info "  Its HEAD is the release candidate $_rc, which this updater never installs from a shallow clone. A candidate is for a canary only, and only if the user chose to canary it (a full clone checked out at it: git clone <url> <dir>, then git -C <dir> checkout $_rc); otherwise wait for v$_v."
+    fi
   elif [ "$ALLOW_UNTAGGED_SOURCE" = true ]; then
     SRC_REF="$(rev_of HEAD)"; SRC_LABEL="HEAD"
     warn "--allow-untagged-source: v$_v is not tagged in the source; installing its HEAD commit (committed content only)."
   else
-    err "The source's HEAD carries v$_v, which is not a release tag there: the updater installs releases only."
-    err "  Use a release clone (git clone --branch v<X.Y.Z>), fetch the tags (git fetch --tags), or pass"
-    err "  --allow-untagged-source (maintainer tests only)."
+    err "The source's HEAD (.sumela/VERSION $_v) is neither the release tag v$_v nor an annotated release candidate v$_v-rc.<n> checked out on purpose (a detached HEAD in a full clone): the updater installs a release or, for a canary, such a candidate."
+    _h="$(rc_hint "$_v")"; [ -z "$_h" ] || printf '%s\n' "$_h"
+    # A clone without an origin fetches from the release's URL.
+    _o=origin; git -C "$SRC" remote get-url origin >/dev/null 2>&1 || _o='<url>'
+    echo "  Check the clone out at the release:"
+    echo "    git -C $(src_q "$SRC") fetch --tags $_o"
+    echo "    git -C $(src_q "$SRC") checkout v$_v"
+    echo "  (no v$_v yet: the release is not out; wait for it.) Nothing was changed."
     exit 1
   fi
   # A dirty source would have its uncommitted changes silently ignored [RU-I8]: refuse it.
@@ -1008,6 +1156,8 @@ else
   fi
 fi
 [ -n "$SRC_REF" ] || { err "cannot resolve the source's commit"; exit 1; }
+# The stamp of a candidate says so: once v<version> is tagged on the same commit, the install is that release.
+[ -z "$SRC_RC_TAG" ] || RC_STAMP=" from the release candidate $SRC_RC_TAG (a canary; if v$_v is tagged on this same commit ${SRC_REF:0:12}, this install is that release)"
 # shellcheck disable=SC2086
 materialize "$SRC" "$SRC_REF" "$THEIRS_DIR" $CORE_PATHS || { err "cannot read $SRC_LABEL's tree from the source in full: nothing was changed"; exit 1; }
 SRC_VER="$(read_ver "$THEIRS_DIR")"
@@ -1049,8 +1199,14 @@ elif ver_gt "$BASE_VER" "$SRC_VER"; then
 fi
 
 # A branch cut before the upgrade landed must merge its base, not upgrade a second time [RU-C2].
+# ledgers_at <commit> <version>: the migration procedure's ledgers of <version> in <commit>'s tree
+# (.sumela/migrations-applied/*@<version>, which its upgrade commit carries), one name a line
+ledgers_at() {
+  git -C "$ROOT" ls-tree --name-only "$1:${PREFIX}.sumela/migrations-applied" 2>/dev/null | tr -d '\r' |
+    LC_ALL=C awk -v s="@$2" 'length($0) > length(s) && substr($0, length($0) - length(s) + 1) == s'
+}
 base_has_release() {  # the first configured base (sumela.baseRefs, else origin/HEAD) above the installed version
-  local base rest bc bv
+  local base rest bc bv mb fv lb lf n new=""
   [ "$IN_GIT" = true ] || return 1
   read -r base rest <<EOF
 $(git -C "$ROOT" config --local --get sumela.baseRefs 2>/dev/null | tr -d '\r')
@@ -1062,6 +1218,26 @@ EOF
   bv="$(git -C "$ROOT" show "$bc:${PREFIX}.sumela/VERSION" 2>/dev/null | tr -d '[:space:]')"
   # Above the installed version, even below this release: upgrading here would diverge from the base.
   [ -n "$bv" ] && ver_gt "$bv" "$BASE_VER" || return 1
+  # Only a base that got there after this branch forked from it: where the fork point already had
+  # that version (a base this branch holds, or one that moved on by other commits since), a merge
+  # changes nothing about it, and a branch below it on purpose (the migration procedure's revert of
+  # a VERSION commit made outside it) upgrades from where it is. Unless the procedure's own upgrade
+  # landed on the base after the fork: the base then holds a ledger of that version the fork point
+  # lacks, and a second upgrade here would diverge from it just the same.
+  if mb="$(git -C "$ROOT" merge-base "$bc" HEAD 2>/dev/null)" && [ -n "$mb" ]; then
+    mb="${mb%$'\r'}"
+    fv="$(git -C "$ROOT" show "$mb:${PREFIX}.sumela/VERSION" 2>/dev/null | tr -d '[:space:]')"
+    if [ "$fv" = "$bv" ]; then
+      lb="$(ledgers_at "$bc" "$bv")"; lf="$(ledgers_at "$mb" "$bv")"
+      while IFS= read -r n; do
+        [ -n "$n" ] || continue
+        printf '%s\n' "$lf" | LC_ALL=C grep -Fxq -- "$n" || { new="$n"; break; }
+      done <<EOF
+$lb
+EOF
+      [ -n "$new" ] || return 1
+    fi
+  fi
   err "$base already has SumelaOS v$bv and this branch is on v$BASE_VER (this release is v$SRC_VER): merge the base instead (git merge $base);"
   err "  a second upgrade on this branch would diverge from it. Nothing was written."
   # A merge would refuse, or overwrite, the VERSION and files an older updater left uncommitted.
@@ -1181,6 +1357,18 @@ case "$MODE" in ''|plan)
     ok "Already on core version ${LOCAL_VER}. (Use --force to re-check files anyway.)"
     if [ "$MODE" = plan ] && [ -s "$WORK/gi.missing" ]; then
       info "  .gitignore lacks $(LC_ALL=C awk 'END { print NR }' "$WORK/gi.missing") SumelaOS pattern(s): --plan --force plans them."
+    fi
+    # The same version, another build (a release candidate and a later one): say which, never silently.
+    _uc="$(rec_get upstream_commit)"
+    if [ "$REC_SCHEMA" = 2 ] && [ -n "$_uc" ] && [ "$_uc" != "$SRC_REF" ]; then
+      if [ -z "$(printf '%s' "$_uc" | tr -d '0-9a-f')" ] && have_rev "$_uc" && git -C "$SRC" merge-base --is-ancestor "$_uc" "$SRC_REF" 2>/dev/null; then
+        info "  This install's v${LOCAL_VER} is build ${_uc:0:12} (the record); the source's $SRC_LABEL is build ${SRC_REF:0:12}, a later build of v${LOCAL_VER}: --plan --force, then --apply-plan, updates this install to it, merging from the recorded build."
+      # Older or unrelated only where the source can show it: a full clone that holds the recorded build.
+      elif [ "$SRC_SHALLOW" = false ] && [ -z "$(printf '%s' "$_uc" | tr -d '0-9a-f')" ] && have_rev "$_uc"; then
+        info "  This install's v${LOCAL_VER} is build ${_uc:0:12} (the record); the source's $SRC_LABEL is build ${SRC_REF:0:12}, which is older than, or unrelated to, the installed one: nothing to do with this source."
+      else
+        info "  This install's v${LOCAL_VER} is build ${_uc:0:12} (the record); the source's $SRC_LABEL is build ${SRC_REF:0:12}. This source cannot tell whether that is a later build: it does not hold the recorded build in full history (a shallow clone, such as the one a run without --source makes, holds only its own commit). To check, clone the release in full (git clone <url> <dir>, no --depth, then git -C <dir> checkout $SRC_LABEL) and run --plan again with --source <dir>."
+      fi
     fi
     [ "$MODE" = plan ] || exit 0
     # The plan this version's stamp followed stays: --verify-applied checks the files against it,
@@ -1700,7 +1888,9 @@ merged_ok() {  # merged_ok <rel> [nopins]: the .merge this run published, edited
   return 0
 }
 # A --resolve decision stands while its file is as that decision left it, and settles the row in
-# later runs too. decisions.tsv: "# version <release>", then "<rel><TAB><take><TAB><blob>" rows.
+# later runs too. decisions.tsv: "# version <release>", then "<rel><TAB><take><TAB><blob><TAB><text
+# blob>" rows: <blob> is the file's bytes, <text blob> the same with its CRs dropped (since
+# v0.20.0-rc.2; a row without it has three fields).
 standing() {  # <rel> -> keep | merged
   local t="" b=""
   [ -f "$UPG/decisions.tsv" ] && [ "$(sed -n 's/^# version //p' "$UPG/decisions.tsv")" = "$SRC_VER" ] || return 1
@@ -1715,7 +1905,7 @@ save_decision() {  # <rel> <take>
   { if [ -f "$UPG/decisions.tsv" ] && [ "$(sed -n 's/^# version //p' "$UPG/decisions.tsv")" = "$SRC_VER" ]; then
       p="$1" LC_ALL=C awk -F '\t' 'BEGIN { p = ENVIRON["p"] } $1 != p' "$UPG/decisions.tsv"
     else printf '# version %s\n' "$SRC_VER"; fi
-    printf '%s\t%s\t%s\n' "$1" "$2" "$(blob_of "$ROOT/$1")"; } > "$UPG/decisions.tsv.tmp" &&
+    printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$(blob_of "$ROOT/$1")" "$(text_blob_of "$ROOT/$1")"; } > "$UPG/decisions.tsv.tmp" &&
     mv -f "$UPG/decisions.tsv.tmp" "$UPG/decisions.tsv"
 }
 
@@ -1763,10 +1953,6 @@ write_unresolved() {
 # v0.20.0+, and each --option word as its parameter: Windows PowerShell 5.1 parses no `&&`, and
 # the `bash` on its PATH may be WSL [RU-I9]. That form is one script block, `& { ... }`: pasted
 # into bash it is a syntax error, so nothing runs from the wrong directory.
-psq() {  # a PowerShell single-quoted string: ', and the typographic quotes it also ends one on, doubled
-  printf "'%s'" "$(printf '%s' "$1" | LC_ALL=C sed -e "s/'/''/g" -e $'s/\xe2\x80\x98/&&/g' -e $'s/\xe2\x80\x99/&&/g' \
-    -e $'s/\xe2\x80\x9a/&&/g' -e $'s/\xe2\x80\x9b/&&/g')"
-}
 ps_host() { if command -v cygpath >/dev/null 2>&1; then printf powershell; else printf pwsh; fi; }   # Windows has no pwsh by default, Unix no powershell
 ps_param() {  # <word> -> --apply-plan as -ApplyPlan; any other word as it is
   case "$1" in
@@ -1911,7 +2097,7 @@ plan_artifacts() {  # the previews, local-lines.tsv and plan.tsv of the rows (th
   upg_dir "" && local_lines > "$UPG/local-lines.tsv" || return 1
   upgrade_plan_rows > "$WORK/plan.rows" || return 1
   write_plan upgrade "$WORK/plan.rows" "source $SRC" "version $SRC_VER $SRC_REF" "base $BASE_VER ${BASE_COMMIT:--}" \
-    ${ROLLBACK_TO:+"rollback $ROLLBACK_TO"} || return 1
+    ${SRC_RC_TAG:+"candidate $SRC_RC_TAG"} ${ROLLBACK_TO:+"rollback $ROLLBACK_TO"} || return 1
   if [ "$MODE" = plan ] && [ -s "$WORK/notes" ]; then cp "$WORK/notes" "$UPG/notes.txt"; else rm -f "$UPG/notes.txt"; fi
 }
 cap_list() {  # <cap> < lines -> "a, b, c" within about <cap> bytes, then "(+N more)"
@@ -1936,7 +2122,7 @@ plan_sections() {  # <list cap>: the summary's lines after the rows (each list w
     echo "  Registry parity now: $(parity_status "$THEIRS_DIR/scripts/sumela-registry-parity.sh"). --apply-plan never syncs: bash scripts/sumela-registry-parity.sh --sync"
   fi
   [ ! -f "$ROOT/$QDRANT_MIG" ] ||
-    echo "  Memory:   --apply-plan never migrates the Qdrant collections; to do it: python3 $QDRANT_MIG (--dry-run first)"
+    echo "  Memory:   no step: each developer's next pull or checkout (the post-merge and post-checkout hooks) migrates their local Qdrant collections once; --apply-plan never does. Now, on this machine: python3 $QDRANT_MIG (--dry-run first)"
   if [ -s "$WORK/notes" ]; then
     echo "  Notes:    $(LC_ALL=C awk 'END { print NR }' "$WORK/notes") warning(s), all in .sumela/.upgrade/notes.txt: $(cap_list "$1" < "$WORK/notes")"
   fi
@@ -1962,6 +2148,7 @@ plan_summary() {
   { echo ""
     echo "${BOLD}=== SumelaOS core update plan: ${BASE_VER} → ${SRC_VER} ===${RESET}"
     if [ "$HAVE_BASE" = true ]; then echo "  Base:     $BASE_LABEL (${BASE_COMMIT:0:12})"; else warn "Base: $(printf '%s' "$BASE_NOTE" | cut -c1-160)"; fi
+    [ -z "$SRC_RC_TAG" ] || echo "  Source:   $SRC_RC_TAG, a release candidate: for a canary only; the team upgrades from v$SRC_VER once it is tagged"
     echo "  Files:    $(plan_counts "$WORK/plan.body")"; } > "$s.head"
   echo "Plan: .sumela/.upgrade/plan.tsv (previews are read-only; edit only a .merge). Apply it: $(updater_cmd "$UPDATER_DIR/$UPDATER_NAME" --apply-plan)" > "$s.foot"
   plan_sections 120 > "$s.fixed"
@@ -2078,7 +2265,7 @@ resolve_row() {
   # decisions.tsv stays: --verify-applied checks each decided file as the decision left it [rev2-1].
   write_record "$SRC_VER" complete && write_version "$SRC_VER" || exit 1
   rm -f "$ROOT/.sumela/.update-check"
-  ok "Core updated to ${SRC_VER}: every row is decided."
+  ok "Core updated to ${SRC_VER}${RC_STAMP}: every row is decided."
   exit 0
 }
 resolve_recovered() {  # <rel>: a row of a --recover-forks plan (VERSION and the record are not its business)
@@ -2713,10 +2900,11 @@ if [ "$FAILED" = true ]; then
 elif [ "$N_UNRES" -gt 0 ]; then
   warn "Partial upgrade: $N_UNRES file(s) wait for your decision; VERSION stays $BASE_VER:"
   LC_ALL=C awk -F '\t' '{ printf "  %-10s %s   (%s)\n", $1, $2, $3 }' "$WORK/unresolved"
-  warn "  Each keeps your copy until you decide. To decide them, re-run in a terminal:"
-  if [ "$UPDATER_CHANGED" = true ]; then warn "    $RERUN_NEW   (the new updater this run installed)"; _u="$ROOT/scripts/update.sh"
-  else warn "    $RERUN"; _u="$UPDATER_DIR/$UPDATER_NAME"; fi
-  warn "  or decide each one: $(updater_cmd "$_u" --resolve '<path>' --take 'merged|local|theirs' -- '(a carry row: keep|drop; theirs and drop:' --confirm-path '<path>)')"
+  if [ "$UPDATER_CHANGED" = true ]; then _u="$ROOT/scripts/update.sh"; _r="$RERUN_NEW   (the new updater this run installed)"
+  else _u="$UPDATER_DIR/$UPDATER_NAME"; _r="$RERUN"; fi
+  warn "  Each keeps your copy until a decision. Show each one to the user (.sumela/.upgrade/<path>.merge, .theirs or .carry) and run the user's choice, no terminal needed:"
+  warn "    $(updater_cmd "$_u" --resolve '<path>' --take 'merged|local|theirs' -- '(a carry row: keep|drop; theirs and drop only with the path the user typed back:' --confirm-path '<path>)')"
+  warn "  or, in a terminal, re-run and answer each question: $_r"
 elif [ "$UPDATER_CHANGED" = true ]; then
   warn "The updater itself changed upstream, and the NEW scripts/update.sh is installed. This run used an"
   warn "  older one, which cannot know about files that became CORE since. VERSION stays $BASE_VER until the"
@@ -2725,7 +2913,7 @@ elif [ "$UPDATER_CHANGED" = true ]; then
 elif [ "$NOTHING" = true ]; then
   ok "Nothing to update: the core is current at ${SRC_VER}."
 elif [ "$EXIT" -eq 0 ]; then
-  ok "Core updated to ${SRC_VER}."
+  ok "Core updated to ${SRC_VER}${RC_STAMP}."
 fi
 # Keeping a pre-0.20 updater keeps its flaw: it overwrites forks on an empty answer.
 for _u in scripts/update.sh scripts/update.ps1; do

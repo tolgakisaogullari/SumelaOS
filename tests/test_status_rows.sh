@@ -22,6 +22,10 @@
 #                                            attention with the hand fix
 #   t_exit_code_unchanged_on_clean_fixture   a clean install still exits 0, "Healthy.", the new
 #                                            rows ok
+#   t_governance_mode_as_setup_writes_it     the governance line setup renders from
+#                                            AGENTS.md.template ("**Governance mode:** `team`")
+#                                            is read, and so is a plain "governance: solo"; no
+#                                            line says "not declared in AGENTS.md §8"
 # tests/test_status_rows.ps1 runs the same cases against scripts/status.ps1.
 #
 # Every case builds a throwaway install under $WORK: a git repository holding the scripts status
@@ -256,6 +260,25 @@ has "parity is ok" "$(row "$OUT" "Skill registry")" "ok        skill description
 has "the queue is ok" "$(row "$OUT" "Improvement queue")" "ok        no pending signals"
 same "the sections, in order" "Framework Upgrade Structure Skill registry Shared rules IDE mirrors Improvement queue Git hooks Secret scanning Memory plugins" \
   "$(printf '%s\n' "$OUT" | awk 'prev == "" && NR > 1 && /^[A-Z]/ && !/^Healthy/ { printf "%s%s", sep, $0; sep = " " } { prev = $0 }')"
+
+echo "t_governance_mode_as_setup_writes_it"
+# hasline <label> <rows> <line>: <line> is one whole line of <rows>
+hasline() { if printf '%s\n' "$2" | grep -qxF -- "$3"; then ok "$1"; else bad "$1"; printf '      wanted the line: %s\n      in:\n%s\n' "$3" "$2" | head -20; fi; }
+I="$WORK/governance"; mkinstall "$I"
+# The line as setup renders it from the template: a template change breaks this case.
+GLINE="$(sed -n 's/{{governance_mode}}/team/p' "$REPO_ROOT/AGENTS.md.template" | grep -i 'governance mode')"
+same "the template renders one governance mode line" 1 "$(printf '%s\n' "$GLINE" | grep -c .)"
+printf '# Agents\n\n## 8. Governance\n\n%s\n' "$GLINE" > "$I/AGENTS.md"
+run_status "$I"
+FROWS="$(row "$OUT" "Framework")"
+hasline "setup's governance line is read" "$FROWS" "  info      governance: team  (AGENTS.md §8)"
+hasnt "...and not reported as not declared" "$FROWS" "not declared"
+printf '# Agents\n\ngovernance: solo\n' > "$I/AGENTS.md"
+run_status "$I"
+hasline "a plain governance: line is still read" "$(row "$OUT" "Framework")" "  info      governance: solo  (AGENTS.md §8)"
+printf '# Agents\n\nNo mode here.\n' > "$I/AGENTS.md"
+run_status "$I"
+hasline "no line: not declared, naming the section" "$(row "$OUT" "Framework")" "  info      governance mode not declared in AGENTS.md §8"
 
 echo ""
 echo "test_status_rows: $PASS passed, $FAIL failed"

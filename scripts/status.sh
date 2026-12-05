@@ -47,7 +47,8 @@ else
   attention ".sumela/VERSION missing — restore it from git: git checkout -- .sumela/VERSION"
 fi
 if [ -f "$ROOT/AGENTS.md" ]; then
-  gov="$(grep -ioE '^[[:space:]]*governance:[[:space:]]*(solo|team)' "$ROOT/AGENTS.md" 2>/dev/null | head -1 | awk -F: '{gsub(/ /,"",$2); print $2}')"
+  # "governance: team", or the line setup renders from AGENTS.md.template: **Governance mode:** `team`
+  gov="$(grep -ioE '^[[:space:]]*(\*\*)?governance( mode)?(:\*\*|\*\*:|:)[[:space:]]*`?(solo|team)' "$ROOT/AGENTS.md" 2>/dev/null | head -1 | grep -ioE '(solo|team)$' | tr 'A-Z' 'a-z')"
   [ -n "$gov" ] && info "governance: $gov  (AGENTS.md §8)" || info "governance mode not declared in AGENTS.md §8"
 fi
 

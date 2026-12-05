@@ -4,6 +4,21 @@
 #
 #   t_shipped_notes_lint                 every file in scripts/sumela-migrations/ passes the notes
 #                                        lint, and the lint bites on a planted defect
+#   t_notes_name_their_paths             both runners' lint passes, and the shipped texts name what
+#                                        an agent needs: upgrade-01 the worktree outside the checkout
+#                                        and the remote branch deleted by lease, upgrade-02 the two
+#                                        CRLF-neutral diffs and no Qdrant homework, README step 1 the
+#                                        confirmed local clone (bash and PowerShell), --recover-forks
+#                                        only for a pass below the release (README step 8), never in
+#                                        0.20.0.md
+#   t_adoption_guide_follows_step_8      docs/second-brain/template/ADOPTION_GUIDE.md says what
+#                                        README step 8 does: a pass an older updater committed at
+#                                        the release is planned by plan --source and undone by the
+#                                        printed git revert, --recover-forks only for a pass at an
+#                                        older version, the stash on your yes under the procedure's
+#                                        label, and no Qdrant question in "What it asks you"
+#   t_upgrade01_rollback_subdirectory    upgrade-01's rollback line removes a worktree whose install
+#                                        lives in a subdirectory, and its branch
 #   t_e2e_repo_steps_v019_fixture        every repo step of upgrade.md plus the release's own
 #                                        notes, run by the release clone's runner on a
 #                                        v0.19-shaped project (git archive v0.19.0 + setup.sh)
@@ -14,6 +29,19 @@
 #   t_e2e_jump_0_19_to_latest            the same from v0.19.0 straight to the newest notes'
 #                                        version: every version's repo steps in one worktree, one
 #                                        apply and one commit [RU-I2]
+#   t_e2e_rc_only_release                the same from an origin that has only the release
+#                                        candidate v<target>-rc.1, checked out (detached) in a full
+#                                        clone: the plan and the ledgers name the candidate, the
+#                                        branch is named by the release's VERSION; once v<target>
+#                                        is tagged on the same commit the canary is that release,
+#                                        and its state is discarded, never continued
+#   t_e2e_after_an_older_updater_committed  the same on a project an older updater upgraded to
+#                                        the release and committed (forks overwritten, a
+#                                        non-release line, a project file changed in that commit):
+#                                        plan --source plans from v0.19.0, the worktree undoes that
+#                                        commit (the printed git revert) before upgrade-02, which
+#                                        waits for it, and upgrade-03's rollback and re-run keep
+#                                        the forks; the branch carries the undo and the upgrade
 #   t_needs_heuristic                    the <script, flag> check finds a .ps1 flag as a param or as
 #                                        a quoted word the script reads from $args
 #   t_dev_step_lf_recheckout             0.20.0-03's bash and PowerShell lines, run on a CRLF
@@ -134,6 +162,84 @@ has "…naming the step" "$OUT" "step upgrade-03: consent: none needs"
 LC_ALL=C sed 's/"{SRC}\/scripts\/update.sh"/{SRC}\/scripts\/update.sh/' "$NOTES_DIR/upgrade.md" > "$WORK/planted/upgrade.md"
 OUT="$(bash "$RUNNER" lint "$WORK/planted/upgrade.md" 2>&1)"; RC=$?
 same "…and on an unquoted {SRC}" 4 "$RC"
+
+# note_line <notes file> <id> <key>: that line of a step, as the runner reads it
+note_line() {
+  LC_ALL=C awk -v id="$2" -v k="$3" '
+    { sub(/\r$/, "") }
+    /^```sumela-step/ { inb = 1; m = 0; next }
+    inb && /^```/ { inb = 0; next }
+    inb && $0 == "id: " id { m = 1 }
+    inb && m && index($0, k ":") == 1 { v = substr($0, length(k) + 2); sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v); print v }' "$1"
+}
+lacks() { case "$2" in *"$3"*) bad "$1 (did not want '$3')" ;; *) ok "$1" ;; esac; }
+
+echo "== t_notes_name_their_paths"
+if [ -n "${PWSH:-}" ] && [ -f "$REPO_ROOT/scripts/sumela-migrate.ps1" ]; then
+  OUT="$("$PWSH" -NoProfile -File "$( [ "$ON_WINDOWS" = true ] && cygpath -m "$REPO_ROOT/scripts/sumela-migrate.ps1" || printf '%s' "$REPO_ROOT/scripts/sumela-migrate.ps1")" lint 2>&1)"; RC=$?
+  same "the PowerShell runner's lint passes the shipped notes" 0 "$RC"
+  [ "$RC" = 0 ] || printf '%s\n' "$OUT" | sed 's/^/        /'
+else echo "  SKIP  the PowerShell runner's lint (pwsh unavailable)"; fi
+A1="$(note_line "$NOTES_DIR/upgrade.md" upgrade-01 agent)"; R1="$(note_line "$NOTES_DIR/upgrade.md" upgrade-01 rollback)"
+A2="$(note_line "$NOTES_DIR/upgrade.md" upgrade-02 agent)"
+has "upgrade-01's agent line names the base detection of v0.20.1 by its path" "$A1" '.sumela/skills/using-second-brain/scripts/sumela-wiki.sh'
+has "...a worktree directory outside this checkout" "$A1" 'outside this checkout'
+has "...its default next to the checkout" "$A1" 'rev-parse --show-toplevel'
+has "...and a pushed branch deleted only by lease" "$A1" '--force-with-lease='
+has "upgrade-01's rollback removes the worktree's top, not {ROOT}" "$R1" '--show-toplevel'
+has "upgrade-02's agent line names the CRLF-neutral diff" "$A2" 'diff --no-index --ignore-cr-at-eol'
+has "...against THEIRS, the release clone's copy" "$A2" '"{SRC}/<path>"'
+has "...the Notes: line" "$A2" 'Notes:'
+has "...no step for the Memory: line" "$A2" 'needs no step'
+has "...and that a diff's exit 1 is not an error" "$A2" 'not an error'
+lacks "...no Qdrant step to offer" "$A2" 'offer it as its own step'
+lacks "...and no --recover-forks" "$A2" '--recover-forks'
+README_TEXT="$(tr -d '\r' < "$NOTES_DIR/README.md")"
+STEP1="$(printf '%s\n' "$README_TEXT" | LC_ALL=C awk '/^1\. \*\*Clone\.\*\*/ { on = 1 } /^2\. \*\*Plan\.\*\*/ { on = 0 } on')"
+has "README step 1 clones a confirmed local path over git's file transport (bash)" "$STEP1" 'GIT_ALLOW_PROTOCOL=file git clone --no-local'
+has "...and in PowerShell" "$STEP1" "\$env:GIT_ALLOW_PROTOCOL='file'"
+N20_TEXT="$(tr -d '\r' < "$NOTES_DIR/0.20.0.md")"
+lacks "0.20.0.md no longer sends a committed pass to --recover-forks" "$N20_TEXT" '--recover-forks'
+has "...plan --source handles it" "$N20_TEXT" 'plan --source'
+STEP8="$(printf '%s\n' "$README_TEXT" | LC_ALL=C awk '/^8\. \*\*Never\*\*/ { on = 1 } /^9\. \*\*Rollback/ { on = 0 } on')"
+has "README step 8 names --recover-forks" "$STEP8" '--recover-forks'
+has "...for a pass that installed an older version" "$STEP8" 'older version'
+same "...and no other part of README names it" 0 "$(printf '%s\n' "$README_TEXT" | LC_ALL=C awk '/^8\. \*\*Never\*\*/ { on = 1 } /^9\. \*\*Rollback/ { on = 0 } !on && /[Rr]ecover-?[Ff]orks/ { n++ } END { print n + 0 }')"
+
+echo "== t_adoption_guide_follows_step_8"
+# The consumer's guide says what README step 8 and the runner do. Its older-updater part runs from
+# "**Never run an older `update.sh`" to the next heading; a part of it is a paragraph or a bullet
+# with its indented lines. Phrases are matched with the line breaks and indents folded to a space.
+GUIDE_FILE="$REPO_ROOT/docs/second-brain/template/ADOPTION_GUIDE.md"
+GUIDE_TEXT="$(tr -d '\r' < "$GUIDE_FILE" 2>/dev/null)"
+flat() { printf '%s\n' "$1" | tr '\n' ' ' | tr -s ' '; }
+GUIDE_OLDER="$(printf '%s\n' "$GUIDE_TEXT" | LC_ALL=C awk '/^\*\*Never run an older `update\.sh`/ { on = 1 } on && /^#/ { on = 0 } on')"
+has "the guide's older-updater part: a pass committed at the release is planned by plan --source" "$(flat "$GUIDE_OLDER")" 'plan --source'
+has "...and undone in the upgrade worktree by the printed git revert" "$(flat "$GUIDE_OLDER")" 'git revert'
+has "...uncommitted writes are set aside on your yes, under the procedure's stash label" "$(flat "$GUIDE_OLDER")" '-m "SumelaOS writes before the upgrade to vX.Y.Z (may hold your own changes)"'
+has "...--recover-forks is still named" "$GUIDE_OLDER" '--recover-forks'
+same "...only for a pass at an older version: no part names it without 'older version'" 0 "$(printf '%s\n' "$GUIDE_OLDER" | LC_ALL=C awk '
+  function done_part() { gsub(/[ \t]+/, " ", p); if (p ~ /[Rr]ecover-?[Ff]orks/ && p !~ /older version/) n++; p = "" }
+  /^$/ || /^- / { done_part() } { p = p " " $0 } END { done_part(); print n + 0 }')"
+same "...and no other part of the guide names it" 0 "$(printf '%s\n' "$GUIDE_TEXT" | LC_ALL=C awk '/^\*\*Never run an older `update\.sh`/ { on = 1 } on && /^#/ { on = 0 } !on && /[Rr]ecover-?[Ff]orks/ { n++ } END { print n + 0 }')"
+GUIDE_ASKS="$(printf '%s\n' "$GUIDE_TEXT" | LC_ALL=C awk '/^\*\*What it asks you\.\*\*/ { on = 1; next } /^\*\*How you know it worked\.\*\*/ { on = 0 } on')"
+lacks "the guide's 'What it asks you' list asks nothing about Qdrant" "$(printf '%s\n' "$GUIDE_ASKS" | LC_ALL=C grep -E '^(- |  )')" 'Qdrant'
+has "...and says each developer's next pull or checkout migrates the collections" "$(flat "$GUIDE_ASKS")" 'next pull or checkout'
+
+echo "== t_upgrade01_rollback_subdirectory"
+# A repository whose install lives in sub/, its upgrade worktree on sumela/upgrade-<target>:
+# upgrade-01's rollback line, run as the runner runs it ({ROOT} = <worktree>/sub, from there).
+SR="$WORK/subinst"; mkdir -p "$SR/sub/.sumela"; printf '0.19.0\n' > "$SR/sub/.sumela/VERSION"
+if g init -q "$SR" && g -C "$SR" add -A && g -C "$SR" commit -qm base &&
+   g -C "$SR" worktree add -q --no-track -b "sumela/upgrade-$TARGET" "$WORK/subinst-wt" main > /dev/null 2>&1; then
+  RB="$(note_line "$NOTES_DIR/upgrade.md" upgrade-01 rollback | LC_ALL=C sed 's/{ROOT}/${SUMELA_MIGRATE_ROOT}/g')"
+  OUT="$(cd "$WORK/subinst-wt/sub" && SUMELA_MIGRATE_ROOT="$WORK/subinst-wt/sub" bash -c 'cd "$SUMELA_MIGRATE_ROOT" || exit 1
+'"$RB" 2>&1)"; RC=$?
+  same "upgrade-01's rollback, for an install in a subdirectory, exits 0" 0 "$RC"
+  [ "$RC" = 0 ] || printf '%s\n' "$OUT" | sed 's/^/        /'
+  if [ ! -d "$WORK/subinst-wt" ]; then ok "...the worktree is removed"; else bad "...the worktree is removed"; fi
+  same "...and its branch" "" "$(git -C "$SR" branch --list "sumela/upgrade-$TARGET")"
+else bad "the subdirectory fixture and its worktree"; fi
 
 # --- The LF pins (0.20.0-02, repo) and the LF re-checkout (0.20.0-03, developer) -----------------
 # add_lf_pins <dir>: 0.20.0-02's agent line, scripted: every line of the installed
@@ -661,6 +767,11 @@ if [ -n "$MISSING" ]; then
   fi
 fi
 g -C "$REL" add -A && g -C "$REL" commit -qm "SumelaOS $TARGET" && g -C "$REL" tag -a -m "v$TARGET" "v$TARGET"
+# Its release candidate, on the same commit: clone_tag and update.sh prefer v$TARGET there. An
+# origin that has only the candidate (before the release is tagged) is a bare copy without it.
+g -C "$REL" tag -a -m "v$TARGET-rc.1" "v$TARGET-rc.1"
+REL_RC="$WORK/upstream-rc.git"
+g clone -q --bare "$REL" "$REL_RC" && g -C "$REL_RC" tag -d "v$TARGET" > /dev/null || bad "the candidate-only origin (v$TARGET deleted)"
 
 # The v0.19-shaped project: git archive v0.19.0, its own setup.sh, three forked CORE files and
 # a v1 provenance record that lists them (the shape of a project an old updater upgraded). The
@@ -693,6 +804,27 @@ g -C "$TEMPLATE" add -A && g -C "$TEMPLATE" commit -qm "project: configure Sumel
 if git -C "$TEMPLATE" check-ignore -q .sumela/.last-update.json; then ok "the fixture's v1 record is gitignored, as setup makes it"; else bad "the fixture's v1 record is gitignored"; fi
 same "the fixture is clean after setup" "" "$(git -C "$TEMPLATE" status --porcelain)"
 
+# stamp_project <dir> <target>: what an older updater (an update.ps1 before v0.20.0) leaves once it ran
+# against the release and its result was committed: the release's framework tree over the project
+# (its forks overwritten; the project's own config kept), a line no release has in a file never
+# forked, a project file changed in the same commit, VERSION <target> and a v1 record.
+NONFORK=".sumela/rules/engineering_philosophy.md"
+stamp_project() {
+  local d="$1" T="$2" x="$WORK/stamp-tree" f
+  mkdir -p "$d/app" && printf 'notes of the project\n' > "$d/app/notes.txt" && g -C "$d" add -A && g -C "$d" commit -qm "project notes" || return 1
+  rm -rf "$x"; mkdir -p "$x"
+  g -C "$REL" -c core.autocrlf=false archive "v$T" -- .sumela scripts docs/second-brain/template | tar -x -f - -C "$x" || return 1
+  for f in .sumela/upstream.conf .sumela/SKILL_REGISTRY.md .sumela/RULE_REGISTRY.md .sumela/local.md .sumela/mirrors.conf; do rm -f "$x/$f"; done
+  ( cd "$x" && tar -c -f - . ) | tar -x -f - -C "$d" || return 1
+  printf "older updater's non-release line\n" >> "$d/$NONFORK"
+  printf 'notes of the project, changed in the same commit\n' >> "$d/app/notes.txt"
+  printf '%s\n' "$T" > "$d/.sumela/VERSION"
+  { printf '{\n  "version": "%s",\n  "updated_at": "2026-11-01T10:00:00Z",\n  "pending_rerun": false,\n  "files": [\n' "$T"
+    printf '    "%s",\n' $FORKS "$NONFORK" | sed '$ s/,$//'
+    printf '  ]\n}\n'; } > "$d/.sumela/.last-update.json"
+  g -C "$d" add -A && g -C "$d" commit -qm "upgrade SumelaOS to v$T (an older updater)"
+}
+
 # --- One end-to-end run ------------------------------------------------------------------------------
 # mig: the release clone's runner, run from the project (the README's procedure). The PowerShell
 # runner ends its lines with CRLF on Windows: they are read without that CR, as an agent reads
@@ -716,17 +848,29 @@ expected_ids() {  # <target>: the repo step ids the shipped notes select for 0.1
       print id; next }
     inb && /^id: / { id = substr($0, 5) } inb && /^scope: / { sc = substr($0, 8) } inb && /^until: / { u = substr($0, 8) }' "$NOTES_DIR/upgrade.md" "$NOTES_DIR"/[0-9]*.md | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//'
 }
-# e2e <label> <target> <runner: bash|ps-native|ps-gitbash> [rollback]
+# e2e <label> <target> <runner: bash|ps-native|ps-gitbash> [rollback|rc|stamped]
 # The project gets its own bare origin, with push.default=upstream: a branch that tracked the
 # base would push into it. With "rollback", every shipped repo rollback runs after the commit, in
-# reverse order, instead of the completion check.
+# reverse order, instead of the completion check. With "rc", the project's upstream has only the
+# release candidate (a canary), and the release is tagged on the same commit afterwards. With
+# "stamped", an older updater's committed pass (stamp_project) is on the base.
 e2e() {
-  local label="$1" T="$2" how="$3" mode="${4:-}" P WT CL O id order log="" n runl consent mainsha b staged=""
+  local label="$1" T="$2" how="$3" mode="${4:-}" P WT CL O id order log="" n runl consent mainsha b staged="" up="$REL" tag rcsha above=1
   P="$WORK/$label/project"; WT="$WORK/$label/upgrade wt"; CL="$WORK/$label/release clone"; O="$WORK/$label/origin.git"
   mkdir -p "$WORK/$label"; cp -R "$TEMPLATE" "$P"
+  tag="v$T"
+  if [ "$mode" = rc ]; then
+    up="$REL_RC"; tag="v$T-rc.1"
+    printf '# SumelaOS upstream for this fixture: the candidate-only origin\n%s\n' "$REL_RC" > "$P/.sumela/upstream.conf"
+    g -C "$P" commit -qam "project: upstream at the candidate-only origin" || { bad "[$label] the candidate's upstream.conf"; return; }
+  fi
+  if [ "$mode" = stamped ]; then
+    stamp_project "$P" "$T" || { bad "[$label] an older updater's committed pass (the fixture)"; return; }
+    above=2
+  fi
   g clone -q --bare "$P" "$O" && g -C "$P" remote add origin "$O" && g -C "$P" fetch -q origin && g -C "$P" config push.default upstream
   mainsha="$(git -C "$O" rev-parse main)"
-  g clone -q "$REL" "$CL" && g -C "$CL" -c advice.detachedHead=false checkout -q "v$T"
+  g clone -q "$up" "$CL" && g -C "$CL" -c advice.detachedHead=false checkout -q "$tag"
   if [ "$how" = ps-gitbash ]; then
     MIG=(env PSExecutionPolicyPreference=Restricted "$PWSH" -NoProfile -File "$CL/scripts/sumela-migrate.ps1")
   elif [ "$how" = ps-native ]; then
@@ -736,6 +880,7 @@ e2e() {
   fi
   mig "$P" plan --source "$CL" --scope repo
   if [ "$RC" != 0 ]; then bad "[$label] plan --source exits 0 (exit $RC: $(printf '%s' "$OUT" | tail -5))"; return; fi
+  [ "$mode" != stamped ] || has "[$label] plan --source names the VERSION commit that came without the procedure" "$OUT" "came from commit"
   order="$(printf '%s\n' "$OUT" | LC_ALL=C sed -n 's/^    \([^ ]*\)  .*consent=.*/\1/p' | tr '\n' ' ' | sed 's/ $//')"
   same "[$label] the plan selects upgrade.md and every version's repo steps for v0.19.0 -> v$T" \
     "$(expected_ids "$T")" "$(printf '%s\n' $order | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
@@ -746,7 +891,24 @@ e2e() {
     case "$id" in
       upgrade-01)      # the agent line, scripted: a branch that tracks nothing, from the remote base, then set
         g -C "$P" worktree add -q --no-track -b "sumela/upgrade-$T" "$WT" origin/main >/dev/null 2>&1 || { log="$log worktree add;"; continue; }
-        mig "$P" set prefix=sumela/ base=origin/main "worktree=$WT"; [ "$RC" = 0 ] || { log="$log set ($RC: $OUT);"; continue; } ;;
+        mig "$P" set prefix=sumela/ base=origin/main "worktree=$WT"; [ "$RC" = 0 ] || { log="$log set ($RC: $OUT);"; continue; }
+        if [ "$mode" = stamped ]; then
+          # The base holds the older updater's commit: upgrade-02 waits until the worktree undoes it.
+          local setout="$OUT"
+          mig "$P" run upgrade-02
+          case "$RC $OUT" in "1 "*"upgrade-02 cannot run yet"*) ok "[$label] upgrade-02 waits for the undo (exit 1)" ;; *) bad "[$label] upgrade-02 waits for the undo (exit $RC)" ;; esac
+          # Run as printed; the project's own hooks stay out of it, as in every fixture commit here.
+          n=""
+          while IFS= read -r b; do
+            case "$b" in "  git -C "*)
+              ( export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$WORK/no-hooks"; eval "${b#  }" ) > "$WORK/$label/undo.log" 2>&1 ||
+                n="$n [$b: $(tail -2 "$WORK/$label/undo.log")]" ;;
+            esac
+          done <<EOF
+$setout
+EOF
+          same "[$label] the printed undo lines run (revert, keep the project's paths, commit)" "" "$n"
+        fi ;;
       upgrade-05)      # the agent line: not-applicable without .sumela/mirrors.conf
         if [ ! -f "$WT/.sumela/mirrors.conf" ]; then
           mig "$P" record "$id" not-applicable; [ "$RC" = 0 ] || log="$log record $id ($RC);"; continue
@@ -763,14 +925,25 @@ e2e() {
       *)
         if [ "$runl" = "-" ]; then log="$log $id is run: - and this test has no scripted equivalent (add one);"; continue; fi
         if [ "$consent" = explicit ]; then mig "$P" run "$id" --confirmed-by-user; else mig "$P" run "$id"; fi
+        [ "$id" != upgrade-02 ] || printf '%s\n' "$OUT" > "$WORK/$label/up02.log"
         [ "$RC" = 0 ] || { log="$log run $id ($RC: $(printf '%s' "$OUT" | tail -3));"; continue; } ;;
     esac
     mig "$P" verify "$id"; [ "$RC" = 0 ] || { log="$log verify $id ($RC: $(printf '%s' "$OUT" | tail -4));"; continue; }
     mig "$P" record "$id" done; [ "$RC" = 0 ] || log="$log record $id ($RC);"
+    [ "$mode" = rc ] && [ "$id" = upgrade-02 ] && has "[$label] upgrade-02's plan says it installs a release candidate" "$(cat "$WORK/$label/up02.log" 2>/dev/null)" "Source:   v$T-rc.1, a release candidate"
+    if [ "$mode" = stamped ] && [ "$id" = upgrade-03 ]; then
+      # The apply's rollback (--undo-plan) reaches the apply only: the undo commit stays, and a
+      # second run plans from the forks again.
+      mig "$P" rollback upgrade-03 --confirmed-by-user; [ "$RC" = 0 ] || { log="$log rollback upgrade-03 ($RC: $(printf '%s' "$OUT" | tail -3));"; continue; }
+      mig "$P" run upgrade-03; [ "$RC" = 0 ] || { log="$log run upgrade-03 again ($RC: $(printf '%s' "$OUT" | tail -3));"; continue; }
+      mig "$P" verify upgrade-03; [ "$RC" = 0 ] || { log="$log verify upgrade-03 again ($RC: $(printf '%s' "$OUT" | tail -4));"; continue; }
+      mig "$P" record upgrade-03 done; [ "$RC" = 0 ] || log="$log record upgrade-03 again ($RC);"
+    fi
   done
   same "[$label] every step runs and every verify passes, in plan order" "" "$log"
   same "[$label] the upgrade lives on one branch named by {TARGET}" "sumela/upgrade-$T" "$(git -C "$WT" rev-parse --abbrev-ref HEAD 2>/dev/null)"
-  same "[$label] …one commit above the base" 1 "$(git -C "$WT" rev-list --count origin/main..HEAD 2>/dev/null)"
+  if [ "$above" = 1 ]; then same "[$label] …one commit above the base" 1 "$(git -C "$WT" rev-list --count origin/main..HEAD 2>/dev/null)"
+  else same "[$label] …two commits above the base: the undo of the older updater's commit, then the upgrade" 2 "$(git -C "$WT" rev-list --count origin/main..HEAD 2>/dev/null)"; fi
   same "[$label] the push went to the upgrade branch on the remote" "$(git -C "$WT" rev-parse HEAD)" "$(git -C "$O" rev-parse "refs/heads/sumela/upgrade-$T" 2>/dev/null)"
   same "[$label] …never to the base (push.default=upstream)" "$mainsha" "$(git -C "$O" rev-parse main)"
   same "[$label] …and the branch now tracks its own remote branch" "origin/sumela/upgrade-$T" "$(git -C "$WT" rev-parse --abbrev-ref '@{upstream}' 2>/dev/null)"
@@ -778,6 +951,14 @@ e2e() {
   same "[$label] the worktree is at v$T" "$T" "$(tr -d '\r\n' < "$WT/.sumela/VERSION")"
   n=0; for f in $FORKS; do LC_ALL=C grep -qF "local fork line: $f" "$WT/$f" || { bad "[$label] fork $f keeps its local line"; n=1; }; done
   [ "$n" = 0 ] && ok "[$label] every fork keeps its local line"
+  if [ "$mode" = stamped ]; then
+    if [ "$(tr -d '\r' < "$WT/$NONFORK")" = "$(git -C "$REL" show "v$T:$NONFORK" | tr -d '\r')" ]; then ok "[$label] the never-forked file is the release's copy (the older updater's line is gone)"
+    else bad "[$label] the never-forked file is the release's copy (the older updater's line is gone)"; fi
+    has "[$label] the project file that commit changed keeps the change" "$(cat "$WT/app/notes.txt" 2>/dev/null)" "changed in the same commit"
+  fi
+  if [ "$mode" = rc ]; then
+    has "[$label] upgrade-03's ledger names the candidate it came from" "$(cat "$WT/.sumela/migrations-applied/upgrade-03@$T" 2>/dev/null)" "source: v$T-rc.1 "
+  fi
   same "[$label] the upgrade commit carries a ledger entry for every recorded step but the procedural one" \
     "$(printf '%s\n' $order | LC_ALL=C grep -vxc upgrade-07)" \
     "$(git -C "$WT" show --name-only --format= HEAD | LC_ALL=C grep -c '^\.sumela/migrations-applied/')"
@@ -790,12 +971,20 @@ e2e() {
   has "[$label] the ledgers are in the provenance record's files" \
     "$(sumela_record_files "$WT/.sumela/.last-update.json" 2>&1)" ".sumela/migrations-applied/upgrade-02@$T"
   same "[$label] the main checkout is untouched" "" "$(git -C "$P" status --porcelain)"
-  same "[$label] …and stays at v0.19.0" 0.19.0 "$(tr -d '\r\n' < "$P/.sumela/VERSION")"
+  if [ "$mode" = stamped ]; then same "[$label] …and stays at the older updater's v$T" "$T" "$(tr -d '\r\n' < "$P/.sumela/VERSION")"
+  else same "[$label] …and stays at v0.19.0" 0.19.0 "$(tr -d '\r\n' < "$P/.sumela/VERSION")"; fi
   mig "$WT" plan --scope developer
   if [ "$RC" = 0 ]; then ok "[$label] the upgraded worktree reads its committed notes for developer steps"
   else bad "[$label] the upgraded worktree reads its committed notes for developer steps (exit $RC: $(printf '%s' "$OUT" | tail -3))"; fi
-  mig "$P" status
-  same "[$label] status: nothing is left" "pending_repo=0 pending_developer=0" "$OUT"
+  if [ "$mode" = stamped ]; then
+    # The main checkout holds the release's notes since the older updater's commit: its developer
+    # steps are that release's, and pending there; no repo step is.
+    mig "$P" status --scope repo
+    same "[$label] status: no repo step is left" "pending_repo=0" "$OUT"
+  else
+    mig "$P" status
+    same "[$label] status: nothing is left" "pending_repo=0 pending_developer=0" "$OUT"
+  fi
   if [ "$mode" = rollback ]; then
     # Every shipped repo rollback, in reverse order, before the merge (README step 9).
     log=""
@@ -814,6 +1003,23 @@ e2e() {
     same "[$label] the main checkout is untouched" "" "$(git -C "$P" status --porcelain)"
     mig "$P" plan --source "$CL" --scope repo
     has "[$label] after the rollbacks the upgrade starts over at upgrade-01" "$OUT" "    upgrade-01  "
+    return
+  fi
+  if [ "$mode" = rc ]; then
+    # The release is tagged on the candidate's commit: the canary's install is that release, and
+    # its state is never continued under the release (the team upgrades from it afresh).
+    rcsha="$(git -C "$REL_RC" rev-parse "v$T-rc.1^{commit}")"
+    g -C "$REL_RC" tag -a -m "v$T" "v$T" "$rcsha" && g -C "$CL" fetch -q --tags origin || bad "[$label] the release tagged on the candidate's commit"
+    has "[$label] the canary's apply is the release's: --plan-check says applied" "$( cd "$WT" && bash "$CL/scripts/update.sh" --source "$CL" --plan-check 2>&1)" "plan ok: applied"
+    has "[$label] …and --verify-applied still verifies" "$( cd "$WT" && bash scripts/update.sh --verify-applied 2>&1)" "verified: upgrade complete $T;"
+    mig "$P" plan --source "$CL" --scope repo
+    case "$RC $OUT" in "1 "*"a canary is discarded"*) ok "[$label] plan --source from the release refuses to continue the canary (exit 1)" ;; *) bad "[$label] plan --source from the release refuses to continue the canary (exit $RC: $(printf '%s' "$OUT" | tail -3))" ;; esac
+    mig "$P" rollback upgrade-01 --confirmed-by-user
+    same "[$label] upgrade-01's rollback discards the canary" 0 "$RC"
+    mig "$P" plan --source "$CL" --scope repo
+    same "[$label] then plan --source starts afresh (exit 0)" 0 "$RC"
+    has "[$label] …with upgrade-01 pending" "$OUT" "    upgrade-01  "
+    has "[$label] …and upgrade-07 pending" "$OUT" "    upgrade-07  "
     return
   fi
   mig "$P" plan --source "$CL" --scope repo
@@ -860,6 +1066,12 @@ if [ "$JUMP" = "$TARGET" ]; then
 fi
 e2e jump-bash "$JUMP" bash
 ps_pass jump-ps "$JUMP"
+
+echo "== t_e2e_rc_only_release ($MODE)"
+e2e rc-bash "$TARGET" bash rc
+
+echo "== t_e2e_after_an_older_updater_committed ($MODE)"
+e2e stamped-bash "$TARGET" bash stamped
 
 echo ""
 echo "Result: $PASS passed, $FAIL failed"

@@ -444,20 +444,26 @@ your user in Windows PowerShell. It never uses `-ExecutionPolicy Bypass`.
 **What it asks you.** The agent works in a separate worktree on a new upgrade branch, and asks
 before every step that changes something:
 
-- which branch to start from, and the prefix for the branch name;
+- which branch to start from, the prefix for the branch name, and where the worktree goes (by
+  default next to your checkout, outside it);
+- before undoing a commit in which an older updater stamped this release (see below);
 - once for the whole plan, after showing it to you and before anything is written;
 - for each instruction file (a skill, a rule, the prompt) where your changes were merged with
   the release's: it shows the result against your copy and against the release's;
 - for each file that waits for you: keep yours, take a merge you edited, or take the
   release's copy (you type its path to confirm); for a retired file you had changed, keep it,
   or drop it once your lines are moved to its successor (you type its path to confirm);
-- separately for your live `_SCHEMA.md`, for the Qdrant memory migration when that plugin is
-  installed, and before syncing skill descriptions in `SKILL_REGISTRY.md` (security-related
-  skills are named);
+- separately for your live `_SCHEMA.md`, and before syncing skill descriptions in
+  `SKILL_REGISTRY.md` (security-related skills are named);
 - before re-syncing the IDE mirror files listed in `.sumela/mirrors.conf`;
 - for v0.20.0, before adding LF lines for the framework's scripts and hooks to
   `.gitattributes`;
 - before the commit and the pull request. Nothing is pushed to your base branch.
+
+The Qdrant memory collections are not a step of the upgrade. When the install holds the
+qdrant-session-memory plugin, the plan's `Memory:` line says so: each developer's next pull or
+checkout (the post-merge and post-checkout hooks) migrates that developer's local collections
+once, and the line names the command that does it now on the machine that ran the plan.
 
 **How you know it worked.** Every step is checked by what it produced, and a failed check
 stops the run until it is fixed. At the end `update.sh --verify-applied` prints
@@ -473,17 +479,46 @@ which overwrites your changes. Fix forward with a patch release instead.
 **Never run an older `update.sh` (or `update.ps1`)**, including the copy in your project:
 always the release clone's, `bash <tmp>/scripts/update.sh --source <tmp>`. An older `update.sh`
 from v0.7.2 on, run against v0.20.0 or newer, only writes a plan; an `update.sh` before v0.7.2
-or an older `update.ps1` still overwrites the files you changed and stamps VERSION. If that happened and you have not
-committed it, set its writes aside first, from the project root, then upgrade as above:
+or an older `update.ps1` still overwrites the files you changed and stamps VERSION. If one ran,
+the agent's procedure covers each case (step 8 of the release's
+`scripts/sumela-migrations/README.md`):
 
-```bash
-git stash push --include-untracked -m "older SumelaOS updater" -- .sumela scripts docs/second-brain/template
-```
+- **Not committed.** The agent's `plan` says so and plans from what is committed. The agent
+  shows you `git status --short -- .sumela scripts docs/second-brain/template` and, on your
+  yes, sets those writes aside from the install root (the directory that holds `.sumela/`). The
+  stash may hold changes of yours too, so it is never dropped without your yes:
 
-If the result was committed, `bash <tmp>/scripts/update.sh --source <tmp> --recover-forks`
-(PowerShell: `-RecoverForks`) plans bringing your changed files back from before that commit.
-Review the plan, apply it with `--apply-plan` (settle any file that waits with `--resolve`),
-and commit.
+  ```bash
+  git stash push --include-untracked -m "SumelaOS writes before the upgrade to vX.Y.Z (may hold your own changes)" -- .sumela scripts docs/second-brain/template
+  ```
+
+- **Committed, at this release's version.** Nothing to do by hand. The agent's `plan --source`
+  notices the VERSION commit that came without the procedure (no
+  `.sumela/migrations-applied/*@<version>` ledger is committed) and plans the repo steps from the
+  version before it. In the upgrade worktree the agent shows you the `git revert` that undoes that
+  commit and runs it on your yes; the later steps wait until that undo is committed. The undo
+  keeps the paths that commit changed outside SumelaOS. An IDE mirror file listed in
+  `.sumela/mirrors.conf` goes back with the prompt it mirrors only when that commit changed it
+  within its marked block alone; when the commit also changed it outside that block, the mirror
+  is kept too. If git reports a conflict (a file changed since that commit), the agent shows it
+  to you and resolves it as you choose. The upgrade then merges your changed files with the
+  release as any upgrade does, and the pull request carries the undo and the upgrade. Only the
+  release clone's file list tells SumelaOS's paths from your own, so while that clone is missing
+  or unreadable no undo is shown; the agent runs `plan` again, which clones a missing release
+  clone again, and then shows the undo. The upgrade worktree never undoes a commit it made
+  itself, also after its pull request is merged: if such a commit was made without its ledgers,
+  the agent shows you the missing ledgers and commits them on your yes instead. If an older
+  updater's commit comes into the upgrade branch while the upgrade runs other than by a commit
+  made there (the upgrade branch merges your base, or a remote copy of it such as `origin/main`,
+  or is rebased onto one, after a teammate's older updater committed there), the agent shows you
+  that commit's undo, and names committing the ledgers as the other choice in case the upgrade
+  made that commit itself; you choose.
+- **Committed, at an older version than this release.** This pass is not detected, so tell the
+  agent about it. Before the plan, the agent runs
+  `bash <tmp>/scripts/update.sh --source <tmp> --recover-forks` (PowerShell: `-RecoverForks`),
+  which plans bringing your changed files back from before that commit. It shows you that plan,
+  applies it with `--apply-plan` once you agree (a file that waits is settled with
+  `--resolve`), and commits.
 
 ### Wiki Hygiene Rules
 

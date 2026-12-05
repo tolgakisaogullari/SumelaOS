@@ -97,9 +97,10 @@ if (Test-Path -LiteralPath $verPath) {
 }
 $agents = Join-Path $root "AGENTS.md"
 if (Test-Path -LiteralPath $agents) {
-    $gm = Select-String -LiteralPath $agents -Pattern '^\s*governance:\s*(solo|team)' -AllMatches | Select-Object -First 1
-    if ($gm) { Info ("governance: " + $gm.Matches[0].Groups[1].Value + "  (AGENTS.md " + [char]0xA7 + "8)") }
-    else { Info "governance mode not declared in AGENTS.md" }
+    # "governance: team", or the line setup renders from AGENTS.md.template: **Governance mode:** `team`
+    $gm = Select-String -LiteralPath $agents -Pattern '^\s*(\*\*)?governance( mode)?(:\*\*|\*\*:|:)\s*`?(?<m>solo|team)' -AllMatches | Select-Object -First 1
+    if ($gm) { Info ("governance: " + $gm.Matches[0].Groups['m'].Value.ToLowerInvariant() + "  (AGENTS.md " + [char]0xA7 + "8)") }
+    else { Info ("governance mode not declared in AGENTS.md " + [char]0xA7 + "8") }
 }
 
 # --- Upgrade: an unfinished update, pending migration steps ------------------
