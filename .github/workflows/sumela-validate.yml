@@ -9,14 +9,15 @@ name: SumelaOS Validate
 #
 # The `windows` job parses every tracked *.ps1 under Windows PowerShell 5.1. It runs the
 # PowerShell suites (tests/test_*.ps1) under Windows PowerShell 5.1 and pwsh 7, and the bash
-# suites that touch tracked text under Git Bash with core.autocrlf=true. Then it sets the user
-# culture to tr-TR and runs the PowerShell suites and the Git Bash suites again, so every
-# process they start runs under tr-TR too. The runners are tests/run-ps-fixtures.ps1 and
-# tests/run-gitbash-fixtures.sh, both tested by tests/test_fixture_runners.sh. Each prints
-# "0 suites" and passes until its suites exist. For a failing suite a runner prints every
-# failure line with the lines after it, then the tail, and leaves git's line-ending warnings
-# out. The full log of each failing suite is kept for 7 days as the run's artifact
-# "windows-fixture-logs-<lane>-attempt-<N>", one folder per step.
+# suites that touch tracked text under Git Bash with core.autocrlf=true, split across three
+# lanes. Then it sets the user culture to tr-TR and runs the PowerShell suites and the Git Bash
+# suites (again in three lanes) once more, so every process they start runs under tr-TR too.
+# The runners are tests/run-ps-fixtures.ps1 and tests/run-gitbash-fixtures.sh, both tested by
+# tests/test_fixture_runners.sh. Each prints "0 suites" and passes when none of its suites
+# exists (the Git Bash runner's --only refuses a suite that does not exist, with exit 2). For a
+# failing suite a runner prints every failure line with the lines after it, then the tail, and
+# leaves git's line-ending warnings out. The full log of each failing suite is kept for 7 days
+# as the run's artifact "windows-fixture-logs-<lane>-attempt-<N>", one folder per step.
 #
 # Not on GitHub? See docs/second-brain/template/ADOPTION_GUIDE.md for a GitLab CI
 # / Azure Pipelines equivalent (both just run the same script).
@@ -76,16 +77,32 @@ jobs:
 
   # One Windows job per lane, in parallel: run in sequence, the lanes outgrew one job's time
   # limit (the first run was cancelled at 60 minutes, mid-suite). tr-TR runs its PowerShell and
-  # its Git Bash suites in two lanes: together they outran the time limit (the Git Bash suites
-  # alone take about 85 minutes).
+  # its Git Bash suites in separate lanes. The Git Bash suites of each culture run in three
+  # lanes: in one lane they took about 110 minutes under en-US and outran the 120-minute limit
+  # under tr-TR (v0.20.0-rc.2). Lane a runs test_migrate_runner.sh, lane b test_update_merge.sh,
+  # and lane c every other suite in the runner's list (--except those two), so a suite added to
+  # that list runs in lane c and none is left out; tests/test_fixture_runners.sh checks, from
+  # the gb_args below, that each culture's lanes run every suite exactly once.
   windows:
     name: windows (${{ matrix.lane }})
     runs-on: windows-latest
-    timeout-minutes: 120                  # per lane (the Git Bash suites take about 85); a hung suite must not hold the runner for the 6-hour default
+    timeout-minutes: 120                  # per lane (a Git Bash lane, by estimate, under an hour); a hung suite must not hold the runner for the 6-hour default
     strategy:
       fail-fast: false                    # one push reports every lane
       matrix:
-        lane: [powershell-5.1, pwsh-7, git-bash, tr-TR, tr-TR-git-bash]
+        # Lanes: powershell-5.1, pwsh-7, git-bash-a/-b/-c, tr-TR, tr-TR-git-bash-a/-b/-c.
+        # gb_args: the suites a Git Bash lane runs (tests/run-gitbash-fixtures.sh --only/--except).
+        # One lane per line, in this form: tests/test_fixture_runners.sh reads the gb_args lines.
+        include:
+          - { lane: powershell-5.1 }
+          - { lane: pwsh-7 }
+          - { lane: git-bash-a, gb_args: "--only test_migrate_runner.sh" }
+          - { lane: git-bash-b, gb_args: "--only test_update_merge.sh" }
+          - { lane: git-bash-c, gb_args: "--except test_migrate_runner.sh,test_update_merge.sh" }
+          - { lane: tr-TR }
+          - { lane: tr-TR-git-bash-a, gb_args: "--only test_migrate_runner.sh" }
+          - { lane: tr-TR-git-bash-b, gb_args: "--only test_update_merge.sh" }
+          - { lane: tr-TR-git-bash-c, gb_args: "--except test_migrate_runner.sh,test_update_merge.sh" }
     steps:
       - uses: actions/checkout@v4
         id: checkout
@@ -144,10 +161,14 @@ jobs:
         env: { SUMELA_FIXTURE_LOG_DIR: "${{ runner.temp }}/fixture-logs/pwsh-7" }
         run: pwsh -NoProfile -File tests/run-ps-fixtures.ps1
 
+      # The Git Bash steps run lanes git-bash-a/-b/-c and tr-TR-git-bash-a/-b/-c, each with its
+      # gb_args. GB_ARGS goes unquoted: an option and its value, split at the space.
       - name: Bash fixtures under Git Bash with CRLF checkouts       # Git for Windows' installer default
-        if: ${{ matrix.lane == 'git-bash' && !cancelled() && steps.checkout.outcome == 'success' }}
+        if: ${{ startsWith(matrix.lane, 'git-bash-') && !cancelled() && steps.checkout.outcome == 'success' }}
         shell: bash
-        env: { SUMELA_FIXTURE_LOG_DIR: "${{ runner.temp }}/fixture-logs/git-bash" }
+        env:
+          SUMELA_FIXTURE_LOG_DIR: "${{ runner.temp }}/fixture-logs/${{ matrix.lane }}"
+          GB_ARGS: ${{ matrix.gb_args }}
         run: |
           case "$(uname -s)" in MINGW*|MSYS*) ;; *) echo "::error::This step needs Git Bash; uname -s is $(uname -s)"; exit 1 ;; esac
           # This checkout itself used core.autocrlf=true. bash in WSL, Linux or macOS cannot run a script
@@ -160,11 +181,11 @@ jobs:
             exit 1
           fi
           git config --global core.autocrlf true
-          bash tests/run-gitbash-fixtures.sh --require-crlf
+          bash tests/run-gitbash-fixtures.sh --require-crlf $GB_ARGS
 
       - name: Set the user culture to tr-TR for the steps below      # "I".ToLower() is "ı" there
         id: culture
-        if: ${{ (matrix.lane == 'tr-TR' || matrix.lane == 'tr-TR-git-bash') && !cancelled() && steps.checkout.outcome == 'success' }}
+        if: ${{ (matrix.lane == 'tr-TR' || startsWith(matrix.lane, 'tr-TR-git-bash-')) && !cancelled() && steps.checkout.outcome == 'success' }}
         shell: powershell
         run: |
           # A process takes the user culture when it starts. This step keeps its own culture, and
@@ -187,15 +208,17 @@ jobs:
         run: pwsh -NoProfile -File tests/run-ps-fixtures.ps1 -Culture tr-TR
 
       - name: Bash fixtures under Git Bash, with the PowerShell processes they start under tr-TR   # twin parity
-        if: ${{ matrix.lane == 'tr-TR-git-bash' && !cancelled() && steps.culture.outcome == 'success' }}
+        if: ${{ startsWith(matrix.lane, 'tr-TR-git-bash-') && !cancelled() && steps.culture.outcome == 'success' }}
         shell: bash
-        env: { SUMELA_FIXTURE_LOG_DIR: "${{ runner.temp }}/fixture-logs/git-bash-tr-TR" }
+        env:
+          SUMELA_FIXTURE_LOG_DIR: "${{ runner.temp }}/fixture-logs/${{ matrix.lane }}"
+          GB_ARGS: ${{ matrix.gb_args }}
         run: |
           case "$(uname -s)" in MINGW*|MSYS*) ;; *) echo "::error::This step needs Git Bash; uname -s is $(uname -s)"; exit 1 ;; esac
           name="$(pwsh -NoProfile -NonInteractive -Command '[System.Globalization.CultureInfo]::CurrentCulture.Name' | tr -d '\r')" || name="(pwsh failed)"
           [ "$name" = tr-TR ] || { echo "::error::A pwsh process started from Git Bash runs under '$name', not tr-TR"; exit 1; }
           git config --global core.autocrlf true
-          bash tests/run-gitbash-fixtures.sh --require-crlf
+          bash tests/run-gitbash-fixtures.sh --require-crlf $GB_ARGS
 
       # The steps above print a failing suite's failure lines and tail; this keeps its whole log.
       # always(): a lane cancelled at its time limit still keeps the logs it has (an empty

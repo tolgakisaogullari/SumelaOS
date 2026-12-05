@@ -12,6 +12,9 @@
 # checks what both runners show, the same way: a FAIL line far from the end with the lines
 # after it, git's line-ending warnings counted instead of shown (real ones from git, too), the
 # 400-line cap on the excerpt, and the full log saved under SUMELA_FIXTURE_LOG_DIR.
+# For the Git Bash runner's --only and --except it checks which suites run, every way a
+# selection is refused, and that the CI job's Git Bash lanes of each culture, by the gb_args
+# in .github/workflows/sumela-validate.yml, run every suite in the runner's list exactly once.
 #
 # Needs bash and git. The PowerShell half needs pwsh (SKIP without it) and runs outside Windows,
 # where LC_ALL selects the culture. On Windows the CI job relies on the runner's own self-check.
@@ -250,9 +253,170 @@ run "$WORK/gb-u2.log" "$BASH" "$t/run-gitbash-fixtures.sh" ""
 rc_is "an empty argument: exit 2" 2
 run "$WORK/gb-u3.log" "$BASH" "$t/run-gitbash-fixtures.sh" --require-crlf extra
 rc_is "an extra argument after a valid one: exit 2" 2
+GB_USAGE="usage: bash tests/run-gitbash-fixtures.sh [--require-crlf] [--only NAME[,NAME...] | --except NAME[,NAME...]]"
 run "$WORK/gb-u4.log" "$BASH" "$t/run-gitbash-fixtures.sh" -h
 rc_is "-h: exit 0" 0
-has   "...with the usage line" "$WORK/gb-u4.log" "usage: bash tests/run-gitbash-fixtures.sh [--require-crlf]"
+has   "...with the usage line" "$WORK/gb-u4.log" "$GB_USAGE"
+
+# --- --only and --except: the CI job splits each culture's suites across lanes with them ---
+# ran <log>: the suites a runner ran (its PASS and FAIL lines), sorted, on one line
+ran() {
+  LC_ALL=C awk '/^  (PASS|FAIL)  [^ ]+ \(/ { print $2 }' "$1" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//'
+}
+# ran_is <label> <log> <suites, sorted, on one line>
+ran_is() {
+  local got
+  got="$(ran "$2")"
+  if [ "$got" = "$3" ]; then ok "$1"; else bad "$1 (expected [$3], got [$got])"; fi
+}
+
+log="$WORK/gb-only.log"
+run "$log" gitenv crlf "$BASH" "$t/run-gitbash-fixtures.sh" --require-crlf --only test_migrate_runner.sh
+rc_is "--only one suite, which passes: exit 0" 0
+has   "...the header names the selection" "$log" "  selection:     only test_migrate_runner.sh"
+has   "...the self-check still runs first" "$log" "  self-check:    ok"
+ran_is "...only that suite runs" "$log" "test_migrate_runner.sh"
+last_is "...and the summary counts it alone" "$log" "1 suites, 0 failed"
+
+log="$WORK/gb-only2.log"
+run "$log" gitenv crlf "$BASH" "$t/run-gitbash-fixtures.sh" --only test_wiki_b.sh,test_update_merge.sh --require-crlf
+rc_is "--only two suites, one a name test_wiki_*.sh covers and failing: exit 1" 1
+has   "...the header names both" "$log" "  selection:     only test_wiki_b.sh, test_update_merge.sh"
+ran_is "...exactly those two run" "$log" "test_update_merge.sh test_wiki_b.sh"
+has   "...the failing one with its exit code" "$log" "  FAIL  test_wiki_b.sh (exit 3,"
+last_is "...counted in the summary" "$log" "2 suites, 1 failed"
+
+log="$WORK/gb-except.log"
+run "$log" gitenv crlf "$BASH" "$t/run-gitbash-fixtures.sh" --except test_wiki_b.sh --require-crlf
+rc_is "--except the failing suite: exit 0" 0
+has   "...the header names the selection" "$log" "  selection:     every suite except test_wiki_b.sh"
+has   "...the self-check still runs first" "$log" "  self-check:    ok"
+ran_is "...every other suite in the list runs" "$log" "test_migrate_runner.sh test_migration_notes.sh test_update_merge.sh test_wiki_a.sh"
+last_is "...and the summary counts them" "$log" "4 suites, 0 failed"
+
+log="$WORK/gb-except-absent.log"
+run "$log" gitenv crlf "$BASH" "$t/run-gitbash-fixtures.sh" --require-crlf --except test_status_rows.sh
+rc_is "--except a listed suite that is not on disk: every suite runs (exit 1)" 1
+ran_is "...all five" "$log" "test_migrate_runner.sh test_migration_notes.sh test_update_merge.sh test_wiki_a.sh test_wiki_b.sh"
+
+has   "without --only or --except the header says every suite runs" "$WORK/gb-crlf.log" "  selection:     all suites in the list"
+
+# gb_usage_error <label> <arguments...>: exit 2 with the usage line, before anything runs.
+n_usage=0
+gb_usage_error() {
+  local label="$1"
+  shift
+  n_usage=$((n_usage + 1))
+  GB_LOG="$WORK/gb-sel-u$n_usage.log"
+  run "$GB_LOG" gitenv crlf "$BASH" "$t/run-gitbash-fixtures.sh" "$@"
+  rc_is "$label: exit 2" 2
+  has   "...with the usage line" "$GB_LOG" "$GB_USAGE"
+  lacks "...before the self-check or any suite" "$GB_LOG" "Bash fixtures ("
+}
+gb_usage_error "--only a name the list does not cover" --require-crlf --only test_nope.sh
+has   "...naming it" "$GB_LOG" "--only: 'test_nope.sh' is not a suite this runner lists"
+gb_usage_error "--only a suite on disk that the list does not cover" --only test_other.sh
+gb_usage_error "--only a pattern instead of a name" --only 'test_wiki_*.sh'
+gb_usage_error "--only a path instead of a name" --only tests/test_wiki_a.sh
+gb_usage_error "--only an empty list" --only ""
+gb_usage_error "--only without a value" --require-crlf --only
+gb_usage_error "--only with an empty name after a comma" --only test_wiki_a.sh,
+gb_usage_error "--only with an empty name between commas" --only test_wiki_a.sh,,test_update_merge.sh
+gb_usage_error "--only a name twice" --only test_wiki_a.sh,test_wiki_a.sh
+gb_usage_error "--only and --except together" --only test_wiki_a.sh --except test_wiki_b.sh
+gb_usage_error "--except and --only together" --except test_wiki_b.sh --only test_wiki_a.sh
+gb_usage_error "--only given twice" --only test_wiki_a.sh --only test_update_merge.sh
+gb_usage_error "--except given twice" --except test_wiki_b.sh --except test_wiki_a.sh
+gb_usage_error "--except a name the list does not cover" --except test_nope.sh
+gb_usage_error "--except an empty list" --except ""
+gb_usage_error "--except with a space after a comma" --except "test_wiki_b.sh, test_wiki_a.sh"
+gb_usage_error "--only a listed suite that is not on disk" --require-crlf --only test_status_rows.sh
+has   "...naming the missing file" "$GB_LOG" "--only: there is no suite tests/test_status_rows.sh"
+gb_usage_error "--only a listed name that is a directory" --only test_wiki_dir.sh
+
+# The CI lanes. Each culture's Git Bash lanes, by their gb_args in the workflow, run every suite
+# in the runner's list exactly once: one planted suite per entry of the list (the runner's own
+# SUITES line), so a suite added to the list must land in some lane (the --except one).
+WF="$SCRIPT_DIR/../.github/workflows/sumela-validate.yml"
+S="$WORK/gb-lanes/tests"
+mkdir -p "$S"
+cp "$GB_RUNNER" "$S/"
+listed="$(LC_ALL=C sed -n "s/^SUITES=(\(.*\))\$/\1/p" "$GB_RUNNER" | tr -d "'")"
+planted="" n_listed=0
+set -f                                     # the entries may be patterns: keep them as words
+for p in $listed; do
+  n_listed=$((n_listed + 1))
+  n="${p//\*/lane}"                        # test_wiki_*.sh plants test_wiki_lane.sh
+  case "$n" in
+    $p) printf 'exit 0\n' >"$S/$n"; planted="$planted $n" ;;
+    *)  bad "a suite can be planted for the list entry $p" ;;
+  esac
+done
+expected="$(printf '%s\n' $planted | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+joined="$(set -- $listed; IFS=,; printf '%s' "$*" | sed 's/,/, /g')"
+set +f
+log="$WORK/gb-lanes-all.log"
+run "$log" gitenv crlf "$BASH" "$S/run-gitbash-fixtures.sh" --require-crlf
+if [ "$n_listed" -gt 0 ] && LC_ALL=C grep -qxF "Bash fixtures (tests/$joined)" "$log"; then
+  ok "the SUITES line read here is the list the runner prints ($n_listed entries)"
+else
+  bad "the SUITES line read here is the list the runner prints (read [$listed])"
+fi
+ran_is "a suite is planted for every entry of the list, and all run" "$log" "$expected"
+
+if [ ! -f "$WF" ]; then
+  bad "the workflow is there ($WF)"
+else
+  has "the en-US Git Bash step runs the git-bash-* lanes" "$WF" "if: \${{ startsWith(matrix.lane, 'git-bash-') && "
+  has "the culture step runs for the tr-TR-git-bash-* lanes" "$WF" "if: \${{ (matrix.lane == 'tr-TR' || startsWith(matrix.lane, 'tr-TR-git-bash-')) && "
+  has "the tr-TR Git Bash step runs the tr-TR-git-bash-* lanes" "$WF" "if: \${{ startsWith(matrix.lane, 'tr-TR-git-bash-') && "
+  n="$(LC_ALL=C grep -c 'bash tests/run-gitbash-fixtures.sh --require-crlf \$GB_ARGS$' "$WF")"
+  if [ "$n" = 2 ]; then ok "both Git Bash steps pass a lane's gb_args"; else bad "both Git Bash steps pass a lane's gb_args (found $n)"; fi
+  # ...and GB_ARGS is the lane's gb_args: without that env line, GB_ARGS is empty and a lane
+  # runs every suite. A step starts at a "      - " line (the steps: list of the job).
+  n="$(LC_ALL=C grep -c '^ *GB_ARGS: [$][{][{] matrix[.]gb_args [}][}]$' "$WF")"
+  k="$(LC_ALL=C awk '
+    /^      - / { if (r && g) k++; r = 0; g = 0 }
+    /^ *GB_ARGS: [$][{][{] matrix[.]gb_args [}][}]$/ { g = 1 }
+    /bash tests\/run-gitbash-fixtures[.]sh --require-crlf [$]GB_ARGS$/ { r = 1 }
+    END { if (r && g) k++; print k + 0 }' "$WF")"
+  if [ "$n" = 2 ] && [ "$k" = 2 ]; then
+    ok "both Git Bash steps set GB_ARGS to the lane's gb_args"
+  else
+    bad "both Git Bash steps set GB_ARGS to the lane's gb_args ($n GB_ARGS env lines, $k steps with both)"
+  fi
+  lanes="$(LC_ALL=C sed -n 's/^ *- { lane: \([A-Za-z0-9.-]*\), gb_args: "\([^"]*\)" }$/\1|\2/p' "$WF")"
+  n="$(LC_ALL=C grep -cE '^ *- [{] lane: (tr-TR-)?git-bash-' "$WF")"
+  k="$(printf '%s\n' "$lanes" | LC_ALL=C grep -c .)"
+  if [ "$n" = "$k" ]; then ok "every Git Bash lane has its gb_args on its line ($k lanes)"; else bad "every Git Bash lane has its gb_args on its line ($n lanes, $k with gb_args read)"; fi
+  en_ran="" tr_ran="" en_lanes=0 tr_lanes=0
+  while IFS='|' read -r lane args; do
+    [ -n "$lane" ] || continue
+    log="$WORK/gb-lane-$lane.log"
+    set -f
+    run "$log" gitenv crlf "$BASH" "$S/run-gitbash-fixtures.sh" --require-crlf $args   # split like the step
+    set +f
+    rc_is "lane $lane ($args) passes" 0
+    got="$(ran "$log")"
+    if [ -n "$got" ]; then ok "...and runs a suite"; else bad "...and runs a suite (none ran)"; fi
+    case "$lane" in
+      tr-TR-git-bash-*) tr_ran="$tr_ran $got" tr_lanes=$((tr_lanes + 1)) ;;
+      git-bash-*)       en_ran="$en_ran $got" en_lanes=$((en_lanes + 1)) ;;
+      *) bad "lane $lane has gb_args, but no Git Bash step runs it" ;;
+    esac
+  done <<EOF
+$lanes
+EOF
+  for culture in en-US tr-TR; do
+    if [ "$culture" = en-US ]; then all="$en_ran" k="$en_lanes"; else all="$tr_ran" k="$tr_lanes"; fi
+    got="$(printf '%s\n' $all | sed '/^$/d' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+    if [ "$k" -ge 2 ] && [ "$got" = "$expected" ]; then
+      ok "the $k $culture Git Bash lanes run every suite in the list exactly once"
+    else
+      bad "the $culture Git Bash lanes run every suite in the list exactly once ($k lanes; expected [$expected], got [$got])"
+    fi
+  done
+fi
 
 # =============================================================================================
 echo ""

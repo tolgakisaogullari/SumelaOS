@@ -11,9 +11,18 @@
 #
 # Suites, each that exists: tests/test_wiki_*.sh, tests/test_update_merge.sh,
 # tests/test_migrate_runner.sh, tests/test_migration_notes.sh, tests/test_registry_parity.sh,
-# tests/test_status_rows.sh, tests/test_old_updater_handoff.sh, tests/test_setup_gitattributes.sh.
-# Each runs under this bash, with the repository root as working directory and stdin from
-# /dev/null, and passes when it exits 0.
+# tests/test_status_rows.sh, tests/test_old_updater_handoff.sh, tests/test_setup_gitattributes.sh
+# (the SUITES list below). Each runs under this bash, with the repository root as working
+# directory and stdin from /dev/null, and passes when it exits 0.
+#
+# --only NAME[,NAME...] runs only the named suites; --except NAME[,NAME...] runs every other
+# suite. A NAME is a suite's file name that the list covers (test_migrate_runner.sh, or
+# test_wiki_task_merge.sh for test_wiki_*.sh). A name the list does not cover, an empty name or
+# list, a name given twice, both options, or one option given twice is a usage error, and so is
+# an --only name with no such file in tests/: a typo never runs zero suites. The header says
+# which selection ran. The CI job splits each culture's suites across three lanes this way
+# (--only test_migrate_runner.sh, --only test_update_merge.sh, and --except both), so no lane
+# reaches the time limit and a suite added to the list runs in the third lane.
 #
 # Before any suite, a self-check sends two throwaway suites down the same path. One runs
 # "exit 3" and must fail with 3. The other must pass, and it reports how a repository it
@@ -37,8 +46,8 @@
 #   cfg="$(mktemp)"; git config --file "$cfg" core.autocrlf true
 #   GIT_CONFIG_GLOBAL="$cfg" bash tests/run-gitbash-fixtures.sh --require-crlf
 #
-# Usage: bash tests/run-gitbash-fixtures.sh [--require-crlf]
-# Exit 0 = every suite passed, or none exists yet ("0 suites"); 1 = a suite failed (its failure
+# Usage: bash tests/run-gitbash-fixtures.sh [--require-crlf] [--only NAME[,NAME...] | --except NAME[,NAME...]]
+# Exit 0 = every suite run passed, or none ran ("0 suites"); 1 = a suite failed (its failure
 # lines and the tail of its output are printed); 2 = usage error, or the self-check failed.
 # -----------------------------------------------------------------------------
 if [ -z "${BASH_VERSION:-}" ]; then
@@ -47,18 +56,71 @@ if [ -z "${BASH_VERSION:-}" ]; then
 fi
 set -uo pipefail
 
-usage() { echo "usage: bash tests/run-gitbash-fixtures.sh [--require-crlf]"; }
-require_crlf=0
-for arg in "$@"; do
-  case "$arg" in
-    --require-crlf) require_crlf=1 ;;
-    -h|--help) usage; echo "Runs the bash suites that touch tracked text; see the header of this file."; exit 0 ;;
-    *) echo "run-gitbash-fixtures: unknown argument '$arg'" >&2; usage >&2; exit 2 ;;
-  esac
-done
+# The suites, in the order they run: file names in tests/, or a pattern of them. One line, as
+# tests/test_fixture_runners.sh reads it from here.
+SUITES=('test_wiki_*.sh' test_update_merge.sh test_migrate_runner.sh test_migration_notes.sh test_registry_parity.sh test_status_rows.sh test_old_updater_handoff.sh test_setup_gitattributes.sh)
 
 TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$TESTS_DIR/.." && pwd)"
+
+usage() { echo "usage: bash tests/run-gitbash-fixtures.sh [--require-crlf] [--only NAME[,NAME...] | --except NAME[,NAME...]]"; }
+usage_error() { echo "run-gitbash-fixtures: $1" >&2; usage >&2; exit 2; }
+require_crlf=0 select_mode="" select_list=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --require-crlf) require_crlf=1 ;;
+    --only|--except)
+      if [ "$select_mode" = "${1#--}" ]; then usage_error "$1 is given twice"; fi
+      if [ -n "$select_mode" ]; then usage_error "--only and --except do not go together"; fi
+      [ "$#" -ge 2 ] || usage_error "$1 needs a suite name"
+      select_mode="${1#--}" select_list="$2"
+      shift ;;
+    -h|--help) usage; echo "Runs the bash suites that touch tracked text; see the header of this file."; exit 0 ;;
+    *) usage_error "unknown argument '$1'" ;;
+  esac
+  shift
+done
+
+# in_list <name>: the name is a suite's file name that SUITES covers.
+in_list() {
+  local p
+  case "$1" in '' | *[![:alnum:]._-]*) return 1 ;; esac   # a file name: no path, no pattern
+  for p in "${SUITES[@]}"; do
+    case "$1" in $p) return 0 ;; esac                       # $p unquoted: it may be a pattern
+  done
+  return 1
+}
+
+# selected: the names given, as ",name,name,"; every one checked before anything runs.
+selected=","
+selection="all suites in the list"
+if [ -n "$select_mode" ]; then
+  [ -n "$select_list" ] || usage_error "--$select_mode needs a suite name, not an empty list"
+  rest="$select_list,"
+  while [ -n "$rest" ]; do
+    name="${rest%%,*}" rest="${rest#*,}"
+    [ -n "$name" ] || usage_error "--$select_mode '$select_list': an empty suite name"
+    in_list "$name" || usage_error "--$select_mode: '$name' is not a suite this runner lists (${SUITES[*]})"
+    case "$selected" in *",$name,"*) usage_error "--$select_mode: '$name' is given twice" ;; esac
+    if [ "$select_mode" = only ] && [ ! -f "$TESTS_DIR/$name" ]; then
+      usage_error "--only: there is no suite tests/$name"
+    fi
+    selected="$selected$name,"
+  done
+  if [ "$select_mode" = only ]; then selection="only ${select_list//,/, }"
+  else selection="every suite except ${select_list//,/, }"; fi
+fi
+
+# runs <name>: the selection includes this suite.
+runs() {
+  case "$select_mode,$selected" in
+    only,*",$1,"*) return 0 ;;
+    only,*) return 1 ;;
+    except,*",$1,"*) return 1 ;;
+  esac
+  return 0
+}
+
 TAIL_LINES=60
 CONTEXT_LINES=6      # lines shown after each failure line
 EXCERPT_CAP=400      # lines of failure excerpt shown per suite, before its tail
@@ -146,7 +208,9 @@ save_log() {
 }
 
 autocrlf="$(git -C "$REPO_ROOT" config --get core.autocrlf || echo unset)"
-echo "Bash fixtures (tests/test_wiki_*.sh, test_update_merge.sh, test_migrate_runner.sh, test_migration_notes.sh, test_registry_parity.sh, test_status_rows.sh, test_old_updater_handoff.sh, test_setup_gitattributes.sh)"
+listed="${SUITES[*]}"
+echo "Bash fixtures (tests/${listed// /, })"
+echo "  selection:     $selection"
 echo "  bash:          $BASH_VERSION ($(uname -s))"
 echo "  core.autocrlf: $autocrlf"
 [ -z "$LOG_DIR" ] || echo "  full logs:     $LOG_DIR (each failing suite's)"
@@ -189,10 +253,11 @@ echo "  self-check:    ok (a failing suite gives exit 3, a passing one exit 0)"
 
 # --- The suites ------------------------------------------------------------------------------
 total=0 failed=0
-for pattern in 'test_wiki_*.sh' test_update_merge.sh test_migrate_runner.sh test_migration_notes.sh test_registry_parity.sh test_status_rows.sh test_old_updater_handoff.sh test_setup_gitattributes.sh; do
+for pattern in "${SUITES[@]}"; do
   for suite in "$TESTS_DIR"/$pattern; do          # $pattern unquoted: it is a glob
     [ -f "$suite" ] || continue                   # a pattern that matched nothing stays literal
     name="${suite##*/}"
+    runs "$name" || continue                      # --only or --except leaves it out
     log="$WORK/$name.log"
     total=$((total + 1))
     started=$SECONDS
