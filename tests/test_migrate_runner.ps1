@@ -2227,7 +2227,7 @@ exit 1
             Lacks '(rename) ...the removal too' $l24 ' rm '
             Lacks '(rename) ...and the commit' $l24 'commit -m'
         }
-        $lines24 = (Read-Text "$wt/$f24").Split([char]10); $line2 = ''; if ($lines24.Length -gt 1) { $line2 = $lines24[1] }
+        $lines24 = (Read-Text "$wt/$f24").Replace("`r", '').Split([char]10); $line2 = ''; if ($lines24.Length -gt 1) { $line2 = $lines24[1] }
         Same "($v) ...$f24 keeps the stamp commit's change" 'line2 CHANGED WITH THE STAMP' $line2
         if ($v -ceq 'del') {
             if (-not [IO.File]::Exists("$wt/notes.txt")) { Ok '(del) ...notes.txt, deleted by a later commit, stays gone' } else { Bad '(del) ...notes.txt, deleted by a later commit, stays gone' }
@@ -2524,7 +2524,7 @@ exit 1
             Has "(mirror) ...puts the forked prompt back from the merge's first parent" (Read-Text "$p/.sumela/.upgrade/unstamp-restore.txt").Replace([string][char]0, "`n") '.sumela/sumela-prompt.md'
             Has '(mirror) ...and the mirror from before the stamp' (Read-Text "$p/.sumela/.upgrade/unstamp-restore-parent.txt").Replace([string][char]0, "`n") 'MIRROR.md'
             Same '(mirror) the printed lines run (two checkouts, commit)' '' (Invoke-UndoLines $sOut)
-            Same "(mirror) ...the teammate's text outside the block stays" 'wrapper top + project instructions a teammate added' (Read-Text "$wt/MIRROR.md").Split([char]10)[0]
+            Same "(mirror) ...the teammate's text outside the block stays" 'wrapper top + project instructions a teammate added' (Read-Text "$wt/MIRROR.md").Replace("`r", '').Split([char]10)[0]
             Same '(mirror) ...the prompt is the fork again' 'fork prompt' (Read-Text "$wt/.sumela/sumela-prompt.md").Trim()
             Same '(mirror) ...VERSION stays at the target' '0.20.0' (Read-Text "$wt/.sumela/VERSION").Trim()
         } else {
