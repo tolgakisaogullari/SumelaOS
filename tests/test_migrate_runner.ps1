@@ -26,12 +26,21 @@
 # target's ledger), a commit the upgrade worktree made without its ledgers (told to commit them,
 # never undone, also once its pull request is merged into the base: the start commit set worktree=
 # records, kept for the same worktree at its path or moved, and the branch's reflog showing it
-# committed there or, only without a reflog that reaches back to start, the base without it, while
-# a stamp that came in after start otherwise (of the base, or of origin/main while the base is
-# main) gets the undo with both readings, and a state without start keeps none and says the base
-# decided; upgrade-07's push only once every step before it is recorded, a declined one included
-# unless upgrade-07 requires it, as a not-applicable one it requires), each
-# printed commit kept under the repository's commit-message rules, uncommitted writes (a warning
+# committed there after upgrade-03 was recorded done or, only without a reflog that reaches back to
+# start, neither the base nor another ref holding it, while a stamp that came in after start
+# otherwise (of the base, or of origin/main while the base is main), or that a commit made on the
+# branch before upgrade-03 was recorded carries, gets the undo with both readings, and a state
+# without start keeps none and says the base decided; upgrade-07's push only once every step
+# before it is recorded, a declined one included unless upgrade-07 requires it, as a
+# not-applicable one it requires), upgrade-01's and upgrade-02's committed ledgers hiding no
+# stamp, a stamp merged in or rebased under the upgrade commit once the branch was at the target
+# put back by a checkout (the upgrade's copies, or the base's from before it where the upgrade
+# left a file alone), never a revert, a file both sides changed or a rebase without a reflog a
+# note that holds no step back, the upgrade's own commit rewritten by a rebase no stamp, a
+# project path a later commit deleted or renamed kept as committed, each printed commit kept
+# under the repository's commit-message rules and only the ledgers commit before upgrade-07's
+# push saying "upgrade to v<target>", upgrade-07 verified after a commit that took every change,
+# uncommitted writes (a warning
 # naming the install root), the local-path
 # source confirmed by -TrustOrigin exactly and asked at that path (a file:// spelling of the same
 # path in upstream.conf is no other path; GIT_ALLOW_PROTOCOL removed or intersected, as a
@@ -304,7 +313,7 @@ requires: upgrade-06
 consent: confirm
 ledger: none
 run: -
-verify: git -C "{ROOT}" log -1 --format=%s
+verify: git -C "{ROOT}" log --first-parent --format=%s "$(git -C "{ROOT}" log -1 --first-parent --format=%H -- ".sumela/migrations-applied/upgrade-06@{TARGET}")^..HEAD"
 expect: match:upgrade to v{TARGET}
 rollback: git -C "{ROOT}" reset --soft HEAD~1
 agent: commit with a subject containing upgrade to v{TARGET}
@@ -1474,17 +1483,19 @@ exec "$REAL_GIT" "$@"
     tgit -C $p worktree add -q --no-track -b sumela/upgrade-0.20.0 $wt stamped
     Invoke-Mig $p @('set', 'prefix=sumela/', 'base=stamped', "worktree=$wt"); $setOut = $script:out
     RcIs 'set worktree= on a base that holds the stamp exits 0' 0
-    Has '...printing the revert of that commit' $setOut "revert --no-commit $stamp6"
+    Has '...printing the revert of that commit' $setOut "revert --no-commit -X no-renames $stamp6"
     Has '...keeping the paths it changed outside SumelaOS' $setOut '--pathspec-from-file'
     Has '...on the user''s yes' $setOut 'on their yes'
-    Has '...its commit kept under the repository''s commit-message rules' $setOut "   (if the repository's commit-message rules require another form, keep that form and keep upgrade to v0.20.0 in the subject)"
+    Has '...its commit kept under the repository''s commit-message rules' $setOut "   (if the repository's commit-message rules require another form, keep that form)"
+    Lacks '...its subject without upgrade to v0.20.0, which upgrade-07''s verify reads' ([string]::Join("`n", @($setOut.Split([char]10) | Where-Object { $_.Contains(' commit -m ') }))) 'upgrade to v0.20.0'
+    Lacks '...and no rule to keep that phrase' $setOut 'keep upgrade to v0.20.0 in the subject'
     Lacks '...not the merge-the-base warning' $setOut 'merge the base instead'
     Has '...and the upgrade still starts from v0.19.0' (Get-State $p) "from=0.19.0`n"
     Has '...and the commit the worktree started from (the stamp)' (Get-State $p) "start=$stamp6`n"
     Invoke-Mig $p @('record', 'upgrade-01', 'done'); RcIs 'upgrade-01 records (it is not gated)' 0
     Invoke-Mig $p @('show', 'upgrade-02')
     Has 'show names what upgrade-02 waits for' $script:out ("waiting for: the upgrade worktree's VERSION v0.20.0 came from commit " + $stamp6.Substring(0, 12))
-    Has '...with the same revert line' $script:out "revert --no-commit $stamp6"
+    Has '...with the same revert line' $script:out "revert --no-commit -X no-renames $stamp6"
     foreach ($c in @(@('run', 'upgrade-02'), @('verify', 'upgrade-02'), @('record', 'upgrade-02', 'done'))) {
         Invoke-Mig $p $c
         RcIs "$([string]::Join(' ', $c)) refuses while the stamp is in the worktree (exit 1)" 1
@@ -1502,7 +1513,7 @@ exec "$REAL_GIT" "$@"
     Invoke-Mig $p @('record', 'upgrade-02', 'done'); RcIs '(setup) upgrade-02 records' 0
     tgit -C $wt reset -q --hard $stamp6
     Invoke-Mig $p @('show', 'upgrade-03')
-    Has 'a stamp from the base beside uncommitted ledgers of later steps: show still prints its undo' $script:out "revert --no-commit $stamp6"
+    Has 'a stamp from the base beside uncommitted ledgers of later steps: show still prints its undo' $script:out "revert --no-commit -X no-renames $stamp6"
     Lacks '...never a commit of those ledgers' $script:out 'git add -- .sumela/migrations-applied/'
     # A rollback is never gated: upgrade-01's abandons the upgrade, stamp or not.
     New-Project "$work/st6b" '0.19.0' '' "$work/relst"
@@ -1549,7 +1560,7 @@ exec "$REAL_GIT" "$@"
             Invoke-Mig $p @('plan', '-Scope', 'repo')
             RcIs "($v) plan exits 0" 0
             Has "($v) ...cloning the release again" $script:out 'is missing: cloning'
-            Has "($v) ...its note prints the revert" $script:out "revert --no-commit $stampU"
+            Has "($v) ...its note prints the revert" $script:out "revert --no-commit -X no-renames $stampU"
         } else {
             Remove-Tree $suSrc; [IO.Directory]::Move("$suSrc.away", $suSrc)
         }
@@ -1559,7 +1570,7 @@ exec "$REAL_GIT" "$@"
         Has "($v) ...saying it cannot run yet" $script:out 'upgrade-02 cannot run yet'
         Invoke-Mig $p @('show', 'upgrade-02')
         RcIs "($v) with the release clone, show upgrade-02 exits 0" 0
-        Has "($v) ...and prints the revert" $script:out "revert --no-commit $stampU"
+        Has "($v) ...and prints the revert" $script:out "revert --no-commit -X no-renames $stampU"
         Has "($v) ...keeping the paths outside SumelaOS" $script:out '--pathspec-from-file'
         Has "($v) ...the project's scripts/own.sh among them" ((Read-Text "$p/.sumela/.upgrade/unstamp-keep.txt").Replace([string][char]0, "`n")) 'scripts/own.sh'
         Same "($v) the printed lines run" '' (Invoke-UndoLines $script:out)
@@ -1688,7 +1699,7 @@ exit 1
     Has 'a merge commit that set VERSION is found' $script:out ('came from commit ' + $merge8.Substring(0, 12))
     tgit -C "$work/st8" worktree add -q --no-track -b sumela/upgrade-0.20.0 "$work/st8-wt" main
     Invoke-Mig "$work/st8" @('set', 'prefix=sumela/', 'base=main', "worktree=$work/st8-wt")
-    Has '...and undone against its first parent' $script:out "revert -m 1 --no-commit $merge8"
+    Has '...and undone against its first parent' $script:out "revert -m 1 --no-commit -X no-renames $merge8"
 
     Write-Host '== t_set_worktree_on_a_newer_base_still_warns'
     New-Project "$work/st9" '0.19.0' '' "$work/relst"
@@ -1774,7 +1785,7 @@ exit 1
     Write-Text $stateFile11 $saved11
     tgit -C $p reflog expire --expire=now refs/heads/sumela/upgrade-0.20.0
     Invoke-Mig $p @('verify', 'upgrade-07')
-    Has 'the branch''s reflog gone, the base holding that commit: its undo' $script:out "revert --no-commit $upg11"
+    Has 'the branch''s reflog gone, the base holding that commit: its undo' $script:out "revert --no-commit -X no-renames $upg11"
     Has '...with the other reading, the ledgers commit' $script:out "the branch's reflog shows no commit of it made there"
     Same 'the printed lines run (git add, commit)' '' (Invoke-UndoLines $vOut)
     Invoke-Mig $p @('verify', 'upgrade-07'); RcIs '...then upgrade-07 verifies' 0
@@ -1821,10 +1832,10 @@ exit 1
         $x13 = gitout -C $p rev-parse HEAD
         if ($v -ceq 'ff') { tgit -C $wt merge -q --ff-only main } else { tgit -C $wt merge -q --no-ff --no-edit main }
         Invoke-Mig $p @('show', 'upgrade-03'); $sOut = $script:out
-        Has "($v) the base's stamp merged into the upgrade branch after start: show upgrade-03 prints its undo" $sOut "revert --no-commit $x13"
+        Has "($v) the base's stamp merged into the upgrade branch after start: show upgrade-03 prints its undo" $sOut "revert --no-commit -X no-renames $x13"
         Lacks "($v) ...never 'this procedure's own'" $sOut 'Never undo it'
         Has "($v) ...saying how it came in" $sOut "the branch's reflog shows no commit of it made there"
-        Has "($v) ...naming the other reading: the ledgers commit, if the worktree made it" $sOut 'commit the ledgers the worktree holds uncommitted instead'
+        Has "($v) ...naming the other reading, upgrade-03 not recorded yet: record it, if the worktree made that commit after the apply ran" $sOut 'record upgrade-03 done (its verify and record go through; only the apply that ran passes that verify), and this note then names the ledgers commit as the other reading'
         Invoke-Mig $p @('run', 'upgrade-03')
         RcIs "($v) run upgrade-03 waits for that undo (exit 1)" 1
         Lacks "($v) ...never 'this procedure's own' there either" $script:out 'Never undo it'
@@ -1861,10 +1872,10 @@ exit 1
         $ErrorActionPreference = 'Stop'
         Same "($v) (setup) main, the recorded base, does not hold the stamp" 1 $anc17
         Invoke-Mig $p @('show', 'upgrade-03'); $sOut = $script:out
-        Has "($v) the stamp merged from origin/main after start: show upgrade-03 prints its undo" $sOut "revert --no-commit $x17"
+        Has "($v) the stamp merged from origin/main after start: show upgrade-03 prints its undo" $sOut "revert --no-commit -X no-renames $x17"
         Lacks "($v) ...never 'this procedure's own'" $sOut 'Never undo it'
         Has "($v) ...saying how it came in" $sOut "the branch's reflog shows no commit of it made there"
-        Has "($v) ...naming the other reading: the ledgers commit, if the worktree made it" $sOut 'commit the ledgers the worktree holds uncommitted instead'
+        Has "($v) ...naming the other reading, upgrade-03 not recorded yet: record it, if the worktree made that commit after the apply ran" $sOut 'record upgrade-03 done (its verify and record go through; only the apply that ran passes that verify), and this note then names the ledgers commit as the other reading'
         Invoke-Mig $p @('run', 'upgrade-03')
         RcIs "($v) run upgrade-03 waits for that undo (exit 1)" 1
         Lacks "($v) ...never 'this procedure's own' there either" $script:out 'Never undo it'
@@ -1971,6 +1982,766 @@ exit 1
     Invoke-Mig $p @('verify', 'upgrade-07')
     Has 'verify upgrade-07 at the new path prints the ledgers commit' $script:out 'git add -- .sumela/migrations-applied/'
     Lacks '...never an undo' $script:out 'revert'
+
+    Write-Host '== t_stamp_committed_on_the_branch_before_the_apply_gets_the_undo'
+    # After upgrade-02 is recorded (its ledger uncommitted), a teammate's older updater's stamp on
+    # origin/main is committed on the upgrade branch by a commit made there: a squash merge (sq), a
+    # cherry-pick -n (cpn), an amend of the fast-forwarded stamp (amend); or an older updater runs in
+    # the worktree and its writes are committed (inwt). The branch's reflog shows each as "commit:"
+    # or "commit (amend):", but upgrade-03, the only step that raises VERSION, is not recorded: the
+    # undo, with the ledgers commit as the other reading, never "Never undo it". The gate lets
+    # upgrade-03's verify and record through, but only the apply that ran passes that verify.
+    foreach ($v in @('sq', 'cpn', 'amend', 'inwt')) {
+        New-Project "$work/st20-$v" '0.19.0' '' "$work/relst"
+        $p = "$work/st20-$v"; $wt = "$work/st20-$v-upgrade"; $mate = "$work/st20-$v-mate"; $origin20 = "$work/st20-$v-origin.git"
+        tgit init -q --bare $origin20
+        tgit -C $p remote add origin $origin20
+        tgit -C $p push -q origin main
+        Invoke-Mig $p @('plan', '-Source', $relstSrc, '-Scope', 'repo')
+        $script:stepLog = ''
+        Invoke-Steps $p $wt '0.20.0' @('upgrade-01', 'upgrade-02')
+        Same "($v) (setup) upgrade-01 and upgrade-02 went through" '' $script:stepLog
+        if ($v -ceq 'inwt') {
+            Write-Text "$wt/app.txt" "overwritten by the older updater`n"; Write-Text "$wt/.sumela/VERSION" "0.20.0`n"
+            tgit -C $wt commit -qam 'chore: update SumelaOS to 0.20.0'
+        } else {
+            tgit clone -q $origin20 $mate
+            Write-Text "$mate/app.txt" "overwritten by the older updater`n"
+            Set-Stamp $mate "a teammate's older SumelaOS updater: 0.20.0"
+            $x20 = gitout -C $mate rev-parse HEAD
+            tgit -C $mate push -q origin main
+            tgit -C $wt fetch -q origin
+            if ($v -ceq 'sq') { tgit -C $wt merge -q --squash origin/main; tgit -C $wt commit -qm 'Update from main' }
+            elseif ($v -ceq 'cpn') { tgit -C $wt cherry-pick -n $x20; tgit -C $wt commit -qm 'bring main''s change' }
+            else {
+                tgit -C $wt merge -q --ff-only origin/main; Write-Text "$wt/extra.txt" "x`n"
+                tgit -C $wt add extra.txt; tgit -C $wt commit -q --amend --no-edit
+            }
+        }
+        $c20 = gitout -C $wt rev-parse HEAD
+        Invoke-Mig $p @('show', 'upgrade-03'); $sOut = $script:out
+        Has "($v) a VERSION commit made on the branch before the apply was recorded: show upgrade-03 prints its undo" $sOut "revert --no-commit -X no-renames $c20"
+        Lacks "($v) ...never 'this procedure's own'" $sOut 'Never undo it'
+        Has "($v) ...saying no step of the procedure had raised VERSION yet" $sOut "before this procedure's apply (upgrade-03, the only step that raises VERSION) was recorded done"
+        Has "($v) ...naming the other reading: record upgrade-03 if the worktree made it after the apply ran" $sOut 'record upgrade-03 done (its verify and record go through; only the apply that ran passes that verify)'
+        Invoke-Mig $p @('run', 'upgrade-03')
+        RcIs "($v) run upgrade-03 waits for that undo (exit 1)" 1
+        Invoke-Mig $p @('record', 'upgrade-03', 'done')
+        RcIs "($v) record upgrade-03 done goes through the gate, but its verify fails: no apply ran (exit 3)" 3
+        Has "($v) ...so nothing is recorded" $script:out 'not recorded: upgrade-03 is done only when its verify passes'
+        Same "($v) the printed lines run (revert, keep the outside paths, commit)" '' (Invoke-UndoLines $sOut)
+        Same "($v) ...the worktree is at v0.19.0 again" '0.19.0' (Read-Text "$wt/.sumela/VERSION").Trim()
+        Invoke-Mig $p @('run', 'upgrade-03'); RcIs "($v) ...then upgrade-03 runs" 0
+    }
+
+    Write-Host '== t_own_commit_before_upgrade03_recorded_names_both_readings'
+    # The upgrade worktree commits right after upgrade-03 ran, before it is recorded (its ledgers left
+    # out). Until upgrade-03 is recorded, that commit reads as one made before the apply: both
+    # readings, never the undo alone. Recording upgrade-03 done goes through the gate (its verify
+    # sees the apply that ran); the commit is then the procedure's own, and the ledgers commit follows.
+    New-Project "$work/st28" '0.19.0' '' "$work/relst"
+    $p = "$work/st28"; $wt = "$work/st28-upgrade"
+    Invoke-Mig $p @('plan', '-Source', $relstSrc, '-Scope', 'repo')
+    $script:stepLog = ''
+    Invoke-Steps $p $wt '0.20.0' @('upgrade-01', 'upgrade-02')
+    Same '(setup) upgrade-01 and upgrade-02 went through' '' $script:stepLog
+    Invoke-Mig $p @('run', 'upgrade-03'); RcIs '(setup) upgrade-03 runs' 0
+    tgit -C $wt add -A; tgit -C $wt reset -q -- .sumela/migrations-applied; tgit -C $wt commit -qm 'work in progress'
+    $c28 = gitout -C $wt rev-parse HEAD
+    Invoke-Mig $p @('show', 'upgrade-03')
+    Has 'the worktree''s commit between upgrade-03''s run and its record: the undo is printed' $script:out "revert --no-commit -X no-renames $c28"
+    Has '...with the other reading, recording upgrade-03' $script:out 'If the upgrade worktree made it after upgrade-03 ran and before upgrade-03 was recorded, never undo it'
+    Invoke-Mig $p @('record', 'upgrade-03', 'done')
+    RcIs 'record upgrade-03 done goes through the gate: the apply ran (exit 0)' 0
+    Invoke-Mig $p @('show', 'upgrade-04')
+    Has '...then the commit is the procedure''s own: the ledgers commit' $script:out 'so it is this procedure''s own. Never undo it.'
+    Lacks '...never an undo of it' $script:out 'revert'
+    Same 'the printed lines run (git add, commit)' '' (Invoke-UndoLines $script:out)
+    Invoke-Mig $p @('run', 'upgrade-04'); RcIs '...then upgrade-04 runs' 0
+
+    Write-Host '== t_early_ledgers_committed_keep_the_gate'
+    # upgrade-01's and upgrade-02's ledgers show only that a worktree was made and a dry run done: a
+    # progress commit that swept them in (git add -A) neither hides a stamp the base carried (base)
+    # nor one a teammate's older updater pushed to origin/main afterwards, brought in by a rebase
+    # (rebase) or a merge (noff).
+    New-Project "$work/st21" '0.19.0' '' "$work/relst"
+    $p = "$work/st21"; $wt = "$work/st21-upgrade"
+    tgit -C $p checkout -q -b stamped
+    Write-Text "$p/app.txt" "overwritten by the older updater`n"; Set-Stamp $p
+    $x21 = gitout -C $p rev-parse HEAD; tgit -C $p checkout -q main
+    Invoke-Mig $p @('plan', '-Source', $relstSrc, '-Scope', 'repo')
+    tgit -C $p worktree add -q --no-track -b sumela/upgrade-0.20.0 $wt stamped
+    Invoke-Mig $p @('set', 'prefix=sumela/', 'base=stamped', "worktree=$wt")
+    Invoke-Mig $p @('record', 'upgrade-01', 'done'); RcIs '(base) (setup) upgrade-01 records' 0
+    tgit -C $wt add -A; tgit -C $wt commit -qm 'progress'
+    Has '(base) (setup) the progress commit holds upgrade-01''s ledger' (gitout -C $wt ls-tree --name-only 'HEAD:./.sumela/migrations-applied') 'upgrade-01@0.20.0'
+    Invoke-Mig $p @('run', 'upgrade-02')
+    RcIs '(base) the stamp in the base, upgrade-01''s ledger committed: run upgrade-02 still waits (exit 1)' 1
+    Has '(base) ...for the stamp''s undo' $script:out "revert --no-commit -X no-renames $x21"
+    Invoke-Mig $p @('plan', '-Scope', 'repo')
+    Has '(base) ...and plan notes it' $script:out ("  note:  the upgrade worktree's VERSION v0.20.0 came from commit " + $x21.Substring(0, 12))
+    foreach ($v in @('rebase', 'noff')) {
+        New-Project "$work/st22-$v" '0.19.0' '' "$work/relst"
+        $p = "$work/st22-$v"; $wt = "$work/st22-$v-upgrade"; $mate = "$work/st22-$v-mate"; $origin22 = "$work/st22-$v-origin.git"
+        tgit init -q --bare $origin22
+        tgit -C $p remote add origin $origin22
+        tgit -C $p push -q origin main
+        Invoke-Mig $p @('plan', '-Source', $relstSrc, '-Scope', 'repo')
+        $script:stepLog = ''
+        Invoke-Steps $p $wt '0.20.0' @('upgrade-01', 'upgrade-02')
+        Same "($v) (setup) upgrade-01 and upgrade-02 went through" '' $script:stepLog
+        tgit -C $wt add -A; tgit -C $wt commit -qm 'progress'
+        tgit clone -q $origin22 $mate
+        Write-Text "$mate/app.txt" "overwritten by the older updater`n"
+        Set-Stamp $mate "a teammate's older SumelaOS updater: 0.20.0"
+        $x22 = gitout -C $mate rev-parse HEAD
+        tgit -C $mate push -q origin main
+        tgit -C $wt fetch -q origin
+        if ($v -ceq 'rebase') { tgit -C $wt rebase -q origin/main } else { tgit -C $wt merge -q --no-ff --no-edit origin/main }
+        Invoke-Mig $p @('show', 'upgrade-03')
+        Has "($v) a stamp from origin/main after a progress commit that swept in upgrade-01's and upgrade-02's ledgers: show upgrade-03 prints its undo" $script:out "revert --no-commit -X no-renames $x22"
+        Invoke-Mig $p @('run', 'upgrade-03')
+        RcIs "($v) ...and run upgrade-03 waits (exit 1)" 1
+    }
+
+    Write-Host '== t_stamp_merged_after_the_upgrade_commit'
+    # A teammate's older updater's stamp on origin/main overwrote a fork of a SumelaOS script and
+    # changed the project's app.txt. It reaches the upgrade branch by a merge after the branch's own
+    # VERSION commit: (wip) upgrade-01..03 recorded, a commit without the ledgers, then git merge
+    # origin/main; (nolog) the same with no branch reflog (core.logAllRefUpdates=false): only
+    # origin/main tells the stamp from the branch's own; (pr) upgrade-07's commit with its ledgers is
+    # pushed, the host's "Update branch" merges main into the pull request's branch, and the worktree
+    # pulls it. The merge is TREESAME on VERSION to the branch, so git log's default walk sees only
+    # the branch's commit. The note names the merge and prints the checkout that puts the upgrade's
+    # copies of the SumelaOS files it took back (VERSION and app.txt stay); upgrade-07 verifies
+    # through the merge and that commit.
+    foreach ($v in @('wip', 'nolog', 'pr')) {
+        New-Project "$work/st23-$v" '0.19.0' '' "$work/relsl"
+        $p = "$work/st23-$v"; $wt = "$work/st23-$v-upgrade"; $mate = "$work/st23-$v-mate"; $origin23 = "$work/st23-$v-origin.git"
+        Write-Text "$p/scripts/update.sh" "fork update`n"
+        tgit -C $p add -A; tgit -C $p commit -qm 'a fork of a SumelaOS script'
+        if ($v -ceq 'nolog') { tgit -C $p config core.logAllRefUpdates false }
+        tgit init -q --bare $origin23
+        tgit -C $p remote add origin $origin23
+        tgit -C $p push -q origin main
+        Invoke-Mig $p @('plan', '-Source', $slSrc, '-Scope', 'repo')
+        $script:stepLog = ''
+        if ($v -ceq 'pr') {
+            $ids = @((Get-PendingIds).Split(' ') | Where-Object { $_ -cne 'upgrade-07' })
+            Invoke-Steps $p $wt '0.20.0' $ids
+            tgit -C $wt add -A; tgit -C $wt commit -qm 'chore(sumela): upgrade to v0.20.0'
+            tgit -C $wt push -q origin 'HEAD:refs/heads/sumela/upgrade-0.20.0'
+        } else {
+            Invoke-Steps $p $wt '0.20.0' @('upgrade-01', 'upgrade-02', 'upgrade-03')
+            tgit -C $wt add -A; tgit -C $wt reset -q -- .sumela/migrations-applied; tgit -C $wt commit -qm 'work in progress'
+        }
+        Same "($v) (setup) the steps went through" '' $script:stepLog
+        tgit clone -q $origin23 $mate
+        Write-Text "$mate/scripts/update.sh" "upstream update`n"; Write-Text "$mate/app.txt" "app changed by the same commit`n"
+        Set-Stamp $mate "a teammate's older SumelaOS updater: 0.20.0"
+        $x23 = gitout -C $mate rev-parse HEAD
+        tgit -C $mate push -q origin main
+        if ($v -ceq 'pr') {
+            $host23 = "$work/st23-$v-host"
+            tgit clone -q $origin23 $host23
+            tgit -C $host23 checkout -q sumela/upgrade-0.20.0
+            tgit -C $host23 merge -q --no-ff --no-edit origin/main
+            tgit -C $host23 push -q origin sumela/upgrade-0.20.0
+            tgit -C $wt pull -q --ff-only origin sumela/upgrade-0.20.0
+            $next = 'upgrade-07'
+        } else {
+            tgit -C $wt fetch -q origin
+            tgit -C $wt merge -q --no-ff --no-edit origin/main
+            $next = 'upgrade-04'
+        }
+        $m23 = gitout -C $wt rev-parse HEAD; $m23p = gitout -C $wt rev-parse 'HEAD^1'
+        Same "($v) (setup) the merge took the stamp's copy of the forked script" 'upstream update' (Read-Text "$wt/scripts/update.sh").Trim()
+        Invoke-Mig $p @('show', $next); $sOut = $script:out
+        Has "($v) a stamp merged in after the branch's own VERSION commit: show $next names it and the merge" $sOut ("the upgrade branch took in commit " + $x23.Substring(0, 12) + " with merge " + $m23.Substring(0, 12) + ", made when the branch was at v0.20.0 already")
+        Has "($v) ...and prints the checkout of the upgrade's copies from the merge's first parent" $sOut "--literal-pathspecs checkout --no-overlay $m23p --pathspec-from-file="
+        Lacks "($v) ...never a revert (it would take VERSION and the upgrade back)" $sOut 'revert'
+        $restore = (Read-Text "$p/.sumela/.upgrade/unstamp-restore.txt").Replace([string][char]0, "`n")
+        Has "($v) ...the forked script among the files put back" $restore 'scripts/update.sh'
+        Lacks "($v) ...not the project's app.txt" $restore 'app.txt'
+        Lacks "($v) ...nor VERSION" $restore '.sumela/VERSION'
+        if ($v -ceq 'pr') {
+            Has '(pr) ...every ledger committed: then push, as upgrade-07 says' $sOut 'Then push it as upgrade-07 says, and verify upgrade-07 again.'
+            Invoke-Mig $p @('verify', 'upgrade-07'); RcIs '(pr) verify upgrade-07 waits for it (exit 1)' 1
+            Invoke-Mig $p @('plan', '-Scope', 'repo')
+            Has '(pr) ...and plan notes it' $script:out ('  note:  the upgrade branch took in commit ' + $x23.Substring(0, 12))
+        } else {
+            Lacks "($v) ...not the push: steps are pending" $sOut 'push it as upgrade-07 says'
+            Invoke-Mig $p @('run', 'upgrade-04'); RcIs "($v) run upgrade-04 waits for it (exit 1)" 1
+        }
+        if ($v -ceq 'wip') {
+            Write-Text "$wt/scripts/update.sh" "a local edit`n"
+            Invoke-Mig $p @('show', 'upgrade-04')
+            Has '(wip) a file to put back holds uncommitted changes: the note names it' $script:out 'Some of them hold uncommitted changes, which putting them back would overwrite: scripts/update.sh'
+            Lacks '(wip) ...and prints no checkout over them' $script:out 'checkout --no-overlay'
+            tgit -C $wt checkout -q -- scripts/update.sh
+        }
+        Same "($v) the printed lines run (checkout, commit)" '' (Invoke-UndoLines $sOut)
+        Same "($v) ...the fork is back" 'fork update' (Read-Text "$wt/scripts/update.sh").Trim()
+        Same "($v) ...VERSION stays at the target" '0.20.0' (Read-Text "$wt/.sumela/VERSION").Trim()
+        Same "($v) ...and app.txt keeps that commit's change" 'app changed by the same commit' (Read-Text "$wt/app.txt").Trim()
+        if ($v -ceq 'pr') {
+            Invoke-Mig $p @('verify', 'upgrade-07'); RcIs '(pr) ...then upgrade-07 verifies, through the merge and that commit' 0
+            Invoke-Mig $p @('record', 'upgrade-07', 'done'); RcIs '(pr) ...and records' 0
+        } else {
+            Invoke-Mig $p @('show', 'upgrade-04')
+            Has "($v) ...then the branch's own commit gets the ledgers commit" $script:out 'so it is this procedure''s own. Never undo it.'
+            Same "($v) the printed lines run (git add, commit)" '' (Invoke-UndoLines $script:out)
+            Invoke-Mig $p @('run', 'upgrade-04'); RcIs "($v) ...then upgrade-04 runs" 0
+        }
+    }
+
+    Write-Host '== t_stamp_undo_keeps_paths_gone_from_head'
+    # The stamp commit in the base also changed app.txt and added notes.txt; a later project commit,
+    # before the worktree is cut, deletes notes.txt (del) or renames app.txt to app2.txt (rename). A
+    # path HEAD no longer holds is removed after the revert, never named to the checkout (which
+    # would stop as a whole and restore none); the revert detects no rename. Every project path
+    # stays as committed.
+    foreach ($v in @('del', 'rename')) {
+        $p = "$work/st24-$v"; $wt = "$work/st24-$v-wt"
+        New-Project $p '0.19.0' '' "$work/relst"
+        Write-Text "$p/app.txt" "line1`nline2`nline3`nline4`nline5`n"
+        tgit -C $p add -A; tgit -C $p commit -qm 'app'
+        tgit -C $p checkout -q -b stamped
+        Write-Text "$p/app.txt" "line1`nline2 CHANGED WITH THE STAMP`nline3`nline4`nline5`n"
+        Write-Text "$p/notes.txt" "project notes added with the stamp`n"; tgit -C $p add notes.txt
+        Set-Stamp $p
+        if ($v -ceq 'del') { tgit -C $p rm -q notes.txt; tgit -C $p commit -qm 'drop the notes'; $gone = 'notes.txt'; $f24 = 'app.txt' }
+        else { tgit -C $p mv app.txt app2.txt; tgit -C $p commit -qm 'rename app.txt'; $gone = 'app.txt'; $f24 = 'app2.txt' }
+        tgit -C $p checkout -q main
+        Invoke-Mig $p @('plan', '-Source', $relstSrc, '-Scope', 'repo')
+        tgit -C $p worktree add -q --no-track -b sumela/upgrade-0.20.0 $wt stamped
+        Invoke-Mig $p @('set', 'prefix=sumela/', 'base=stamped', "worktree=$wt"); $setOut = $script:out
+        Has "($v) the undo removes a kept path HEAD no longer holds" $setOut '--literal-pathspecs rm -q -f --ignore-unmatch --pathspec-from-file='
+        Has "($v) ...$gone among them" ((Read-Text "$p/.sumela/.upgrade/unstamp-absent.txt").Replace([string][char]0, "`n")) $gone
+        Lacks "($v) ...which the checkout's list no longer names" ((Read-Text "$p/.sumela/.upgrade/unstamp-keep.txt").Replace([string][char]0, "`n")) $gone
+        Has "($v) ...and the revert detects no rename" $setOut 'revert --no-commit -X no-renames'
+        $l24 = Invoke-UndoLines $setOut
+        if ($v -ceq 'del') { Same '(del) the printed lines run' '' $l24 }
+        else {
+            Lacks '(rename) the printed lines after the revert (which stops on app.txt) run' $l24 'checkout'
+            Lacks '(rename) ...the removal too' $l24 ' rm '
+            Lacks '(rename) ...and the commit' $l24 'commit -m'
+        }
+        $lines24 = (Read-Text "$wt/$f24").Split([char]10); $line2 = ''; if ($lines24.Length -gt 1) { $line2 = $lines24[1] }
+        Same "($v) ...$f24 keeps the stamp commit's change" 'line2 CHANGED WITH THE STAMP' $line2
+        if ($v -ceq 'del') {
+            if (-not [IO.File]::Exists("$wt/notes.txt")) { Ok '(del) ...notes.txt, deleted by a later commit, stays gone' } else { Bad '(del) ...notes.txt, deleted by a later commit, stays gone' }
+        } else {
+            Same '(rename) ...notes.txt, which that commit added, stays' 'project notes added with the stamp' (Read-Text "$wt/notes.txt").Trim()
+            if (-not [IO.File]::Exists("$wt/app.txt")) { Ok '(rename) ...and app.txt stays renamed' } else { Bad '(rename) ...and app.txt stays renamed' }
+        }
+        Same "($v) ...the worktree is at v0.19.0 again" '0.19.0' (Read-Text "$wt/.sumela/VERSION").Trim()
+        Same "($v) ...and the undo is committed" '' (gitout -C $wt status --porcelain --untracked-files=no)
+    }
+
+    Write-Host '== t_reflog_missing_another_ref_holds_the_stamp'
+    # No branch reflog (core.logAllRefUpdates=false). A teammate's older updater's stamp on
+    # origin/main reaches the upgrade branch by a fast-forward (ff) or a merge (noff); main, the
+    # recorded base, does not hold it. A ref other than the upgrade branch's own holds it: the undo,
+    # with the ledgers commit as the other reading, never "Never undo it".
+    foreach ($v in @('ff', 'noff')) {
+        New-Project "$work/st25-$v" '0.19.0' '' "$work/relst"
+        $p = "$work/st25-$v"; $wt = "$work/st25-$v-upgrade"; $mate = "$work/st25-$v-mate"; $origin25 = "$work/st25-$v-origin.git"
+        tgit -C $p config core.logAllRefUpdates false
+        tgit init -q --bare $origin25
+        tgit -C $p remote add origin $origin25
+        tgit -C $p push -q origin main
+        Invoke-Mig $p @('plan', '-Source', $relstSrc, '-Scope', 'repo')
+        $script:stepLog = ''
+        Invoke-Steps $p $wt '0.20.0' @('upgrade-01', 'upgrade-02')
+        Same "($v) (setup) upgrade-01 and upgrade-02 went through" '' $script:stepLog
+        tgit clone -q $origin25 $mate
+        Write-Text "$mate/app.txt" "overwritten by the older updater`n"
+        Set-Stamp $mate "a teammate's older SumelaOS updater: 0.20.0"
+        $x25 = gitout -C $mate rev-parse HEAD
+        tgit -C $mate push -q origin main
+        tgit -C $wt fetch -q origin
+        if ($v -ceq 'ff') { tgit -C $wt merge -q --ff-only origin/main } else { tgit -C $wt merge -q --no-ff --no-edit origin/main }
+        $n25 = @((gitout -C $wt log -g '--format=%gs' 'refs/heads/sumela/upgrade-0.20.0' --).Split([char]10) | Where-Object { $_ }).Count
+        Same "($v) (setup) the upgrade branch has no reflog" '0' "$n25"
+        Invoke-Mig $p @('show', 'upgrade-03'); $sOut = $script:out
+        Has "($v) no reflog, origin/main holding the stamp: show upgrade-03 prints its undo" $sOut "revert --no-commit -X no-renames $x25"
+        Lacks "($v) ...never 'this procedure's own'" $sOut 'Never undo it'
+        Has "($v) ...saying it came into the branch" $sOut "the branch's reflog shows no commit of it made there"
+    }
+
+    Write-Host '== t_undo_and_mid_commits_leave_upgrade07_unverified'
+    # upgrade-07's verify reads the subjects of the first-parent commits from the one that last
+    # carried upgrade-06's ledger to HEAD. Neither the undo commit (undo) nor a ledgers commit made
+    # mid-procedure (mid) says "upgrade to v0.20.0": with upgrade-02..06 then recorded and nothing
+    # else committed, upgrade-07 neither verifies nor records.
+    function Get-Upgrade07Verify([string]$f) {
+        $in = $false
+        foreach ($l in (Read-Text $f).Replace("`r", '').Split([char]10)) {
+            if ($l -ceq 'id: upgrade-07') { $in = $true; continue }
+            if ($in -and $l.StartsWith('verify: ', $ord)) { return $l.Substring(8) }
+            if ($in -and ($l -ceq '```')) { break }
+        }
+        return ''
+    }
+    Same 'the synthetic upgrade-07''s verify is the shipped one' (Get-Upgrade07Verify "$repoRoot/scripts/sumela-migrations/upgrade.md") (Get-Upgrade07Verify "$gen/upgrade.md")
+    New-Project "$work/st26" '0.19.0' '' "$work/relst"
+    $p = "$work/st26"; $wt = "$work/st26-upgrade"
+    tgit -C $p checkout -q -b stamped
+    Write-Text "$p/app.txt" "app changed by the same commit`n"; Set-Stamp $p; tgit -C $p checkout -q main
+    Invoke-Mig $p @('plan', '-Source', $relstSrc, '-Scope', 'repo')
+    tgit -C $p worktree add -q --no-track -b sumela/upgrade-0.20.0 $wt stamped
+    Invoke-Mig $p @('set', 'prefix=sumela/', 'base=stamped', "worktree=$wt"); $setOut = $script:out
+    Invoke-Mig $p @('record', 'upgrade-01', 'done'); RcIs '(undo) (setup) upgrade-01 records' 0
+    Same '(undo) (setup) the printed undo lines run' '' (Invoke-UndoLines $setOut)
+    Lacks '(undo) the undo commit''s subject does not say upgrade to v0.20.0' (gitout -C $wt log -1 '--format=%s') 'upgrade to v0.20.0'
+    $script:stepLog = ''
+    Invoke-Steps $p $wt '0.20.0' @('upgrade-02', 'upgrade-03', 'upgrade-04', 'upgrade-05', 'upgrade-06', '0.20.0-01')
+    Same '(undo) (setup) upgrade-02 to upgrade-06 went through, left uncommitted' '' $script:stepLog
+    Invoke-Mig $p @('verify', 'upgrade-07'); RcIs '(undo) upgrade-07 does not verify on the undo commit (exit 3)' 3
+    Invoke-Mig $p @('record', 'upgrade-07', 'done'); RcIs '(undo) ...nor records (exit 3)' 3
+    New-Project "$work/st27" '0.19.0' '' "$work/relst"
+    $p = "$work/st27"; $wt = "$work/st27-upgrade"
+    Invoke-Mig $p @('plan', '-Source', $relstSrc, '-Scope', 'repo')
+    $script:stepLog = ''
+    Invoke-Steps $p $wt '0.20.0' @('upgrade-01', 'upgrade-02', 'upgrade-03')
+    Same '(mid) (setup) upgrade-01 to upgrade-03 went through' '' $script:stepLog
+    tgit -C $wt add -A; tgit -C $wt reset -q -- .sumela/migrations-applied; tgit -C $wt commit -qm 'work in progress'
+    Invoke-Mig $p @('run', 'upgrade-04'); $rOut = $script:out
+    Has '(mid) the ledgers commit made mid-procedure has a subject without upgrade to v0.20.0' $rOut 'commit -m "chore(sumela): ledgers of the upgrade steps so far (v0.20.0)"'
+    Lacks '(mid) ...and no rule to keep that phrase' $rOut 'keep upgrade to v0.20.0 in the subject'
+    Same '(mid) the printed lines run (git add, commit)' '' (Invoke-UndoLines $rOut)
+    $script:stepLog = ''
+    Invoke-Steps $p $wt '0.20.0' @('upgrade-04', 'upgrade-05', 'upgrade-06', '0.20.0-01')
+    Same '(mid) (setup) upgrade-04 to upgrade-06 went through, left uncommitted' '' $script:stepLog
+    Invoke-Mig $p @('verify', 'upgrade-07'); RcIs '(mid) upgrade-07 does not verify on the ledgers commit (exit 3)' 3
+    Invoke-Mig $p @('record', 'upgrade-07', 'done'); RcIs '(mid) ...nor records (exit 3)' 3
+
+    Write-Host '== t_stamp_rebased_under_the_upgrade_commit'
+    # upgrade-07's commit, with its ledgers, is pushed; then a teammate's older updater's stamp on
+    # origin/main overwrites the project's fork of a SumelaOS script and changes app.txt. The worktree
+    # takes origin/main by git pull --rebase (as after the host's "Update with rebase"): the stamp
+    # sits under the replayed upgrade commit, which carries the ledgers. (rb) The branch's reflog
+    # shows the branch before the rebase, at the target: the note names the stamp and prints the
+    # checkout of the upgrade's copies from that commit (VERSION, the ledgers and app.txt stay);
+    # upgrade-07 waits for it, then verifies and records. (rbnolog) Without a reflog
+    # (core.logAllRefUpdates=false) the runner cannot tell the upgrade's copies: it names the files
+    # for the user to decide, and nothing waits.
+    foreach ($v in @('rb', 'rbnolog')) {
+        New-Project "$work/st30-$v" '0.19.0' '' "$work/relsl"
+        $p = "$work/st30-$v"; $wt = "$work/st30-$v-upgrade"; $mate = "$work/st30-$v-mate"; $origin30 = "$work/st30-$v-origin.git"
+        Write-Text "$p/scripts/update.sh" "fork update`n"
+        tgit -C $p add -A; tgit -C $p commit -qm 'a fork of a SumelaOS script'
+        if ($v -ceq 'rbnolog') { tgit -C $p config core.logAllRefUpdates false }
+        tgit init -q --bare $origin30
+        tgit -C $p remote add origin $origin30
+        tgit -C $p push -q origin main
+        Invoke-Mig $p @('plan', '-Source', $slSrc, '-Scope', 'repo')
+        $script:stepLog = ''
+        $ids = @((Get-PendingIds).Split(' ') | Where-Object { $_ -cne 'upgrade-07' })
+        Invoke-Steps $p $wt '0.20.0' $ids
+        tgit -C $wt add -A; tgit -C $wt commit -qm 'chore(sumela): upgrade to v0.20.0'
+        tgit -C $wt push -q origin 'HEAD:refs/heads/sumela/upgrade-0.20.0'
+        Same "($v) (setup) the steps went through" '' $script:stepLog
+        $pre30 = gitout -C $wt rev-parse HEAD
+        tgit clone -q $origin30 $mate
+        Write-Text "$mate/scripts/update.sh" "upstream update`n"; Write-Text "$mate/app.txt" "app changed by the same commit`n"
+        Set-Stamp $mate "a teammate's older SumelaOS updater: 0.20.0"
+        $x30 = gitout -C $mate rev-parse HEAD
+        tgit -C $mate push -q origin main
+        tgit -C $wt pull -q --rebase origin main
+        Same "($v) (setup) the rebase put the stamp's copy of the forked script under the upgrade commit" 'upstream update' (Read-Text "$wt/scripts/update.sh").Trim()
+        Invoke-Mig $p @('show', 'upgrade-07'); $sOut = $script:out
+        Lacks "($v) ...never a revert (it would take VERSION and the upgrade back)" $sOut 'revert'
+        if ($v -ceq 'rb') {
+            Has '(rb) show upgrade-07 names the stamp and the branch before the rebase' $sOut ("the upgrade branch took in commit " + $x30.Substring(0, 12) + " by a rebase or a fast-forward, made when the branch was at v0.20.0 already (its reflog shows it at " + $pre30.Substring(0, 12) + " before)")
+            Has "(rb) ...and prints the checkout of the upgrade's copies from that commit" $sOut "--literal-pathspecs checkout --no-overlay $pre30 --pathspec-from-file="
+            $restore = (Read-Text "$p/.sumela/.upgrade/unstamp-restore.txt").Replace([string][char]0, "`n")
+            Has '(rb) ...the forked script among the files put back' $restore 'scripts/update.sh'
+            Lacks "(rb) ...not the project's app.txt" $restore 'app.txt'
+            Lacks '(rb) ...nor VERSION' $restore '.sumela/VERSION'
+            Has "(rb) ...upgrade-07's commit is made, every ledger committed: then push" $sOut 'Then push it as upgrade-07 says, and verify upgrade-07 again.'
+            Invoke-Mig $p @('verify', 'upgrade-07'); RcIs '(rb) verify upgrade-07 waits for it (exit 1)' 1
+            Invoke-Mig $p @('record', 'upgrade-07', 'done'); RcIs '(rb) ...and so does its record (exit 1)' 1
+            Same '(rb) the printed lines run (checkout, commit)' '' (Invoke-UndoLines $sOut)
+            Same '(rb) ...the fork is back' 'fork update' (Read-Text "$wt/scripts/update.sh").Trim()
+            Same '(rb) ...VERSION stays at the target' '0.20.0' (Read-Text "$wt/.sumela/VERSION").Trim()
+            Same "(rb) ...and app.txt keeps that commit's change" 'app changed by the same commit' (Read-Text "$wt/app.txt").Trim()
+            Invoke-Mig $p @('verify', 'upgrade-07'); RcIs '(rb) ...then upgrade-07 verifies' 0
+            Invoke-Mig $p @('record', 'upgrade-07', 'done'); RcIs '(rb) ...and records' 0
+        } else {
+            Has '(rbnolog) without a reflog, show upgrade-07 names the stamp as a note' $sOut ("note: the upgrade branch took in commit " + $x30.Substring(0, 12) + " by a rebase or a fast-forward, and its reflog does not show the branch before that")
+            Has '(rbnolog) ...and the files only the user can decide' $sOut 'The runner cannot tell which of scripts/update.sh held a fork the upgrade kept'
+            Lacks '(rbnolog) ...with no checkout of its own' $sOut 'checkout --no-overlay'
+            Invoke-Mig $p @('verify', 'upgrade-07'); RcIs '(rbnolog) ...and nothing waits: upgrade-07 verifies (exit 0)' 0
+            Invoke-Mig $p @('plan', '-Scope', 'repo')
+            Has '(rbnolog) plan notes it' $script:out ('  note:  the upgrade branch took in commit ' + $x30.Substring(0, 12))
+        }
+    }
+
+    Write-Host '== t_stamp_after_upgrade07_recorded_holds_back_the_merge'
+    # upgrade-07's commit is made, pushed and recorded: plan says to merge the upgrade pull request.
+    # Then a teammate's older updater's stamp on origin/main, which overwrote the project's fork of a
+    # SumelaOS script, reaches the upgrade branch: (mg) the host's "Update branch" merges main into
+    # the pull request's branch and the worktree pulls it; (rb) the worktree takes origin/main by git
+    # pull --rebase. plan's note prints the put-back, which upgrade-07's verify waits for, so plan's
+    # last line says to settle that note first, never to merge (the merge would carry the overwritten
+    # fork, and the merged upgrade retires the state the put-back needs). Once the put-back is
+    # committed, plan says to merge again. (rbnolog) Without a reflog the note only names the files
+    # for the user to decide: nothing waits, and plan's last line still says to merge.
+    foreach ($v in @('mg', 'rb', 'rbnolog')) {
+        New-Project "$work/st40-$v" '0.19.0' '' "$work/relsl"
+        $p = "$work/st40-$v"; $wt = "$work/st40-$v-upgrade"; $mate = "$work/st40-$v-mate"; $origin40 = "$work/st40-$v-origin.git"
+        Write-Text "$p/scripts/update.sh" "fork update`n"
+        tgit -C $p add -A; tgit -C $p commit -qm 'a fork of a SumelaOS script'
+        if ($v -ceq 'rbnolog') { tgit -C $p config core.logAllRefUpdates false }
+        tgit init -q --bare $origin40
+        tgit -C $p remote add origin $origin40
+        tgit -C $p push -q origin main
+        Invoke-Mig $p @('plan', '-Source', $slSrc, '-Scope', 'repo')
+        $script:stepLog = ''
+        Invoke-Steps $p $wt '0.20.0' @((Get-PendingIds).Split(' '))
+        Same "($v) (setup) the steps went through, upgrade-07 recorded" '' $script:stepLog
+        tgit -C $wt push -q origin 'HEAD:refs/heads/sumela/upgrade-0.20.0'
+        Invoke-Mig $p @('plan', '-Scope', 'repo')
+        Has "($v) (setup) plan says to merge the upgrade pull request" $script:out '  every repo step is recorded: merge the upgrade pull request'
+        tgit clone -q $origin40 $mate
+        Write-Text "$mate/scripts/update.sh" "upstream update`n"
+        Set-Stamp $mate "a teammate's older SumelaOS updater: 0.20.0"
+        $x40 = gitout -C $mate rev-parse HEAD
+        tgit -C $mate push -q origin main
+        if ($v -ceq 'mg') {
+            $host40 = "$work/st40-$v-host"
+            tgit clone -q $origin40 $host40
+            tgit -C $host40 checkout -q sumela/upgrade-0.20.0
+            tgit -C $host40 merge -q --no-ff --no-edit origin/main
+            tgit -C $host40 push -q origin sumela/upgrade-0.20.0
+            tgit -C $wt pull -q --ff-only origin sumela/upgrade-0.20.0
+        } else {
+            tgit -C $wt pull -q --rebase origin main
+        }
+        Same "($v) (setup) the branch took the stamp's copy of the forked script" 'upstream update' (Read-Text "$wt/scripts/update.sh").Trim()
+        Invoke-Mig $p @('plan', '-Scope', 'repo'); $pOut = $script:out
+        Has "($v) a stamp taken in after upgrade-07 was recorded: plan notes it" $pOut ('  note:  the upgrade branch took in commit ' + $x40.Substring(0, 12))
+        if ($v -ceq 'rbnolog') {
+            Has '(rbnolog) ...naming the files only the user can decide' $pOut 'The runner cannot tell which of scripts/update.sh held a fork the upgrade kept'
+            Invoke-Mig $p @('verify', 'upgrade-07'); RcIs '(rbnolog) ...nothing waits: upgrade-07 verifies (exit 0)' 0
+            Has '(rbnolog) ...so plan still says to merge the upgrade pull request' $pOut '  every repo step is recorded: merge the upgrade pull request'
+            Lacks '(rbnolog) ...and holds nothing back' $pOut 'not ready to merge'
+        } else {
+            Has "($v) ...and prints the put-back" $pOut '--literal-pathspecs checkout --no-overlay '
+            Invoke-Mig $p @('verify', 'upgrade-07'); RcIs "($v) ...which upgrade-07's verify waits for (exit 1)" 1
+            Has "($v) ...so plan's last line says to settle the note first" $pOut '  not ready to merge: settle the note above first, then run plan again'
+            Lacks "($v) ...never to merge the upgrade pull request" $pOut 'merge the upgrade pull request'
+            Same "($v) the printed lines run (checkout, commit)" '' (Invoke-UndoLines $pOut)
+            Same "($v) ...the fork is back" 'fork update' (Read-Text "$wt/scripts/update.sh").Trim()
+            Invoke-Mig $p @('verify', 'upgrade-07'); RcIs "($v) ...then upgrade-07 verifies" 0
+            Invoke-Mig $p @('plan', '-Scope', 'repo')
+            Has "($v) ...and plan says to merge the upgrade pull request again" $script:out '  every repo step is recorded: merge the upgrade pull request'
+            Lacks "($v) ...with nothing held back" $script:out 'not ready to merge'
+        }
+    }
+
+    Write-Host '== t_stamp_put_back_keeps_the_base_edits'
+    # A stamp merged into the upgrade branch after the upgrade's own commit; before the stamp, the
+    # base had changed a file the stamp then overwrote. (edit) A teammate extended the project's fork
+    # of a SumelaOS script, which the upgrade had kept as it was: the put-back takes the copy from
+    # before the stamp, the teammate's line included, never the branch's older fork. (mirror) A
+    # teammate added project text outside an IDE mirror's marked block, and the stamp rewrote only the
+    # block (and the forked prompt), before upgrade-05 re-synced the mirrors: the prompt comes back
+    # from the merge's first parent, the mirror from before the stamp, the teammate's text included.
+    # (both) The upgrade had changed that fork too, and the merge's conflict was settled with the
+    # stamp's side: no line puts it back, the note shows both copies for the user to combine, and
+    # nothing waits.
+    function Get-MirrorDoc31([string]$top, [string]$block) { return "$top`n<!-- SUMELA-MIRROR:BEGIN -->`n$block`n<!-- SUMELA-MIRROR:END -->`nwrapper bottom`n" }
+    foreach ($v in @('edit', 'mirror', 'both')) {
+        New-Project "$work/st31-$v" '0.19.0' '' "$work/relsl"
+        $p = "$work/st31-$v"; $wt = "$work/st31-$v-upgrade"; $mate = "$work/st31-$v-mate"; $origin31 = "$work/st31-$v-origin.git"
+        if ($v -ceq 'mirror') {
+            Write-Text "$p/.sumela/sumela-prompt.md" "fork prompt`n"
+            Write-Text "$p/.sumela/mirrors.conf" "# IDE mirrors`n./MIRROR.md   # the IDE entry point`n"
+            Write-Text "$p/MIRROR.md" (Get-MirrorDoc31 'wrapper top' 'fork prompt')
+        } else {
+            Write-Text "$p/scripts/update.sh" "fork update`n"
+        }
+        tgit -C $p add -A; tgit -C $p commit -qm "the project's forks"
+        tgit init -q --bare $origin31
+        tgit -C $p remote add origin $origin31
+        tgit -C $p push -q origin main
+        Invoke-Mig $p @('plan', '-Source', $slSrc, '-Scope', 'repo')
+        $script:stepLog = ''
+        if ($v -ceq 'mirror') {
+            Invoke-Steps $p $wt '0.20.0' @('upgrade-01', 'upgrade-02', 'upgrade-03')
+            tgit -C $wt add -A; tgit -C $wt reset -q -- .sumela/migrations-applied; tgit -C $wt commit -qm 'work in progress'
+        } else {
+            $ids = @((Get-PendingIds).Split(' ') | Where-Object { $_ -cne 'upgrade-07' })
+            Invoke-Steps $p $wt '0.20.0' $ids
+            if ($v -ceq 'both') { Write-Text "$wt/scripts/update.sh" "fork update`nmerged by the upgrade`n" }
+            tgit -C $wt add -A; tgit -C $wt commit -qm 'chore(sumela): upgrade to v0.20.0'
+        }
+        Same "($v) (setup) the steps went through" '' $script:stepLog
+        tgit clone -q $origin31 $mate
+        if ($v -ceq 'mirror') {
+            Write-Text "$mate/MIRROR.md" (Get-MirrorDoc31 'wrapper top + project instructions a teammate added' 'fork prompt')
+            tgit -C $mate commit -qam 'docs: our IDE instructions'
+            Write-Text "$mate/.sumela/sumela-prompt.md" "upstream prompt`n"
+            Write-Text "$mate/MIRROR.md" (Get-MirrorDoc31 'wrapper top + project instructions a teammate added' 'upstream prompt')
+        } else {
+            Write-Text "$mate/scripts/update.sh" "a line a teammate added`nfork update`n"
+            tgit -C $mate commit -qam 'extend our fork of update.sh'
+            Write-Text "$mate/scripts/update.sh" "upstream update`n"
+        }
+        Write-Text "$mate/app.txt" "app changed by the same commit`n"
+        Set-Stamp $mate "a teammate's older SumelaOS updater: 0.20.0"
+        $x31 = gitout -C $mate rev-parse HEAD; $xp31 = gitout -C $mate rev-parse 'HEAD^1'
+        tgit -C $mate push -q origin main
+        tgit -C $wt fetch -q origin
+        if ($v -ceq 'both') {
+            $ErrorActionPreference = 'Continue'
+            $null = & git -c commit.gpgsign=false -c "core.hooksPath=$noHooks" -C $wt merge -q --no-ff --no-edit origin/main 2>&1
+            $ErrorActionPreference = 'Stop'
+            tgit -C $wt checkout -q --theirs -- scripts/update.sh
+            tgit -C $wt add -- scripts/update.sh
+            tgit -C $wt commit -q --no-edit
+        } else {
+            tgit -C $wt merge -q --no-ff --no-edit origin/main
+        }
+        $m31 = gitout -C $wt rev-parse HEAD; $m31p = gitout -C $wt rev-parse 'HEAD^1'
+        $next = 'upgrade-07'; if ($v -ceq 'mirror') { $next = 'upgrade-04' }
+        Invoke-Mig $p @('show', $next); $sOut = $script:out
+        Lacks "($v) ...never a revert" $sOut 'revert'
+        if ($v -ceq 'edit') {
+            Has '(edit) show upgrade-07 names the stamp and the merge' $sOut ("the upgrade branch took in commit " + $x31.Substring(0, 12) + " with merge " + $m31.Substring(0, 12))
+            Has "(edit) ...and puts back the copy from before the stamp, which holds the base's edit" $sOut "--literal-pathspecs checkout --no-overlay $xp31 --pathspec-from-file="
+            Lacks "(edit) ...never the branch's older fork from the merge's first parent" $sOut "checkout --no-overlay $m31p"
+            Has '(edit) ...the forked script among those files' (Read-Text "$p/.sumela/.upgrade/unstamp-restore-parent.txt").Replace([string][char]0, "`n") 'scripts/update.sh'
+            Same '(edit) the printed lines run (checkout, commit)' '' (Invoke-UndoLines $sOut)
+            Same "(edit) ...the fork is back with the teammate's line" 'a line a teammate added|fork update|' ((Read-Text "$wt/scripts/update.sh").Replace("`n", '|'))
+            Same "(edit) ...app.txt keeps that commit's change" 'app changed by the same commit' (Read-Text "$wt/app.txt").Trim()
+            Invoke-Mig $p @('verify', 'upgrade-07'); RcIs '(edit) ...then upgrade-07 verifies' 0
+        } elseif ($v -ceq 'mirror') {
+            Has '(mirror) show upgrade-04 names the stamp and the merge' $sOut ("the upgrade branch took in commit " + $x31.Substring(0, 12) + " with merge " + $m31.Substring(0, 12))
+            Has "(mirror) ...puts the forked prompt back from the merge's first parent" (Read-Text "$p/.sumela/.upgrade/unstamp-restore.txt").Replace([string][char]0, "`n") '.sumela/sumela-prompt.md'
+            Has '(mirror) ...and the mirror from before the stamp' (Read-Text "$p/.sumela/.upgrade/unstamp-restore-parent.txt").Replace([string][char]0, "`n") 'MIRROR.md'
+            Same '(mirror) the printed lines run (two checkouts, commit)' '' (Invoke-UndoLines $sOut)
+            Same "(mirror) ...the teammate's text outside the block stays" 'wrapper top + project instructions a teammate added' (Read-Text "$wt/MIRROR.md").Split([char]10)[0]
+            Same '(mirror) ...the prompt is the fork again' 'fork prompt' (Read-Text "$wt/.sumela/sumela-prompt.md").Trim()
+            Same '(mirror) ...VERSION stays at the target' '0.20.0' (Read-Text "$wt/.sumela/VERSION").Trim()
+        } else {
+            Has '(both) show upgrade-07 names the stamp as a note' $sOut ("note: the upgrade branch took in commit " + $x31.Substring(0, 12) + " with merge " + $m31.Substring(0, 12))
+            Has '(both) ...and the file both sides changed, for the user to combine' $sOut 'Both the upgrade and the base changed scripts/update.sh before that commit, so no line puts them back'
+            Lacks '(both) ...with no checkout' $sOut 'checkout --no-overlay'
+            Invoke-Mig $p @('verify', 'upgrade-07'); RcIs '(both) ...and nothing waits: upgrade-07 verifies (exit 0)' 0
+        }
+    }
+
+    Write-Host '== t_rebased_own_commit_is_not_a_stamp'
+    # The upgrade's own commit U (its write to line 1 of the forked scripts/update.sh, and VERSION)
+    # was made without the ledgers, which the runner's note then had committed; both pushed. A
+    # teammate changes line 5 of that file on main; the host's "Update with rebase" replays both onto
+    # main. The worktree then pulls: (mg) by a merge, (rb) by a rebase. The replayed commit raised
+    # VERSION without a ledger, but its copy is the upgrade's own change rebased: no note, nothing
+    # waits, both lines stay.
+    foreach ($v in @('mg', 'rb')) {
+        New-Project "$work/st32-$v" '0.19.0' '' "$work/relsl"
+        $p = "$work/st32-$v"; $wt = "$work/st32-$v-upgrade"; $mate = "$work/st32-$v-mate"; $host32 = "$work/st32-$v-host"; $origin32 = "$work/st32-$v-origin.git"
+        Write-Text "$p/scripts/update.sh" "l1`nl2`nl3`nl4`nl5`n"
+        tgit -C $p add -A; tgit -C $p commit -qm 'a fork of a SumelaOS script'
+        tgit init -q --bare $origin32
+        tgit -C $p remote add origin $origin32
+        tgit -C $p push -q origin main
+        Invoke-Mig $p @('plan', '-Source', $slSrc, '-Scope', 'repo')
+        $script:stepLog = ''
+        $ids = @((Get-PendingIds).Split(' ') | Where-Object { $_ -cne 'upgrade-07' })
+        Invoke-Steps $p $wt '0.20.0' $ids
+        Write-Text "$wt/scripts/update.sh" "l1 merged by the upgrade`nl2`nl3`nl4`nl5`n"
+        tgit -C $wt add -A; tgit -C $wt reset -q -- .sumela/migrations-applied; tgit -C $wt commit -qm 'chore(sumela): upgrade to v0.20.0'
+        Invoke-Mig $p @('show', 'upgrade-07')
+        Same "($v) (setup) the runner's ledgers commit lines run" '' (Invoke-UndoLines $script:out)
+        tgit -C $wt push -q origin 'HEAD:refs/heads/sumela/upgrade-0.20.0'
+        Same "($v) (setup) the steps went through" '' $script:stepLog
+        tgit clone -q $origin32 $mate
+        Write-Text "$mate/scripts/update.sh" "l1`nl2`nl3`nl4`nl5 changed by the teammate`n"
+        tgit -C $mate commit -qam 'tune our update.sh'; tgit -C $mate push -q origin main
+        tgit clone -q $origin32 $host32; tgit -C $host32 checkout -q sumela/upgrade-0.20.0
+        tgit -C $host32 rebase -q origin/main; tgit -C $host32 push -q -f origin sumela/upgrade-0.20.0
+        if ($v -ceq 'mg') { tgit -C $wt pull -q --no-rebase --no-edit origin sumela/upgrade-0.20.0 }
+        else { tgit -C $wt pull -q --rebase origin sumela/upgrade-0.20.0 }
+        Same "($v) (setup) the pull keeps both changes" 'l1 merged by the upgrade|l2|l3|l4|l5 changed by the teammate|' ((Read-Text "$wt/scripts/update.sh").Replace("`n", '|'))
+        Invoke-Mig $p @('show', 'upgrade-07')
+        Lacks "($v) the upgrade's own commit, replayed by the host: no note names it" $script:out 'took in commit'
+        Lacks "($v) ...nothing to put back" $script:out 'checkout --no-overlay'
+        Invoke-Mig $p @('verify', 'upgrade-07'); RcIs "($v) ...and upgrade-07 verifies" 0
+    }
+
+    Write-Host '== t_upgrade07_after_a_commit_that_took_the_ledgers'
+    # upgrade-07's verify reads the subjects of the first-parent commits from the one that last
+    # carried upgrade-06's ledger to HEAD. (pc) A progress commit (git add -A) takes every change and ledger after
+    # upgrade-06 is recorded: upgrade-07's commit has nothing left, so it is made with --allow-empty,
+    # and then upgrade-07 verifies and records. (sofar) The worktree's commit without its ledgers
+    # comes after upgrade-06 while a version step is pending: the note's ledgers commit ("so far", no
+    # push) carries upgrade-06's ledger; upgrade-07's commit after the version step then verifies and
+    # records.
+    $up07 = [regex]::Match((Read-Text "$repoRoot/scripts/sumela-migrations/upgrade.md"), '(?s)id: upgrade-07\r?\n.*?\r?\n```').Value
+    Has 'the shipped upgrade-07 says how to commit when nothing is left' $up07 'make it with `--allow-empty`'
+    Has '...and to bring a newer base in only by a merge' $up07 'Bring a newer base into this branch only by a merge'
+    foreach ($v in @('pc', 'sofar')) {
+        New-Project "$work/st33-$v" '0.19.0' '' "$work/relst"
+        $p = "$work/st33-$v"; $wt = "$work/st33-$v-upgrade"
+        Invoke-Mig $p @('plan', '-Source', $relstSrc, '-Scope', 'repo')
+        $script:stepLog = ''
+        if ($v -ceq 'pc') {
+            $ids = @((Get-PendingIds).Split(' ') | Where-Object { $_ -cne 'upgrade-07' })
+            Invoke-Steps $p $wt '0.20.0' $ids
+            Same '(pc) (setup) every step before upgrade-07 went through' '' $script:stepLog
+            tgit -C $wt add -A; tgit -C $wt commit -qm 'wip: steps 01-06 done'
+            Invoke-Mig $p @('verify', 'upgrade-07'); RcIs '(pc) the progress commit does not verify upgrade-07 (exit 3)' 3
+            $ErrorActionPreference = 'Continue'
+            $null = & git -c commit.gpgsign=false -c "core.hooksPath=$noHooks" -C $wt commit -qm 'chore(sumela): upgrade to v0.20.0' 2>&1
+            $nothing = $LASTEXITCODE
+            $ErrorActionPreference = 'Stop'
+            Same "(pc) (setup) upgrade-07's commit finds nothing to commit" 1 $nothing
+            tgit -C $wt commit -q --allow-empty -m 'chore(sumela): upgrade to v0.20.0'
+        } else {
+            Invoke-Steps $p $wt '0.20.0' @('upgrade-01', 'upgrade-02', 'upgrade-03', 'upgrade-04', 'upgrade-05', 'upgrade-06')
+            Same '(sofar) (setup) upgrade-01 to upgrade-06 went through' '' $script:stepLog
+            tgit -C $wt add -A; tgit -C $wt reset -q -- .sumela/migrations-applied; tgit -C $wt commit -qm 'work in progress'
+            Invoke-Mig $p @('show', '0.20.0-01')
+            Has "(sofar) a version step pending: the ledgers commit is not the upgrade's" $script:out 'commit -m "chore(sumela): ledgers of the upgrade steps so far (v0.20.0)"'
+            Same '(sofar) the printed lines run (git add, commit)' '' (Invoke-UndoLines $script:out)
+            Has "(sofar) (setup) that commit carries upgrade-06's ledger" (gitout -C $wt show --name-only --format= HEAD) 'upgrade-06@0.20.0'
+            Invoke-Steps $p $wt '0.20.0' @('0.20.0-01')
+            Same '(sofar) (setup) the version step went through' '' $script:stepLog
+            tgit -C $wt add -A; tgit -C $wt commit -qm 'chore(sumela): upgrade to v0.20.0'
+        }
+        Invoke-Mig $p @('verify', 'upgrade-07'); RcIs "($v) upgrade-07's commit after it verifies upgrade-07" 0
+        Invoke-Mig $p @('record', 'upgrade-07', 'done'); RcIs "($v) ...and records" 0
+    }
+
+    Write-Host '== t_rebased_before_upgrade03_recorded_names_both_readings'
+    # The worktree commits between upgrade-03's run and its record (its ledgers left out), then
+    # rebases onto origin/main (an unrelated teammate commit): the rewritten commit reads as one
+    # brought in. With upgrade-03 not recorded, the other reading is recording it: record upgrade-03
+    # done goes through (its verify sees the apply that ran); the ledgers commit is then the other
+    # reading, and once it is made the replayed commit is the upgrade's own change: upgrade-04 runs.
+    New-Project "$work/st34" '0.19.0' '' "$work/relst"
+    $p = "$work/st34"; $wt = "$work/st34-upgrade"; $mate = "$work/st34-mate"; $origin34 = "$work/st34-origin.git"
+    tgit init -q --bare $origin34
+    tgit -C $p remote add origin $origin34
+    tgit -C $p push -q origin main
+    Invoke-Mig $p @('plan', '-Source', $relstSrc, '-Scope', 'repo')
+    $script:stepLog = ''
+    Invoke-Steps $p $wt '0.20.0' @('upgrade-01', 'upgrade-02')
+    Same '(setup) upgrade-01 and upgrade-02 went through' '' $script:stepLog
+    Invoke-Mig $p @('run', 'upgrade-03'); RcIs '(setup) upgrade-03 runs' 0
+    tgit -C $wt add -A; tgit -C $wt reset -q -- .sumela/migrations-applied; tgit -C $wt commit -qm 'work in progress'
+    tgit clone -q $origin34 $mate
+    Write-Text "$mate/other.txt" "x`n"; tgit -C $mate add other.txt; tgit -C $mate commit -qm other
+    tgit -C $mate push -q origin main
+    tgit -C $wt fetch -q origin; tgit -C $wt rebase -q origin/main
+    Invoke-Mig $p @('show', 'upgrade-03')
+    Has 'the rebased commit, upgrade-03 not recorded: the other reading records upgrade-03' $script:out 'if the upgrade worktree made it after upgrade-03 (the apply) ran (a rebase of the upgrade branch rewrote it), never undo it: record upgrade-03 done'
+    Invoke-Mig $p @('record', 'upgrade-03', 'done'); RcIs '...record upgrade-03 done goes through the gate: the apply ran (exit 0)' 0
+    Invoke-Mig $p @('show', 'upgrade-04')
+    Has '...then the other reading is the ledgers commit' $script:out 'commit the ledgers the worktree holds uncommitted instead (git add -- .sumela/migrations-applied/, then a commit)'
+    tgit -C $wt add -- .sumela/migrations-applied/; tgit -C $wt commit -qm 'chore(sumela): ledgers of the upgrade steps so far (v0.20.0)'
+    Invoke-Mig $p @('show', 'upgrade-04')
+    Lacks '...once it is made, nothing waits' $script:out 'waiting for:'
+    Invoke-Mig $p @('run', 'upgrade-04'); RcIs '...and upgrade-04 runs' 0
+
+    Write-Host '== t_put_back_before_the_ledgers_commit'
+    # Every step before upgrade-07 is recorded and the worktree commits without its ledgers; then a
+    # teammate's older updater's stamp, which overwrote the project's fork, is merged in. The put-back
+    # comes first and sends the agent on to the step that waited, never to the push (the ledgers are
+    # not committed); the ledgers commit then has the push line, and upgrade-07 verifies.
+    New-Project "$work/st35" '0.19.0' '' "$work/relsl"
+    $p = "$work/st35"; $wt = "$work/st35-upgrade"; $mate = "$work/st35-mate"; $origin35 = "$work/st35-origin.git"
+    Write-Text "$p/scripts/update.sh" "fork update`n"
+    tgit -C $p add -A; tgit -C $p commit -qm 'a fork of a SumelaOS script'
+    tgit init -q --bare $origin35
+    tgit -C $p remote add origin $origin35
+    tgit -C $p push -q origin main
+    Invoke-Mig $p @('plan', '-Source', $slSrc, '-Scope', 'repo')
+    $script:stepLog = ''
+    $ids = @((Get-PendingIds).Split(' ') | Where-Object { $_ -cne 'upgrade-07' })
+    Invoke-Steps $p $wt '0.20.0' $ids
+    Same '(setup) every step before upgrade-07 went through' '' $script:stepLog
+    tgit -C $wt add -A; tgit -C $wt reset -q -- .sumela/migrations-applied; tgit -C $wt commit -qm 'chore(sumela): upgrade to v0.20.0'
+    tgit clone -q $origin35 $mate
+    Write-Text "$mate/scripts/update.sh" "upstream update`n"; Set-Stamp $mate "a teammate's older SumelaOS updater: 0.20.0"
+    tgit -C $mate push -q origin main
+    tgit -C $wt fetch -q origin; tgit -C $wt merge -q --no-ff --no-edit origin/main
+    Invoke-Mig $p @('show', 'upgrade-07'); $sOut = $script:out
+    Has 'the put-back while the ledgers are uncommitted' $sOut "Put back the upgrade's copies"
+    Lacks '...never sends the agent to push' $sOut 'push it as upgrade-07 says'
+    Has '...but on to the step that waited' $sOut 'Then run the step that waited for it again, and go on with the steps.'
+    Same 'the printed lines run (checkout, commit)' '' (Invoke-UndoLines $sOut)
+    Same '...the fork is back' 'fork update' (Read-Text "$wt/scripts/update.sh").Trim()
+    Invoke-Mig $p @('show', 'upgrade-07')
+    Has "...then the ledgers commit, which is the upgrade's" $script:out 'commit -m "chore(sumela): ledgers of the upgrade to v0.20.0"'
+    Has '...with the push line' $script:out 'Then push it as upgrade-07 says, and verify upgrade-07 again.'
+    Same 'the printed lines run (git add, commit)' '' (Invoke-UndoLines $script:out)
+    Invoke-Mig $p @('verify', 'upgrade-07'); RcIs '...then upgrade-07 verifies' 0
+
+    Write-Host '== t_own_commit_back_through_a_merge_is_not_a_stamp'
+    # The worktree's own VERSION commit without its ledgers is pushed, then amended, then the pushed
+    # copy comes back with git pull (a merge): both copies are the worktree's own (its reflog shows
+    # each made there). Never a put-back or an undo: the ledgers commit.
+    New-Project "$work/st36" '0.19.0' '' "$work/relsl"
+    $p = "$work/st36"; $wt = "$work/st36-upgrade"; $origin36 = "$work/st36-origin.git"
+    tgit init -q --bare $origin36
+    tgit -C $p remote add origin $origin36
+    tgit -C $p push -q origin main
+    Invoke-Mig $p @('plan', '-Source', $slSrc, '-Scope', 'repo')
+    $script:stepLog = ''
+    $ids = @((Get-PendingIds).Split(' ') | Where-Object { $_ -cne 'upgrade-07' })
+    Invoke-Steps $p $wt '0.20.0' $ids
+    Same '(setup) every step before upgrade-07 went through' '' $script:stepLog
+    tgit -C $wt add -A; tgit -C $wt reset -q -- .sumela/migrations-applied; tgit -C $wt commit -qm 'chore(sumela): upgrade to v0.20.0'
+    tgit -C $wt push -q origin 'HEAD:refs/heads/sumela/upgrade-0.20.0'
+    tgit -C $wt commit -q --amend -m 'chore(sumela): upgrade to v0.20.0 (reworded)'
+    tgit -C $wt pull -q --no-rebase --no-edit origin sumela/upgrade-0.20.0
+    Same '(setup) the pull merged the pushed copy' 2 (@((gitout -C $wt rev-list --parents -n 1 HEAD).Split(' ')).Count - 1)
+    Invoke-Mig $p @('show', 'upgrade-07')
+    Lacks "the worktree's own commit, back through a merge: no put-back" $script:out 'Put back'
+    Lacks '...and no undo' $script:out 'revert'
+    Has '...the ledgers commit instead' $script:out 'so it is this procedure''s own. Never undo it.'
+    Same 'the printed lines run (git add, commit)' '' (Invoke-UndoLines $script:out)
+    Invoke-Mig $p @('verify', 'upgrade-07'); RcIs '...then upgrade-07 verifies' 0
+
+    Write-Host '== t_stamp_committed_on_the_branch_without_a_reflog_gets_the_undo'
+    # As t_stamp_committed_on_the_branch_before_the_apply_gets_the_undo, with no branch reflog
+    # (core.logAllRefUpdates=false): a squash merge (sq) or a cherry-pick -n (cpn) of a teammate's
+    # older updater's stamp, before upgrade-03 is recorded. Only the refs are left, and no other ref
+    # holds that commit; upgrade-03 not recorded, it still gets the undo with the early reading,
+    # never "Never undo it".
+    foreach ($v in @('sq', 'cpn')) {
+        New-Project "$work/st37-$v" '0.19.0' '' "$work/relst"
+        $p = "$work/st37-$v"; $wt = "$work/st37-$v-upgrade"; $mate = "$work/st37-$v-mate"; $origin37 = "$work/st37-$v-origin.git"
+        tgit -C $p config core.logAllRefUpdates false
+        tgit init -q --bare $origin37
+        tgit -C $p remote add origin $origin37
+        tgit -C $p push -q origin main
+        Invoke-Mig $p @('plan', '-Source', $relstSrc, '-Scope', 'repo')
+        $script:stepLog = ''
+        Invoke-Steps $p $wt '0.20.0' @('upgrade-01', 'upgrade-02')
+        Same "($v) (setup) upgrade-01 and upgrade-02 went through" '' $script:stepLog
+        tgit clone -q $origin37 $mate
+        Write-Text "$mate/app.txt" "overwritten by the older updater`n"
+        Set-Stamp $mate "a teammate's older SumelaOS updater: 0.20.0"
+        $x37 = gitout -C $mate rev-parse HEAD
+        tgit -C $mate push -q origin main
+        tgit -C $wt fetch -q origin
+        if ($v -ceq 'sq') { tgit -C $wt merge -q --squash origin/main; tgit -C $wt commit -qm 'Update from main' }
+        else { tgit -C $wt cherry-pick -n $x37; tgit -C $wt commit -qm 'bring main''s change' }
+        $reflog37 = gitout -C $wt log -g --format=%gs refs/heads/sumela/upgrade-0.20.0 --
+        Same "($v) (setup) the upgrade branch has no reflog" '' $reflog37
+        $c37 = gitout -C $wt rev-parse HEAD
+        Invoke-Mig $p @('show', 'upgrade-03')
+        Has "($v) no reflog, upgrade-03 not recorded: show upgrade-03 prints the undo" $script:out "revert --no-commit -X no-renames $c37"
+        Lacks "($v) ...never 'this procedure's own'" $script:out 'Never undo it'
+        Has "($v) ...with the early reading" $script:out "before this procedure's apply (upgrade-03, the only step that raises VERSION) was recorded done"
+    }
 
     Write-Host '== t_state_without_start_keeps_none'
     # A state recorded before v0.20.0-rc.2 has no start. The same worktree recorded again (at its

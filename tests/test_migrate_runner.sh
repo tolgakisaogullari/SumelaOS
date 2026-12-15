@@ -42,14 +42,29 @@
 #     kept; a commit the upgrade worktree made without its ledgers is told to commit them, never
 #     undone, also once its pull request is merged into the base (set worktree= records the commit
 #     the worktree started from, kept when the same worktree is recorded again at its path or
-#     moved, and the branch's reflog shows that commit made there, or, only without a reflog
-#     that reaches back to start, the base lacks it; a stamp that came in after start otherwise,
-#     by a fast-forward or a merge, of the base or of origin/main while the base is main, gets the
-#     undo with both readings; a state without start keeps none and says the base decided), with
-#     upgrade-07's push only once every step before it is recorded (a declined one included,
-#     unless upgrade-07 requires it, as a not-applicable one it requires);
-#     each printed commit keeps "upgrade to v<target>" under the repository's commit-message
-#     rules; uncommitted SumelaOS writes in
+#     moved, upgrade-03 recorded done, and the branch's reflog shows that commit made there, or,
+#     only without a reflog that reaches back to start, neither the base nor another ref holds
+#     it; a stamp that came in after start otherwise, by a fast-forward, a merge or a rebase, of
+#     the base or of origin/main while the base is main, or that a squash merge, a cherry-pick -n,
+#     an amend or an older updater committed on the branch before upgrade-03 was recorded, gets
+#     the undo with both readings; a state without start keeps none and says the base decided),
+#     with upgrade-07's push only once every step before it is recorded (a declined one
+#     included, unless upgrade-07 requires it, as a not-applicable one it requires); upgrade-01's
+#     and upgrade-02's committed ledgers hide no stamp; a stamp merged in once the branch was at
+#     the target (after its own VERSION commit, or the host's "Update branch"), or rebased under
+#     the upgrade commit, gets the checkout of the upgrade's copies of the SumelaOS files it gave
+#     the branch (from the merge's first parent, or the reflog's commit before the rebase), or of
+#     the copy from before the stamp where the upgrade left a file alone and the base changed it
+#     (a fork a teammate extended, an IDE mirror's text outside its block), never a revert; a file
+#     both sides changed, or a rebase without a reflog, is a note that holds no step back; the
+#     upgrade's own commit rewritten by the host's "Update with rebase" is no stamp; before
+#     upgrade-03 is recorded, a rewritten commit names recording it as the other reading, which
+#     goes through; the undo keeps a project path a later commit deleted or renamed as committed;
+#     each printed commit keeps a form the repository's commit-message rules require, and only
+#     the ledgers commit before upgrade-07's push says "upgrade to v<target>", so neither the
+#     undo nor a commit made mid-procedure verifies upgrade-07, while upgrade-07's commit after a
+#     commit that took every change (empty, or after the "so far" ledgers commit) does;
+#     uncommitted SumelaOS writes in
 #     the main checkout are a warning whose commands name the install root, never a refusal; a
 #     local-path source is asked over git's file transport only for the exact path the user
 #     confirmed (--trust-origin), and that path itself is asked, never upstream.conf's other
@@ -283,7 +298,7 @@ requires: upgrade-06
 consent: confirm
 ledger: none
 run: -
-verify: git -C "{ROOT}" log -1 --format=%s
+verify: git -C "{ROOT}" log --first-parent --format=%s "$(git -C "{ROOT}" log -1 --first-parent --format=%H -- ".sumela/migrations-applied/upgrade-06@{TARGET}")^..HEAD"
 expect: match:upgrade to v{TARGET}
 rollback: git -C "{ROOT}" reset --soft HEAD~1
 agent: commit with a subject containing upgrade to v{TARGET}
@@ -1559,17 +1574,19 @@ fx g -C "$(np "$P")" worktree add -q --no-track -b sumela/upgrade-0.20.0 "$(np "
 m "$P" set prefix=sumela/ base=stamped "worktree=$WT"
 SETOUT="$OUT"
 rc_is "set worktree= on a base that holds the stamp exits 0" 0
-has "...printing the revert of that commit" "$OUT" "revert --no-commit $STAMP6"
+has "...printing the revert of that commit" "$OUT" "revert --no-commit -X no-renames $STAMP6"
 has "...keeping the paths it changed outside SumelaOS" "$OUT" "--pathspec-from-file"
 has "...on the user's yes" "$OUT" "on their yes"
-has "...its commit kept under the repository's commit-message rules" "$OUT" "   (if the repository's commit-message rules require another form, keep that form and keep upgrade to v0.20.0 in the subject)"
+has "...its commit kept under the repository's commit-message rules" "$OUT" "   (if the repository's commit-message rules require another form, keep that form)"
+lacks "...its subject without upgrade to v0.20.0, which upgrade-07's verify reads" "$(printf '%s\n' "$OUT" | LC_ALL=C grep ' commit -m ')" "upgrade to v0.20.0"
+lacks "...and no rule to keep that phrase" "$OUT" "keep upgrade to v0.20.0 in the subject"
 lacks "...not the merge-the-base warning" "$OUT" "merge the base instead"
 has "...and the upgrade still starts from v0.19.0" "$(state_of "$P")" "from=0.19.0"
 has "...and the commit the worktree started from (the stamp)" "$(state_of "$P")" "start=$STAMP6"
 m "$P" record upgrade-01 done; rc_is "upgrade-01 records (it is not gated)" 0
 m "$P" show upgrade-02
 has "show names what upgrade-02 waits for" "$OUT" "waiting for: the upgrade worktree's VERSION v0.20.0 came from commit ${STAMP6:0:12}"
-has "...with the same revert line" "$OUT" "revert --no-commit $STAMP6"
+has "...with the same revert line" "$OUT" "revert --no-commit -X no-renames $STAMP6"
 for c in "run upgrade-02" "verify upgrade-02" "record upgrade-02 done"; do
   # shellcheck disable=SC2086
   m "$P" $c
@@ -1589,7 +1606,7 @@ rc_is "once the undo is committed, upgrade-02 runs" 0
 m "$P" record upgrade-02 done; rc_is "(setup) upgrade-02 records" 0
 fx g -C "$(np "$WT")" reset -q --hard "$STAMP6"
 m "$P" show upgrade-03
-has "a stamp from the base beside uncommitted ledgers of later steps: show still prints its undo" "$OUT" "revert --no-commit $STAMP6"
+has "a stamp from the base beside uncommitted ledgers of later steps: show still prints its undo" "$OUT" "revert --no-commit -X no-renames $STAMP6"
 lacks "...never a commit of those ledgers" "$OUT" "git add -- .sumela/migrations-applied/"
 # A rollback is never gated: upgrade-01's abandons the upgrade, stamp or not.
 UP="$WORK/relst" mk_project "$WORK/st6b" 0.19.0
@@ -1637,7 +1654,7 @@ for v in gone broken; do
     m "$P" plan --scope repo
     rc_is "($v) plan exits 0" 0
     has "($v) ...cloning the release again" "$OUT" "is missing: cloning"
-    has "($v) ...its note prints the revert" "$OUT" "revert --no-commit $STAMPU"
+    has "($v) ...its note prints the revert" "$OUT" "revert --no-commit -X no-renames $STAMPU"
   else
     fx rm -rf "$SU_SRC"; fx mv "$SU_SRC.away" "$SU_SRC"
   fi
@@ -1647,7 +1664,7 @@ for v in gone broken; do
   has "($v) ...saying it cannot run yet" "$OUT" "upgrade-02 cannot run yet"
   m "$P" show upgrade-02
   rc_is "($v) with the release clone, show upgrade-02 exits 0" 0
-  has "($v) ...and prints the revert" "$OUT" "revert --no-commit $STAMPU"
+  has "($v) ...and prints the revert" "$OUT" "revert --no-commit -X no-renames $STAMPU"
   has "($v) ...keeping the paths outside SumelaOS" "$OUT" "--pathspec-from-file"
   has "($v) ...the project's scripts/own.sh among them" "$(tr '\000' '\n' < "$P/.sumela/.upgrade/unstamp-keep.txt" 2>/dev/null)" "scripts/own.sh"
   same "($v) the printed lines run" "" "$(undo_lines "$OUT")"
@@ -1782,7 +1799,7 @@ m "$WORK/st8" plan --source "$RELST_SRC" --scope repo
 has "a merge commit that set VERSION is found" "$OUT" "came from commit ${MERGE8:0:12}"
 fx g -C "$(np "$WORK/st8")" worktree add -q --no-track -b sumela/upgrade-0.20.0 "$(np "$WORK/st8-wt")" main >/dev/null
 m "$WORK/st8" set prefix=sumela/ base=main "worktree=$WORK/st8-wt"
-has "...and undone against its first parent" "$OUT" "revert -m 1 --no-commit $MERGE8"
+has "...and undone against its first parent" "$OUT" "revert -m 1 --no-commit -X no-renames $MERGE8"
 
 echo "== t_set_worktree_on_a_newer_base_still_warns"
 UP="$WORK/relst" mk_project "$WORK/st9" 0.19.0
@@ -1869,7 +1886,7 @@ lacks "...without sending the agent to set worktree= (which records no start for
 cp "$WORK/st11.state" "$P/.sumela/.upgrade/migrate.state"
 fx git -C "$(np "$P")" reflog expire --expire=now refs/heads/sumela/upgrade-0.20.0
 m "$P" verify upgrade-07
-has "the branch's reflog gone, the base holding that commit: its undo" "$OUT" "revert --no-commit $UPG11"
+has "the branch's reflog gone, the base holding that commit: its undo" "$OUT" "revert --no-commit -X no-renames $UPG11"
 has "...with the other reading, the ledgers commit" "$OUT" "the branch's reflog shows no commit of it made there"
 same "the printed lines run (git add, commit)" "" "$(undo_lines "$VOUT")"
 m "$P" verify upgrade-07; rc_is "...then upgrade-07 verifies" 0
@@ -1917,10 +1934,10 @@ for v in ff noff; do
   else fx g -C "$(np "$WT")" merge -q --no-ff --no-edit main; fi
   m "$P" show upgrade-03
   SOUT="$OUT"
-  has "($v) the base's stamp merged into the upgrade branch after start: show upgrade-03 prints its undo" "$SOUT" "revert --no-commit $X13"
+  has "($v) the base's stamp merged into the upgrade branch after start: show upgrade-03 prints its undo" "$SOUT" "revert --no-commit -X no-renames $X13"
   lacks "($v) ...never 'this procedure's own'" "$SOUT" "Never undo it"
   has "($v) ...saying how it came in" "$SOUT" "the branch's reflog shows no commit of it made there"
-  has "($v) ...naming the other reading: the ledgers commit, if the worktree made it" "$SOUT" "commit the ledgers the worktree holds uncommitted instead"
+  has "($v) ...naming the other reading, upgrade-03 not recorded yet: record it, if the worktree made that commit after the apply ran" "$SOUT" "record upgrade-03 done (its verify and record go through; only the apply that ran passes that verify), and this note then names the ledgers commit as the other reading"
   m "$P" run upgrade-03
   rc_is "($v) run upgrade-03 waits for that undo (exit 1)" 1
   lacks "($v) ...never 'this procedure's own' there either" "$OUT" "Never undo it"
@@ -1956,10 +1973,10 @@ for v in ff noff; do
   same "($v) (setup) main, the recorded base, does not hold the stamp" 1 "$?"
   m "$P" show upgrade-03
   SOUT="$OUT"
-  has "($v) the stamp merged from origin/main after start: show upgrade-03 prints its undo" "$SOUT" "revert --no-commit $X17"
+  has "($v) the stamp merged from origin/main after start: show upgrade-03 prints its undo" "$SOUT" "revert --no-commit -X no-renames $X17"
   lacks "($v) ...never 'this procedure's own'" "$SOUT" "Never undo it"
   has "($v) ...saying how it came in" "$SOUT" "the branch's reflog shows no commit of it made there"
-  has "($v) ...naming the other reading: the ledgers commit, if the worktree made it" "$SOUT" "commit the ledgers the worktree holds uncommitted instead"
+  has "($v) ...naming the other reading, upgrade-03 not recorded yet: record it, if the worktree made that commit after the apply ran" "$SOUT" "record upgrade-03 done (its verify and record go through; only the apply that ran passes that verify), and this note then names the ledgers commit as the other reading"
   m "$P" run upgrade-03
   rc_is "($v) run upgrade-03 waits for that undo (exit 1)" 1
   lacks "($v) ...never 'this procedure's own' there either" "$OUT" "Never undo it"
@@ -2068,6 +2085,749 @@ lacks "...and printing no undo of the worktree's own commit" "$SOUT" "revert"
 m "$P" verify upgrade-07
 has "verify upgrade-07 at the new path prints the ledgers commit" "$OUT" "git add -- .sumela/migrations-applied/"
 lacks "...never an undo" "$OUT" "revert"
+
+echo "== t_stamp_committed_on_the_branch_before_the_apply_gets_the_undo"
+# After upgrade-02 is recorded (its ledger uncommitted), a teammate's older updater's stamp on
+# origin/main is committed on the upgrade branch by a commit made there: a squash merge (sq), a
+# cherry-pick -n (cpn), an amend of the fast-forwarded stamp (amend); or an older updater runs in the
+# worktree and its writes are committed (inwt). The branch's reflog shows each as "commit:" or
+# "commit (amend):", but upgrade-03, the only step that raises VERSION, is not recorded: the undo,
+# with the ledgers commit as the other reading, never "Never undo it". The gate lets upgrade-03's
+# verify and record through, but only the apply that ran passes that verify.
+for v in sq cpn amend inwt; do
+  UP="$WORK/relst" mk_project "$WORK/st20-$v" 0.19.0
+  P="$WORK/st20-$v"; WT="$WORK/st20-$v-upgrade"; MATE="$WORK/st20-$v-mate"; TGT=0.20.0; STEP_LOG=""
+  fx g init -q --bare "$(np "$WORK/st20-$v-origin.git")"
+  fx g -C "$(np "$P")" remote add origin "$(np "$WORK/st20-$v-origin.git")"
+  fx g -C "$(np "$P")" push -q origin main
+  m "$P" plan --source "$RELST_SRC" --scope repo
+  step_through "$P" upgrade-01 upgrade-02
+  same "($v) (setup) upgrade-01 and upgrade-02 went through" "" "$STEP_LOG"
+  if [ "$v" = inwt ]; then
+    printf 'overwritten by the older updater\n' > "$WT/app.txt"; printf '0.20.0\n' > "$WT/.sumela/VERSION"
+    fx g -C "$(np "$WT")" commit -qam "chore: update SumelaOS to 0.20.0"
+  else
+    fx g clone -q "$(np "$WORK/st20-$v-origin.git")" "$(np "$MATE")"
+    printf 'overwritten by the older updater\n' > "$MATE/app.txt"
+    stamp "$MATE" "a teammate's older SumelaOS updater: 0.20.0"
+    X20="$(git -C "$(np "$MATE")" rev-parse HEAD)"
+    fx g -C "$(np "$MATE")" push -q origin main
+    fx g -C "$(np "$WT")" fetch -q origin
+    case "$v" in
+      sq) fx g -C "$(np "$WT")" merge -q --squash origin/main > /dev/null; fx g -C "$(np "$WT")" commit -qm "Update from main" ;;
+      cpn) fx g -C "$(np "$WT")" cherry-pick -n "$X20"; fx g -C "$(np "$WT")" commit -qm "bring main's change" ;;
+      amend) fx g -C "$(np "$WT")" merge -q --ff-only origin/main; printf 'x\n' > "$WT/extra.txt"
+             fx g -C "$(np "$WT")" add extra.txt; fx g -C "$(np "$WT")" commit -q --amend --no-edit ;;
+    esac
+  fi
+  C20="$(git -C "$(np "$WT")" rev-parse HEAD)"
+  m "$P" show upgrade-03
+  SOUT="$OUT"
+  has "($v) a VERSION commit made on the branch before the apply was recorded: show upgrade-03 prints its undo" "$SOUT" "revert --no-commit -X no-renames $C20"
+  lacks "($v) ...never 'this procedure's own'" "$SOUT" "Never undo it"
+  has "($v) ...saying no step of the procedure had raised VERSION yet" "$SOUT" "before this procedure's apply (upgrade-03, the only step that raises VERSION) was recorded done"
+  has "($v) ...naming the other reading: record upgrade-03 if the worktree made it after the apply ran" "$SOUT" "record upgrade-03 done (its verify and record go through; only the apply that ran passes that verify)"
+  m "$P" run upgrade-03
+  rc_is "($v) run upgrade-03 waits for that undo (exit 1)" 1
+  m "$P" record upgrade-03 done
+  rc_is "($v) record upgrade-03 done goes through the gate, but its verify fails: no apply ran (exit 3)" 3
+  has "($v) ...so nothing is recorded" "$OUT" "not recorded: upgrade-03 is done only when its verify passes"
+  same "($v) the printed lines run (revert, keep the outside paths, commit)" "" "$(undo_lines "$SOUT")"
+  same "($v) ...the worktree is at v0.19.0 again" 0.19.0 "$(tr -d '\r\n' < "$WT/.sumela/VERSION")"
+  m "$P" run upgrade-03; rc_is "($v) ...then upgrade-03 runs" 0
+done
+
+echo "== t_own_commit_before_upgrade03_recorded_names_both_readings"
+# The upgrade worktree commits right after upgrade-03 ran, before it is recorded (its ledgers left
+# out). Until upgrade-03 is recorded, that commit reads as one made before the apply: both
+# readings, never the undo alone. Recording upgrade-03 done goes through the gate (its verify sees
+# the apply that ran); the commit is then the procedure's own, and the ledgers commit follows.
+UP="$WORK/relst" mk_project "$WORK/st28" 0.19.0
+P="$WORK/st28"; WT="$WORK/st28-upgrade"; TGT=0.20.0; STEP_LOG=""
+m "$P" plan --source "$RELST_SRC" --scope repo
+step_through "$P" upgrade-01 upgrade-02
+same "(setup) upgrade-01 and upgrade-02 went through" "" "$STEP_LOG"
+m "$P" run upgrade-03; rc_is "(setup) upgrade-03 runs" 0
+(fx cd "$WT" && fx g add -A && fx g reset -q -- .sumela/migrations-applied && fx g commit -qm "work in progress") >/dev/null
+C28="$(git -C "$(np "$WT")" rev-parse HEAD)"
+m "$P" show upgrade-03
+has "the worktree's commit between upgrade-03's run and its record: the undo is printed" "$OUT" "revert --no-commit -X no-renames $C28"
+has "...with the other reading, recording upgrade-03" "$OUT" "If the upgrade worktree made it after upgrade-03 ran and before upgrade-03 was recorded, never undo it"
+m "$P" record upgrade-03 done
+rc_is "record upgrade-03 done goes through the gate: the apply ran (exit 0)" 0
+m "$P" show upgrade-04
+has "...then the commit is the procedure's own: the ledgers commit" "$OUT" "so it is this procedure's own. Never undo it."
+lacks "...never an undo of it" "$OUT" "revert"
+same "the printed lines run (git add, commit)" "" "$(undo_lines "$OUT")"
+m "$P" run upgrade-04; rc_is "...then upgrade-04 runs" 0
+
+echo "== t_early_ledgers_committed_keep_the_gate"
+# upgrade-01's and upgrade-02's ledgers show only that a worktree was made and a dry run done: a
+# progress commit that swept them in (git add -A) neither hides a stamp the base carried (base) nor
+# one a teammate's older updater pushed to origin/main afterwards, brought in by a rebase (rebase) or
+# a merge (noff).
+UP="$WORK/relst" mk_project "$WORK/st21" 0.19.0
+P="$WORK/st21"; WT="$WORK/st21-upgrade"
+fx g -C "$(np "$P")" checkout -q -b stamped
+printf 'overwritten by the older updater\n' > "$P/app.txt"; stamp "$P"
+X21="$(git -C "$(np "$P")" rev-parse HEAD)"; fx g -C "$(np "$P")" checkout -q main
+m "$P" plan --source "$RELST_SRC" --scope repo
+fx g -C "$(np "$P")" worktree add -q --no-track -b sumela/upgrade-0.20.0 "$(np "$WT")" stamped >/dev/null
+m "$P" set prefix=sumela/ base=stamped "worktree=$WT"
+m "$P" record upgrade-01 done; rc_is "(base) (setup) upgrade-01 records" 0
+fx g -C "$(np "$WT")" add -A; fx g -C "$(np "$WT")" commit -qm "progress"
+has "(base) (setup) the progress commit holds upgrade-01's ledger" "$(git -C "$(np "$WT")" ls-tree --name-only "HEAD:./.sumela/migrations-applied" 2>/dev/null)" "upgrade-01@0.20.0"
+m "$P" run upgrade-02
+rc_is "(base) the stamp in the base, upgrade-01's ledger committed: run upgrade-02 still waits (exit 1)" 1
+has "(base) ...for the stamp's undo" "$OUT" "revert --no-commit -X no-renames $X21"
+m "$P" plan --scope repo
+has "(base) ...and plan notes it" "$OUT" "  note:  the upgrade worktree's VERSION v0.20.0 came from commit ${X21:0:12}"
+for v in rebase noff; do
+  UP="$WORK/relst" mk_project "$WORK/st22-$v" 0.19.0
+  P="$WORK/st22-$v"; WT="$WORK/st22-$v-upgrade"; MATE="$WORK/st22-$v-mate"; TGT=0.20.0; STEP_LOG=""
+  fx g init -q --bare "$(np "$WORK/st22-$v-origin.git")"
+  fx g -C "$(np "$P")" remote add origin "$(np "$WORK/st22-$v-origin.git")"
+  fx g -C "$(np "$P")" push -q origin main
+  m "$P" plan --source "$RELST_SRC" --scope repo
+  step_through "$P" upgrade-01 upgrade-02
+  same "($v) (setup) upgrade-01 and upgrade-02 went through" "" "$STEP_LOG"
+  fx g -C "$(np "$WT")" add -A; fx g -C "$(np "$WT")" commit -qm "progress"
+  fx g clone -q "$(np "$WORK/st22-$v-origin.git")" "$(np "$MATE")"
+  printf 'overwritten by the older updater\n' > "$MATE/app.txt"
+  stamp "$MATE" "a teammate's older SumelaOS updater: 0.20.0"
+  X22="$(git -C "$(np "$MATE")" rev-parse HEAD)"
+  fx g -C "$(np "$MATE")" push -q origin main
+  fx g -C "$(np "$WT")" fetch -q origin
+  if [ "$v" = rebase ]; then fx g -C "$(np "$WT")" rebase -q origin/main
+  else fx g -C "$(np "$WT")" merge -q --no-ff --no-edit origin/main; fi
+  m "$P" show upgrade-03
+  has "($v) a stamp from origin/main after a progress commit that swept in upgrade-01's and upgrade-02's ledgers: show upgrade-03 prints its undo" "$OUT" "revert --no-commit -X no-renames $X22"
+  m "$P" run upgrade-03
+  rc_is "($v) ...and run upgrade-03 waits (exit 1)" 1
+done
+
+echo "== t_stamp_merged_after_the_upgrade_commit"
+# A teammate's older updater's stamp on origin/main overwrote a fork of a SumelaOS script and changed
+# the project's app.txt. It reaches the upgrade branch by a merge after the branch's own VERSION
+# commit: (wip) upgrade-01..03 recorded, a commit without the ledgers, then git merge origin/main;
+# (nolog) the same with no branch reflog (core.logAllRefUpdates=false): only origin/main tells the
+# stamp from the branch's own; (pr) upgrade-07's commit with its ledgers is pushed, the host's
+# "Update branch" merges main into the pull request's branch, and the worktree pulls it. The merge is
+# TREESAME on VERSION to the branch, so git log's default walk sees only the branch's commit. The note
+# names the merge and prints the checkout that puts the upgrade's copies of the SumelaOS files it
+# took back (VERSION and app.txt stay); upgrade-07 verifies through the merge and that commit.
+for v in wip nolog pr; do
+  UP="$WORK/relsl" mk_project "$WORK/st23-$v" 0.19.0
+  P="$WORK/st23-$v"; WT="$WORK/st23-$v-upgrade"; MATE="$WORK/st23-$v-mate"; TGT=0.20.0; STEP_LOG=""
+  fx mkdir -p "$P/scripts"; printf 'fork update\n' > "$P/scripts/update.sh"
+  fx g -C "$(np "$P")" add -A; fx g -C "$(np "$P")" commit -qm "a fork of a SumelaOS script"
+  [ "$v" != nolog ] || fx g -C "$(np "$P")" config core.logAllRefUpdates false
+  fx g init -q --bare "$(np "$WORK/st23-$v-origin.git")"
+  fx g -C "$(np "$P")" remote add origin "$(np "$WORK/st23-$v-origin.git")"
+  fx g -C "$(np "$P")" push -q origin main
+  m "$P" plan --source "$SL_SRC" --scope repo
+  if [ "$v" = pr ]; then
+    ORDER=""; for id in $(pending_ids); do [ "$id" = upgrade-07 ] || ORDER="$ORDER $id"; done
+    # shellcheck disable=SC2086
+    step_through "$P" $ORDER
+    (fx cd "$WT" && fx g add -A && fx g commit -qm "chore(sumela): upgrade to v$TGT") >/dev/null
+    fx g -C "$(np "$WT")" push -q origin "HEAD:refs/heads/sumela/upgrade-$TGT"
+  else
+    step_through "$P" upgrade-01 upgrade-02 upgrade-03
+    (fx cd "$WT" && fx g add -A && fx g reset -q -- .sumela/migrations-applied && fx g commit -qm "work in progress") >/dev/null
+  fi
+  same "($v) (setup) the steps went through" "" "$STEP_LOG"
+  fx g clone -q "$(np "$WORK/st23-$v-origin.git")" "$(np "$MATE")"
+  printf 'upstream update\n' > "$MATE/scripts/update.sh"; printf 'app changed by the same commit\n' > "$MATE/app.txt"
+  stamp "$MATE" "a teammate's older SumelaOS updater: 0.20.0"
+  X23="$(git -C "$(np "$MATE")" rev-parse HEAD)"
+  fx g -C "$(np "$MATE")" push -q origin main
+  if [ "$v" = pr ]; then
+    fx g clone -q "$(np "$WORK/st23-$v-origin.git")" "$(np "$WORK/st23-$v-host")"
+    fx g -C "$(np "$WORK/st23-$v-host")" checkout -q "sumela/upgrade-$TGT"
+    fx g -C "$(np "$WORK/st23-$v-host")" merge -q --no-ff --no-edit origin/main
+    fx g -C "$(np "$WORK/st23-$v-host")" push -q origin "sumela/upgrade-$TGT"
+    fx g -C "$(np "$WT")" pull -q --ff-only origin "sumela/upgrade-$TGT"
+    NEXT=upgrade-07
+  else
+    fx g -C "$(np "$WT")" fetch -q origin
+    fx g -C "$(np "$WT")" merge -q --no-ff --no-edit origin/main
+    NEXT=upgrade-04
+  fi
+  M23="$(git -C "$(np "$WT")" rev-parse HEAD)"; M23P="$(git -C "$(np "$WT")" rev-parse HEAD^1)"
+  same "($v) (setup) the merge took the stamp's copy of the forked script" "upstream update" "$(cat "$WT/scripts/update.sh")"
+  m "$P" show "$NEXT"
+  SOUT="$OUT"
+  has "($v) a stamp merged in after the branch's own VERSION commit: show $NEXT names it and the merge" "$SOUT" "the upgrade branch took in commit ${X23:0:12} with merge ${M23:0:12}, made when the branch was at v0.20.0 already"
+  has "($v) ...and prints the checkout of the upgrade's copies from the merge's first parent" "$SOUT" "--literal-pathspecs checkout --no-overlay $M23P --pathspec-from-file="
+  lacks "($v) ...never a revert (it would take VERSION and the upgrade back)" "$SOUT" "revert"
+  RESTORE="$(tr '\000' '\n' < "$P/.sumela/.upgrade/unstamp-restore.txt" 2>/dev/null)"
+  has "($v) ...the forked script among the files put back" "$RESTORE" "scripts/update.sh"
+  lacks "($v) ...not the project's app.txt" "$RESTORE" "app.txt"
+  lacks "($v) ...nor VERSION" "$RESTORE" ".sumela/VERSION"
+  if [ "$v" = pr ]; then
+    has "(pr) ...every ledger committed: then push, as upgrade-07 says" "$SOUT" "Then push it as upgrade-07 says, and verify upgrade-07 again."
+    m "$P" verify upgrade-07; rc_is "(pr) verify upgrade-07 waits for it (exit 1)" 1
+    m "$P" plan --scope repo
+    has "(pr) ...and plan notes it" "$OUT" "  note:  the upgrade branch took in commit ${X23:0:12}"
+  else
+    lacks "($v) ...not the push: steps are pending" "$SOUT" "push it as upgrade-07 says"
+    m "$P" run upgrade-04; rc_is "($v) run upgrade-04 waits for it (exit 1)" 1
+  fi
+  if [ "$v" = wip ]; then
+    printf 'a local edit\n' > "$WT/scripts/update.sh"
+    m "$P" show upgrade-04
+    has "(wip) a file to put back holds uncommitted changes: the note names it" "$OUT" "Some of them hold uncommitted changes, which putting them back would overwrite: scripts/update.sh"
+    lacks "(wip) ...and prints no checkout over them" "$OUT" "checkout --no-overlay"
+    fx g -C "$(np "$WT")" checkout -q -- scripts/update.sh
+  fi
+  same "($v) the printed lines run (checkout, commit)" "" "$(undo_lines "$SOUT")"
+  same "($v) ...the fork is back" "fork update" "$(cat "$WT/scripts/update.sh")"
+  same "($v) ...VERSION stays at the target" 0.20.0 "$(tr -d '\r\n' < "$WT/.sumela/VERSION")"
+  same "($v) ...and app.txt keeps that commit's change" "app changed by the same commit" "$(cat "$WT/app.txt")"
+  if [ "$v" = pr ]; then
+    m "$P" verify upgrade-07; rc_is "(pr) ...then upgrade-07 verifies, through the merge and that commit" 0
+    m "$P" record upgrade-07 done; rc_is "(pr) ...and records" 0
+  else
+    m "$P" show upgrade-04
+    has "($v) ...then the branch's own commit gets the ledgers commit" "$OUT" "so it is this procedure's own. Never undo it."
+    same "($v) the printed lines run (git add, commit)" "" "$(undo_lines "$OUT")"
+    m "$P" run upgrade-04; rc_is "($v) ...then upgrade-04 runs" 0
+  fi
+done
+
+echo "== t_stamp_undo_keeps_paths_gone_from_head"
+# The stamp commit in the base also changed app.txt and added notes.txt; a later project commit,
+# before the worktree is cut, deletes notes.txt (del) or renames app.txt to app2.txt (rename). A
+# path HEAD no longer holds is removed after the revert, never named to the checkout (which would
+# stop as a whole and restore none); the revert detects no rename. Every project path stays as
+# committed.
+for v in del rename; do
+  P="$WORK/st24-$v"; WT="$WORK/st24-$v-wt"
+  UP="$WORK/relst" mk_project "$P" 0.19.0
+  printf 'line1\nline2\nline3\nline4\nline5\n' > "$P/app.txt"
+  fx g -C "$(np "$P")" add -A; fx g -C "$(np "$P")" commit -qm "app"
+  fx g -C "$(np "$P")" checkout -q -b stamped
+  printf 'line1\nline2 CHANGED WITH THE STAMP\nline3\nline4\nline5\n' > "$P/app.txt"
+  printf 'project notes added with the stamp\n' > "$P/notes.txt"; fx g -C "$(np "$P")" add notes.txt
+  stamp "$P"
+  case "$v" in
+    del) fx g -C "$(np "$P")" rm -q notes.txt; fx g -C "$(np "$P")" commit -qm "drop the notes"; GONE=notes.txt; F24=app.txt ;;
+    rename) fx g -C "$(np "$P")" mv app.txt app2.txt; fx g -C "$(np "$P")" commit -qm "rename app.txt"; GONE=app.txt; F24=app2.txt ;;
+  esac
+  fx g -C "$(np "$P")" checkout -q main
+  m "$P" plan --source "$RELST_SRC" --scope repo
+  fx g -C "$(np "$P")" worktree add -q --no-track -b sumela/upgrade-0.20.0 "$(np "$WT")" stamped >/dev/null
+  m "$P" set prefix=sumela/ base=stamped "worktree=$WT"; SETOUT="$OUT"
+  has "($v) the undo removes a kept path HEAD no longer holds" "$SETOUT" "--literal-pathspecs rm -q -f --ignore-unmatch --pathspec-from-file="
+  has "($v) ...$GONE among them" "$(tr '\000' '\n' < "$P/.sumela/.upgrade/unstamp-absent.txt" 2>/dev/null)" "$GONE"
+  lacks "($v) ...which the checkout's list no longer names" "$(tr '\000' '\n' < "$P/.sumela/.upgrade/unstamp-keep.txt" 2>/dev/null)" "$GONE"
+  has "($v) ...and the revert detects no rename" "$SETOUT" "revert --no-commit -X no-renames"
+  L24="$(undo_lines "$SETOUT")"
+  if [ "$v" = del ]; then same "(del) the printed lines run" "" "$L24"
+  else
+    lacks "(rename) the printed lines after the revert (which stops on app.txt) run" "$L24" "checkout"
+    lacks "(rename) ...the removal too" "$L24" " rm "
+    lacks "(rename) ...and the commit" "$L24" "commit -m"
+  fi
+  same "($v) ...$F24 keeps the stamp commit's change" "line2 CHANGED WITH THE STAMP" "$(sed -n 2p "$WT/$F24" 2>/dev/null)"
+  if [ "$v" = del ]; then
+    if [ ! -e "$WT/notes.txt" ]; then ok "(del) ...notes.txt, deleted by a later commit, stays gone"; else bad "(del) ...notes.txt, deleted by a later commit, stays gone"; fi
+  else
+    same "(rename) ...notes.txt, which that commit added, stays" "project notes added with the stamp" "$(cat "$WT/notes.txt" 2>/dev/null)"
+    if [ ! -e "$WT/app.txt" ]; then ok "(rename) ...and app.txt stays renamed"; else bad "(rename) ...and app.txt stays renamed"; fi
+  fi
+  same "($v) ...the worktree is at v0.19.0 again" 0.19.0 "$(tr -d '\r\n' < "$WT/.sumela/VERSION")"
+  same "($v) ...and the undo is committed" "" "$(git -C "$(np "$WT")" status --porcelain --untracked-files=no)"
+done
+
+echo "== t_reflog_missing_another_ref_holds_the_stamp"
+# No branch reflog (core.logAllRefUpdates=false). A teammate's older updater's stamp on origin/main
+# reaches the upgrade branch by a fast-forward (ff) or a merge (noff); main, the recorded base, does
+# not hold it. A ref other than the upgrade branch's own holds it: the undo, with the ledgers commit
+# as the other reading, never "Never undo it".
+for v in ff noff; do
+  UP="$WORK/relst" mk_project "$WORK/st25-$v" 0.19.0
+  P="$WORK/st25-$v"; WT="$WORK/st25-$v-upgrade"; MATE="$WORK/st25-$v-mate"; TGT=0.20.0; STEP_LOG=""
+  fx g -C "$(np "$P")" config core.logAllRefUpdates false
+  fx g init -q --bare "$(np "$WORK/st25-$v-origin.git")"
+  fx g -C "$(np "$P")" remote add origin "$(np "$WORK/st25-$v-origin.git")"
+  fx g -C "$(np "$P")" push -q origin main
+  m "$P" plan --source "$RELST_SRC" --scope repo
+  step_through "$P" upgrade-01 upgrade-02
+  same "($v) (setup) upgrade-01 and upgrade-02 went through" "" "$STEP_LOG"
+  fx g clone -q "$(np "$WORK/st25-$v-origin.git")" "$(np "$MATE")"
+  printf 'overwritten by the older updater\n' > "$MATE/app.txt"
+  stamp "$MATE" "a teammate's older SumelaOS updater: 0.20.0"
+  X25="$(git -C "$(np "$MATE")" rev-parse HEAD)"
+  fx g -C "$(np "$MATE")" push -q origin main
+  fx g -C "$(np "$WT")" fetch -q origin
+  if [ "$v" = ff ]; then fx g -C "$(np "$WT")" merge -q --ff-only origin/main
+  else fx g -C "$(np "$WT")" merge -q --no-ff --no-edit origin/main; fi
+  same "($v) (setup) the upgrade branch has no reflog" "0" "$(git -C "$(np "$WT")" log -g --format=%gs "refs/heads/sumela/upgrade-$TGT" -- 2>/dev/null | wc -l | tr -d ' ')"
+  m "$P" show upgrade-03
+  SOUT="$OUT"
+  has "($v) no reflog, origin/main holding the stamp: show upgrade-03 prints its undo" "$SOUT" "revert --no-commit -X no-renames $X25"
+  lacks "($v) ...never 'this procedure's own'" "$SOUT" "Never undo it"
+  has "($v) ...saying it came into the branch" "$SOUT" "the branch's reflog shows no commit of it made there"
+done
+
+echo "== t_undo_and_mid_commits_leave_upgrade07_unverified"
+# upgrade-07's verify reads the subjects of the first-parent commits from the one that last carried
+# upgrade-06's ledger to HEAD. Neither the undo commit (undo) nor a ledgers commit made mid-procedure
+# (mid) says "upgrade to v0.20.0": with upgrade-02..06 then recorded and nothing else committed,
+# upgrade-07 neither verifies nor records.
+same "the synthetic upgrade-07's verify is the shipped one" \
+  "$(LC_ALL=C sed -n '/^id: upgrade-07$/,/^```$/s/^verify: //p' "$REPO_ROOT/scripts/sumela-migrations/upgrade.md")" \
+  "$(LC_ALL=C sed -n '/^id: upgrade-07$/,/^```$/s/^verify: //p' "$GEN/upgrade.md")"
+UP="$WORK/relst" mk_project "$WORK/st26" 0.19.0
+P="$WORK/st26"; WT="$WORK/st26-upgrade"; TGT=0.20.0; STEP_LOG=""
+fx g -C "$(np "$P")" checkout -q -b stamped
+printf 'app changed by the same commit\n' > "$P/app.txt"; stamp "$P"; fx g -C "$(np "$P")" checkout -q main
+m "$P" plan --source "$RELST_SRC" --scope repo
+fx g -C "$(np "$P")" worktree add -q --no-track -b sumela/upgrade-0.20.0 "$(np "$WT")" stamped >/dev/null
+m "$P" set prefix=sumela/ base=stamped "worktree=$WT"; SETOUT="$OUT"
+m "$P" record upgrade-01 done; rc_is "(undo) (setup) upgrade-01 records" 0
+same "(undo) (setup) the printed undo lines run" "" "$(undo_lines "$SETOUT")"
+lacks "(undo) the undo commit's subject does not say upgrade to v0.20.0" "$(git -C "$(np "$WT")" log -1 --format=%s)" "upgrade to v0.20.0"
+step_through "$P" upgrade-02 upgrade-03 upgrade-04 upgrade-05 upgrade-06 0.20.0-01
+same "(undo) (setup) upgrade-02 to upgrade-06 went through, left uncommitted" "" "$STEP_LOG"
+m "$P" verify upgrade-07; rc_is "(undo) upgrade-07 does not verify on the undo commit (exit 3)" 3
+m "$P" record upgrade-07 done; rc_is "(undo) ...nor records (exit 3)" 3
+UP="$WORK/relst" mk_project "$WORK/st27" 0.19.0
+P="$WORK/st27"; WT="$WORK/st27-upgrade"; TGT=0.20.0; STEP_LOG=""
+m "$P" plan --source "$RELST_SRC" --scope repo
+step_through "$P" upgrade-01 upgrade-02 upgrade-03
+same "(mid) (setup) upgrade-01 to upgrade-03 went through" "" "$STEP_LOG"
+(fx cd "$WT" && fx g add -A && fx g reset -q -- .sumela/migrations-applied && fx g commit -qm "work in progress") >/dev/null
+m "$P" run upgrade-04
+ROUT="$OUT"
+has "(mid) the ledgers commit made mid-procedure has a subject without upgrade to v0.20.0" "$ROUT" "commit -m \"chore(sumela): ledgers of the upgrade steps so far (v0.20.0)\""
+lacks "(mid) ...and no rule to keep that phrase" "$ROUT" "keep upgrade to v0.20.0 in the subject"
+same "(mid) the printed lines run (git add, commit)" "" "$(undo_lines "$ROUT")"
+step_through "$P" upgrade-04 upgrade-05 upgrade-06 0.20.0-01
+same "(mid) (setup) upgrade-04 to upgrade-06 went through, left uncommitted" "" "$STEP_LOG"
+m "$P" verify upgrade-07; rc_is "(mid) upgrade-07 does not verify on the ledgers commit (exit 3)" 3
+m "$P" record upgrade-07 done; rc_is "(mid) ...nor records (exit 3)" 3
+
+echo "== t_stamp_rebased_under_the_upgrade_commit"
+# upgrade-07's commit, with its ledgers, is pushed; then a teammate's older updater's stamp on
+# origin/main overwrites the project's fork of a SumelaOS script and changes app.txt. The worktree
+# takes origin/main by git pull --rebase (as after the host's "Update with rebase"): the stamp sits
+# under the replayed upgrade commit, which carries the ledgers. (rb) The branch's reflog shows the
+# branch before the rebase, at the target: the note names the stamp and prints the checkout of the
+# upgrade's copies from that commit (VERSION, the ledgers and app.txt stay); upgrade-07 waits for it,
+# then verifies and records. (rbnolog) Without a reflog (core.logAllRefUpdates=false) the runner
+# cannot tell the upgrade's copies: it names the files for the user to decide, and nothing waits.
+for v in rb rbnolog; do
+  UP="$WORK/relsl" mk_project "$WORK/st30-$v" 0.19.0
+  P="$WORK/st30-$v"; WT="$WORK/st30-$v-upgrade"; MATE="$WORK/st30-$v-mate"; TGT=0.20.0; STEP_LOG=""
+  fx mkdir -p "$P/scripts"; printf 'fork update\n' > "$P/scripts/update.sh"
+  fx g -C "$(np "$P")" add -A; fx g -C "$(np "$P")" commit -qm "a fork of a SumelaOS script"
+  [ "$v" != rbnolog ] || fx g -C "$(np "$P")" config core.logAllRefUpdates false
+  fx g init -q --bare "$(np "$WORK/st30-$v-origin.git")"
+  fx g -C "$(np "$P")" remote add origin "$(np "$WORK/st30-$v-origin.git")"
+  fx g -C "$(np "$P")" push -q origin main
+  m "$P" plan --source "$SL_SRC" --scope repo
+  ORDER=""; for id in $(pending_ids); do [ "$id" = upgrade-07 ] || ORDER="$ORDER $id"; done
+  # shellcheck disable=SC2086
+  step_through "$P" $ORDER
+  (fx cd "$WT" && fx g add -A && fx g commit -qm "chore(sumela): upgrade to v$TGT") >/dev/null
+  fx g -C "$(np "$WT")" push -q origin "HEAD:refs/heads/sumela/upgrade-$TGT"
+  same "($v) (setup) the steps went through" "" "$STEP_LOG"
+  PRE30="$(git -C "$(np "$WT")" rev-parse HEAD)"
+  fx g clone -q "$(np "$WORK/st30-$v-origin.git")" "$(np "$MATE")"
+  printf 'upstream update\n' > "$MATE/scripts/update.sh"; printf 'app changed by the same commit\n' > "$MATE/app.txt"
+  stamp "$MATE" "a teammate's older SumelaOS updater: 0.20.0"
+  X30="$(git -C "$(np "$MATE")" rev-parse HEAD)"
+  fx g -C "$(np "$MATE")" push -q origin main
+  fx g -C "$(np "$WT")" pull -q --rebase origin main
+  same "($v) (setup) the rebase put the stamp's copy of the forked script under the upgrade commit" "upstream update" "$(cat "$WT/scripts/update.sh")"
+  m "$P" show upgrade-07
+  SOUT="$OUT"
+  lacks "($v) ...never a revert (it would take VERSION and the upgrade back)" "$SOUT" "revert"
+  if [ "$v" = rb ]; then
+    has "(rb) show upgrade-07 names the stamp and the branch before the rebase" "$SOUT" "the upgrade branch took in commit ${X30:0:12} by a rebase or a fast-forward, made when the branch was at v0.20.0 already (its reflog shows it at ${PRE30:0:12} before)"
+    has "(rb) ...and prints the checkout of the upgrade's copies from that commit" "$SOUT" "--literal-pathspecs checkout --no-overlay $PRE30 --pathspec-from-file="
+    RESTORE="$(tr '\000' '\n' < "$P/.sumela/.upgrade/unstamp-restore.txt" 2>/dev/null)"
+    has "(rb) ...the forked script among the files put back" "$RESTORE" "scripts/update.sh"
+    lacks "(rb) ...not the project's app.txt" "$RESTORE" "app.txt"
+    lacks "(rb) ...nor VERSION" "$RESTORE" ".sumela/VERSION"
+    has "(rb) ...upgrade-07's commit is made, every ledger committed: then push" "$SOUT" "Then push it as upgrade-07 says, and verify upgrade-07 again."
+    m "$P" verify upgrade-07; rc_is "(rb) verify upgrade-07 waits for it (exit 1)" 1
+    m "$P" record upgrade-07 done; rc_is "(rb) ...and so does its record (exit 1)" 1
+    same "(rb) the printed lines run (checkout, commit)" "" "$(undo_lines "$SOUT")"
+    same "(rb) ...the fork is back" "fork update" "$(cat "$WT/scripts/update.sh")"
+    same "(rb) ...VERSION stays at the target" 0.20.0 "$(tr -d '\r\n' < "$WT/.sumela/VERSION")"
+    same "(rb) ...and app.txt keeps that commit's change" "app changed by the same commit" "$(cat "$WT/app.txt")"
+    m "$P" verify upgrade-07; rc_is "(rb) ...then upgrade-07 verifies" 0
+    m "$P" record upgrade-07 done; rc_is "(rb) ...and records" 0
+  else
+    has "(rbnolog) without a reflog, show upgrade-07 names the stamp as a note" "$SOUT" "note: the upgrade branch took in commit ${X30:0:12} by a rebase or a fast-forward, and its reflog does not show the branch before that"
+    has "(rbnolog) ...and the files only the user can decide" "$SOUT" "The runner cannot tell which of scripts/update.sh held a fork the upgrade kept"
+    lacks "(rbnolog) ...with no checkout of its own" "$SOUT" "checkout --no-overlay"
+    m "$P" verify upgrade-07; rc_is "(rbnolog) ...and nothing waits: upgrade-07 verifies (exit 0)" 0
+    m "$P" plan --scope repo
+    has "(rbnolog) plan notes it" "$OUT" "  note:  the upgrade branch took in commit ${X30:0:12}"
+  fi
+done
+
+echo "== t_stamp_after_upgrade07_recorded_holds_back_the_merge"
+# upgrade-07's commit is made, pushed and recorded: plan says to merge the upgrade pull request.
+# Then a teammate's older updater's stamp on origin/main, which overwrote the project's fork of a
+# SumelaOS script, reaches the upgrade branch: (mg) the host's "Update branch" merges main into the
+# pull request's branch and the worktree pulls it; (rb) the worktree takes origin/main by git pull
+# --rebase. plan's note prints the put-back, which upgrade-07's verify waits for, so plan's last line
+# says to settle that note first, never to merge (the merge would carry the overwritten fork, and the
+# merged upgrade retires the state the put-back needs). Once the put-back is committed, plan says to
+# merge again. (rbnolog) Without a reflog the note only names the files for the user to decide:
+# nothing waits, and plan's last line still says to merge.
+for v in mg rb rbnolog; do
+  UP="$WORK/relsl" mk_project "$WORK/st40-$v" 0.19.0
+  P="$WORK/st40-$v"; WT="$WORK/st40-$v-upgrade"; MATE="$WORK/st40-$v-mate"; TGT=0.20.0; STEP_LOG=""
+  fx mkdir -p "$P/scripts"; printf 'fork update\n' > "$P/scripts/update.sh"
+  fx g -C "$(np "$P")" add -A; fx g -C "$(np "$P")" commit -qm "a fork of a SumelaOS script"
+  [ "$v" != rbnolog ] || fx g -C "$(np "$P")" config core.logAllRefUpdates false
+  fx g init -q --bare "$(np "$WORK/st40-$v-origin.git")"
+  fx g -C "$(np "$P")" remote add origin "$(np "$WORK/st40-$v-origin.git")"
+  fx g -C "$(np "$P")" push -q origin main
+  m "$P" plan --source "$SL_SRC" --scope repo
+  # shellcheck disable=SC2046
+  step_through "$P" $(pending_ids)
+  same "($v) (setup) the steps went through, upgrade-07 recorded" "" "$STEP_LOG"
+  fx g -C "$(np "$WT")" push -q origin "HEAD:refs/heads/sumela/upgrade-$TGT"
+  m "$P" plan --scope repo
+  has "($v) (setup) plan says to merge the upgrade pull request" "$OUT" "  every repo step is recorded: merge the upgrade pull request"
+  fx g clone -q "$(np "$WORK/st40-$v-origin.git")" "$(np "$MATE")"
+  printf 'upstream update\n' > "$MATE/scripts/update.sh"
+  stamp "$MATE" "a teammate's older SumelaOS updater: 0.20.0"
+  X40="$(git -C "$(np "$MATE")" rev-parse HEAD)"
+  fx g -C "$(np "$MATE")" push -q origin main
+  if [ "$v" = mg ]; then
+    fx g clone -q "$(np "$WORK/st40-$v-origin.git")" "$(np "$WORK/st40-$v-host")"
+    fx g -C "$(np "$WORK/st40-$v-host")" checkout -q "sumela/upgrade-$TGT"
+    fx g -C "$(np "$WORK/st40-$v-host")" merge -q --no-ff --no-edit origin/main
+    fx g -C "$(np "$WORK/st40-$v-host")" push -q origin "sumela/upgrade-$TGT"
+    fx g -C "$(np "$WT")" pull -q --ff-only origin "sumela/upgrade-$TGT"
+  else
+    fx g -C "$(np "$WT")" pull -q --rebase origin main
+  fi
+  same "($v) (setup) the branch took the stamp's copy of the forked script" "upstream update" "$(cat "$WT/scripts/update.sh")"
+  m "$P" plan --scope repo
+  POUT="$OUT"
+  has "($v) a stamp taken in after upgrade-07 was recorded: plan notes it" "$POUT" "  note:  the upgrade branch took in commit ${X40:0:12}"
+  if [ "$v" = rbnolog ]; then
+    has "(rbnolog) ...naming the files only the user can decide" "$POUT" "The runner cannot tell which of scripts/update.sh held a fork the upgrade kept"
+    m "$P" verify upgrade-07; rc_is "(rbnolog) ...nothing waits: upgrade-07 verifies (exit 0)" 0
+    has "(rbnolog) ...so plan still says to merge the upgrade pull request" "$POUT" "  every repo step is recorded: merge the upgrade pull request"
+    lacks "(rbnolog) ...and holds nothing back" "$POUT" "not ready to merge"
+  else
+    has "($v) ...and prints the put-back" "$POUT" "--literal-pathspecs checkout --no-overlay "
+    m "$P" verify upgrade-07; rc_is "($v) ...which upgrade-07's verify waits for (exit 1)" 1
+    has "($v) ...so plan's last line says to settle the note first" "$POUT" "  not ready to merge: settle the note above first, then run plan again"
+    lacks "($v) ...never to merge the upgrade pull request" "$POUT" "merge the upgrade pull request"
+    same "($v) the printed lines run (checkout, commit)" "" "$(undo_lines "$POUT")"
+    same "($v) ...the fork is back" "fork update" "$(cat "$WT/scripts/update.sh")"
+    m "$P" verify upgrade-07; rc_is "($v) ...then upgrade-07 verifies" 0
+    m "$P" plan --scope repo
+    has "($v) ...and plan says to merge the upgrade pull request again" "$OUT" "  every repo step is recorded: merge the upgrade pull request"
+    lacks "($v) ...with nothing held back" "$OUT" "not ready to merge"
+  fi
+done
+
+echo "== t_stamp_put_back_keeps_the_base_edits"
+# A stamp merged into the upgrade branch after the upgrade's own commit; before the stamp, the base
+# had changed a file the stamp then overwrote. (edit) A teammate extended the project's fork of a
+# SumelaOS script, which the upgrade had kept as it was: the put-back takes the copy from before the
+# stamp, the teammate's line included, never the branch's older fork. (mirror) A teammate added
+# project text outside an IDE mirror's marked block, and the stamp rewrote only the block (and the
+# forked prompt), before upgrade-05 re-synced the mirrors: the prompt comes back from the merge's
+# first parent, the mirror from before the stamp, the teammate's text included. (both) The upgrade
+# had changed that fork too, and the merge's conflict was settled with the stamp's side: no line
+# puts it back, the note shows both copies for the user to combine, and nothing waits.
+MB31='<!-- SUMELA-MIRROR:BEGIN -->'; ME31='<!-- SUMELA-MIRROR:END -->'
+mirror_doc31() { printf '%s\n%s\n%s\n%s\nwrapper bottom\n' "$1" "$MB31" "$2" "$ME31"; }
+for v in edit mirror both; do
+  UP="$WORK/relsl" mk_project "$WORK/st31-$v" 0.19.0
+  P="$WORK/st31-$v"; WT="$WORK/st31-$v-upgrade"; MATE="$WORK/st31-$v-mate"; TGT=0.20.0; STEP_LOG=""
+  if [ "$v" = mirror ]; then
+    printf 'fork prompt\n' > "$P/.sumela/sumela-prompt.md"
+    printf '# IDE mirrors\n./MIRROR.md   # the IDE entry point\n' > "$P/.sumela/mirrors.conf"
+    mirror_doc31 "wrapper top" "fork prompt" > "$P/MIRROR.md"
+  else
+    fx mkdir -p "$P/scripts"; printf 'fork update\n' > "$P/scripts/update.sh"
+  fi
+  fx g -C "$(np "$P")" add -A; fx g -C "$(np "$P")" commit -qm "the project's forks"
+  fx g init -q --bare "$(np "$WORK/st31-$v-origin.git")"
+  fx g -C "$(np "$P")" remote add origin "$(np "$WORK/st31-$v-origin.git")"
+  fx g -C "$(np "$P")" push -q origin main
+  m "$P" plan --source "$SL_SRC" --scope repo
+  if [ "$v" = mirror ]; then
+    step_through "$P" upgrade-01 upgrade-02 upgrade-03
+    (fx cd "$WT" && fx g add -A && fx g reset -q -- .sumela/migrations-applied && fx g commit -qm "work in progress") >/dev/null
+  else
+    ORDER=""; for id in $(pending_ids); do [ "$id" = upgrade-07 ] || ORDER="$ORDER $id"; done
+    # shellcheck disable=SC2086
+    step_through "$P" $ORDER
+    [ "$v" != both ] || printf 'fork update\nmerged by the upgrade\n' > "$WT/scripts/update.sh"
+    (fx cd "$WT" && fx g add -A && fx g commit -qm "chore(sumela): upgrade to v$TGT") >/dev/null
+  fi
+  same "($v) (setup) the steps went through" "" "$STEP_LOG"
+  fx g clone -q "$(np "$WORK/st31-$v-origin.git")" "$(np "$MATE")"
+  if [ "$v" = mirror ]; then
+    mirror_doc31 "wrapper top + project instructions a teammate added" "fork prompt" > "$MATE/MIRROR.md"
+    fx g -C "$(np "$MATE")" commit -qam "docs: our IDE instructions"
+    printf 'upstream prompt\n' > "$MATE/.sumela/sumela-prompt.md"
+    mirror_doc31 "wrapper top + project instructions a teammate added" "upstream prompt" > "$MATE/MIRROR.md"
+  else
+    printf 'a line a teammate added\nfork update\n' > "$MATE/scripts/update.sh"
+    fx g -C "$(np "$MATE")" commit -qam "extend our fork of update.sh"
+    printf 'upstream update\n' > "$MATE/scripts/update.sh"
+  fi
+  printf 'app changed by the same commit\n' > "$MATE/app.txt"
+  stamp "$MATE" "a teammate's older SumelaOS updater: 0.20.0"
+  X31="$(git -C "$(np "$MATE")" rev-parse HEAD)"; XP31="$(git -C "$(np "$MATE")" rev-parse HEAD^1)"
+  fx g -C "$(np "$MATE")" push -q origin main
+  fx g -C "$(np "$WT")" fetch -q origin
+  if [ "$v" = both ]; then
+    g -C "$(np "$WT")" merge -q --no-ff --no-edit origin/main > /dev/null 2>&1
+    fx g -C "$(np "$WT")" checkout -q --theirs -- scripts/update.sh
+    fx g -C "$(np "$WT")" add -- scripts/update.sh
+    fx g -C "$(np "$WT")" commit -q --no-edit
+  else
+    fx g -C "$(np "$WT")" merge -q --no-ff --no-edit origin/main
+  fi
+  M31="$(git -C "$(np "$WT")" rev-parse HEAD)"; M31P="$(git -C "$(np "$WT")" rev-parse HEAD^1)"
+  NEXT=upgrade-07; [ "$v" != mirror ] || NEXT=upgrade-04
+  m "$P" show "$NEXT"
+  SOUT="$OUT"
+  lacks "($v) ...never a revert" "$SOUT" "revert"
+  case "$v" in
+    edit)
+      has "(edit) show upgrade-07 names the stamp and the merge" "$SOUT" "the upgrade branch took in commit ${X31:0:12} with merge ${M31:0:12}"
+      has "(edit) ...and puts back the copy from before the stamp, which holds the base's edit" "$SOUT" "--literal-pathspecs checkout --no-overlay $XP31 --pathspec-from-file="
+      lacks "(edit) ...never the branch's older fork from the merge's first parent" "$SOUT" "checkout --no-overlay $M31P"
+      has "(edit) ...the forked script among those files" "$(tr '\000' '\n' < "$P/.sumela/.upgrade/unstamp-restore-parent.txt" 2>/dev/null)" "scripts/update.sh"
+      same "(edit) the printed lines run (checkout, commit)" "" "$(undo_lines "$SOUT")"
+      same "(edit) ...the fork is back with the teammate's line" "a line a teammate added|fork update|" "$(tr '\n' '|' < "$WT/scripts/update.sh")"
+      same "(edit) ...app.txt keeps that commit's change" "app changed by the same commit" "$(cat "$WT/app.txt")"
+      m "$P" verify upgrade-07; rc_is "(edit) ...then upgrade-07 verifies" 0 ;;
+    mirror)
+      has "(mirror) show upgrade-04 names the stamp and the merge" "$SOUT" "the upgrade branch took in commit ${X31:0:12} with merge ${M31:0:12}"
+      has "(mirror) ...puts the forked prompt back from the merge's first parent" "$(tr '\000' '\n' < "$P/.sumela/.upgrade/unstamp-restore.txt" 2>/dev/null)" ".sumela/sumela-prompt.md"
+      has "(mirror) ...and the mirror from before the stamp" "$(tr '\000' '\n' < "$P/.sumela/.upgrade/unstamp-restore-parent.txt" 2>/dev/null)" "MIRROR.md"
+      same "(mirror) the printed lines run (two checkouts, commit)" "" "$(undo_lines "$SOUT")"
+      same "(mirror) ...the teammate's text outside the block stays" "wrapper top + project instructions a teammate added" "$(sed -n 1p "$WT/MIRROR.md")"
+      same "(mirror) ...the prompt is the fork again" "fork prompt" "$(cat "$WT/.sumela/sumela-prompt.md")"
+      same "(mirror) ...VERSION stays at the target" 0.20.0 "$(tr -d '\r\n' < "$WT/.sumela/VERSION")" ;;
+    both)
+      has "(both) show upgrade-07 names the stamp as a note" "$SOUT" "note: the upgrade branch took in commit ${X31:0:12} with merge ${M31:0:12}"
+      has "(both) ...and the file both sides changed, for the user to combine" "$SOUT" "Both the upgrade and the base changed scripts/update.sh before that commit, so no line puts them back"
+      lacks "(both) ...with no checkout" "$SOUT" "checkout --no-overlay"
+      m "$P" verify upgrade-07; rc_is "(both) ...and nothing waits: upgrade-07 verifies (exit 0)" 0 ;;
+  esac
+done
+
+echo "== t_rebased_own_commit_is_not_a_stamp"
+# The upgrade's own commit U (its write to line 1 of the forked scripts/update.sh, and VERSION) was
+# made without the ledgers, which the runner's note then had committed; both pushed. A teammate
+# changes line 5 of that file on main; the host's "Update with rebase" replays both onto main. The
+# worktree then pulls: (mg) by a merge, (rb) by a rebase. The replayed commit raised VERSION without
+# a ledger, but its copy is the upgrade's own change rebased: no note, nothing waits, both lines stay.
+for v in mg rb; do
+  UP="$WORK/relsl" mk_project "$WORK/st32-$v" 0.19.0
+  P="$WORK/st32-$v"; WT="$WORK/st32-$v-upgrade"; MATE="$WORK/st32-$v-mate"; HOST="$WORK/st32-$v-host"; TGT=0.20.0; STEP_LOG=""
+  fx mkdir -p "$P/scripts"; printf 'l1\nl2\nl3\nl4\nl5\n' > "$P/scripts/update.sh"
+  fx g -C "$(np "$P")" add -A; fx g -C "$(np "$P")" commit -qm "a fork of a SumelaOS script"
+  fx g init -q --bare "$(np "$WORK/st32-$v-origin.git")"
+  fx g -C "$(np "$P")" remote add origin "$(np "$WORK/st32-$v-origin.git")"
+  fx g -C "$(np "$P")" push -q origin main
+  m "$P" plan --source "$SL_SRC" --scope repo
+  ORDER=""; for id in $(pending_ids); do [ "$id" = upgrade-07 ] || ORDER="$ORDER $id"; done
+  # shellcheck disable=SC2086
+  step_through "$P" $ORDER
+  printf 'l1 merged by the upgrade\nl2\nl3\nl4\nl5\n' > "$WT/scripts/update.sh"
+  (fx cd "$WT" && fx g add -A && fx g reset -q -- .sumela/migrations-applied && fx g commit -qm "chore(sumela): upgrade to v$TGT") >/dev/null
+  m "$P" show upgrade-07
+  same "($v) (setup) the runner's ledgers commit lines run" "" "$(undo_lines "$OUT")"
+  fx g -C "$(np "$WT")" push -q origin "HEAD:refs/heads/sumela/upgrade-$TGT"
+  same "($v) (setup) the steps went through" "" "$STEP_LOG"
+  fx g clone -q "$(np "$WORK/st32-$v-origin.git")" "$(np "$MATE")"
+  printf 'l1\nl2\nl3\nl4\nl5 changed by the teammate\n' > "$MATE/scripts/update.sh"
+  fx g -C "$(np "$MATE")" commit -qam "tune our update.sh"; fx g -C "$(np "$MATE")" push -q origin main
+  fx g clone -q "$(np "$WORK/st32-$v-origin.git")" "$(np "$HOST")"; fx g -C "$(np "$HOST")" checkout -q "sumela/upgrade-$TGT"
+  fx g -C "$(np "$HOST")" rebase -q origin/main; fx g -C "$(np "$HOST")" push -q -f origin "sumela/upgrade-$TGT"
+  if [ "$v" = mg ]; then fx g -C "$(np "$WT")" pull -q --no-rebase --no-edit origin "sumela/upgrade-$TGT"
+  else fx g -C "$(np "$WT")" pull -q --rebase origin "sumela/upgrade-$TGT"; fi
+  same "($v) (setup) the pull keeps both changes" "l1 merged by the upgrade|l2|l3|l4|l5 changed by the teammate|" "$(tr '\n' '|' < "$WT/scripts/update.sh")"
+  m "$P" show upgrade-07
+  lacks "($v) the upgrade's own commit, replayed by the host: no note names it" "$OUT" "took in commit"
+  lacks "($v) ...nothing to put back" "$OUT" "checkout --no-overlay"
+  m "$P" verify upgrade-07; rc_is "($v) ...and upgrade-07 verifies" 0
+done
+
+echo "== t_upgrade07_after_a_commit_that_took_the_ledgers"
+# upgrade-07's verify reads the subjects of the first-parent commits from the one that last carried
+# upgrade-06's ledger to HEAD. (pc) A progress commit (git add -A) takes every change and ledger after upgrade-06
+# is recorded: upgrade-07's commit has nothing left, so it is made with --allow-empty, and then
+# upgrade-07 verifies and records. (sofar) The worktree's commit without its ledgers comes after
+# upgrade-06 while a version step is pending: the note's ledgers commit ("so far", no push) carries
+# upgrade-06's ledger; upgrade-07's commit after the version step then verifies and records.
+has "the shipped upgrade-07 says how to commit when nothing is left" "$(LC_ALL=C sed -n '/^id: upgrade-07$/,/^```$/p' "$REPO_ROOT/scripts/sumela-migrations/upgrade.md")" "make it with \`--allow-empty\`"
+has "...and to bring a newer base in only by a merge" "$(LC_ALL=C sed -n '/^id: upgrade-07$/,/^```$/p' "$REPO_ROOT/scripts/sumela-migrations/upgrade.md")" "Bring a newer base into this branch only by a merge"
+for v in pc sofar; do
+  UP="$WORK/relst" mk_project "$WORK/st33-$v" 0.19.0
+  P="$WORK/st33-$v"; WT="$WORK/st33-$v-upgrade"; TGT=0.20.0; STEP_LOG=""
+  m "$P" plan --source "$RELST_SRC" --scope repo
+  if [ "$v" = pc ]; then
+    ORDER=""; for id in $(pending_ids); do [ "$id" = upgrade-07 ] || ORDER="$ORDER $id"; done
+    # shellcheck disable=SC2086
+    step_through "$P" $ORDER
+    same "(pc) (setup) every step before upgrade-07 went through" "" "$STEP_LOG"
+    (fx cd "$WT" && fx g add -A && fx g commit -qm "wip: steps 01-06 done") >/dev/null
+    m "$P" verify upgrade-07; rc_is "(pc) the progress commit does not verify upgrade-07 (exit 3)" 3
+    git -C "$(np "$WT")" commit -qm "chore(sumela): upgrade to v$TGT" > /dev/null 2>&1
+    same "(pc) (setup) upgrade-07's commit finds nothing to commit" 1 "$?"
+    fx g -C "$(np "$WT")" commit -q --allow-empty -m "chore(sumela): upgrade to v$TGT"
+  else
+    step_through "$P" upgrade-01 upgrade-02 upgrade-03 upgrade-04 upgrade-05 upgrade-06
+    same "(sofar) (setup) upgrade-01 to upgrade-06 went through" "" "$STEP_LOG"
+    (fx cd "$WT" && fx g add -A && fx g reset -q -- .sumela/migrations-applied && fx g commit -qm "work in progress") >/dev/null
+    m "$P" show 0.20.0-01
+    has "(sofar) a version step pending: the ledgers commit is not the upgrade's" "$OUT" "commit -m \"chore(sumela): ledgers of the upgrade steps so far (v0.20.0)\""
+    same "(sofar) the printed lines run (git add, commit)" "" "$(undo_lines "$OUT")"
+    has "(sofar) (setup) that commit carries upgrade-06's ledger" "$(git -C "$(np "$WT")" show --name-only --format= HEAD)" "upgrade-06@0.20.0"
+    step_through "$P" 0.20.0-01
+    same "(sofar) (setup) the version step went through" "" "$STEP_LOG"
+    (fx cd "$WT" && fx g add -A && fx g commit -qm "chore(sumela): upgrade to v$TGT") >/dev/null
+  fi
+  m "$P" verify upgrade-07; rc_is "($v) upgrade-07's commit after it verifies upgrade-07" 0
+  m "$P" record upgrade-07 done; rc_is "($v) ...and records" 0
+done
+
+echo "== t_rebased_before_upgrade03_recorded_names_both_readings"
+# The worktree commits between upgrade-03's run and its record (its ledgers left out), then rebases
+# onto origin/main (an unrelated teammate commit): the rewritten commit reads as one brought in. With
+# upgrade-03 not recorded, the other reading is recording it: record upgrade-03 done goes through
+# (its verify sees the apply that ran); the ledgers commit is then the other reading, and once it is
+# made the replayed commit is the upgrade's own change: upgrade-04 runs.
+UP="$WORK/relst" mk_project "$WORK/st34" 0.19.0
+P="$WORK/st34"; WT="$WORK/st34-upgrade"; MATE="$WORK/st34-mate"; TGT=0.20.0; STEP_LOG=""
+fx g init -q --bare "$(np "$WORK/st34-origin.git")"
+fx g -C "$(np "$P")" remote add origin "$(np "$WORK/st34-origin.git")"
+fx g -C "$(np "$P")" push -q origin main
+m "$P" plan --source "$RELST_SRC" --scope repo
+step_through "$P" upgrade-01 upgrade-02
+same "(setup) upgrade-01 and upgrade-02 went through" "" "$STEP_LOG"
+m "$P" run upgrade-03; rc_is "(setup) upgrade-03 runs" 0
+(fx cd "$WT" && fx g add -A && fx g reset -q -- .sumela/migrations-applied && fx g commit -qm "work in progress") >/dev/null
+fx g clone -q "$(np "$WORK/st34-origin.git")" "$(np "$MATE")"
+printf 'x\n' > "$MATE/other.txt"; fx g -C "$(np "$MATE")" add other.txt; fx g -C "$(np "$MATE")" commit -qm other
+fx g -C "$(np "$MATE")" push -q origin main
+fx g -C "$(np "$WT")" fetch -q origin; fx g -C "$(np "$WT")" rebase -q origin/main
+m "$P" show upgrade-03
+has "the rebased commit, upgrade-03 not recorded: the other reading records upgrade-03" "$OUT" "if the upgrade worktree made it after upgrade-03 (the apply) ran (a rebase of the upgrade branch rewrote it), never undo it: record upgrade-03 done"
+m "$P" record upgrade-03 done; rc_is "...record upgrade-03 done goes through the gate: the apply ran (exit 0)" 0
+m "$P" show upgrade-04
+has "...then the other reading is the ledgers commit" "$OUT" "commit the ledgers the worktree holds uncommitted instead (git add -- .sumela/migrations-applied/, then a commit)"
+(fx cd "$WT" && fx g add -- .sumela/migrations-applied/ && fx g commit -qm "chore(sumela): ledgers of the upgrade steps so far (v$TGT)") >/dev/null
+m "$P" show upgrade-04
+lacks "...once it is made, nothing waits" "$OUT" "waiting for:"
+m "$P" run upgrade-04; rc_is "...and upgrade-04 runs" 0
+
+echo "== t_put_back_before_the_ledgers_commit"
+# Every step before upgrade-07 is recorded and the worktree commits without its ledgers; then a
+# teammate's older updater's stamp, which overwrote the project's fork, is merged in. The put-back
+# comes first and sends the agent on to the step that waited, never to the push (the ledgers are not
+# committed); the ledgers commit then has the push line, and upgrade-07 verifies.
+UP="$WORK/relsl" mk_project "$WORK/st35" 0.19.0
+P="$WORK/st35"; WT="$WORK/st35-upgrade"; MATE="$WORK/st35-mate"; TGT=0.20.0; STEP_LOG=""
+fx mkdir -p "$P/scripts"; printf 'fork update\n' > "$P/scripts/update.sh"
+fx g -C "$(np "$P")" add -A; fx g -C "$(np "$P")" commit -qm "a fork of a SumelaOS script"
+fx g init -q --bare "$(np "$WORK/st35-origin.git")"
+fx g -C "$(np "$P")" remote add origin "$(np "$WORK/st35-origin.git")"
+fx g -C "$(np "$P")" push -q origin main
+m "$P" plan --source "$SL_SRC" --scope repo
+ORDER=""; for id in $(pending_ids); do [ "$id" = upgrade-07 ] || ORDER="$ORDER $id"; done
+# shellcheck disable=SC2086
+step_through "$P" $ORDER
+same "(setup) every step before upgrade-07 went through" "" "$STEP_LOG"
+(fx cd "$WT" && fx g add -A && fx g reset -q -- .sumela/migrations-applied && fx g commit -qm "chore(sumela): upgrade to v$TGT") >/dev/null
+fx g clone -q "$(np "$WORK/st35-origin.git")" "$(np "$MATE")"
+printf 'upstream update\n' > "$MATE/scripts/update.sh"; stamp "$MATE" "a teammate's older SumelaOS updater: 0.20.0"
+fx g -C "$(np "$MATE")" push -q origin main
+fx g -C "$(np "$WT")" fetch -q origin; fx g -C "$(np "$WT")" merge -q --no-ff --no-edit origin/main
+m "$P" show upgrade-07
+SOUT="$OUT"
+has "the put-back while the ledgers are uncommitted" "$SOUT" "Put back the upgrade's copies"
+lacks "...never sends the agent to push" "$SOUT" "push it as upgrade-07 says"
+has "...but on to the step that waited" "$SOUT" "Then run the step that waited for it again, and go on with the steps."
+same "the printed lines run (checkout, commit)" "" "$(undo_lines "$SOUT")"
+same "...the fork is back" "fork update" "$(cat "$WT/scripts/update.sh")"
+m "$P" show upgrade-07
+has "...then the ledgers commit, which is the upgrade's" "$OUT" "commit -m \"chore(sumela): ledgers of the upgrade to v0.20.0\""
+has "...with the push line" "$OUT" "Then push it as upgrade-07 says, and verify upgrade-07 again."
+same "the printed lines run (git add, commit)" "" "$(undo_lines "$OUT")"
+m "$P" verify upgrade-07; rc_is "...then upgrade-07 verifies" 0
+
+echo "== t_own_commit_back_through_a_merge_is_not_a_stamp"
+# The worktree's own VERSION commit without its ledgers is pushed, then amended, then the pushed copy
+# comes back with git pull (a merge): both copies are the worktree's own (its reflog shows each made
+# there). Never a put-back or an undo: the ledgers commit.
+UP="$WORK/relsl" mk_project "$WORK/st36" 0.19.0
+P="$WORK/st36"; WT="$WORK/st36-upgrade"; TGT=0.20.0; STEP_LOG=""
+fx g init -q --bare "$(np "$WORK/st36-origin.git")"
+fx g -C "$(np "$P")" remote add origin "$(np "$WORK/st36-origin.git")"
+fx g -C "$(np "$P")" push -q origin main
+m "$P" plan --source "$SL_SRC" --scope repo
+ORDER=""; for id in $(pending_ids); do [ "$id" = upgrade-07 ] || ORDER="$ORDER $id"; done
+# shellcheck disable=SC2086
+step_through "$P" $ORDER
+same "(setup) every step before upgrade-07 went through" "" "$STEP_LOG"
+(fx cd "$WT" && fx g add -A && fx g reset -q -- .sumela/migrations-applied && fx g commit -qm "chore(sumela): upgrade to v$TGT") >/dev/null
+fx g -C "$(np "$WT")" push -q origin "HEAD:refs/heads/sumela/upgrade-$TGT"
+fx g -C "$(np "$WT")" commit -q --amend -m "chore(sumela): upgrade to v$TGT (reworded)"
+fx g -C "$(np "$WT")" pull -q --no-rebase --no-edit origin "sumela/upgrade-$TGT"
+same "(setup) the pull merged the pushed copy" "2" "$(git -C "$(np "$WT")" rev-list --parents -n 1 HEAD | wc -w | tr -d ' ' | LC_ALL=C awk '{ print $1 - 1 }')"
+m "$P" show upgrade-07
+lacks "the worktree's own commit, back through a merge: no put-back" "$OUT" "Put back"
+lacks "...and no undo" "$OUT" "revert"
+has "...the ledgers commit instead" "$OUT" "so it is this procedure's own. Never undo it."
+same "the printed lines run (git add, commit)" "" "$(undo_lines "$OUT")"
+m "$P" verify upgrade-07; rc_is "...then upgrade-07 verifies" 0
+
+echo "== t_stamp_committed_on_the_branch_without_a_reflog_gets_the_undo"
+# As t_stamp_committed_on_the_branch_before_the_apply_gets_the_undo, with no branch reflog
+# (core.logAllRefUpdates=false): a squash merge (sq) or a cherry-pick -n (cpn) of a teammate's older
+# updater's stamp, before upgrade-03 is recorded. Only the refs are left, and no other ref holds that
+# commit; upgrade-03 not recorded, it still gets the undo with the early reading, never "Never undo it".
+for v in sq cpn; do
+  UP="$WORK/relst" mk_project "$WORK/st37-$v" 0.19.0
+  P="$WORK/st37-$v"; WT="$WORK/st37-$v-upgrade"; MATE="$WORK/st37-$v-mate"; TGT=0.20.0; STEP_LOG=""
+  fx g -C "$(np "$P")" config core.logAllRefUpdates false
+  fx g init -q --bare "$(np "$WORK/st37-$v-origin.git")"
+  fx g -C "$(np "$P")" remote add origin "$(np "$WORK/st37-$v-origin.git")"
+  fx g -C "$(np "$P")" push -q origin main
+  m "$P" plan --source "$RELST_SRC" --scope repo
+  step_through "$P" upgrade-01 upgrade-02
+  same "($v) (setup) upgrade-01 and upgrade-02 went through" "" "$STEP_LOG"
+  fx g clone -q "$(np "$WORK/st37-$v-origin.git")" "$(np "$MATE")"
+  printf 'overwritten by the older updater\n' > "$MATE/app.txt"
+  stamp "$MATE" "a teammate's older SumelaOS updater: 0.20.0"
+  X37="$(git -C "$(np "$MATE")" rev-parse HEAD)"
+  fx g -C "$(np "$MATE")" push -q origin main
+  fx g -C "$(np "$WT")" fetch -q origin
+  case "$v" in
+    sq) fx g -C "$(np "$WT")" merge -q --squash origin/main > /dev/null; fx g -C "$(np "$WT")" commit -qm "Update from main" ;;
+    cpn) fx g -C "$(np "$WT")" cherry-pick -n "$X37"; fx g -C "$(np "$WT")" commit -qm "bring main's change" ;;
+  esac
+  same "($v) (setup) the upgrade branch has no reflog" "0" "$(git -C "$(np "$WT")" log -g --format=%gs "refs/heads/sumela/upgrade-$TGT" -- 2>/dev/null | wc -l | tr -d ' ')"
+  C37="$(git -C "$(np "$WT")" rev-parse HEAD)"
+  m "$P" show upgrade-03
+  has "($v) no reflog, upgrade-03 not recorded: show upgrade-03 prints the undo" "$OUT" "revert --no-commit -X no-renames $C37"
+  lacks "($v) ...never 'this procedure's own'" "$OUT" "Never undo it"
+  has "($v) ...with the early reading" "$OUT" "before this procedure's apply (upgrade-03, the only step that raises VERSION) was recorded done"
+done
 
 echo "== t_state_without_start_keeps_none"
 # A state recorded before v0.20.0-rc.2 has no start. The same worktree recorded again (at its path,

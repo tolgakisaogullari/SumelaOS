@@ -101,23 +101,47 @@ check can detect a newer upstream via `git ls-remote --tags`.
   the prompt it mirrors), which the agent runs on your yes; run, verify and record wait for it.
   Only the release clone's file list tells those paths from SumelaOS's own, so while that clone
   is missing or unreadable no undo is printed (it would revert your project's changes in that
-  commit): the next `plan` clones it again and prints it. A VERSION commit the upgrade worktree
-  made itself without its ledgers is never undone, also once its pull request is merged into the
-  base (`set worktree=` records the commit the worktree started from, and the upgrade branch's
-  reflog shows the commit made there): the runner names the missing `git add` and the commit to
-  make instead, and says to push once every step before the commit step is recorded and every
-  step the commit step requires is done (a declined step it does not require, such as
-  upgrade-05, stops no push). A stamp that came into the upgrade branch after that start other
-  than by a commit made there (a fast-forward, a merge commit or a rebase, from your base or any
-  other branch such as `origin/main`) still gets its undo, whatever your base holds, with the
-  ledgers commit named as the other reading for you to choose; only a reflog that no longer
-  reaches back to that start leaves it to your base. Each commit it prints keeps a form your
-  repository's commit-message rules require. The upgrade then merges your forks against the
-  release as any upgrade does (the updater's merge-the-base refusal, exit 5, no longer fires for a
-  base whose version the branch's fork point already had: one the branch holds, also once it
-  moves on by other commits, unless the base got the procedure's own upgrade after the fork, a
-  ledger of that version the fork point lacks), and the pull request carries the undo and the
-  upgrade.
+  commit): the next `plan` clones it again and prints it. A path of yours that a later commit
+  deleted or renamed stays as committed (the undo removes it instead of naming it to the
+  checkout, which would stop as a whole, and the revert detects no rename), and a progress commit
+  that swept in the first two steps' ledgers no longer hides the stamp. A VERSION commit the
+  upgrade worktree made itself without its ledgers is never undone, also once its pull request is
+  merged into the base (`set worktree=` records the commit the worktree started from, the apply
+  step is recorded done, and the upgrade branch's reflog shows the commit made there): the runner
+  names the missing `git add` and the commit to make instead, and says to push once every step
+  before the commit step is recorded and every step the commit step requires is done (a declined
+  step it does not require, such as upgrade-05, stops no push). A stamp that came into the
+  upgrade branch after that start other than by a commit made there (a fast-forward, a merge
+  commit or a rebase, from your base or any other branch such as `origin/main`), or by a commit
+  made there before the apply step was recorded (a squash merge, a `cherry-pick -n`, an amend, an
+  older updater run in the worktree), still gets its undo, whatever your base holds, with the
+  other reading named for you to choose (before the apply step is recorded, recording it, whose
+  verify passes only after the apply ran; after it, the ledgers commit); without a reflog that
+  reaches back to that start, any branch other than the upgrade's own that holds the commit makes
+  it a stamp. A stamp whose copies of SumelaOS files came into the branch once it was at the
+  release already, by a merge (after the branch's own VERSION commit, or the host's "Update
+  branch" with a merge commit) or by a rebase or a fast-forward (`git pull --rebase`, the host's
+  "Update with rebase"), gets no revert of the upgrade but checkouts that put back, file by file,
+  the upgrade's copy (the branch before it took the file in: the merge's first parent, or its
+  reflog entry before the rebase) or, for a file the upgrade left alone that your base changed
+  before the stamp, the copy from before the stamp with that change; a file both sides changed is
+  shown for you to combine, and nothing waits for it, as after a rebase without the branch's
+  reflog. The upgrade's own commit rewritten by a rebase of its pushed branch is not taken for a
+  stamp: its copy is what git's three-way merge of both sides gives. A squash merge or a
+  cherry-pick of a stamp onto the upgrade branch once it is at the release leaves no trace of the
+  stamp there and is not detected:
+  the commit step now says to bring a newer base in only by a merge, then run `plan`. Each commit
+  it prints keeps a form your repository's commit-message rules require, and none but the
+  ledgers commit before the push says "upgrade to vX.Y.Z": the commit step's verify reads the
+  subjects of the commits from the one that last carried the validation step's ledger to HEAD,
+  so the undo or a commit made mid-upgrade can no longer pass for the upgrade, while a commit
+  since the validation step that took every change leaves the commit step an empty commit
+  (`--allow-empty`, as it says) rather than a verify that can never pass. The upgrade then merges your forks
+  against the release as any upgrade does (the updater's merge-the-base refusal, exit 5, no
+  longer fires for a base whose version the branch's fork point already had: one the branch
+  holds, also once it moves on by other commits, unless the base got the procedure's own upgrade
+  after the fork, a ledger of that version the fork point lacks), and the pull request carries
+  the undo and the upgrade.
   `plan --source` and the completion check read the committed VERSION, so uncommitted writes of an
   older updater are a warning, never the upgrade's base, and its commands name the install root.
 

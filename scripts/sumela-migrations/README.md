@@ -108,33 +108,70 @@ project's checkout (the runner finds the main checkout and the upgrade worktree 
      `git stash push --include-untracked -m "SumelaOS writes before the upgrade to vX.Y.Z (may hold your own changes)" -- .sumela scripts docs/second-brain/template`;
      never drop that stash without their yes;
    - committed, at this release's version: nothing by hand. Step 2's `plan --source` notices the
-     VERSION commit that came without this procedure (no ledger of the release), lists the repo
-     steps from the version before it, and in the upgrade worktree `set` prints the `git revert`
-     that undoes it (`show upgrade-02` repeats it): run it on the user's yes before upgrade-02,
-     which waits for it. The undo keeps the paths that commit changed outside SumelaOS (an IDE
-     mirror it changed only within its marked block, every byte before and after the block as it
-     was, goes back with the prompt it mirrors; one whose change reaches past the block stays),
-     which only the release clone's file list tells apart: while that clone is missing or
-     unreadable, no undo is printed, and the next `plan` (which clones it again) prints it.
+     VERSION commit that came without this procedure (no ledger of the release but upgrade-01's
+     or upgrade-02's, which only show a worktree and a dry run, and which a progress commit may
+     sweep in), lists the repo steps from the version before it, and in the upgrade worktree
+     `set` prints the `git revert` that undoes it (`show upgrade-02` repeats it): run it on the
+     user's yes before upgrade-02, which waits for it. The undo keeps the paths that commit changed
+     outside SumelaOS (an IDE mirror it changed only within its marked block, every byte before
+     and after the block as it was, goes back with the prompt it mirrors; one whose change reaches
+     past the block stays; one a later commit deleted or renamed stays gone, and the revert detects
+     no rename), which only the release clone's file list tells apart: while that clone is missing
+     or unreadable, no undo is printed, and the next `plan` (which clones it again) prints it. Run
+     the printed lines in order: when the revert stops on a conflict, run the next ones all the
+     same (they settle a conflict on a kept path), and stop at any other failing line, before the
+     commit, to show it to the user.
      A VERSION commit the upgrade worktree made itself without its ledgers (upgrade-07's
      `git add -- .sumela/migrations-applied/` left out, or a commit before upgrade-07) is never
      undone, also once its pull request is merged into the base: `set worktree=` records the
      commit the worktree started from (`start`), and a commit outside it is the worktree's own
-     when the upgrade branch's reflog shows it committed there. Only when that reflog is missing,
-     expired or truncated (it does not reach back to `start`) does the base decide instead: a
-     commit the base does not hold is then the worktree's own. `set`, `show` and `plan` print the
-     commit of those ledgers to make instead of an undo, and run, verify and record of a repo
-     step after upgrade-01 wait for it the same way; the text says to push (upgrade-07) only once
-     every step before upgrade-07 is recorded and every step upgrade-07 requires, directly or
-     through other steps, is recorded done (a declined step upgrade-07 does not require, such as
-     upgrade-05 without python3, stops neither upgrade-07's commit nor its push; a declined or
+     when upgrade-03 (the apply, the only step that raises VERSION) is recorded done and the
+     upgrade branch's reflog shows it committed there. Only when that reflog is missing
+     (`core.logAllRefUpdates=false`), expired or truncated (it does not reach back to `start`) do
+     the refs decide instead: a commit that neither the base nor any ref but the upgrade branch's
+     own (its local branch, its push, a stash) holds is then the worktree's own. `set`, `show` and
+     `plan` print the commit of those ledgers to make instead of an undo, and run, verify and
+     record of a repo step after upgrade-01 wait for it the same way; the text says to push
+     (upgrade-07), and gives that commit an `upgrade to vX.Y.Z` subject, only once every step
+     before upgrade-07 is recorded and every step upgrade-07 requires, directly or through other
+     steps, is recorded done (a declined step upgrade-07 does not require, such as upgrade-05
+     without python3, stops neither upgrade-07's commit nor its push; a declined or
      not-applicable upgrade-06 stops the push). A commit outside `start` that came in otherwise
      (a fast-forward, a merge commit or a rebase brought it, from the base or from any other
      branch, such as `origin/main` while the base is `main`, after a teammate's older updater
-     committed there) gets the undo, whatever the base holds, with the commit of the ledgers
-     named as the other reading should the worktree have made it: show the user both, and run
-     the one they choose. For each printed commit, keep a form the repository's commit-message
-     rules require, with `upgrade to vX.Y.Z` in the subject;
+     committed there), and one committed on the branch before upgrade-03 was recorded done (a
+     squash merge, a `cherry-pick -n`, an amend of a commit brought in, an older updater run in
+     the worktree), gets the undo, whatever the base holds, with the commit of the ledgers named
+     as the other reading should the worktree have made it (before upgrade-03 is recorded: record
+     upgrade-03 done, whose verify and record go through, and only the apply that ran passes that
+     verify): show the user both, and run the one they choose. An older updater's commit whose
+     copies of SumelaOS files came into the upgrade branch once the branch was at this release
+     already, by a merge (after the worktree's own VERSION commit, or the host's "Update branch"
+     with a merge commit on the pull request, then a pull) or by a rebase or a fast-forward
+     (`git pull --rebase`, the host's "Update with rebase"), gets no revert, which would take the
+     upgrade back: `show` and `plan` print the checkouts that put back, for each SumelaOS file it
+     gave the branch, the upgrade's copy (the branch before it took the file in: the merge's first
+     parent, or the branch's reflog entry before the rebase) or, for a file the upgrade had left
+     alone and the base changed before that commit, the copy from before that commit, the base's
+     change included (VERSION, the ledgers and the project's paths stay as committed), and the
+     same steps wait for them; a file among them with uncommitted changes waits until those are
+     committed or set aside. A file both the upgrade and the base changed before that commit is
+     put back by no line: the note shows both copies for the user to combine, and no step waits for
+     it, nor for the files of a rebase whose branch reflog is gone (`core.logAllRefUpdates=false`).
+     While a note holds the repo steps back (an undo, a ledgers commit or a put-back), a `plan`
+     with every repo step recorded ends with `not ready to merge: settle the note above first`
+     instead of the line that has the upgrade pull request merged; a note that only names files
+     for the user to decide leaves that line as it is.
+     A copy that git's three-way merge of both sides gives exactly is the upgrade's own change
+     rebased (the host's "Update with rebase" of the pushed upgrade branch) and needs nothing. A
+     squash merge or a cherry-pick of such a commit once the branch is at this release leaves no
+     trace of it in the upgrade branch's history and is not detected: bring a newer base into the upgrade branch only by a merge, as
+     upgrade-07 says, and run `plan` after it. For each printed commit, keep a form the
+     repository's commit-message rules require. Only the ledgers commit that precedes
+     upgrade-07's push names `upgrade to vX.Y.Z` in its subject: upgrade-07's verify reads the
+     subjects of the first-parent commits from the one that last carried upgrade-06's ledger to
+     HEAD, so neither an undo nor a commit made mid-procedure can pass for the upgrade's; when a
+     commit since upgrade-06 took every change, upgrade-07's commit is made with `--allow-empty`;
    - committed, at an older version, below this release: that pass is not detected. Before
      step 2, `bash <tmp>/scripts/update.sh --source <tmp> --recover-forks` (PowerShell: the same
      with `-RecoverForks`) plans bringing the overwritten forks back: show the plan, apply it
@@ -167,11 +204,11 @@ project's checkout (the runner finds the main checkout and the upgrade worktree 
 | Command | What it does |
 |---|---|
 | `plan [--scope repo\|developer] [--source <clone> [--trust-origin <url>]]` | With `--source`, checks the clone and its notes, then writes or refreshes `migrate.state` (nothing is written when either is refused); otherwise reads it. Lists the pending steps in order, then the declined ones, and ends with `pending_repo=<n> pending_developer=<n>`. A developer step whose verify is read-only (the shapes below, on the line that will run) and already passes is recorded `done (pre-satisfied)`. With every repo step recorded it says the merge is what is left, and keeps `migrate.state` (the rollbacks need it); once the main checkout has the merge (its committed VERSION reached the target and the target's ledger is there; a VERSION commit without one leaves the upgrade open), it says the upgrade is complete and removes the state. While the upgrade worktree still carries a VERSION commit made outside this procedure, a `note:` line prints its undo, or, for a commit the worktree made itself without its ledgers, the commit of those ledgers (step 8). |
-| `set <key>=<value>...` | Records confirmed values: `prefix` (the branch prefix), `base`, `branch`, `worktree`. Each is checked: a value is one line of plain characters; the worktree must be a linked worktree of this repository, not the main checkout, on a branch that tracks nothing but its own remote branch; `branch` is taken from it when not given, and `from` becomes the worktree's `.sumela/VERSION` when that is below the target (the worktree is cut from the base); a worktree whose VERSION came without this procedure gets the undo text instead (step 8), and none while the release clone cannot tell SumelaOS's paths from the project's (it says to run `plan`, which clones it again). Recording a `worktree` clears the procedural steps recorded so far, at the same path too (a worktree made again there): they run again in it. It also records `start`, the commit the worktree started from (its HEAD then). The same worktree recorded again, at its path or as the recorded branch checked out at another path (`git worktree move`), keeps the `start` recorded before while its history holds it; a state recorded before v0.20.0-rc.2, which has none, gets none then either. With the upgrade branch's reflog and the base, `start` tells a commit the worktree made from one it came with or merged in from the base (step 8). |
-| `show <id>` | Prints the step with its placeholders substituted, its status, its checkout and the values of `SUMELA_MIGRATE_SRC` and `SUMELA_MIGRATE_ROOT`. For a repo step after upgrade-01, while the upgrade worktree still carries a VERSION commit made outside this procedure, a `waiting for:` line prints that commit's undo; for a commit the worktree made itself without its ledgers, the commit of those ledgers to make instead (step 8). |
+| `set <key>=<value>...` | Records confirmed values: `prefix` (the branch prefix), `base`, `branch`, `worktree`. Each is checked: a value is one line of plain characters; the worktree must be a linked worktree of this repository, not the main checkout, on a branch that tracks nothing but its own remote branch; `branch` is taken from it when not given, and `from` becomes the worktree's `.sumela/VERSION` when that is below the target (the worktree is cut from the base); a worktree whose VERSION came without this procedure gets the undo text instead (step 8), and none while the release clone cannot tell SumelaOS's paths from the project's (it says to run `plan`, which clones it again). Recording a `worktree` clears the procedural steps recorded so far, at the same path too (a worktree made again there): they run again in it. It also records `start`, the commit the worktree started from (its HEAD then). The same worktree recorded again, at its path or as the recorded branch checked out at another path (`git worktree move`), keeps the `start` recorded before while its history holds it; a state recorded before v0.20.0-rc.2, which has none, gets none then either. With upgrade-03's ledger, the upgrade branch's reflog and the refs, `start` tells a commit the worktree made from one it came with or brought in from the base or another branch (step 8). |
+| `show <id>` | Prints the step with its placeholders substituted, its status, its checkout and the values of `SUMELA_MIGRATE_SRC` and `SUMELA_MIGRATE_ROOT`. For a repo step after upgrade-01, while the upgrade worktree still carries a VERSION commit made outside this procedure, a `waiting for:` line prints that commit's undo (or the checkouts that put the upgrade's copies back); for a commit the worktree made itself without its ledgers, the commit of those ledgers to make instead (step 8). A `note:` line instead names files only the user can decide, which no step waits for. |
 | `run <id> [--confirmed-by-user]` | Prints the command, runs it from `{ROOT}`, and never filters its output. Refuses a step whose consent is not `none` or `confirm` without `--confirmed-by-user` (exit 2; a `run: -` step too, before it prints its `agent:` line), a step whose `requires` are not done, a repo step outside the upgrade worktree, a moot or out-of-range step, and a step already recorded (unless it was declined). While the upgrade worktree still carries a VERSION commit made outside this procedure, a repo step after upgrade-01 is refused (exit 1, `<id> cannot run yet`) until its undo is committed, and a commit the worktree made itself without its ledgers until those are committed (step 8). A non-zero exit of the command is reported with its code (exit 1). |
-| `verify <id>` | Runs the verify command from `{ROOT}`, prints its output, exit 0 only when it exits 0 and `expect` holds (else exit 3). While the upgrade worktree still carries a VERSION commit made outside this procedure, a repo step after upgrade-01 is refused before anything runs (exit 1, `<id> cannot run yet`) until its undo is committed (step 8). A commit the worktree made itself without its ledgers (upgrade-07's `git add -- .sumela/migrations-applied/` left out, or a commit before upgrade-07) is refused the same way, with the commit of those ledgers to make instead of an undo (step 8). |
-| `record <id> done\|declined\|not-applicable` | Writes the ledger entry (`done` checks the requires and verifies first). Repo steps record only in the upgrade worktree; while it still carries a VERSION commit made outside this procedure, a repo step after upgrade-01 is refused (exit 1, `<id> cannot run yet`) until its undo is committed, and a commit the worktree made itself without its ledgers until those are committed (step 8). |
+| `verify <id>` | Runs the verify command from `{ROOT}`, prints its output, exit 0 only when it exits 0 and `expect` holds (else exit 3). While the upgrade worktree still carries a VERSION commit made outside this procedure, a repo step after upgrade-01 is refused before anything runs (exit 1, `<id> cannot run yet`) until its undo is committed (step 8). A commit the worktree made itself without its ledgers (upgrade-07's `git add -- .sumela/migrations-applied/` left out, or a commit before upgrade-07) is refused the same way, with the commit of those ledgers to make instead of an undo (step 8). While upgrade-03 is not recorded done and the doubt is whether the worktree made such a commit (made before upgrade-03 was recorded, or one it made rewritten by a rebase), upgrade-03's verify goes through: only the apply that ran passes it. A note that only names files for the user to decide (step 8) holds nothing back. |
+| `record <id> done\|declined\|not-applicable` | Writes the ledger entry (`done` checks the requires and verifies first). Repo steps record only in the upgrade worktree; while it still carries a VERSION commit made outside this procedure, a repo step after upgrade-01 is refused (exit 1, `<id> cannot run yet`) until its undo is committed, and a commit the worktree made itself without its ledgers until those are committed (step 8); `record upgrade-03 done` goes through while upgrade-03 is not recorded and the doubt is whether the worktree made such a commit, as its verify does. |
 | `rollback <id> --confirmed-by-user` | Removes the ledger entry, runs the step's `rollback:` line from `{ROOT}` (the entry comes back if the line fails); the step is pending again. Repo steps roll back only in the upgrade worktree, and no more once the main checkout has reached the target (the merge). |
 | `status [--scope …]` | Prints `pending_repo=<n> pending_developer=<n>`, and a second line `declined_repo=<n> declined_developer=<n>` when a step is declined. Offline: it never clones. |
 | `lint [<file>…]` | The notes lint below; default: every notes file next to the runner. Exit 4 on a defect. |
@@ -244,7 +281,8 @@ both forms of an updater line run one updater.
   Windows), one `<id><TAB><status><TAB><UTC>` line per entry, mode 0600; the newest line for an
   id wins.
 - Procedural (`ledger: none`) repo steps leave no tracked entry: their verify is the evidence
-  (for `upgrade-07`, the commit itself). `record` notes them in `migrate.state`, so a resumed
+  (for `upgrade-07`, the subjects of the first-parent commits from the one that last carried
+  upgrade-06's ledger to HEAD). `record` notes them in `migrate.state`, so a resumed
   `plan --source` does not list them again. They belong to the worktree they were recorded in:
   `set worktree=` clears them, also for the same path (a worktree made again there).
 

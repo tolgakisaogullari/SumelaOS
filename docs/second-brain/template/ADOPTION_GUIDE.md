@@ -500,19 +500,29 @@ the agent's procedure covers each case (step 8 of the release's
   keeps the paths that commit changed outside SumelaOS. An IDE mirror file listed in
   `.sumela/mirrors.conf` goes back with the prompt it mirrors only when that commit changed it
   within its marked block alone; when the commit also changed it outside that block, the mirror
-  is kept too. If git reports a conflict (a file changed since that commit), the agent shows it
-  to you and resolves it as you choose. The upgrade then merges your changed files with the
+  is kept too, and a file of yours that a later commit deleted or renamed stays as you committed
+  it. If git reports a conflict (a file changed since that commit), the agent shows it to you and
+  resolves it as you choose. The upgrade then merges your changed files with the
   release as any upgrade does, and the pull request carries the undo and the upgrade. Only the
   release clone's file list tells SumelaOS's paths from your own, so while that clone is missing
   or unreadable no undo is shown; the agent runs `plan` again, which clones a missing release
   clone again, and then shows the undo. The upgrade worktree never undoes a commit it made
-  itself, also after its pull request is merged: if such a commit was made without its ledgers,
-  the agent shows you the missing ledgers and commits them on your yes instead. If an older
-  updater's commit comes into the upgrade branch while the upgrade runs other than by a commit
-  made there (the upgrade branch merges your base, or a remote copy of it such as `origin/main`,
-  or is rebased onto one, after a teammate's older updater committed there), the agent shows you
-  that commit's undo, and names committing the ledgers as the other choice in case the upgrade
-  made that commit itself; you choose.
+  itself after its apply step, also after its pull request is merged: if such a commit was made
+  without its ledgers, the agent shows you the missing ledgers and commits them on your yes
+  instead. If an older updater's commit comes into the upgrade branch while the upgrade runs
+  other than by a commit made there (the upgrade branch merges your base, or a remote copy of it
+  such as `origin/main`, or is rebased onto one, after a teammate's older updater committed
+  there), or by a commit made there before the apply step (a squash merge or a cherry-pick of
+  it), the agent shows you that commit's undo, and names the other choice in case the upgrade
+  made that commit itself; you choose. If such a commit comes in once the upgrade branch has
+  reached the release, by a merge (the host's "Update branch" on the pull request with a merge
+  commit, then a pull) or a rebase (`git pull --rebase`, the host's "Update with rebase"), the
+  agent shows you the checkout that puts back the upgrade's copies of the SumelaOS files it
+  brought (for a file the upgrade left alone, your base's copy from before that commit, your
+  team's changes to it included), and runs it on your yes; a file both the upgrade and your base
+  changed it shows you to combine. Bring your base into the upgrade branch only by a merge: once
+  the branch has reached the release, a squash merge or a cherry-pick of such a commit is not
+  detected.
 - **Committed, at an older version than this release.** This pass is not detected, so tell the
   agent about it. Before the plan, the agent runs
   `bash <tmp>/scripts/update.sh --source <tmp> --recover-forks` (PowerShell: `-RecoverForks`),
