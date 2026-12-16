@@ -2150,7 +2150,14 @@ plan_summary() {
     if [ "$HAVE_BASE" = true ]; then echo "  Base:     $BASE_LABEL (${BASE_COMMIT:0:12})"; else warn "Base: $(printf '%s' "$BASE_NOTE" | cut -c1-160)"; fi
     [ -z "$SRC_RC_TAG" ] || echo "  Source:   $SRC_RC_TAG, a release candidate: for a canary only; the team upgrades from v$SRC_VER once it is tagged"
     echo "  Files:    $(plan_counts "$WORK/plan.body")"; } > "$s.head"
-  echo "Plan: .sumela/.upgrade/plan.tsv (previews are read-only; edit only a .merge). Apply it: $(updater_cmd "$UPDATER_DIR/$UPDATER_NAME" --apply-plan)" > "$s.foot"
+  # A pre-0.20 updater's hand-off (scripts/lib/sumela-gitignore.sh) runs in the checkout it was
+  # started from, usually the base branch: the plan is applied only by the upgrade procedure, in
+  # its own worktree and branch, so the plan names that procedure, not --apply-plan here.
+  if [ "${SUMELA_UPDATER_HANDOFF:-}" = 1 ]; then
+    echo "Plan: .sumela/.upgrade/plan.tsv (previews are read-only). Do not apply it here: ask your agent to upgrade by $SRC/scripts/sumela-migrations/README.md, which applies the plan on an upgrade branch in its own worktree." > "$s.foot"
+  else
+    echo "Plan: .sumela/.upgrade/plan.tsv (previews are read-only; edit only a .merge). Apply it: $(updater_cmd "$UPDATER_DIR/$UPDATER_NAME" --apply-plan)" > "$s.foot"
+  fi
   plan_sections 120 > "$s.fixed"
   [ $(($(cat "$s.head" "$s.fixed" "$s.foot" | wc -c))) -le 1280 ] || plan_sections 40 > "$s.fixed"
   left=$((1400 - $(cat "$s.head" "$s.fixed" "$s.foot" | wc -c)))

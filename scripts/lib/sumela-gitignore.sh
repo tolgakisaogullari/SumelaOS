@@ -15,16 +15,17 @@
 # known by that function (FUNCNAME in bash, funcstack in zsh), else by its name ($0 differs when
 # it runs through a link or from stdin); setup.sh has neither, and the new updater exports
 # SUMELA_UPDATER_SCHEMA first. The run exits 2 (only the plan was written), and the old updater's
-# own clone goes unless the plan needs it. No backslash continuations and a " #" at every line
-# end: in a CRLF copy the CR falls into a comment, so the guard still parses instead of failing
-# open.
+# own clone goes unless the plan needs it. SUMELA_UPDATER_HANDOFF=1 tells the release's updater that
+# this run is a hand-off, so its plan points at the upgrade procedure instead of --apply-plan. No
+# backslash continuations and a " #" at every line end: in a CRLF copy the CR falls into a comment,
+# so the guard still parses instead of failing open.
 if [ -z "${SUMELA_UPDATER_SCHEMA:-}" ] && [ -n "${SRC:-}" ] && [ -n "${ROOT:-}" ] && #
    [ -f "$SRC/scripts/update.sh" ] && #
    { [ "${FUNCNAME[1]:-}" = reconcile_gitignore ] || [ "${funcstack[2]:-}" = reconcile_gitignore ] || #
      [ "${0##*[/\\]}" = update.sh ]; }; then #
   printf '%s\n' "sumela: this release must be installed by its own updater; running it in plan mode (only .sumela/.upgrade/ is written; nothing is installed)." >&2 #
   cd "$ROOT" || exit 1 #
-  _sumela_handoff='bash "$1/scripts/update.sh" --source "$1" --plan; rc=$?' #
+  _sumela_handoff='SUMELA_UPDATER_HANDOFF=1 bash "$1/scripts/update.sh" --source "$1" --plan; rc=$?' #
   _sumela_handoff="$_sumela_handoff"'; if [ "$rc" -eq 0 ]; then echo "sumela: nothing was installed; only the plan in .sumela/.upgrade/ was written (exit 2)." >&2; exit 2; fi' #
   _sumela_handoff="$_sumela_handoff"'; if [ -n "$2" ] && [ "$2" = "$1" ]; then rm -rf -- "$2"; fi; exit "$rc"' #
   exec bash -c "$_sumela_handoff" sumela-handoff "$SRC" "${CLONE_TMP:-}" #

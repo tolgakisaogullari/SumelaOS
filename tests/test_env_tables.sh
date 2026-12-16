@@ -61,6 +61,9 @@ fi
 #   SUMELA_UPDATER_SCHEMA  update.sh (v0.20.0+) exports it before it sources
 #                          scripts/lib/sumela-gitignore.sh, whose hand-off guard then
 #                          leaves it alone (an older updater sets none)
+#   SUMELA_UPDATER_HANDOFF scripts/lib/sumela-gitignore.sh's hand-off guard sets it for the
+#                          release's update.sh it runs, whose plan then names the upgrade
+#                          procedure instead of --apply-plan
 #   SUMELA_UPDATER_PS1     update.ps1 (v0.20.0+) names itself to the update.sh it runs, which
 #                          then prints its next-step commands in update.ps1's form
 #   SUMELA_MIGRATE_SRC     the migration runner's source clone (v0.20.0+)
@@ -72,7 +75,7 @@ fi
 #   SUMELA_H SUMELA_L SUMELA_B     R1-19: the wiki tool's lib/wiki-task.sh (section writes)
 #   SUMELA_RULE                    R1-30: scripts/sumela-claude-settings.sh (the allow rule)
 INTERNAL=" SUMELA_EMPTY_TREE SUMELA_INSTALL_ROOT SUMELA_RENDER_TRACE SUMELA_PY \
-SUMELA_UPDATER_SCHEMA SUMELA_UPDATER_PS1 SUMELA_MIGRATE_SRC SUMELA_MIGRATE_ROOT \
+SUMELA_UPDATER_SCHEMA SUMELA_UPDATER_HANDOFF SUMELA_UPDATER_PS1 SUMELA_MIGRATE_SRC SUMELA_MIGRATE_ROOT \
 SUMELA_PATH SUMELA_DESC SUMELA_H SUMELA_L SUMELA_B SUMELA_RULE "
 
 is_code() {  # $1 = file → 0 for a code file (see the header)

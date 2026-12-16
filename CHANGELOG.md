@@ -30,7 +30,9 @@ check can detect a newer upstream via `git ls-remote --tags`.
 - **An old `update.sh` run by mistake is now harmless; an old `update.ps1` is not (v0.20.0).** An
   `update.sh` from v0.7.2 to v0.19.0 loads one library from the release it fetched before it
   writes anything; that library now hands the run to the release's own updater in plan mode,
-  which writes only `.sumela/.upgrade/` and exits 2. An older `update.sh` and every pre-0.20
+  which writes only `.sumela/.upgrade/`, exits 2, and points the agent at the release's upgrade
+  procedure (`scripts/sumela-migrations/README.md`), never at applying that plan in the checkout
+  it ran in. An older `update.sh` and every pre-0.20
   `update.ps1` cannot be stopped that way: they overwrite forks and stamp VERSION. Uncommitted,
   their writes are set aside with `git stash`, on your yes, before upgrading; committed at the
   release, the procedure's `plan --source` notices the VERSION commit and the upgrade worktree

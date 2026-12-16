@@ -16,8 +16,10 @@
 #                                            through the clone it makes (--repo). The forks,
 #                                            VERSION and .gitignore are unchanged, git status lists
 #                                            only .sumela/.upgrade/, the output is the plan (one
-#                                            hand-off, exit 2), and the old updater's clone
-#                                            survives for --apply-plan. When the base already has
+#                                            hand-off, exit 2) that points at the release's
+#                                            upgrade procedure, never at --apply-plan in this
+#                                            checkout, and the old updater's clone survives,
+#                                            named by that pointer. When the base already has
 #                                            the release (exit 5) that clone is removed, never a
 #                                            --source checkout
 #   t_real_v019_updater_with_yes_handed_off  the same with --yes
@@ -216,6 +218,9 @@ expect_handed_off() {
   log_has "$l: the output is the release's plan summary" "$log" "=== SumelaOS core update plan: 0.19.0 → $TARGET ==="
   log_has "$l: ... naming the plan file" "$log" "Plan: .sumela/.upgrade/plan.tsv"
   log_has "$l: ... and that nothing was installed" "$log" "$PLANNED_MSG"
+  log_has "$l: ... pointing the agent at the release's upgrade procedure" "$log" "Do not apply it here: ask your agent to upgrade by "
+  log_has "$l: ... by its README" "$log" "/scripts/sumela-migrations/README.md, which applies the plan on an upgrade branch in its own worktree."
+  log_lacks "$l: ... never at --apply-plan in this checkout" "$log" "Apply it: "
   log_lacks "$l: the old updater never got to its own summary" "$log" "=== SumelaOS core update: "
   log_lacks "$l: ... nor to its .gitignore question" "$log" "Add these to .gitignore?"
   expect_untouched "$l" "$c" "$snap"
@@ -269,7 +274,7 @@ if [ "$READY" = true ]; then
   else bad "t1 crlf: the fixture library has CRLF line endings, in a clean checkout"; fi
 
   # Without --source the old updater clones the release and hands that clone over: exec skips
-  # its EXIT trap, so the clone survives, and the plan names it for --apply-plan.
+  # its EXIT trap, so the clone survives, and the plan names its upgrade procedure.
   mkdir -p "$WORK/t1r-tmp"
   old_run t1r in_dir "$WORK/t1r/c" env PATH="$WORK/bin:$PATH" TMPDIR="$WORK/t1r-tmp" \
     bash scripts/update.sh --repo "$(file_url "$REL")"
@@ -278,8 +283,7 @@ if [ "$READY" = true ]; then
   if [ -n "$clone" ] && [ "$(printf '%s\n' "$clone" | wc -l | tr -d ' ')" = 1 ]; then
     ok "t1 --repo: the old updater's clone survives the hand-off"
     cb="${clone##*/}"
-    log_has "t1 --repo: the plan's apply command runs that clone's updater" "$d/log" "/$cb/scripts/update.sh --source "
-    log_has "t1 --repo: ... on that clone" "$d/log" "$cb --apply-plan"
+    log_has "t1 --repo: the plan names that clone's upgrade procedure" "$d/log" "/$cb/scripts/sumela-migrations/README.md, which applies"
   else bad "t1 --repo: the old updater's clone survives the hand-off (found: '$clone')"; fi
 
   # The base already has the release: the plan refuses (exit 5) and the clone, useless now, goes.

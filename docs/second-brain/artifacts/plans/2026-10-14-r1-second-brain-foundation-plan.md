@@ -634,16 +634,17 @@ finish() {  # VERSION moves only when every CORE file is current, merged, or kep
 # known by that function (FUNCNAME in bash, funcstack in zsh), else by its name ($0 differs when
 # it runs through a link or from stdin); setup.sh has neither, and the new updater exports
 # SUMELA_UPDATER_SCHEMA first. The run exits 2 (only the plan was written), and the old updater's
-# own clone goes unless the plan needs it. No backslash continuations and a " #" at every line
-# end: in a CRLF copy the CR falls into a comment, so the guard still parses instead of failing
-# open.
+# own clone goes unless the plan needs it. SUMELA_UPDATER_HANDOFF=1 tells the release's updater that
+# this run is a hand-off, so its plan points at the upgrade procedure instead of --apply-plan. No
+# backslash continuations and a " #" at every line end: in a CRLF copy the CR falls into a comment,
+# so the guard still parses instead of failing open.
 if [ -z "${SUMELA_UPDATER_SCHEMA:-}" ] && [ -n "${SRC:-}" ] && [ -n "${ROOT:-}" ] && #
    [ -f "$SRC/scripts/update.sh" ] && #
    { [ "${FUNCNAME[1]:-}" = reconcile_gitignore ] || [ "${funcstack[2]:-}" = reconcile_gitignore ] || #
      [ "${0##*[/\\]}" = update.sh ]; }; then #
   printf '%s\n' "sumela: this release must be installed by its own updater; running it in plan mode (only .sumela/.upgrade/ is written; nothing is installed)." >&2 #
   cd "$ROOT" || exit 1 #
-  _sumela_handoff='bash "$1/scripts/update.sh" --source "$1" --plan; rc=$?' #
+  _sumela_handoff='SUMELA_UPDATER_HANDOFF=1 bash "$1/scripts/update.sh" --source "$1" --plan; rc=$?' #
   _sumela_handoff="$_sumela_handoff"'; if [ "$rc" -eq 0 ]; then echo "sumela: nothing was installed; only the plan in .sumela/.upgrade/ was written (exit 2)." >&2; exit 2; fi' #
   _sumela_handoff="$_sumela_handoff"'; if [ -n "$2" ] && [ "$2" = "$1" ]; then rm -rf -- "$2"; fi; exit "$rc"' #
   exec bash -c "$_sumela_handoff" sumela-handoff "$SRC" "${CLONE_TMP:-}" #
@@ -1126,10 +1127,10 @@ def label_path(p, roots, core_skills, core_rules):
 ### R1-15 · v0.20.0 verification, compliance baseline, canary and final tag
 
 - Run the §6.1 verification commands.
-- **The candidate.** S0, the compliance baseline and S1 use the newest candidate, `v0.20.0-rc.<n>`: `v0.20.0-rc.2` once the R1-15 fixes land, because rc.1's `update.sh` refuses its own candidate (a full source clone must hold `refs/tags/v0.20.0`). The source is a full clone checked out (detached) at the candidate's tag.
+- **The candidate.** S0, the compliance baseline and S1 use the newest candidate, `v0.20.0-rc.<n>`: `v0.20.0-rc.2` once the R1-15 fixes land, because rc.1's `update.sh` refuses its own candidate (a full source clone must hold `refs/tags/v0.20.0`). The source is a full clone checked out (detached) at the candidate's tag. *rc.3:* S0 on rc.2 passed every gate and found that a hand-off's plan ended with an `--apply-plan` command for the checkout it ran in (usually the base branch), which bypasses the procedure; rc.3 points that plan at the release's `scripts/sumela-migrations/README.md` instead and clarifies four agent lines. S0's hand-off item is repeated on rc.3, and S1 uses rc.3.
 - **S0 (maintainer):**
   - the fixture suites on macOS bash 3.2, ubuntu and windows-latest (5.1, 7, Git Bash with `core.autocrlf=true`);
-  - `upgrade.md` from a clone of the newest candidate against a throwaway v0.19 install with 3 synthetic forks. Build the install in a temp repo that already holds a small app: extract `git archive v0.19.0` there with `tar -x -k`, which keeps the app's own `README.md` and `.gitignore`, then run `scripts/setup.sh --non-interactive`. The archive also carries the framework's own `tests/`, CHANGELOG, LICENSE and `.gitattributes`, which a `bootstrap.sh` consumer would not have;
+  - `upgrade.md` from a clone of the newest candidate against a throwaway v0.19 install with 3 synthetic forks. Build the install in a temp repo that already holds a small app: extract `git archive v0.19.0` there with `tar -x -k`, which keeps the app's own `README.md` and `.gitignore`, then run `scripts/setup.sh --non-interactive --project-name <name>` (as `tests/eval/compliance/lib.sh` does). The archive also carries the framework's own `tests/`, CHANGELOG, LICENSE and `.gitattributes`, which a `bootstrap.sh` consumer would not have;
   - the real 0.19 `update.sh` against the candidate on the same install: handed off with exit 2, only the plan written under `.sumela/.upgrade/`, nothing installed [RU-C2].
 - **Compliance baseline** [RQ-13]: `tests/eval/compliance/run.sh --framework v0.20.0-rc.<n> --runs 3`. The harness does not depend on the R1-15 fixes, so it may run on the newest candidate. v0.20.0 changes nothing sessions load, so this is the old text's score; keep the aggregates privately.
 - **S1 (the maintainer's own flagship clone):**
