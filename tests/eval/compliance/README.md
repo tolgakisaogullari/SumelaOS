@@ -35,9 +35,10 @@ agent CLI. Run it on macOS or Linux; Git Bash on Windows is untested.
    earlier run's outcome.
 
 The fixture's git ignores the global and system git configuration. Its hooks run with the memory
-syncs and the upstream probe disabled. Each session gets its own `XDG_STATE_HOME`, so the wiki tool's
-notices stay in the fixture; an agent CLI that keeps its login there needs a wrapper that restores
-it.
+syncs and the upstream probe disabled, and every session sees Qdrant on a closed port
+(`QDRANT_HOST=127.0.0.1`, `QDRANT_PORT=1`), so nothing reaches a Qdrant you run locally. Each
+session gets its own `XDG_STATE_HOME`, so the wiki tool's notices stay in the fixture; an agent CLI
+that keeps its login there needs a wrapper that restores it.
 
 **Nothing the agent sees names the evaluation.** The fixture is an ordinary project (`OrderService`,
 "Order service: cart, orders, invoices and a warehouse client", author `Dev One`). Its directory has

@@ -69,6 +69,9 @@ cmp_sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else sha
 
 # Fixture git and SumelaOS hooks stay local and quiet: no global or system git config (a signing or
 # hooks setting of the maintainer would leak in), no memory syncs, no upstream probe, no prompts.
+# Qdrant points at a closed port: a session that runs the memory or wiki tools itself (a skill can
+# tell it to) never reaches, or writes to, a Qdrant the maintainer runs on this machine, and every
+# framework version is measured against the same unreachable store.
 cmp_hermetic_env() {
   unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
         GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_CEILING_DIRECTORIES
@@ -76,6 +79,7 @@ cmp_hermetic_env() {
   export SUMELA_SKIP_MEMORY_SETUP=1 SUMELA_DISABLE_UPDATE_CHECK=1 SUMELA_DISABLE_MEMORY_SYNC=1 \
          SUMELA_DISABLE_GRAPH_SYNC=1 SUMELA_DISABLE_WIKI_SYNC=1 SUMELA_DISABLE_CODE_SYNC=1 \
          SUMELA_DISABLE_COLLECTION_MIGRATE=1
+  export QDRANT_HOST=127.0.0.1 QDRANT_PORT=1
 }
 
 # git on the framework source repository, with the maintainer's own configuration (safe.directory).
