@@ -1220,6 +1220,7 @@ cap_section() {  # cap_section <file> <cap> <hint>: whole lines that fit, then "
   - **`bases --show`** prints the configured list, the fallback chain (`origin/HEAD`, `origin/main`, `origin/master`, the local default branch) and the base chosen for HEAD.
   - **Choosing the base:** on a non-base branch, the base with the fewest commits in `<base>..HEAD`, ties going to configuration order. On a base checkout or a detached HEAD, the first configured base.
   - **"Unmerged"** means merged into none of the bases.
+  - **Shared ref helpers** [wave-1 note]. `lib/wiki-bases.sh` (and its `.ps1` twin) also defines what R1-18 and R1-19 read refs through, so both source it instead of each carrying a copy: `wiki_bases_load` (sets `BASE_REFS`, the ordered bases, and `FIRST_BASE`), `wiki_candidate_refs` (R1-19's `candidate_refs`, each ref once, the bases first) and `wiki_all_copies <wiki-relative path>` (R1-19's `all_copies`). R1-19's Code block below keeps the original text for reference.
 - **Tests:**
   - `t_detect_gitflow_two_bases_ordered`;
   - `t_fallback_chain`;
@@ -1245,7 +1246,7 @@ cap_section() {  # cap_section <file> <cap> <hint>: whole lines that fit, then "
     - output: ≤20 lines of `score · path · terms · first matching line (≤160 B)`, ≤4 KB in total;
     - with no hit it suggests `--deep`, the catalogs or Tier-1b.
   - **`entry <page> --list [--grep <terms>] [--open]`.** One line per entry: `L<line> · <ID> · <title ≤120 B> · status: <value>`, ≤8 KB with a cut marker. An entry without a Status line prints `status: (none — in force)`, never `—`: pages written before v0.18 are allow-by-default [RQ-22].
-  - **`entry <page> --next-id`.** The maximum ID across every visible ref (R1-19's pre-filtered `candidate_refs`) plus 1, for operation 5's AD numbering [RT-08].
+  - **`entry <page> --next-id`.** The maximum ID across every visible ref (the pre-filtered `wiki_candidate_refs`, R1-17's shared ref helpers) plus 1, for operation 5's AD numbering [RT-08].
   - **`entry <page> <ID>`.** Every entry with that ID, ≤16 KB. A duplicate ID prints all matches and a W10 notice.
 - **Tests:**
   - `t_fold_parity_bash_ps` ("cafe" finds "café", "munchen" finds "München"; byte-identical output from both twins);
@@ -1341,6 +1342,7 @@ plan: -
 
 ```bash
 # strip_cr is lib/wiki-common.sh's (stdin when given no file); never redefined here [R1-16 review]
+# candidate_refs and all_copies ship in lib/wiki-bases.sh as wiki_candidate_refs and wiki_all_copies (R1-17, shared ref helpers) [wave-1 note]
 candidate_refs() {  # the bases, then refs merged into no base and active within 30 days (<=40): ONE for-each-ref [RU-I12]
   local cut; cut="$(( $(date -u +%s) - 30 * 86400 ))"
   wiki_git for-each-ref --sort=-committerdate --format='%(refname) %(committerdate:unix)' \
