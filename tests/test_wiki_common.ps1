@@ -171,9 +171,14 @@ $work = Join-Path ([IO.Path]::GetTempPath()) ('wiki-common-ps-' + [guid]::NewGui
 [void][IO.Directory]::CreateDirectory($work)
 $work = Resolve-WikiPhysical ((Resolve-Path -LiteralPath $work).ProviderPath)   # physical, as the tool reports paths
 $savedEnv = @{}
-foreach ($n in @('XDG_STATE_HOME', 'LOCALAPPDATA', 'GIT_DIR', 'GIT_WORK_TREE', 'WIKI_PATH', 'SUMELA_SUMMARIES_DIR', 'GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_GLOBAL')) { $savedEnv[$n] = [Environment]::GetEnvironmentVariable($n) }
+foreach ($n in @('XDG_STATE_HOME', 'LOCALAPPDATA', 'GIT_DIR', 'GIT_WORK_TREE', 'WIKI_PATH', 'SUMELA_SUMMARIES_DIR', 'GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_GLOBAL', 'TMPDIR', 'TMP', 'TEMP')) { $savedEnv[$n] = [Environment]::GetEnvironmentVariable($n) }
 try {
     foreach ($n in @('GIT_DIR', 'GIT_WORK_TREE', 'WIKI_PATH', 'SUMELA_SUMMARIES_DIR')) { [Environment]::SetEnvironmentVariable($n, [NullString]::Value) }
+    # The child scripts below call Invoke-WikiBash without the dispatcher, whose finally block is
+    # what removes a run's temporary directory: keep every temporary path inside $work, which goes.
+    $workTmp = Join-Path $work 'tmp'
+    [void][IO.Directory]::CreateDirectory($workTmp)
+    foreach ($n in @('TMPDIR', 'TMP', 'TEMP')) { [Environment]::SetEnvironmentVariable($n, $workTmp) }
     $env:GIT_CONFIG_NOSYSTEM = '1'
     # Only the caller's global core.autocrlf reaches the repositories here (the CI CRLF lane sets
     # it); a global hooksPath, excludes file or signing setting does not (tests/lib/wiki-fixture.sh).
