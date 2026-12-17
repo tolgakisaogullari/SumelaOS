@@ -21,6 +21,10 @@
 #                                  +N more notice), one copy holding an ID twice, the which-record
 #                                  refusals (a record made before any branch in another worktree, a
 #                                  closed record with this branch's block) [R1-19 review 2]
+#   t_ps_sanitized_and_tiers_equal_bash  controls, bidi marks and secret shapes in this checkout's
+#                                  record print sanitized in every show mode and list; the copy read
+#                                  without one here by tier (a base, a branch in this history, two
+#                                  worktrees of one day), TASK_SOURCE and TASK_COPIES [R1-19 review 3]
 #   t_ps_writes_run_through_bash   a write from PowerShell lands, through Git Bash
 #   t_ps_scale_list                the scale fixture: list from both twins, timed (SKIP_SCALE=1 skips)
 # The repositories come from a bash builder run with bash (Git Bash on Windows, Get-GitBash); the
@@ -317,6 +321,39 @@ git -C "$M9" worktree add -q -b task/q "$W/fx9/Q" task/p
 git -C "$M9" worktree add -q -b task/done "$W/fx9/DN" main
 T "$W/fx9/DN" new "Done one" --key 2026-05-03-done
 T "$W/fx9/DN" close 2026-05-03-done
+# fx10: a record hand-edited with controls, bidi marks and secret shapes (and plain non-ASCII text)
+mk "$W/fx10" || exit 1
+M10="$W/fx10/main"; K10=2026-06-01-shown
+T "$M10" new "Shown task" --key "$K10"; T "$M10" rule "R1 plain $(printf '\303\266l\303\247\303\274m \304\260\303\247erik') stays"
+F10="$M10/$R/$K10.md"
+printf -- '- R2 %s %s %s user %s bidi \342\200\256 over, c1 \302\205 and \342\200\217 \330\234 marks\n- R3 %s %s %s user %s password=hunter2 then Bearer abcdefgh12345678\n- R4 %s %s %s user %s jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln key AKIAABCDEFGHIJKLMNOP\n- R5 %s %s %s user %s a\ttab, a bell \007, \342\200\250 and secret=\303\247\304\237\304\261\n' \
+  "$D" "$TD" "$D" "$D" "$D" "$TD" "$D" "$D" "$D" "$TD" "$D" "$D" "$D" "$TD" "$D" "$D" > "$W/ins"
+printf -- '- D1 %s %s %s user %s clone https://bob:hunter2@git.example.com/x and -----BEGIN KEY %s task\n' "$D" "$TD" "$D" "$D" "$AR" > "$W/ins2"
+LC_ALL=C awk -v f="$W/ins" -v g="$W/ins2" '/^title: / { print "title: token: abc123 in the \342\200\256 title"; next } { print } /^## Task Ground Rules$/ { while ((getline l < f) > 0) print l } /^## Task Decisions$/ { while ((getline l < g) > 0) print l } /^## Continue Point$/ { print "### task/odd\342\201\246name"; print "- 2026-06-01T10:00:00Z \302\267 next \302\267 checkpoint: -" }' "$F10" > "$W/x" && cp "$W/x" "$F10"
+# fx11: which copy without one here: a base's over a newer unmerged one (tier 2); a branch this
+# one's history holds over a newer unmerged one (tier 3); two worktrees of one day, the later file
+mk "$W/fx11" || exit 1
+M11="$W/fx11/main"; K11=2026-07-01-tiers
+T "$M11" new "Tier task" --key "$K11"; T "$M11" rule "R1 on the base"
+git -C "$M11" add -A && git -C "$M11" commit -qm record && git -C "$M11" push -q origin main && git -C "$M11" fetch -q origin
+git -C "$M11" worktree add -q -b task/u "$W/fx11/U" main
+T "$W/fx11/U" rule --task "$K11" "R2 only on an unmerged branch"
+git -C "$W/fx11/U" commit -qam u && git -C "$W/fx11/U" push -q origin task/u
+git -C "$M11" worktree remove "$W/fx11/U"
+git -C "$M11" reset -q --hard HEAD~1
+git -C "$M11" worktree add -q -b task/p "$W/fx11/P" HEAD
+T "$W/fx11/P" new "Parent tier" --key 2026-07-02-ptier; T "$W/fx11/P" rule --task 2026-07-02-ptier "R1 on p"
+git -C "$W/fx11/P" add -A && git -C "$W/fx11/P" commit -qm p
+git -C "$M11" worktree add -q -b task/q "$W/fx11/Q" task/p
+T "$W/fx11/Q" rule --task 2026-07-02-ptier "R2 newer on q"; git -C "$W/fx11/Q" commit -qam q
+git -C "$M11" worktree add -q -b task/z "$W/fx11/Z" task/p
+git -C "$W/fx11/Z" rm -q "$R/2026-07-02-ptier.md" && git -C "$W/fx11/Z" commit -qm drop
+git -C "$M11" worktree remove "$W/fx11/P"; git -C "$M11" worktree remove "$W/fx11/Q"
+git -C "$M11" worktree add -q -b task/d1 "$W/fx11/D1" HEAD; git -C "$M11" worktree add -q -b task/d2 "$W/fx11/D2" HEAD
+T "$W/fx11/D1" new "Date task" --key 2026-07-03-dates
+mkdir -p "$W/fx11/D2/$R"
+LC_ALL=C awk -v d="$D" -v t="$TD" '/^## Continue Point$/ { print; skip = 1; next } skip && /^## / { skip = 0 } skip { next } { print } /^## Task Ground Rules$/ { print "- R1 " d " " t " " d " user " d " written later the same day" }' "$W/fx11/D1/$R/2026-07-03-dates.md" > "$W/fx11/D2/$R/2026-07-03-dates.md"
+touch -t 202001010000 "$W/fx11/D1/$R/2026-07-03-dates.md"
 '@
     $b = $b.Replace('__W__', $w).Replace('__TOOL__', (P $toolSh))
     $r = Invoke-BashText $b
@@ -416,22 +453,47 @@ T "$W/fx9/DN" close 2026-05-03-done
     }
     $s = Invoke-Sh @('-C', $A8, 'task', 'show', '--payload')
     Has '...R1 in force on feat-a' $s.Out ('- R1 ' + [char]0x00B7)
-    Has '...feat-x named' $s.Err 'notice: on origin/feat-x: R1 lifted there'
-    Has '...R2 confirmed there' $s.Err 'notice: on origin/feat-x: R2 confirmed there'
-    Has '...D1 superseded there' $s.Err 'notice: on origin/feat-x: D1 superseded there by D2'
-    Has '...over ten differences: the +N more notice' $s.Err ('notice: +2 more ' + [char]0x2014 + ' task show --task ' + $K8 + ' --copies')
+    Has '...feat-x named' $s.Err ('notice: record ' + $K8 + ': on origin/feat-x: R1 lifted there')
+    Has '...R2 confirmed there' $s.Err ('notice: record ' + $K8 + ': on origin/feat-x: R2 confirmed there')
+    Has '...D1 superseded there' $s.Err ('notice: record ' + $K8 + ': on origin/feat-x: D1 superseded there by D2')
+    Has '...over ten differences: the +N more notice' $s.Err ('notice: record ' + $K8 + ': +2 more ' + [char]0x2014 + ' task show --task ' + $K8 + ' --copies')
     Has '...D1 read field by field' $s.Out ('D1 keep the cache ' + [char]0x2192 + ' AD-9')
     Has '...N7 with two meanings' $s.Err 'N7: different entries share one ID in this checkout''s copy; each is shown'
     foreach ($mo in @('--payload', '--copies', '')) {
         $a = @('-C', (Join-Path $work 'fx8/main'), 'task', 'show', '--task', $K8); if ($mo) { $a += $mo }
         $s = Compare-Twins ('a checkout without a copy: the newest, show ' + $mo) $a
     }
-    Has '...it says so' $s.Err 'this checkout has no copy; showing the copy on '
+    Has '...it says so' $s.Err 'this checkout has no copy; reading the copy on '
     $s = Compare-Twins 'which record: a record made before any branch in another worktree beside rule 1b (exit 3)' @('-C', (Join-Path $work 'fx9/Q'), 'task', 'show')
     Has '...both kinds named' $s.Err ('(2026-05-02-child (worktree ' + (P (Join-Path $work 'fx9/main')) + '))')
     $s = Compare-Twins 'which record: a closed record with this branch''s block (exit 3, N7)' @('-C', (Join-Path $work 'fx9/DN'), 'task', 'show', '--rules')
     Has '...naming it and --task' $s.Err 'Pass --task 2026-05-03-done to read it'
     [void](Compare-Twins 'which record: the stacked branch''s parent, its own block (rule 1)' @('-C', (Join-Path $work 'fx9/P'), 'task', 'show', '--json'))
+
+    Write-Host '== t_ps_sanitized_and_tiers_equal_bash (R1-19 review 3)'
+    $M10 = Join-Path $work 'fx10/main'
+    foreach ($mo in @('', '--rules', '--decisions', '--open-items', '--handoff-block', '--payload', '--json', '--copies')) {
+        $a = @('-C', $M10, 'task', 'show'); if ($mo) { $a += $mo }
+        $s = Compare-Twins ('controls, bidi marks and secret shapes print sanitized, show ' + $mo) $a
+    }
+    $s = Invoke-Sh @('-C', $M10, 'task', 'show', '--payload')
+    Has '...a bidi control as ?' $s.Out 'bidi ? over, c1 ? and ? ? marks'
+    Has '...secrets redacted' $s.Out 'password=[redacted] then Bearer [redacted]'
+    Has '...plain UTF-8 kept' $s.Out ('R1 plain ' + [string][char]0x00F6 + 'l' + [string][char]0x00E7 + [string][char]0x00FC + 'm')
+    [void](Compare-Twins 'list over a sanitized title' @('-C', $M10, 'task', 'list'))
+    $M11 = Join-Path $work 'fx11/main'
+    foreach ($mo in @('--payload', '--json', '--rules', '--copies', '')) {
+        $a = @('-C', $M11, 'task', 'show', '--task', '2026-07-01-tiers'); if ($mo) { $a += $mo }
+        $s = Compare-Twins ('tier 2: a base over a newer unmerged copy, show ' + $mo) $a
+        $a = @('-C', (Join-Path $work 'fx11/Z'), 'task', 'show', '--task', '2026-07-02-ptier'); if ($mo) { $a += $mo }
+        [void](Compare-Twins ('tier 3: a branch in this history over a newer unmerged copy, show ' + $mo) $a)
+        $a = @('-C', $M11, 'task', 'show', '--task', '2026-07-03-dates'); if ($mo) { $a += $mo }
+        [void](Compare-Twins ('one day, two worktrees: the later file, show ' + $mo) $a)
+    }
+    $s = Invoke-Sh @('-C', $M11, 'task', 'show', '--task', '2026-07-01-tiers', '--payload')
+    Has '...TASK_SOURCE: the base' $s.Out 'TASK_SOURCE: origin/main (this checkout has no copy)'
+    $s = Invoke-Sh @('-C', $M11, 'task', 'show', '--task', '2026-07-03-dates', '--payload')
+    Has '...the later file binds' $s.Out 'written later the same day'
 
     Write-Host '== t_ps_writes_run_through_bash'
     $p = Invoke-Ps @('-C', $WT, 'task', 'rule', 'a rule written from PowerShell -- through bash')
