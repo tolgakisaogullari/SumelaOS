@@ -11,6 +11,10 @@
 #                                  with a BOM; the refusals (which record, no record, no dev key,
 #                                  not a git work tree); usage errors (run by bash for both)
 #   t_ps_list_equals_bash_list     list and list --mine (worktrees, refs, newest copy per key)
+#   t_ps_read_view_equals_bash     the union of every copy with each notice (two meanings, accept-both,
+#                                  a home that differs, another task's copy, a future stamp), invalid
+#                                  UTF-8, a repeated frontmatter key, a stacked branch (rule 1b),
+#                                  -C after task, list over the cap with --skip and --status [R1-19 review]
 #   t_ps_writes_run_through_bash   a write from PowerShell lands, through Git Bash
 #   t_ps_scale_list                the scale fixture: list from both twins, timed (SKIP_SCALE=1 skips)
 # The repositories come from a bash builder run with bash (Git Bash on Windows, Get-GitBash); the
@@ -225,6 +229,51 @@ git -C "$W/fx4/wt" add -- "$R/2026-01-09-pushed.md" && git -C "$W/fx4/wt" commit
 git -C "$W/fx4/wt" push -q origin task/pushed
 git -C "$W/fx4/main" worktree remove "$W/fx4/wt" && git -C "$W/fx4/main" branch -q -D task/pushed
 mkdir -p "$W/nogit/.sumela"
+# fx5: the read view: one task on p1 (merged, then continued), p2 cut after the merge, hand-made
+# copies that differ (one ID with two meanings, a home that differs, an accept-both duplicate, a
+# copy of another task, a future stamp); invalid UTF-8 and a repeated frontmatter key
+mk "$W/fx5" || exit 1
+M5="$W/fx5/main"; K5=2026-02-01-union
+T "$M5" new "Union task" --key "$K5"; T "$M5" rule "R1 base rule"; T "$M5" decide "promote me"
+git -C "$M5" worktree add -q -b task/p1 "$W/fx5/P1" main
+T "$M5" attach --task "$K5" --worktree "$W/fx5/P1"
+git -C "$W/fx5/P1" add -A && git -C "$W/fx5/P1" commit -qm "docs(memory): attach"
+git -C "$M5" merge -q --no-ff -m "merge p1" task/p1
+T "$W/fx5/P1" rule "R2 on p1 after the merge"; T "$W/fx5/P1" continue "next on p1"
+git -C "$W/fx5/P1" commit -qam "docs(memory): p1"
+git -C "$M5" worktree add -q -b task/p2 "$W/fx5/P2" main
+T "$W/fx5/P2" rule --task "$K5" "R3 on p2"
+F1="$W/fx5/P1/$R/$K5.md"; F2="$W/fx5/P2/$R/$K5.md"
+LC_ALL=C awk -v d="$D" '{ print } /^## Task Ground Rules$/ { print "- R9 " d " 2026-02-02 " d " user " d " meaning on p1"; print "- R8 " d " 2062-01-01 " d " user " d " dated in the future" }' "$F1" > "$W/x" && cp "$W/x" "$F1"
+LC_ALL=C awk -v d="$D" -v m="$M_" '{ print } /^## Task Ground Rules$/ { print "- R9 " d " 2026-02-02 " d " user " d " meaning on p2" }
+  /^- R3 / { print "- ~~" substr($0, 3) "~~ " m " lifted 2026-02-03: on the other side" }' "$F2" > "$W/x" && cp "$W/x" "$F2"
+dl="$(grep '^- D1 ' "$F1")"; LC_ALL=C sed "s|^- D1 .*|${dl% $AR task} $AR AD-7|" "$F1" > "$W/x" && cp "$W/x" "$F1"
+printf -- '- N7 %s 2026-02-04 %s agent %s bytes \377 and \342\200 cut\n' "$D" "$D" "$D" > "$W/ins"
+LC_ALL=C awk -v f="$W/ins" '{ print } /^## Agent Notes$/ { while ((getline l < f) > 0) print l }' "$F2" > "$W/x" && cp "$W/x" "$F2"
+git -C "$M5" worktree add -q -b task/other "$W/fx5/O" main
+LC_ALL=C sed 's/^created: .*/created: 2020-01-01T00:00:00Z/' "$F2" > "$W/fx5/O/$R/$K5.md"
+LC_ALL=C awk '{ print } /^status: / && !d { print "status: done"; d = 1 }' "$W/fx5/O/$R/$K5.md" > "$W/x" && cp "$W/x" "$W/fx5/O/$R/$K5.md"
+# fx6: a stacked branch (rule 1b), once with one record changed below it, once with two
+mk "$W/fx6" || exit 1
+M6="$W/fx6/main"
+T "$M6" new "Stack one" --key 2026-03-01-stack
+git -C "$M6" worktree add -q -b task/a "$W/fx6/A" main
+T "$M6" attach --task 2026-03-01-stack --worktree "$W/fx6/A"
+git -C "$W/fx6/A" add -A && git -C "$W/fx6/A" commit -qm "docs(memory): attach"
+git -C "$M6" worktree add -q -b task/b "$W/fx6/B" task/a
+T "$W/fx6/A" new "Stack two" --key 2026-03-02-stack
+git -C "$W/fx6/A" add -A && git -C "$W/fx6/A" commit -qm "docs(memory): second"
+git -C "$M6" worktree add -q -b task/c "$W/fx6/C" task/a
+# fx7: a list over the cap, two statuses
+mk "$W/fx7" || exit 1
+M7="$W/fx7/main"; mkdir -p "$M7/$R"
+i=1
+while [ $i -le 120 ]; do
+  k="$(printf '2026-11-%02d-listed-task-%03d' $(( (i % 28) + 1 )) "$i")"; st=active; [ $((i % 3)) -eq 0 ] && st=done
+  printf -- '---\ntype: task\ntask: %s\ntitle: A listed task with a fairly long generic title number %03d\nowner: Fixture Dev\nowner_key: dev-one\nstatus: %s\ncreated: 2026-11-%02dT10:%02d:00Z\nspec: -\nplan: -\n---\n\n# Task\n\n## Task Ground Rules\n\n## Task Decisions\n\n## Open Questions\n\n## Agent Notes\n\n## Continue Point\n\n## Sessions\n\n## Close-out\n' \
+    "$k" "$i" "$st" $(( (i % 28) + 1 )) $(( i % 60 )) > "$M7/$R/$k.md"
+  i=$((i + 1))
+done
 '@
     $b = $b.Replace('__W__', $w).Replace('__TOOL__', (P $toolSh))
     $r = Invoke-BashText $b
@@ -282,6 +331,37 @@ mkdir -p "$W/nogit/.sumela"
     [void](Compare-Twins 'list --legacy-pending (bash for both)' @('-C', $M, 'task', 'list', '--legacy-pending'))
 
     # ------------------------------------------------------------------------------------------
+    Write-Host '== t_ps_read_view_equals_bash (R1-19 review)'
+    $P2 = Join-Path $work 'fx5/P2'
+    foreach ($mo in @('', '--rules', '--decisions', '--open-items', '--payload', '--json')) {
+        $a = @('-C', $P2, 'task', 'show'); if ($mo) { $a += $mo }
+        $s = Compare-Twins ('the union of every copy, show ' + $mo) $a
+    }
+    $s = Invoke-Sh @('-C', $P2, 'task', 'show', '--rules')
+    Has '...one ID with two meanings: both shown' $s.Out 'meaning on p1'
+    Has '...the notice' $s.Err 'R9 name different entries in different copies'
+    Has '...the accept-both notice' $s.Err 'R3 appear more than once in one copy'
+    Has '...the home notice' $s.Err 'the home of D1 differs between copies'
+    Has '...the other-task notice' $s.Err 'belongs to another task'
+    Has '...the future-stamp notice' $s.Err 'holds a stamp in the future (2062-01-01T00:00:00Z)'
+    [void](Compare-Twins 'the read view from the base (--task, a copy here)' @('-C', (Join-Path $work 'fx5/main'), 'task', 'show', '--task', '2026-02-01-union', '--payload'))
+    [void](Compare-Twins 'the read view from a checkout without a copy (--task)' @('-C', (Join-Path $work 'fx6/main'), 'task', 'show', '--task', '2026-03-01-stack', '--json'))
+    $s = Compare-Twins 'invalid UTF-8 in a record reads as U+FFFD in both twins' @('-C', $P2, 'task', 'show', '--open-items')
+    Has '...one per invalid run' $s.Out ('bytes ' + [string][char]0xFFFD + ' and ' + [string][char]0xFFFD + ' cut')
+    [void](Compare-Twins 'a repeated frontmatter key reads the first time (another task''s copy, read here)' @('-C', (Join-Path $work 'fx5/O'), 'task', 'show', '--task', '2026-02-01-union', '--json'))
+    $s = Compare-Twins 'a stacked branch: the record it changed resolves (rule 1b)' @('-C', (Join-Path $work 'fx6/B'), 'task', 'show', '--rules')
+    $s = Compare-Twins 'two records changed below a stacked branch: exit 3' @('-C', (Join-Path $work 'fx6/C'), 'task', 'show')
+    Same '...exit 3' 3 $s.Code
+    [void](Compare-Twins '-C after task: a usage error (bash for both)' @('-C', $P2, 'task', 'show', '-C', $P2))
+    $M7 = Join-Path $work 'fx7/main'
+    $s = Compare-Twins 'list over the cap: the --skip marker' @('-C', $M7, 'task', 'list')
+    Has '...it names --skip' $s.Out 'task list --skip '
+    [void](Compare-Twins 'list --skip 40' @('-C', $M7, 'task', 'list', '--skip', '40'))
+    [void](Compare-Twins 'list --status done' @('-C', $M7, 'task', 'list', '--status', 'done'))
+    [void](Compare-Twins 'list --mine --status active --skip 10' @('-C', $M7, 'task', 'list', '--mine', '--status', 'active', '--skip', '10'))
+    [void](Compare-Twins 'list --status bogus (bash for both)' @('-C', $M7, 'task', 'list', '--status', 'bogus'))
+    [void](Compare-Twins 'list with the union fixture''s copies' @('-C', $P2, 'task', 'list'))
+
     Write-Host '== t_ps_writes_run_through_bash'
     $p = Invoke-Ps @('-C', $WT, 'task', 'rule', 'a rule written from PowerShell -- through bash')
     Same 'task rule from PowerShell: exit 0' 0 $p.Code
