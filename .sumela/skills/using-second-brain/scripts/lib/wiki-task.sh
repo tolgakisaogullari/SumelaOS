@@ -86,10 +86,13 @@
 #                 N1 pruned there (also for an entry the shown copy does not hold at all)
 #   record <key>: on <where>: R1 confirmed there | D2 homed there as AD-12 (a more promoted home)
 #   record <key>: on <where>: R9 means something else there: "<text>"
+# and, only when the shown copy is NOT this checkout's (else an older copy, one this checkout's
+# copy has moved past, is not reported) [R1-19 review 4][R1-19 review 5]:
 #   record <key>: on <where>: R9 only in the copy shown       (the copy lacks the ID)
-# and, only when the shown copy is NOT this checkout's (else an older copy is not reported):
 #   record <key>: on <where>: R1 still in force there | R1 unconfirmed there | D2 homed there as
 #                 task | D2 has no home there | R5 only in the copy shown, struck
+# TASK_COPIES, the "(copies: ...)" line, --json's copy_differences and --copies count exactly
+# these notices: a difference is one notice text, on one or more copies.
 # <where> is "worktree <path>" or the ref's name without refs/heads/ or refs/remotes/. A copy with the same key
 # and another created is another task: one task-other notice, never compared. show --copies lists
 # every copy: "<where> · updated <u> · rules <n> in force, <n> lifted · decisions ... superseded ·
@@ -150,8 +153,9 @@
 #       line carried passes TEXT SAFETY's checks (exit 3 naming the copy and the ID), and an entry
 #       carried in force that any copy of <key> in scope holds struck exits 3, even with --copy:
 #       "task new: --from <key>: R2 would be carried in force, but on <where> it is struck (<why>).
-#       Leave it out with --except R2, or carry it and restate it later with --reinstate (add --by
-#       user when the user said it)." [R1-19 review 4]. They are renumbered from 1, each with a backlink "(from <key> <old ID>)" after
+#       Leave it out with --except R2; if it still holds, record it in the new task with task rule
+#       (add --by user when the user said it)." (task decide, question or note for D, Q or N)
+#       [R1-19 review 4][R1-19 review 5]. They are renumbered from 1, each with a backlink "(from <key> <old ID>)" after
 #       its text and before a decision's home; --except drops the IDs named [RT-03][R1-19 review 2].
 #   attach [--worktree P] [--branch B] [--copy <where>]
 #       Run BEFORE cd. Under the key's lock: the record (--task, or resolution here) goes to the
@@ -250,7 +254,8 @@
 #                          updated, spec, plan, branches, rules, unconfirmed, lifted, decisions,
 #                          superseded, questions, notes (the last eight: arrays of IDs)
 #         --copies         every copy of R-2's scope (the read view, above), the shown one first,
-#                          each other with where it and the shown one disagree (both ways)
+#                          each other with where it and the shown one disagree (the notices'
+#                          items, no more: the counts below count the same)
 #       show takes --copy <where> too: that copy binds (the read view, above).
 #       What stdout says of the other copies [R1-19 review 3][R1-19 review 4], so a pasted payload
 #       carries it:
@@ -259,7 +264,9 @@
 #                        no copy[; an unmerged branch outside this branch's line][; copies differ
 #                        — choose with --copy])
 #           TASK_COPIES: None | <n> difference[s] on <where>[, <where>][ and <m> more] — task show
-#                        --task <key> --copies    (<n>: both ways, as the notices count them)
+#                        --task <key> --copies    (<n>: the task-copy notices' items, the
+#                        read view's both-way rule: 0 when this checkout's copy is shown and
+#                        the other copies only lag behind it)
 #         --rules, --handoff-block, --open-items and the default mode end with one more line when the copy read
 #         is not this checkout's or a difference exists: "(copies: source <TASK_SOURCE's value>;
 #         <TASK_COPIES' value>)", either part left out when it says nothing;
@@ -742,7 +749,8 @@ END {
   # where the other copies of this task disagree with the skeleton: information, never applied.
   # Both ways [R1-19 review 4]: what a copy holds that the skeleton does not, and what the skeleton
   # holds that a copy does not; when the skeleton is the copy of this checkout, an older copy (one that
-  # holds in force what is struck here, or is behind on <by> or a home) is not reported.
+  # holds in force what is struck here, is behind on <by> or a home, or lacks an entry recorded here
+  # since [R1-19 review 5]) is not reported.
   nl = (LOCAL == "")
   for (c = 2; c <= nc; c++) { if (!SAME[c]) continue
     for (j = 1; j <= NID[c]; j++) { id = IDS[c, j]; l = LT[c, id]
@@ -758,10 +766,9 @@ END {
         if (nl && BY[h] == "user" && BY[k] == "agent") item(c, id " unconfirmed there")
         if (l == "D" && HR[k] + 0 > HR[h] + 0) item(c, id " homed there as " HM[k])
         if (nl && l == "D" && HR[h] + 0 > HR[k] + 0) item(c, id (HM[k] != "" ? " homed there as " HM[k] : " has no home there")) } }
-    for (j = 1; j <= NID[1]; j++) { id = IDS[1, j]; if ((c, id) in NCL) continue
+    if (nl) for (j = 1; j <= NID[1]; j++) { id = IDS[1, j]; if ((c, id) in NCL) continue
       for (q = 1; q <= NCL[1, id]; q++) { h = 1 SUBSEP id SUBSEP q
-        if (!ST[h]) item(c, id " only in the copy shown")
-        else if (nl) item(c, id " only in the copy shown, struck") } } }
+        item(c, id " only in the copy shown" (ST[h] ? ", struck" : "")) } } }
   # what the reader is told on stdout (TASK_SOURCE, TASK_COPIES) and what attach and new --from check
   print "source\t" san(u8fix(label(1))) > META; print "diffn\t" NG + 0 > META
   differs = 0; s1 = sig(1)
@@ -2739,7 +2746,7 @@ _wt_choice_check() {
 # review 2][R1-19 review 3]. The read view's notices name what the other copies hold; every line
 # carried passes _wt_copy_text_ok.
 _wt_carry() {
-  local src="$1" except="$2" pick="${3:-}" here out l L line a id ids=""
+  local src="$1" except="$2" pick="${3:-}" here out l L line a id ids="" vb
   _wt_here_file here "$src"
   WT_VIEW_PICK="$pick" WT_VIEW_TARGET=HEAD
   _wt_view "$src" "$here"
@@ -2775,7 +2782,8 @@ EOF
     $1 == "struckelse" && ($2 in w) { print $2 "\t" $3 "\t" $4; exit }' "$RT/v.meta")"
   if [ -n "$l" ]; then
     id="${l%%"$WIKI_TAB"*}"; l="${l#*"$WIKI_TAB"}"
-    refuse "task new: --from $src: $id would be carried in force, but on $(wiki_safe "${l%%"$WIKI_TAB"*}") it is struck ($(wiki_safe "${l#*"$WIKI_TAB"}")). Leave it out with --except $id, or carry it and restate it later with --reinstate (add --by user when the user said it). Nothing was written."
+    case "$id" in R*) vb=rule ;; D*) vb=decide ;; Q*) vb=question ;; *) vb=note ;; esac
+    refuse "task new: --from $src: $id would be carried in force, but on $(wiki_safe "${l%%"$WIKI_TAB"*}") it is struck ($(wiki_safe "${l#*"$WIKI_TAB"}")). Leave it out with --except $id; if it still holds, record it in the new task with task $vb (add --by user when the user said it). Nothing was written."
   fi
   while IFS= read -r l; do
     [ -n "$l" ] || continue

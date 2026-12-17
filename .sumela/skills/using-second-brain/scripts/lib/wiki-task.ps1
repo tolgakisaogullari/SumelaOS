@@ -525,11 +525,14 @@ function Get-WtViewCore($Cs, [string]$Key, [string]$Rel, [bool]$Local, [bool]$Co
             }
         }
         # what the skeleton holds that this copy does not hold at all [R1-19 review 4]
-        foreach ($id in $sk.Ids) {
-            if ($cs2.Cl.ContainsKey($id)) { continue }
-            foreach ($h in $sk.Cl[$id]) {
-                if (-not $h.St) { $items.Add($id + ' only in the copy shown') }
-                elseif ($nl) { $items.Add($id + ' only in the copy shown, struck') }
+        # (only when the skeleton is not this checkout's copy [R1-19 review 5])
+        if ($nl) {
+            foreach ($id in $sk.Ids) {
+                if ($cs2.Cl.ContainsKey($id)) { continue }
+                foreach ($h in $sk.Cl[$id]) {
+                    if (-not $h.St) { $items.Add($id + ' only in the copy shown') }
+                    else { $items.Add($id + ' only in the copy shown, struck') }
+                }
             }
         }
         foreach ($t in $items) {
