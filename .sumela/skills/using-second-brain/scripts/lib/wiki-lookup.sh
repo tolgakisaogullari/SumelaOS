@@ -76,21 +76,22 @@
 #                             printed with the <dir> given.
 #   wiki_lookup_linked <base> <dir>
 #                             0 when <dir>, or a directory between <base> and it, is a symbolic link
-#   wiki_lookup_collection <var> <name> <base> <dir>
+#   wiki_lookup_collection <var> <name> <root> <dir>
 #                             sets <var> to <dir>, or to "" after one stderr line when <dir> (or a
-#                             directory between <base> and it) is a link [R1-18 review]: a collection
-#                             never reads through a link out of the wiki. The wiki directory itself
-#                             is the configured one and is read physically wherever it points.
+#                             directory between <root> and it) is a link [R1-18 review]: a collection
+#                             never reads through a link below its root. The root itself (the wiki,
+#                             the artifacts directory, the checkout's .sumela) is read physically
+#                             wherever it points, a link above it allowed [R1-18 review 2].
 #   wiki_lookup_key <path>    <path> relative to the install read (WIKI_ROOT) when it is inside it,
 #                             else as given: the form every lookup prints
 #   wiki_lookup_artifacts     prints the artifacts directory: docs/second-brain/artifacts of the
 #                             install read (where the brainstorming and writing-plans skills save
 #                             specs and plans), whatever WIKI_PATH says
-#   wiki_lookup_reviews       prints "<base><TAB><dir>": the directory of review reports,
+#   wiki_lookup_reviews       prints "<root><TAB><dir>": the directory of review reports,
 #                             .sumela/reviews/ of the main checkout (requesting-code-review writes
 #                             them there, gitignored), found with git rev-parse --git-common-dir, and
-#                             the install it belongs to; this install's own outside git or when the
-#                             main checkout has none
+#                             its root (that checkout's .sumela); this install's own outside git or
+#                             when the main checkout has none
 # -----------------------------------------------------------------------------
 
 _WIKI_AWK_LOOKUP='
@@ -318,8 +319,8 @@ wiki_lookup_reviews() {
     case "$common" in
       */.git)
         main="${common%/.git}"
-        if [ -d "$main/$WIKI_PREFIX.sumela/reviews" ]; then printf '%s\t%s\n' "$main/${WIKI_PREFIX%/}" "$main/$WIKI_PREFIX.sumela/reviews"; return 0; fi ;;
+        if [ -d "$main/$WIKI_PREFIX.sumela/reviews" ]; then printf '%s\t%s\n' "$main/$WIKI_PREFIX.sumela" "$main/$WIKI_PREFIX.sumela/reviews"; return 0; fi ;;
     esac
   fi
-  printf '%s\t%s\n' "$WIKI_ROOT" "$WIKI_ROOT/.sumela/reviews"
+  printf '%s\t%s\n' "$WIKI_ROOT/.sumela" "$WIKI_ROOT/.sumela/reviews"
 }

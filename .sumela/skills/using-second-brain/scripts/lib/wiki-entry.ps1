@@ -143,7 +143,8 @@ function Show-WikiEntryList([string]$Path, [string]$Rel, [string[]]$Terms, [bool
             [void]$sb.Append('no entry in ' + [WikiLookup]::Clean($Rel) + ' is left by ' + $by + ' (' + $ne + ' ' + $all + ' in all)').Append([char]10)
         }
     }
-    if ($Grep.Length -gt 0) { $hint = 'narrow with --grep "' + (ConvertTo-WikiSafe $Grep) + '" (more terms) or --open' }
+    # the terms shown at most 200 B ("..." when cut), so the marker always fits [R1-18 review 2]
+    if ($Grep.Length -gt 0) { $hint = 'narrow with --grep "' + [WikiLookup]::Bound((ConvertTo-WikiSafe $Grep), 200) + '" (more terms) or --open' }
     else { $hint = 'narrow with --grep "<terms>" (several synonyms) or --open' }
     $tmp = [IO.Path]::Combine((Get-WikiRT), 'entry.out')
     [IO.File]::WriteAllBytes($tmp, $script:WikiUtf8.GetBytes($sb.ToString()))
@@ -220,30 +221,43 @@ function Show-WikiEntryNext([string]$Path, [string]$Rel, [string]$Prefix) {
     $phRx = [regex]::new('[A-Z][A-Z0-9]*-(NN|XX)')
     $p = $Prefix
     if ($p.Length -eq 0) {
-        # The prefix most of the page's IDs carry (ties: the first seen), else a placeholder.
+        # The prefix comes from entries (ID headings, ID list items, ID table cells, decision_id
+        # lines) or placeholders only, never from prose (UTF-8, ISO-8601) [R1-18 review 2]: the
+        # prefix most of them carry (ties: the first seen), else the first placeholder.
         $cnt = New-Object 'System.Collections.Generic.Dictionary[string,int]' ([StringComparer]::Ordinal)
         $ord = New-Object System.Collections.Generic.List[string]
-        $tcnt = New-Object 'System.Collections.Generic.Dictionary[string,int]' ([StringComparer]::Ordinal)
-        $tord = New-Object System.Collections.Generic.List[string]
-        $tokRx = [regex]::new('(?:\A|[^A-Za-z0-9_])([A-Z][A-Z0-9]*)-[0-9]')
         $ph = ''
+        $pv = ''; $icol = 0
         foreach ($s in $copy) {
-            if ($s.IndexOf([char]45) -lt 0) { continue }       # no ID, placeholder or token without a "-"
+            $pipe = [WikiEntryParse]::PipeRx.IsMatch($s)
+            if ($pipe -and [WikiEntryParse]::IsSep($s)) {
+                $icol = 0
+                if ([WikiEntryParse]::PipeRx.IsMatch($pv)) {
+                    $hc = [WikiEntryParse]::Cells($pv)
+                    for ($q = 0; $q -lt $hc.Length; $q++) { if ([string]::Equals([WikiLookup]::AsciiLower([WikiEntryParse]::CellClean($hc[$q])), 'id', [StringComparison]::Ordinal)) { $icol = $q + 1; break } }
+                }
+                $pv = $s; continue
+            }
+            if (-not $pipe) { $icol = 0 }
+            $pv = $s
+            if ($s.IndexOf([char]45) -lt 0) { continue }       # no ID or placeholder without a "-"
             $id = ''
             $t = [WikiLookup]::Trim3($s)
             $lv = 0
             while (($lv -lt $t.Length) -and ($t[$lv] -eq [char]35)) { $lv++ }
             if (($lv -ge 1) -and ($lv -le 6) -and (($lv -eq $t.Length) -or ($t[$lv] -eq [char]32) -or ($t[$lv] -eq [char]9))) { $id = [WikiEntryParse]::LeadId([WikiLookup]::Trim($t.Substring($lv))) }
-            elseif ([WikiEntryParse]::PipeRx.IsMatch($s)) {
+            elseif ($pipe) {
                 $c = [WikiEntryParse]::Cells($s)
-                if ($c.Length -ge 1) { $id = [WikiEntryParse]::CellClean($c[0]) }
+                $ic = 1
+                if ($icol -gt 0) { $ic = $icol }
+                if ($ic -le $c.Length) { $id = [WikiEntryParse]::CellClean($c[$ic - 1]) }
                 if (-not [WikiEntryParse]::IsId($id)) { $id = '' }
             } else {
-                $bm = [WikiEntryParse]::BulletLineRx.Match($s)
-                if ($bm.Success) { $id = [WikiEntryParse]::LeadId($s.Substring($bm.Length)) }
+                $m = $did.Match($s)
+                if ($m.Success) { $id = $quote.Replace([WikiLookup]::Trim($s.Substring($m.Length)), ''); if (-not [WikiEntryParse]::IsId($id)) { $id = '' } }
                 else {
-                    $m = $did.Match($s)
-                    if ($m.Success) { $id = $quote.Replace([WikiLookup]::Trim($s.Substring($m.Length)), ''); if (-not [WikiEntryParse]::IsId($id)) { $id = '' } }
+                    $bt = [WikiEntryParse]::BulletText($s)
+                    if ([WikiEntryParse]::IsBul) { $id = [WikiEntryParse]::LeadId($bt) }
                 }
             }
             if ($id.Length -gt 0) {
@@ -259,21 +273,10 @@ function Show-WikiEntryNext([string]$Path, [string]$Rel, [string]$Prefix) {
                 $m = $phRx.Match($s)
                 if ($m.Success) { $ph = $m.Value.Substring(0, $m.Value.Length - 3) }
             }
-            # ID-shaped tokens anywhere, the last resort for the prefix (scanned as bash does).
-            $u = $s
-            while ($true) {
-                $m = $tokRx.Match($u)
-                if (-not $m.Success) { break }
-                $tk = $m.Groups[1].Value
-                if (-not $tcnt.ContainsKey($tk)) { $tord.Add($tk); $tcnt[$tk] = 0 }
-                $tcnt[$tk]++
-                $u = $u.Substring($m.Index + $m.Length)
-            }
         }
         $best = 0
         foreach ($o in $ord) { if ($cnt[$o] -gt $best) { $best = $cnt[$o]; $p = $o } }
         if ($p.Length -eq 0) { $p = $ph }
-        if ($p.Length -eq 0) { $best = 0; foreach ($o in $tord) { if ($tcnt[$o] -gt $best) { $best = $tcnt[$o]; $p = $o } } }
         if ($p.Length -eq 0) { Exit-WikiRefuse ('entry: ' + (ConvertTo-WikiSafe $Rel) + ' holds no entry ID to number from; name the prefix: entry ' + $Rel.Substring(0, $Rel.Length - 3) + ' --next-id AD') }
     }
     # Every <prefix>-<digits> token on any line of any copy, the prefix in any case, not after a

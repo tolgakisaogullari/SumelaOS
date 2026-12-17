@@ -46,12 +46,11 @@ function Invoke-WikiCatalog([string[]]$Arguments) {
         'summaries' {
             $shown = (Get-WikiLookupSlash $script:WikiSummariesDir).TrimEnd('/')
             if (($shown + '/').StartsWith($wikiDir + '/', [StringComparison]::Ordinal)) { $dir = Get-WikiLookupCollection 'summaries' $wikiDir $shown }
-            elseif (($shown + '/').StartsWith($rootDir + '/', [StringComparison]::Ordinal)) { $dir = Get-WikiLookupCollection 'summaries' $rootDir $shown }
             else { $dir = $shown }
         }
         'reviews' { $rv = Get-WikiLookupReviews; $shown = $rv[1]; $dir = Get-WikiLookupCollection 'reviews' $rv[0] $rv[1] }
         'tasks' { $shown = $wikiDir + '/_tasks'; $dir = Get-WikiLookupCollection 'tasks' $wikiDir $shown }
-        default { $shown = (Get-WikiLookupArtifacts) + '/' + $kind; $dir = Get-WikiLookupCollection $kind $rootDir $shown }
+        default { $shown = (Get-WikiLookupArtifacts) + '/' + $kind; $dir = Get-WikiLookupCollection $kind (Get-WikiLookupArtifacts) $shown }
     }
     Initialize-WikiLookupFold
     [string[]]$files = @()

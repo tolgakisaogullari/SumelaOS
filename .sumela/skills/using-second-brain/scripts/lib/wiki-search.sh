@@ -23,9 +23,11 @@
 #       _team/ (focus files) is never read. Without --type: wiki, tasks, summaries, specs and
 #       plans, and archive with --deep. --type keeps only the named collections. The wiki
 #       directory is read physically wherever WIKI_PATH points; a link inside it is never
-#       followed, and a collection directory that is a link, or lies under one (below the wiki
-#       for tasks, archive and summaries in it; below the install for specs, plans, summaries
-#       elsewhere in it and reviews), is not read, with one stderr line each [R1-18 review].
+#       followed, and a collection directory that is a link, or lies under one below its own root
+#       (the wiki for tasks, archive and summaries in it; docs/second-brain/artifacts for specs
+#       and plans; the checkout's .sumela for reviews), is not read, with one stderr line each
+#       [R1-18 review]. The roots themselves are read physically, a link above them allowed
+#       [R1-18 review 2]; a SUMELA_SUMMARIES_DIR outside the wiki is a root of its own.
 #   Which lines count, and their weight (spec B.4: x2 for frontmatter, headings, index lines):
 #       x2  a frontmatter value (the text after "key:", or a list item, in the first block
 #           "---" ... "---"); a heading's text (ATX or setext, outside fenced code and HTML
@@ -119,13 +121,12 @@ wiki_search_main() {
   case "$types" in *" summaries "*)
     case "$sumd/" in
       "$WIKI_DIR"/*) wiki_lookup_collection t summaries "$WIKI_DIR" "$sumd" ;;
-      "$WIKI_ROOT"/*) wiki_lookup_collection sdir summaries "$WIKI_ROOT" "$sumd" ;;
       *) sdir="$sumd" ;;
     esac ;;
   esac
   specs="" plans="" reviews=""
-  case "$types" in *" specs "*) wiki_lookup_collection specs specs "$WIKI_ROOT" "$art/specs" ;; esac
-  case "$types" in *" plans "*) wiki_lookup_collection plans plans "$WIKI_ROOT" "$art/plans" ;; esac
+  case "$types" in *" specs "*) wiki_lookup_collection specs specs "$art" "$art/specs" ;; esac
+  case "$types" in *" plans "*) wiki_lookup_collection plans plans "$art" "$art/plans" ;; esac
   case "$types" in *" reviews "*) rv="$(wiki_lookup_reviews)"; wiki_lookup_collection reviews reviews "${rv%%"$WIKI_TAB"*}" "${rv#*"$WIKI_TAB"}" ;; esac
   {
     wiki_lookup_md_files "$WIKI_DIR" deep | LC_ALL=C awk '{ print "w\t" $0 }'

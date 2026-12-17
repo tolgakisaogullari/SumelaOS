@@ -69,12 +69,11 @@ function Invoke-WikiSearch([string[]]$Arguments) {
     $sdir = ''
     if ($types.Contains('summaries')) {
         if (($sumDir + '/').StartsWith($wikiDir + '/', [StringComparison]::Ordinal)) { [void](Get-WikiLookupCollection 'summaries' $wikiDir $sumDir) }
-        elseif (($sumDir + '/').StartsWith($rootDir + '/', [StringComparison]::Ordinal)) { $sdir = Get-WikiLookupCollection 'summaries' $rootDir $sumDir }
         else { $sdir = $sumDir }
     }
     $specs = ''; $plans = ''; $reviews = ''
-    if ($types.Contains('specs')) { $specs = Get-WikiLookupCollection 'specs' $rootDir ($art + '/specs') }
-    if ($types.Contains('plans')) { $plans = Get-WikiLookupCollection 'plans' $rootDir ($art + '/plans') }
+    if ($types.Contains('specs')) { $specs = Get-WikiLookupCollection 'specs' $art ($art + '/specs') }
+    if ($types.Contains('plans')) { $plans = Get-WikiLookupCollection 'plans' $art ($art + '/plans') }
     if ($types.Contains('reviews')) { $rv = Get-WikiLookupReviews; $reviews = Get-WikiLookupCollection 'reviews' $rv[0] $rv[1] }
     $list = New-Object System.Collections.Generic.List[object]
     foreach ($p in (Get-WikiLookupMdFiles $wikiDir -Deep)) { $list.Add(@('w', $p)) }

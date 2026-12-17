@@ -24,18 +24,26 @@
 #   letters or digits, and more "-<letters or digits>" parts (AD-12, TD-3, ADR-007,
 #   IMP-20260414-a3f8; AD-NN and AD-XX are placeholders, not IDs), ended by the end of the text
 #   or a character that is not a letter, digit or _. Markup before it (** __ ~~ ` [, any number)
-#   is dropped first: "## **AD-02**: x", "## ~~AD-03: x~~" and "## [AD-04] x" are entries. An ID
-#   followed by "." and a digit (### AD-12.1 ...) names a part of AD-12, not an entry.
+#   is dropped first: "## **AD-02**: x", "## ~~AD-03: x~~" and "## [AD-04] x" are entries, and a
+#   markdown link around the ID ("[TD-07](#td-07) x") drops its target from the title [R1-18
+#   review 2]. An ID followed by "." and a digit (### AD-12.1 ...) names a part of AD-12, not an
+#   entry.
 #   - a heading (ATX, up to three spaces of indent, or setext) whose text starts with an ID. Its
 #     title is the rest: the markup's closers (when there was markup), then blanks, ":", "-", ".",
 #     ")", an en or em dash and a middle dot dropped at the start, and the closers again at the
 #     end. It runs to the line before the next heading of its level or a higher one, or the next
 #     entry heading, or the end of the page. This is the shape the architecture-decisions
-#     template and _SCHEMA.md's decision page give ("## AD-NN: <title>").
-#   - outside any heading entry, a bullet register line: a list item ("- ", "* " or "+ ", up to
-#     three spaces of indent) whose text starts with an ID ("- **TD-01** — <title>"). It runs over
-#     the lines after it that start with a blank (a nested "  - **Status:** x" included), up to a
-#     blank or unindented line; its title is the rest of the line, as for a heading.
+#     template and _SCHEMA.md's decision page give ("## AD-NN: <title>"). A setext heading
+#     without an ID (often a line right above a "---" separator) is read as text: it never ends
+#     an entry, and it can be the entry's Status line [R1-18 review 2].
+#   - outside any heading entry, a bullet register line: a list item ("- ", "* ", "+ ", "1. " or
+#     "1) ", any indent, after an optional task box "[ ]" or "[x]") whose text starts with an ID
+#     ("- **TD-01** — <title>", "- [ ] TD-08 ...", "1. TD-06 ..."). Its title is the rest of the
+#     line, as for a heading. An ID item nested under another is an entry of its own; any other
+#     line that starts with a blank (a nested "  - **Status:** x", a continued paragraph) belongs
+#     to the innermost open item indented less than it (a tab counts four), and extends that
+#     item and the items it is nested in; a blank or unindented line ends them all [R1-18
+#     review 2].
 #   - outside any heading entry, a table row whose ID cell (blanks and the markup ** __ ` ~~
 #     [[ ]] dropped) is exactly an ID. The ID cell is the one under the table's "ID" header when
 #     the header row (the row above a |---| separator) has one, else the first; the title is
@@ -78,8 +86,8 @@
 #             no base (no date cut, no cap), each distinct blob read once. The prefix is <PREFIX>
 #             when given, else the prefix most of the page's IDs carry (entries as above,
 #             fenced or not, and "decision_id: <ID>" lines; ties: the first seen), else the first
-#             placeholder such as AD-NN or AD-XX in the page, else the prefix most ID-shaped
-#             tokens (<PREFIX>-<digit>, not after a letter, digit or _) on the other lines carry.
+#             placeholder such as AD-NN or AD-XX in the page; never a token in prose (UTF-8,
+#             ISO-8601, RFC-2119): with neither, exit 3 and name the prefix [R1-18 review 2].
 #             Then "in use" is every token
 #             <PREFIX>-<digits> on any line of any copy, the prefix in any case, not preceded by a
 #             letter, digit or _ [R1-18 review]: an ID in a heading with markup or indent, a
@@ -161,8 +169,9 @@ function strip_sep(s,   c) {
   }
   return s
 }
-function title_of(r,   mk) {
+function title_of(r,   mk, j) {
   mk = LEADMK
+  if (mk && substr(r, 1, 2) == "](") { j = index(r, ")"); r = j ? substr(r, j + 1) : substr(r, 3) }   # [ID](target): the target dropped
   if (mk) r = closers(r)
   r = strip_sep(r)
   if (mk) r = tail_closers(trim(r))
@@ -196,41 +205,67 @@ function idnorm(s,   P, k, i, out, p) {
   }
   return out
 }
+# bullet_text(s): the text of a list item ("-", "*", "+" or "1." / "1)", any indent) after its
+# marker and a task box ("[ ]", "[x]"); ISBUL says whether s is a list item at all
+function bullet_text(s,   t) {
+  ISBUL = 0
+  if (!match(s, /^[ \t]*([-*+]|[0-9]+[.)])[ \t]+/)) return ""
+  ISBUL = 1; t = substr(s, RLENGTH + 1)
+  if (match(t, /^\[[ xX]\][ \t]+/)) t = substr(t, RLENGTH + 1)
+  return t
+}
+function indent_of(s,   i, c, k) {
+  k = 0
+  for (i = 1; i <= length(s); i++) { c = substr(s, i, 1); if (c == " ") k++; else if (c == "\t") k += 4; else break }
+  return k
+}
 function add_entry(i, id, kind, title, hdr, sepl) {
   ne++; ES[ne] = i; EE[ne] = i; EID[ne] = id; ET[ne] = kind; ETI[ne] = title; EST[ne] = ""; EH[ne] = hdr; ESP[ne] = sepl; GOTST[ne] = 0
   return ne
 }
-function parse(f,   i, k, C, H, hk, hn, s, id, v, kd, tab, hdr, sepl, scol, icol, tcol, ic, cur, curlev, bcur, lastpipe, fmst, HID, m) {
+function parse(f,   i, j, k, C, H, hk, hn, s, bt, id, v, kd, tab, hdr, sepl, scol, icol, tcol, ic, cur, curlev, nb, BST, BIND, lastpipe, fmst, HID, m) {
   n = rd_all(f)
   if (RD_ERR) return 0
   doc_parse(n)
-  ne = 0; cur = 0; bcur = 0; tab = 0; hdr = 0; sepl = 0; scol = 0; icol = 0; tcol = 0; lastpipe = -1; fmst = ""
+  ne = 0; cur = 0; nb = 0; tab = 0; hdr = 0; sepl = 0; scol = 0; icol = 0; tcol = 0; lastpipe = -1; fmst = ""
   for (i = 1; i <= n; i++) {
     kd = K[i]
     if (kd == "fm") { if (FK[i] == "decision_status" && fmst == "") fmst = FV[i]; continue }
+    # A setext heading without an ID (often a line above a "---" separator) is read as text:
+    # it never ends an entry, and it can be the Status line of the entry [R1-18 review 2].
+    if (kd == "heading" && K[i + 1] == "setext" && lead_id(TX[i]) == "") kd = "text"
     if (kd == "heading") {
-      tab = 0; bcur = 0
+      tab = 0; nb = 0
       id = lead_id(TX[i])
       if (cur && (id != "" || LV[i] <= curlev)) { EE[cur] = i - 1; cur = 0 }
       if (id != "") { cur = add_entry(i, id, "h", title_of(LID_REST), 0, 0); curlev = LV[i] }
       continue
     }
     if (kd == "setext") continue
-    if (kd != "text") { if (kd != "fence" && kd != "comment") { tab = 0; bcur = 0 }; continue }
+    if (kd != "text") { if (kd != "fence" && kd != "comment") { tab = 0; nb = 0 }; continue }
     if (cur) { if (!GOTST[cur]) { v = status_of(A[i]); if (STOK) { EST[cur] = v; GOTST[cur] = 1 } }; continue }
     s = A[i]
-    if (bcur && s ~ /^[ \t]/) {
-      EE[bcur] = i
-      if (!GOTST[bcur]) { v = status_of(s); if (STOK) { EST[bcur] = v; GOTST[bcur] = 1 } }
+    # Bullet register lines. An ID item, at any indent, is an entry of its own (a nested one too);
+    # an indented line belongs to the innermost open item indented less than it [R1-18 review 2].
+    bt = bullet_text(s)
+    if (ISBUL && (id = lead_id(bt)) != "") {
+      k = indent_of(s)
+      while (nb > 0 && BIND[nb] >= k) nb--
+      m = add_entry(i, id, "b", title_of(LID_REST), 0, 0)
+      BST[++nb] = m; BIND[nb] = k; tab = 0
       continue
     }
-    if (match(s, /^ ? ? ?[-*+][ \t]+/)) {
-      tab = 0; bcur = 0
-      id = lead_id(substr(s, RLENGTH + 1))
-      if (id != "") bcur = add_entry(i, id, "b", title_of(LID_REST), 0, 0)
-      continue
+    if (nb > 0 && s ~ /^[ \t]/) {
+      k = indent_of(s)
+      while (nb > 0 && BIND[nb] >= k) nb--
+      if (nb > 0) {
+        for (j = 1; j <= nb; j++) EE[BST[j]] = i
+        if (!GOTST[BST[nb]]) { v = status_of(s); if (STOK) { EST[BST[nb]] = v; GOTST[BST[nb]] = 1 } }
+        continue
+      }
     }
-    bcur = 0
+    nb = 0
+    if (ISBUL) { tab = 0; continue }
     if (s !~ /^[ \t]*\|/) { tab = 0; continue }
     if (is_sep(s)) {
       if (tab && i - 1 == lastpipe) {
@@ -355,7 +390,7 @@ wiki_entry_main() {
 }
 
 _wiki_entry_list() {  # <file> <rel> <page as given> <terms> <open> <grep as given>
-  local cap hint
+  local cap hint g gc
   wiki_budget cap wiki-output entry-list
   WIKI_TERMS="$4" WIKI_A_f="$1" WIKI_A_rel="$2" WIKI_A_fold_file="$WIKI_FOLD_FILE" LC_ALL=C awk -v open="$5" \
     'BEGIN { f = ENVIRON["WIKI_A_f"]; rel = ENVIRON["WIKI_A_rel"]; fold_file = ENVIRON["WIKI_A_fold_file"] }'"$_WIKI_AWK_LOOKUP$_WIKI_AWK_DOC$_WIKI_AWK_ENTRY"'
@@ -387,7 +422,10 @@ _wiki_entry_list() {  # <file> <rel> <page as given> <terms> <open> <grep as giv
       }
       if (!shown) print "no entry in " clean(rel) " is left by " ((nt && open == "true") ? "--grep and --open" : nt ? "--grep" : "--open") " (" ne " entr" (ne == 1 ? "y" : "ies") " in all)"
     }' > "$RT/entry.out" || internal_error "cannot read $(wiki_safe "$2")"
-  if [ -n "$6" ]; then hint="narrow with --grep \"$(wiki_safe "$6")\" (more terms) or --open"
+  if [ -n "$6" ]; then
+    # the terms shown at most 200 B ("..." when cut), so the marker always fits [R1-18 review 2]
+    g="$(wiki_safe "$6")"; gc="$(utf8_cut_str 200 "$g")"; [ "$gc" = "$g" ] || gc="$gc..."
+    hint="narrow with --grep \"$gc\" (more terms) or --open"
   else hint='narrow with --grep "<terms>" (several synonyms) or --open'; fi
   cap_section "$RT/entry.out" "$cap" "$hint" || internal_error "cannot print the entries"
 }
@@ -457,29 +495,31 @@ _wiki_entry_next() {  # <file> <rel> <prefix or "">
     BEGIN {
       p = want
       if (p == "") {
+        # The prefix comes from entries (ID headings, ID list items, ID table cells, decision_id
+        # lines) or placeholders only, never from prose (UTF-8, ISO-8601) [R1-18 review 2].
+        pv = ""; icol = 0
         while ((r = (getline s < f)) > 0) {
-          if (!index(s, "-")) continue            # no ID, placeholder or token without a "-"
+          pipe = (s ~ /^[ \t]*\|/)
+          if (pipe && is_sep(s)) {
+            icol = 0
+            if (pv ~ /^[ \t]*\|/) { k = cells(pv, C); for (i = 1; i <= k; i++) if (tolower(cell_clean(C[i])) == "id") { icol = i; break } }
+            pv = s; continue
+          }
+          if (!pipe) icol = 0
+          pv = s
+          if (!index(s, "-")) continue            # no ID or placeholder without a "-"
           id = ""; t = trim3(s)
           if (match(t, /^#+/) && RLENGTH <= 6 && ((c = substr(t, RLENGTH + 1, 1)) == "" || c == " " || c == "\t")) id = lead_id(trim(substr(t, RLENGTH + 1)))
-          else if (s ~ /^[ \t]*\|/) { k = cells(s, C); id = cell_clean(C[1]); if (!is_id(id)) id = "" }
-          else if (match(s, /^ ? ? ?[-*+][ \t]+/)) id = lead_id(substr(s, RLENGTH + 1))
+          else if (pipe) { k = cells(s, C); ic = icol ? icol : 1; id = (ic <= k) ? cell_clean(C[ic]) : ""; if (!is_id(id)) id = "" }
           else if (match(s, /^decision_id:[ \t]*/)) { id = trim(substr(s, RLENGTH + 1)); gsub(/^["\047]|["\047]$/, "", id); if (!is_id(id)) id = "" }
+          else { bt = bullet_text(s); if (ISBUL) id = lead_id(bt) }
           if (id != "") { take(id); continue }
           if (ph == "" && match(s, /[A-Z][A-Z0-9]*-(NN|XX)/)) { ph = substr(s, RSTART, RLENGTH); sub(/-(NN|XX)$/, "", ph) }
-          # ID-shaped tokens anywhere, the last resort for the prefix
-          u = s
-          while (match(u, /(^|[^A-Za-z0-9_])[A-Z][A-Z0-9]*-[0-9]/)) {
-            tk = substr(u, RSTART, RLENGTH - 2); sub(/^[^A-Z]/, "", tk)
-            if (!(tk in TCNT)) TORD[++ntp] = tk
-            TCNT[tk]++
-            u = substr(u, RSTART + RLENGTH)
-          }
         }
         close(f)
         if (r < 0) exit 2
         best = 0; for (i = 1; i <= np; i++) if (CNT[ORD[i]] > best) { best = CNT[ORD[i]]; p = ORD[i] }
         if (p == "") p = ph
-        if (p == "") { best = 0; for (i = 1; i <= ntp; i++) if (TCNT[TORD[i]] > best) { best = TCNT[TORD[i]]; p = TORD[i] } }
         if (p == "") { print "-"; exit }
       }
       rx = "(^|[^a-z0-9_])" tolower(p) "-[0-9]+"; pl = tolower(p) "-"

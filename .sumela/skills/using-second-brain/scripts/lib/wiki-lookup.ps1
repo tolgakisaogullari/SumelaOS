@@ -28,8 +28,9 @@
 #   Get-WikiLookupMdFiles <dir> [-Deep]   wiki_lookup_md_files (paths with /, sorted by UTF-8 bytes;
 #                                    <dir> read physically, printed as given; links, names starting
 #                                    with "." and anything but a regular file left out)
-#   Get-WikiLookupCollection <name> <base> <dir>   wiki_lookup_collection: <dir>, or '' after the
-#                                    notice when it (or a directory between <base> and it) is a link
+#   Get-WikiLookupCollection <name> <root> <dir>   wiki_lookup_collection: <dir>, or '' after the
+#                                    notice when it (or a directory between <root> and it) is a link;
+#                                    the root itself is read physically, a link above it allowed
 #   Get-WikiLookupKey <path>, Get-WikiLookupArtifacts, Get-WikiLookupReviews (@(<base>, <dir>)),
 #   Get-WikiLookupSlash <path>
 
@@ -484,7 +485,8 @@ class WikiEntryParse {
     static [regex]$MarkupRx = [regex]::new('\*\*|__|`|~~|\[\[|\]\]')
     static [regex]$SepRx = [regex]::new('\A[ \t]*\|?[ \t:|-]*-[ \t:|-]*\z')
     static [regex]$PipeRx = [regex]::new('\A[ \t]*\|')
-    static [regex]$BulletLineRx = [regex]::new('\A {0,3}[-*+][ \t]+')
+    static [regex]$BulletLineRx = [regex]::new('\A[ \t]*([-*+]|[0-9]+[.)])[ \t]+')
+    static [regex]$TaskBoxRx = [regex]::new('\A\[[ xX]\][ \t]+')
     static [regex]$IndentRx = [regex]::new('\A[ \t]')
     static [regex]$BulletRx = [regex]::new('\A[ \t]*([-*+][ \t]+)?')
     static [regex]$Status1Rx = [regex]::new('\A\*\*[Ss]tatus:?\*\*:?')
@@ -495,6 +497,7 @@ class WikiEntryParse {
     static [string]$LidRest = ''
     static [bool]$LeadMk = $false
     static [bool]$StOk = $false
+    static [bool]$IsBul = $false
 
     static [bool] IsId([string]$s) { return [WikiEntryParse]::IdRx.IsMatch($s) }
     static [string] LeadMarkup([string]$s) {
@@ -547,6 +550,11 @@ class WikiEntryParse {
     }
     static [string] TitleOf([string]$r) {
         $mk = [WikiEntryParse]::LeadMk
+        if ($mk -and $r.StartsWith('](', [StringComparison]::Ordinal)) {
+            # [ID](target): the target dropped [R1-18 review 2]
+            $j = $r.IndexOf([char]41)
+            if ($j -ge 0) { $r = $r.Substring($j + 1) } else { $r = $r.Substring(2) }
+        }
         if ($mk) { $r = [WikiEntryParse]::Closers($r) }
         $r = [WikiEntryParse]::StripSep($r)
         if ($mk) { $r = [WikiEntryParse]::TailClosers([WikiLookup]::Trim($r)) }
@@ -579,6 +587,23 @@ class WikiEntryParse {
         $v = [WikiLookup]::Trim($s.Substring($m.Length))
         return [WikiLookup]::Trim([WikiEntryParse]::EdgeRx.Replace($v, ''))
     }
+    # The text of a list item ("-", "*", "+", "1." or "1)", any indent) after its marker and a task
+    # box ("[ ]", "[x]"); IsBul says whether the line is a list item at all.
+    static [string] BulletText([string]$s) {
+        [WikiEntryParse]::IsBul = $false
+        $m = [WikiEntryParse]::BulletLineRx.Match($s)
+        if (-not $m.Success) { return '' }
+        [WikiEntryParse]::IsBul = $true
+        $t = $s.Substring($m.Length)
+        $b = [WikiEntryParse]::TaskBoxRx.Match($t)
+        if ($b.Success) { $t = $t.Substring($b.Length) }
+        return $t
+    }
+    static [int] IndentOf([string]$s) {
+        $k = 0
+        foreach ($ch in $s.ToCharArray()) { if ($ch -eq [char]32) { $k++ } elseif ($ch -eq [char]9) { $k += 4 } else { break } }
+        return $k
+    }
     static [string] IdNorm([string]$s) {
         $p = [WikiLookup]::AsciiLower($s).ToUpperInvariant().Split([char]45)
         for ($i = 0; $i -lt $p.Length; $i++) {
@@ -599,7 +624,8 @@ class WikiEntryParse {
         $this.A[0] = ''
         for ($i = 0; $i -lt $this.N; $i++) { $this.A[$i + 1] = $r.L[$i] }
         $pp = [WikiParse]::Parse($r.L)
-        $cur = -1; $curlev = 0; $bcur = -1; $tab = $false; $hdr = 0; $sepl = 0; $scol = 0; $icol = 0; $tcol = 0; $lastPipe = -1; $fmst = ''
+        $cur = -1; $curlev = 0; $tab = $false; $hdr = 0; $sepl = 0; $scol = 0; $icol = 0; $tcol = 0; $lastPipe = -1; $fmst = ''
+        $bst = [System.Collections.Generic.List[int]]::new(); $bind = [System.Collections.Generic.List[int]]::new()
         for ($i = 1; $i -le $this.N; $i++) {
             $kd = $pp.K[$i - 1]
             $L = $this.A[$i]
@@ -607,8 +633,11 @@ class WikiEntryParse {
                 if ([string]::Equals($pp.Fk[$i - 1], 'decision_status', [StringComparison]::Ordinal) -and ($fmst.Length -eq 0)) { $fmst = $pp.Fv[$i - 1] }
                 continue
             }
+            # A setext heading without an ID is read as text: it never ends an entry, and it can be
+            # the Status line of the entry [R1-18 review 2].
+            if ([string]::Equals($kd, 'heading', [StringComparison]::Ordinal) -and ($i -lt $this.N) -and [string]::Equals($pp.K[$i], 'setext', [StringComparison]::Ordinal) -and ([WikiEntryParse]::LeadId($pp.Tx[$i - 1]).Length -eq 0)) { $kd = 'text' }
             if ([string]::Equals($kd, 'heading', [StringComparison]::Ordinal)) {
-                $tab = $false; $bcur = -1
+                $tab = $false; $bst.Clear(); $bind.Clear()
                 $id = [WikiEntryParse]::LeadId($pp.Tx[$i - 1])
                 if (($cur -ge 0) -and (($id.Length -gt 0) -or ($pp.Lv[$i - 1] -le $curlev))) { $this.EE[$cur] = $i - 1; $cur = -1 }
                 if ($id.Length -gt 0) { $cur = $this.Add($i, $id, 'h', [WikiEntryParse]::TitleOf([WikiEntryParse]::LidRest), 0, 0); $curlev = $pp.Lv[$i - 1] }
@@ -616,7 +645,7 @@ class WikiEntryParse {
             }
             if ([string]::Equals($kd, 'setext', [StringComparison]::Ordinal)) { continue }
             if (-not [string]::Equals($kd, 'text', [StringComparison]::Ordinal)) {
-                if (-not ([string]::Equals($kd, 'fence', [StringComparison]::Ordinal) -or [string]::Equals($kd, 'comment', [StringComparison]::Ordinal))) { $tab = $false; $bcur = -1 }
+                if (-not ([string]::Equals($kd, 'fence', [StringComparison]::Ordinal) -or [string]::Equals($kd, 'comment', [StringComparison]::Ordinal))) { $tab = $false; $bst.Clear(); $bind.Clear() }
                 continue
             }
             if ($cur -ge 0) {
@@ -626,22 +655,35 @@ class WikiEntryParse {
                 }
                 continue
             }
-            if (($bcur -ge 0) -and [WikiEntryParse]::IndentRx.IsMatch($L)) {
-                $this.EE[$bcur] = $i
-                if (-not $this.Got[$bcur]) {
-                    $v = [WikiEntryParse]::StatusOf($L)
-                    if ([WikiEntryParse]::StOk) { $this.EST[$bcur] = $v; $this.Got[$bcur] = $true }
+            # Bullet register lines: an ID item at any indent is an entry of its own (a nested one
+            # too); an indented line belongs to the innermost open item indented less than it.
+            $bt = [WikiEntryParse]::BulletText($L)
+            $listItem = [WikiEntryParse]::IsBul
+            if ($listItem) {
+                $id = [WikiEntryParse]::LeadId($bt)
+                if ($id.Length -gt 0) {
+                    $k = [WikiEntryParse]::IndentOf($L)
+                    while (($bst.Count -gt 0) -and ($bind[$bind.Count - 1] -ge $k)) { $bst.RemoveAt($bst.Count - 1); $bind.RemoveAt($bind.Count - 1) }
+                    $j = $this.Add($i, $id, 'b', [WikiEntryParse]::TitleOf([WikiEntryParse]::LidRest), 0, 0)
+                    $bst.Add($j); $bind.Add($k); $tab = $false
+                    continue
                 }
-                continue
             }
-            $bm = [WikiEntryParse]::BulletLineRx.Match($L)
-            if ($bm.Success) {
-                $tab = $false; $bcur = -1
-                $id = [WikiEntryParse]::LeadId($L.Substring($bm.Length))
-                if ($id.Length -gt 0) { $bcur = $this.Add($i, $id, 'b', [WikiEntryParse]::TitleOf([WikiEntryParse]::LidRest), 0, 0) }
-                continue
+            if (($bst.Count -gt 0) -and [WikiEntryParse]::IndentRx.IsMatch($L)) {
+                $k = [WikiEntryParse]::IndentOf($L)
+                while (($bst.Count -gt 0) -and ($bind[$bind.Count - 1] -ge $k)) { $bst.RemoveAt($bst.Count - 1); $bind.RemoveAt($bind.Count - 1) }
+                if ($bst.Count -gt 0) {
+                    foreach ($o in $bst) { $this.EE[$o] = $i }
+                    $top = $bst[$bst.Count - 1]
+                    if (-not $this.Got[$top]) {
+                        $v = [WikiEntryParse]::StatusOf($L)
+                        if ([WikiEntryParse]::StOk) { $this.EST[$top] = $v; $this.Got[$top] = $true }
+                    }
+                    continue
+                }
             }
-            $bcur = -1
+            $bst.Clear(); $bind.Clear()
+            if ($listItem) { $tab = $false; continue }
             if (-not [WikiEntryParse]::PipeRx.IsMatch($L)) { $tab = $false; continue }
             if ([WikiEntryParse]::IsSep($L)) {
                 if ($tab -and ($i - 1 -eq $lastPipe)) {
@@ -715,7 +757,7 @@ function Get-WikiLookupKey([string]$Path) {
 function Get-WikiLookupArtifacts { return (Get-WikiLookupSlash $script:WikiRoot).TrimEnd('/') + '/docs/second-brain/artifacts' }
 
 function Get-WikiLookupReviews {
-    # @(<base>, <dir>): the main checkout's .sumela/reviews and the install it belongs to.
+    # @(<root>, <dir>): the main checkout's .sumela/reviews and its root, that checkout's .sumela.
     if (Initialize-WikiWorkTree) {
         $r = Invoke-WikiTopGit @('rev-parse', '--path-format=absolute', '--git-common-dir')
         if ($r.ExitCode -ne 0) { Write-WikiGitErr $r }
@@ -724,12 +766,12 @@ function Get-WikiLookupReviews {
             if ($common.EndsWith('/.git', [StringComparison]::Ordinal)) {
                 $main = $common.Substring(0, $common.Length - 5)
                 $d = $main + '/' + $script:WikiPrefix + '.sumela/reviews'
-                if ([IO.Directory]::Exists($d)) { return ,@(($main + '/' + $script:WikiPrefix.TrimEnd('/')), $d) }
+                if ([IO.Directory]::Exists($d)) { return ,@(($main + '/' + $script:WikiPrefix + '.sumela'), $d) }
             }
         }
     }
     $root = (Get-WikiLookupSlash $script:WikiRoot).TrimEnd('/')
-    return ,@($root, ($root + '/.sumela/reviews'))
+    return ,@(($root + '/.sumela'), ($root + '/.sumela/reviews'))
 }
 
 function Test-WikiLookupLinked([string]$Base, [string]$Dir) {

@@ -24,10 +24,12 @@
 #         <date> · <slug> · <H1, at most 120 B>
 #       Where each kind lives (the *.md regular files directly in it; names starting with "."
 #       and symbolic links left out; a missing directory lists nothing). A kind's directory that
-#       is a symbolic link, or lies under one below the wiki (tasks, summaries in the wiki) or
-#       below the install (specs, plans, summaries elsewhere in it, reviews), is not read: one
-#       stderr line says so and the header shows 0 documents [R1-18 review]. The wiki directory
-#       itself is read physically wherever WIKI_PATH points; an absolute SUMELA_SUMMARIES_DIR too.
+#       is a symbolic link, or lies under one below its own root, is not read: one stderr line
+#       says so and the header shows 0 documents [R1-18 review]. The roots are read physically,
+#       wherever they point (a link above them is no reason to skip) [R1-18 review 2]: the wiki
+#       (WIKI_PATH) for tasks and summaries inside it; docs/second-brain/artifacts for specs and
+#       plans; the checkout's .sumela for reviews; a SUMELA_SUMMARIES_DIR outside the wiki is a
+#       root of its own.
 #         specs, plans  docs/second-brain/artifacts/specs/ and .../plans/ of the install read,
 #                       where the brainstorming and writing-plans skills save them
 #         summaries     the session summaries directory (SUMELA_SUMMARIES_DIR, default
@@ -106,12 +108,11 @@ wiki_catalog_main() {
     return 0
   fi
   case "$kind" in
-    specs|plans) wiki_lookup_collection dir "$kind" "$WIKI_ROOT" "$(wiki_lookup_artifacts)/$kind" ;;
+    specs|plans) wiki_lookup_collection dir "$kind" "$(wiki_lookup_artifacts)" "$(wiki_lookup_artifacts)/$kind" ;;
     summaries)
       case "$WIKI_SUMMARIES_DIR/" in
         "$WIKI_DIR"/*) wiki_lookup_collection dir summaries "$WIKI_DIR" "$WIKI_SUMMARIES_DIR" ;;
-        "$WIKI_ROOT"/*) wiki_lookup_collection dir summaries "$WIKI_ROOT" "$WIKI_SUMMARIES_DIR" ;;
-        *) dir="$WIKI_SUMMARIES_DIR" ;;      # an absolute SUMELA_SUMMARIES_DIR: configured, read where it points
+        *) dir="$WIKI_SUMMARIES_DIR" ;;      # SUMELA_SUMMARIES_DIR outside the wiki: configured, read where it points
       esac ;;
     reviews) rv="$(wiki_lookup_reviews)"; wiki_lookup_collection dir reviews "${rv%%"$WIKI_TAB"*}" "${rv#*"$WIKI_TAB"}"; shown="${rv#*"$WIKI_TAB"}" ;;
     tasks) wiki_lookup_collection dir tasks "$WIKI_DIR" "$WIKI_DIR/_tasks" ;;
