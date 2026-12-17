@@ -394,50 +394,29 @@ _wt_here_file() {
   if wiki_regular_file "$_hf_f"; then printf -v "$_hf_v" '%s' "$_hf_f"; else printf -v "$_hf_v" '%s' ""; fi
 }
 
-# _wt_copy_texts <key>: the ONE place that reads the copies of a record (to be swapped for
-# R1-17's framed per-copy reader when it lands). Writes $RT/copies.src ("<n><TAB><worktree|ref>
-# <TAB><absolute path | refname>", the copy-sources order) and $RT/copies.list ("<n><TAB><file to
-# read>": a worktree's file, or $RT/copy.<n> holding a ref's blob, CRs kept). 1 when git fails.
+# _wt_copy_texts <key>: the copies of a record, through R1-17's framed reader (wiki_copies_framed:
+# one worktree list, one diff-tree, one cat-file --batch; frames no file text can forge). Writes
+# $RT/copies.src ("<n><TAB><worktree|ref><TAB><absolute path | full refname>", the copy-sources
+# order) and $RT/copies.list ("<n><TAB>$RT/copy.<n>", each copy's text as strip_cr reads it).
+# 1 when git fails, or a blob was never fetched into a partial clone: never "no copies".
 _wt_copy_texts() {
-  local key="$1" src n=0 kind s refs="" dir
+  local key="$1" dir
   case "$RT" in /*) dir="$RT" ;; *) dir="./$RT" ;; esac
-  src="$(wiki_copy_sources "_tasks/$key.md")" || return 1
   : > "$RT/copies.src"; : > "$RT/copies.list"
-  while IFS="$WIKI_TAB" read -r kind s; do
-    [ -n "$kind" ] || continue
-    n=$((n + 1))
-    if [ "$kind" = worktree ]; then
-      printf '%s\t%s\t%s\n' "$n" worktree "$s" >> "$RT/copies.src"
-      printf '%s\t%s\n' "$n" "$s" >> "$RT/copies.list"
-    else
-      printf '%s\t%s\t%s\n' "$n" ref "$s" >> "$RT/copies.src"
-      printf '%s\t%s\n' "$n" "$dir/copy.$n" >> "$RT/copies.list"
-      refs="$refs$n$WIKI_TAB$s$WIKI_NL"
-    fi
-  done <<EOF
-$src
-EOF
-  [ -n "$refs" ] || return 0
-  printf '%s' "$refs" | WIKI_CP="$WIKI_TOP_REL/_tasks/$key.md" LC_ALL=C awk -F '\t' '{ print $2 ":" ENVIRON["WIKI_CP"] }' > "$RT/copies.in"
-  wiki_git cat-file --batch='%(objecttype) %(objectsize)' < "$RT/copies.in" > "$RT/copies.raw" ||
-    { wiki_err "git cat-file --batch failed (reading the copies of $key)"; return 1; }
-  LC_ALL=C tr '\000' '\001' < "$RT/copies.raw" |
-    WIKI_IDS="$(printf '%s' "$refs" | LC_ALL=C cut -f1 | tr '\n' ' ')" LC_ALL=C awk -v dir="$dir" '
-      BEGIN { m = split(ENVIRON["WIKI_IDS"], ids, " "); i = 0; need = -1 }
-      need < 0 { if ($0 ~ /^[a-z]+ [0-9]+$/) { i++; f = dir "/copy." ids[i]; printf "" > f; blob = ($1 == "blob"); need = $2 + 1 }
-                 else if ($0 ~ / missing$/) { i++ }
-                 next }
-      { need -= length($0) + 1
-        if (need > 0) { if (blob) print > f }
-        else { if (blob && $0 != "") print > f; close(f); need = -1 } }
-      END { if (i != m) exit 1 }' ||
-    { wiki_err "reading the copies of $key from git failed"; return 1; }
+  wiki_copies_framed "_tasks/$key.md" > "$RT/copies.framed" || return 1
+  LC_ALL=C awk -v dir="$dir" '
+    /^@\t/ { if (f != "") close(f); n++; f = dir "/copy." n; printf "" > f
+             k = substr($0, 3); w = k; sub(/\t.*$/, "", k); sub(/^[^\t]*\t/, "", w)
+             print n "\t" k "\t" w > (dir "/copies.src"); print n "\t" f > (dir "/copies.list"); next }
+    /^\|/ { print substr($0, 2) > f; next }
+    { bad = 1; exit }
+    END { exit bad }' < "$RT/copies.framed" || { wiki_err "reading the copies of $key failed"; return 1; }
 }
 
 # _wt_copies <key>: every visible copy of the record, newest first by derived updated (ties: the
 # copy-sources order: worktrees, then refs). Writes $RT/copies.tsv, one row per copy:
-# "<n><TAB><kind><TAB><source><TAB><file to read><TAB><fields row>"; sets WT_NCOPIES. Ref copies
-# are read with one cat-file --batch into $RT/copy.<n>. Returns 1 (said why) when git fails.
+# "<n><TAB><kind><TAB><source><TAB><file to read><TAB><fields row>"; sets WT_NCOPIES. The texts
+# come from _wt_copy_texts. Returns 1 (said why) when git fails: never "no copies".
 _wt_copies() {
   local key="$1" n
   wiki_rt
@@ -1469,12 +1448,17 @@ _wt_worktrees() {  # $RT/wt.tsv: "<path><TAB><branch ref or ->", git's order
     /^bare$/ { p = "" }
     END { if (p != "") print p "\t" b }' > "$RT/wt.tsv" || internal_error "git worktree list failed"
 }
-_wt_is_base_branch() {  # <branch name>: 0 when it is a base, or names one on a remote (as bases --show
-  # decides a base checkout; a branch that merely tracks a base is a task branch)
+_wt_is_base_branch() {  # <branch name>: 0 when a checkout of it is a base checkout, as wiki_head_base_find
+  # decides it: the branch is a base, or a base is refs/remotes/<configured remote>/<branch>. A branch
+  # that merely tracks a base is a task branch.
   local b="$1" r
   for r in $BASE_REFS; do
     [ "$r" = "refs/heads/$b" ] && return 0
-    case "$r" in refs/remotes/*/"$b") r="${r#refs/remotes/}"; r="${r%/"$b"}"; case "$r" in */*|'') ;; *) return 0 ;; esac ;; esac
+    case "$r" in
+      refs/remotes/?*/"$b")
+        r="${r#refs/remotes/}"; r="${r%/"$b"}"
+        case "$WIKI_NL${WIKI_REMOTES:-}" in *"$WIKI_NL$r$WIKI_NL"*) return 0 ;; esac ;;
+    esac
   done
   return 1
 }
@@ -1744,9 +1728,11 @@ _wt_cmd_list() {
   cap_section "$RT/list.lines" "$rec" "task list --mine"
 }
 
-# _wt_ref_records: the records on the candidate refs (the ONE place list reads refs: to be swapped
-# for R1-17's framed reader if it grows a whole-directory form). One ls-tree per ref; each blob
-# read once (one cat-file --batch) into $RT/blob.<id>. Prints "<label><TAB><file><TAB>ref <name>".
+# _wt_ref_records: the records on the candidate refs. The ONE place list reads refs itself:
+# wiki_copies_framed reads one path, and list needs every record on every ref (to be swapped for a
+# whole-directory form of R1-17's reader if one comes). One ls-tree per ref; each blob read once
+# (one cat-file --batch) into $RT/blob.<id>; the same policies as the copy readers (a regular file
+# only; a never-fetched blob is an error). Prints "<label><TAB><file><TAB>ref <name><TAB><name>".
 _wt_ref_records() {
   local ref dir
   case "$RT" in /*) dir="$RT" ;; *) dir="./$RT" ;; esac
@@ -1754,17 +1740,27 @@ _wt_ref_records() {
   while IFS= read -r ref; do
     [ -n "$ref" ] || continue
     wiki_git ls-tree "$ref" -- "$WIKI_TOP_REL/_tasks/" > "$RT/vis.tree" || return 1
-    LC_ALL=C awk -v r="$ref" -F '\t' '{ split($1, m, " "); if (m[2] == "blob") print r "\t" m[3] "\t" $2 }' < "$RT/vis.tree" >> "$RT/vis.blobs" || return 1
+    # a regular file only (100644, 100755), as the copy readers count copies: a link is none
+    LC_ALL=C awk -v r="$ref" -F '\t' '{ split($1, m, " "); if (m[2] == "blob" && (m[1] == "100644" || m[1] == "100755")) print r "\t" m[3] "\t" $2 }' < "$RT/vis.tree" >> "$RT/vis.blobs" || return 1
   done <<EOF
 $WIKI_CANDIDATES
 EOF
   [ -s "$RT/vis.blobs" ] || return 0
   LC_ALL=C cut -f2 "$RT/vis.blobs" | LC_ALL=C awk '!s[$0]++' > "$RT/vis.uniq" || return 1
   wiki_git cat-file --batch='%(objectname) %(objecttype) %(objectsize)' < "$RT/vis.uniq" > "$RT/vis.raw" || return 1
+  # a blob never fetched into a partial clone reads "<id> missing" (the tool never fetches): an error
   LC_ALL=C tr '\000' '\001' < "$RT/vis.raw" | LC_ALL=C awk -v dir="$dir" '
     BEGIN { need = -1 }
-    need < 0 { if ($0 ~ /^[0-9a-f]+ [a-z]+ [0-9]+$/) { f = dir "/blob." $1; printf "" > f; need = $3 + 1 }; next }
-    { need -= length($0) + 1; if (need > 0) print > f; else { if ($0 != "") print > f; close(f); need = -1 } }' || return 1
+    need < 0 { if ($0 ~ /^[0-9a-f]+ [a-z]+ [0-9]+$/) { f = dir "/blob." $1; printf "" > f; need = $3 + 1 }
+               else if ($0 ~ / missing$/) { miss = 1 }
+               next }
+    { need -= length($0) + 1; if (need > 0) print > f; else { if ($0 != "") print > f; close(f); need = -1 } }
+    END { exit miss ? 2 : 0 }'
+  case "$?" in
+    0) ;;
+    2) wiki_err "cannot read every task record: a blob was never fetched into this partial clone (the tool never fetches; git fetch brings it)"; return 1 ;;
+    *) return 1 ;;
+  esac
   LC_ALL=C awk -F '\t' -v dir="$dir" '{ n = $3; sub(/^.*\//, "", n); print "b" NR "\t" dir "/blob." $2 "\tref " substr($1, 6) "\t" n }' < "$RT/vis.blobs"
 }
 
@@ -1782,6 +1778,7 @@ _wt_visible() {
   else
     while IFS="$WIKI_TAB" read -r wt br; do
       [ -n "$wt" ] || continue
+      [ -L "$wt/$WIKI_TOP_REL/_tasks" ] && continue       # a link is never a copy (as the copy readers)
       for f in "$wt/$WIKI_TOP_REL/_tasks/"*.md; do
         [ -f "$f" ] && [ ! -L "$f" ] || continue
         printf 'w\t%s\tworktree %s\t%s\n' "$f" "$wt" "${f##*/}"

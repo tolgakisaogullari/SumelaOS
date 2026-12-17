@@ -227,42 +227,15 @@ function Resolve-WtRecord {
 
 function Get-WtCopies([string]$Key) {
     # Every visible copy of the record, newest first by derived updated (ties: the copy-sources
-    # order). Each: Kind, Source, Lines, Fields. $null when git fails (said why). The ONE place
-    # that reads a record's copies, to be swapped for R1-17's framed per-copy reader.
-    $src = Get-WikiCopySources ('_tasks/' + $Key + '.md')
-    if ($null -eq $src) { return $null }
+    # order). Each: Kind, Source, Lines, Fields. Read through R1-17's framed reader
+    # (Get-WikiCopies); $null when git fails or a blob was never fetched (said why).
+    $got = Get-WikiCopies ('_tasks/' + $Key + '.md')
+    if ($null -eq $got) { return $null }
     $copies = New-Object System.Collections.Generic.List[object]
-    $refs = New-Object System.Collections.Generic.List[object]
-    foreach ($l in $src) {
-        $t = $l.IndexOf([char]9)
-        $kind = $l.Substring(0, $t); $s = $l.Substring($t + 1)
-        $o = [pscustomobject]@{ Kind = $kind; Source = $s; Lines = $null; Fields = $null; Index = $copies.Count }
-        if ($kind -ceq 'worktree') { $o.Lines = Read-WtLines $s } else { $refs.Add($o) }
-        $copies.Add($o)
+    foreach ($c in @($got)) {
+        $lines = [string[]]@($c.Lines)
+        $copies.Add([pscustomobject]@{ Kind = [string]$c.Kind; Source = [string]$c.Where; Lines = $lines; Fields = (Get-WtFields $lines ''); Index = $copies.Count })
     }
-    if ($refs.Count -gt 0) {
-        $sb = New-Object System.Text.StringBuilder
-        foreach ($o in $refs) { [void]$sb.Append($o.Source).Append(':').Append($script:WikiTopRel).Append('/_tasks/').Append($Key).Append('.md').Append([char]10) }
-        $r = Invoke-WikiGitRaw @('cat-file', '--batch=%(objecttype) %(objectsize)') $sb.ToString()
-        if (@($r.Err).Count -gt 0) { Write-WikiGitErr $r }
-        if ($r.ExitCode -ne 0) { Write-WikiErr ('git cat-file --batch failed (reading the copies of ' + $Key + ')'); return $null }
-        $data = $r.Out; $pos = 0; $i = 0
-        while (($pos -lt $data.Length) -and ($i -lt $refs.Count)) {
-            $k = [Array]::IndexOf($data, [byte]10, $pos)
-            if ($k -lt 0) { break }
-            $head = $script:WikiUtf8.GetString($data, $pos, $k - $pos)
-            $pos = $k + 1
-            $m = [regex]::Match($head, '\A([a-z]+) ([0-9]+)\z')
-            $o = $refs[$i]; $i++
-            if (-not $m.Success) { $o.Lines = [string[]]@(); continue }
-            $size = [int]$m.Groups[2].Value
-            $o.Lines = [string[]]@()
-            if ([string]::Equals($m.Groups[1].Value, 'blob', $script:WikiOrd)) { $o.Lines = ConvertTo-WtLines (Get-WtSlice $data $pos ([Math]::Min($size, $data.Length - $pos))) }
-            $pos += $size + 1
-        }
-        if ($i -ne $refs.Count) { Write-WikiErr ('reading the copies of ' + $Key + ' from git failed'); return $null }
-    }
-    foreach ($o in $copies) { $o.Fields = Get-WtFields $o.Lines '' }
     $arr = $copies.ToArray()
     [Array]::Sort($arr, [Comparison[object]]{ param($a, $b)
         $c = [string]::CompareOrdinal([string]$b.Fields.Updated, [string]$a.Fields.Updated)
@@ -462,9 +435,9 @@ function Invoke-WtShow([string]$Task, [string]$Mode) {
 # --- list ---------------------------------------------------------------------------------------
 
 # Get-WtRefRecords <candidate refs>: the records on the candidate refs, as bash's _wt_ref_records
-# (the ONE place list reads refs: to be swapped for R1-17's framed reader if it grows a
-# whole-directory form). One ls-tree per ref; each blob read once (one cat-file --batch). Each:
-# Name (the file name), Where ("ref <name>"), Bytes. Exits 1 when git fails.
+# (the ONE place list reads refs itself: Get-WikiCopies reads one path). One ls-tree per ref; each
+# blob read once (one cat-file --batch); a regular file only; a never-fetched blob is an error.
+# Each: Name (the file name), Where ("ref <name>"), Bytes. Exits 1 when git fails.
 function Get-WtRefRecords([string[]]$Cands) {
     $entries = New-Object System.Collections.Generic.List[object]
     foreach ($ref in $Cands) {
@@ -474,7 +447,7 @@ function Get-WtRefRecords([string[]]$Cands) {
             $t = $l.IndexOf([char]9)
             if ($t -lt 0) { continue }
             $m = $l.Substring(0, $t).Split(' ')
-            if (($m.Length -lt 3) -or -not ($m[1] -ceq 'blob')) { continue }
+            if (($m.Length -lt 3) -or -not ($m[1] -ceq 'blob') -or -not (($m[0] -ceq '100644') -or ($m[0] -ceq '100755'))) { continue }
             $entries.Add([pscustomobject]@{ Ref = $ref; Sha = $m[2]; Path = $l.Substring($t + 1) })
         }
     }
@@ -494,7 +467,13 @@ function Get-WtRefRecords([string[]]$Cands) {
         $head = $script:WikiUtf8.GetString($data, $pos, $k - $pos)
         $pos = $k + 1
         $m = [regex]::Match($head, '\A([0-9a-f]+) ([a-z]+) ([0-9]+)\z')
-        if (-not $m.Success) { continue }
+        if (-not $m.Success) {
+            if ($head.EndsWith(' missing', $script:WikiOrd)) {
+                Write-WikiErr 'cannot read every task record: a blob was never fetched into this partial clone (the tool never fetches; git fetch brings it)'
+                Exit-WikiInternal 'listing the task records failed'
+            }
+            continue
+        }
         $size = [int]$m.Groups[3].Value
         $blobs[$m.Groups[1].Value] = Get-WtSlice $data $pos ([Math]::Min($size, $data.Length - $pos))
         $pos += $size + 1
@@ -524,6 +503,7 @@ function Invoke-WtList([bool]$Mine) {
     }
     function Add-Dir([string]$dir, [string]$where) {
         if (-not [IO.Directory]::Exists($dir)) { return }
+        if ((([int](New-Object IO.DirectoryInfo $dir).Attributes) -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) { return }   # a link is never a copy
         foreach ($fi in (New-Object IO.DirectoryInfo $dir).GetFiles('*.md')) {
             if (([int]$fi.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
             if (-not (Test-WtKey ($fi.Name.Substring(0, [Math]::Max(0, $fi.Name.Length - 3))))) { continue }
