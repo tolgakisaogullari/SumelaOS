@@ -5,25 +5,20 @@
 
 function Get-WikiEolSpec {
     # The wiki as a pathspec from the top of the install's work tree; refuses (exit 3) as bash
-    # does when there is no work tree, no wiki, or the wiki lies in another work tree [R1-16 review].
-    if (-not $script:WikiTop) {
-        $r = Invoke-WikiGit $script:WikiRoot @('rev-parse', '--show-toplevel') -NoHooksOff
+    # does when there is no work tree, no wiki, or the wiki lies in another work tree. "Same work
+    # tree" compares two strings git printed, never a PowerShell path with git's [R1-16 review].
+    if (-not (Initialize-WikiWorkTree)) {
+        $r = Invoke-WikiGit $script:WikiRoot @('rev-parse', '--show-toplevel')
         Write-WikiGitErr $r
         Exit-WikiRefuse ('eol: ' + (ConvertTo-WikiSafe $script:WikiRoot) + ' is not in a git work tree')
     }
     if (-not [IO.Directory]::Exists($script:WikiDir)) { Exit-WikiRefuse ('eol: no wiki directory at ' + (ConvertTo-WikiSafe $script:WikiRel) + ' (WIKI_PATH)') }
-    $w = (Resolve-WikiPhysical $script:WikiDir).TrimEnd('\', '/')
-    if ([string]::Equals($w, $script:WikiTop.TrimEnd('\', '/'), $script:WikiPathCase)) {
-        Exit-WikiRefuse ('eol: the wiki directory ' + (ConvertTo-WikiSafe $script:WikiRel) + ' is the top of the work tree; it must be a directory of its own')
-    }
-    $wtop = ''
-    $g = Invoke-WikiGit $w @('rev-parse', '--show-toplevel') -NoHooksOff
-    if (($g.ExitCode -eq 0) -and ($g.Out.Length -gt 0)) { $wtop = (Resolve-WikiPhysical $g.Out).TrimEnd('\', '/') }
-    if ((-not [string]::Equals($wtop, $script:WikiTop.TrimEnd('\', '/'), $script:WikiPathCase)) -or (-not $script:WikiTopRel)) {
-        $shown = $wtop
+    if (-not [string]::Equals($script:WikiDirTop, $script:WikiTop, $script:WikiOrd)) {
+        $shown = $script:WikiDirTop
         if (-not $shown) { $shown = 'no work tree' }
         Exit-WikiRefuse ('eol: the wiki directory ' + (ConvertTo-WikiSafe $script:WikiRel) + ' is not in this install''s work tree (' + (ConvertTo-WikiSafe $script:WikiTop) + ') but in ' + (ConvertTo-WikiSafe $shown) + ': a nested repository, a submodule or a link out of the checkout. Nothing was changed.')
     }
+    if (-not $script:WikiTopRel) { Exit-WikiRefuse ('eol: the wiki directory ' + (ConvertTo-WikiSafe $script:WikiRel) + ' is the top of the work tree; it must be a directory of its own') }
     return $script:WikiTopRel
 }
 

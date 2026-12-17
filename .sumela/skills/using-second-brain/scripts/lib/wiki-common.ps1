@@ -12,19 +12,23 @@
 # char codes.
 #
 #   variables (script scope)  $WikiTool, $WikiToolDir, $WikiToolRoot, $WikiSub, $WikiC (the -C as
-#                             given) (the dispatcher); $WikiRoot, $WikiTop, $WikiPrefix, $WikiRel,
-#                             $WikiDir, $WikiTopRel, $WikiSummariesRel, $WikiSummariesDir,
-#                             $WikiState (Initialize-WikiAnchor) - as WIKI_* in bash, physical paths
+#                             given) (the dispatcher); $WikiRoot, $WikiRel, $WikiDir,
+#                             $WikiSummariesRel, $WikiSummariesDir, $WikiState
+#                             (Initialize-WikiAnchor, no git; physical paths); $WikiTop,
+#                             $WikiPrefix, $WikiTopRel, $WikiDirTop (Initialize-WikiWorkTree,
+#                             git's own strings) - as WIKI_* in bash
 #   Write-WikiOut <text>      stdout, UTF-8, the text as given (end lines with "`n")
 #   Write-WikiErr <text>      "sumela-wiki: <text>" and LF on stderr          (wiki_err)
 #   ConvertTo-WikiSafe <text> control characters as '?'                       (wiki_safe)
 #   Exit-WikiUsage, Exit-WikiRefuse, Exit-WikiInternal
 #                             exit 2, 3, 1 as usage_error, refuse, internal_error
-#   Get-WikiRT                this run's temporary directory, with an empty no-hooks/ (wiki_rt)
+#   Get-WikiRT                this run's temporary directory, made on first use, 0700 (wiki_rt)
 #   Resolve-WikiPhysical <path>  the path with every symbolic link or junction resolved (pwd -P)
 #   Initialize-WikiAnchor [<dir>]                                             (wiki_anchor)
+#   Initialize-WikiWorkTree   $true when in a git work tree; sets the git values (wiki_work_tree)
 #   Test-WikiRegularFile <path>  a regular file, not a link or a device       (wiki_regular_file)
-#   Read-WikiTextFile <path>  its text, a UTF-8 BOM dropped; $null when it is UTF-16
+#   Read-WikiTextFile <path> [-DropBomLine]  its text, a UTF-8 BOM dropped (and a first line that
+#                             holds only the BOM); $null when it is UTF-16
 #   ConvertTo-WikiLf <text>   each line without a trailing CR, LF ends        (strip_cr)
 #   Read-WikiLines <path>     the file's lines, CRs and a BOM stripped        (strip_cr)
 #   Get-WikiUtf8Cut <bytes> <max>                                             (utf8_cut)
@@ -34,9 +38,9 @@
 #   Write-WikiChecked <path> <text> <lines>                                   (wiki_write_checked)
 #   Import-WikiBudgets; Get-WikiBudget <kind> <key> [bytes|lines|max_line]    (wiki_budgets_load, wiki_budget)
 #   Write-WikiNotice <code> <text>                                            (wiki_notice)
-#   Invoke-WikiGit <dir> <args> [-Literal]   git with UTF-8 output, a hook's GIT_* cleared and
-#                             hooks off; Invoke-WikiTopGit <args>: the same at $WikiTop with
-#                             literal pathspecs                               (wiki_git)
+#   Invoke-WikiGit <dir> <args> [-Literal]   git with UTF-8 output, a hook's GIT_* cleared, hooks
+#                             and the fsmonitor off; Invoke-WikiTopGit <args>: the same at $WikiTop
+#                             with literal pathspecs                          (wiki_git)
 #   Get-GitBash [-ExecPath <p>]   the bash that a subcommand which changes files runs under
 #   Invoke-WikiBash <args>    runs sumela-wiki.sh with it and returns its exit code. The
 #                             arguments, and the -C given to this run (else none: bash starts in
@@ -56,8 +60,7 @@
 $script:WikiUtf8 = New-Object System.Text.UTF8Encoding $false
 $script:WikiOrd = [StringComparison]::Ordinal
 $script:WikiOnWindows = ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT)
-$script:WikiPathCase = [StringComparison]::Ordinal
-if ($script:WikiOnWindows) { $script:WikiPathCase = [StringComparison]::OrdinalIgnoreCase }
+$script:WikiWorkTreeDone = $false
 $script:WikiTab = [string][char]9
 $script:WikiLf = [string][char]10
 $script:WikiEmDash = [string][char]0x2014
@@ -93,11 +96,21 @@ function Exit-WikiInternal([string]$Reason) {
     exit 1
 }
 
+function Set-WikiUnixMode([string]$Path, [int]$Mode) {
+    # Outside Windows: a POSIX mode (448 = 0700, 384 = 0600); pwsh 7.3+ has the API, older pwsh chmod.
+    if ($script:WikiOnWindows) { return }
+    $modeType = 'System.IO.UnixFileMode' -as [type]
+    if ($null -ne $modeType) { [IO.File]::SetUnixFileMode($Path, [Enum]::ToObject($modeType, $Mode)); return }
+    & chmod ([Convert]::ToString($Mode, 8)) $Path
+    if ($LASTEXITCODE -ne 0) { throw ('chmod failed on ' + $Path) }
+}
+
 function Get-WikiRT {
-    # This run's temporary directory, made once, with an empty no-hooks/; the dispatcher removes it.
+    # This run's temporary directory, made on first use, 0700 outside Windows (%TEMP% is per-user
+    # there); the dispatcher removes it.
     if ($script:WikiRT -and [IO.Directory]::Exists($script:WikiRT)) { return $script:WikiRT }
     $d = [IO.Path]::Combine([IO.Path]::GetTempPath(), 'sumela-wiki.' + [IO.Path]::GetRandomFileName())
-    try { [void][IO.Directory]::CreateDirectory([IO.Path]::Combine($d, 'no-hooks')) } catch { Exit-WikiInternal ('cannot create a temporary directory: ' + $_.Exception.Message) }
+    try { [void][IO.Directory]::CreateDirectory($d); Set-WikiUnixMode $d 448 } catch { Exit-WikiInternal ('cannot create a temporary directory: ' + $_.Exception.Message) }
     $script:WikiRT = $d
     return $d
 }
@@ -164,20 +177,26 @@ function Test-WikiAbsolute([string]$Path) {
     return ($Path.StartsWith('/', $script:WikiOrd) -or ($Path -cmatch '^[A-Za-z]:/'))
 }
 
-function Test-WikiUnder([string]$Path, [string]$Top) {
-    # $Path is $Top or below it.
-    if ([string]::Equals($Path, $Top, $script:WikiPathCase)) { return $true }
-    $t = $Top.TrimEnd('\', '/')
-    return ($Path.StartsWith($t + '/', $script:WikiPathCase) -or $Path.StartsWith($t + '\', $script:WikiPathCase))
-}
-
-function Get-WikiRelOf([string]$Path, [string]$Top) {
-    # $Path below $Top, as a relative path with / separators ('' when they are the same).
-    if ([string]::Equals($Path, $Top, $script:WikiPathCase)) { return '' }
-    return $Path.Substring($Top.TrimEnd('\', '/').Length + 1).Replace('\', '/')
+function Test-WikiLinkedWorktree([string]$GitFile) {
+    # The .git file names a linked worktree's git directory (gitdir: <...>/worktrees/<name>), even
+    # one whose directory is gone; a submodule's (<...>/modules/<name>) is not one.
+    try { $t = Read-WikiTextFile $GitFile } catch { return $false }
+    if ($null -eq $t) { return $false }
+    $line = $t.Split([char]10)[0]
+    if ($line.EndsWith([string][char]13, $script:WikiOrd)) { $line = $line.Substring(0, $line.Length - 1) }
+    if (-not $line.StartsWith('gitdir: ', $script:WikiOrd)) { return $false }
+    $gd = $line.Substring(8).Replace('\', '/')
+    while (($gd.Length -gt 1) -and $gd.EndsWith('/', $script:WikiOrd)) { $gd = $gd.Substring(0, $gd.Length - 1) }
+    $i = $gd.LastIndexOf('/')
+    if ($i -ge 0) { $gd = $gd.Substring(0, $i) }
+    $j = $gd.LastIndexOf('/')
+    if ($j -ge 0) { $gd = $gd.Substring($j + 1) }
+    return [string]::Equals($gd, 'worktrees', $script:WikiOrd)
 }
 
 function Initialize-WikiAnchor([string]$Dir) {
+    # wiki_anchor: no git. The walk up stops at .sumela/ or refuses at the top of a linked worktree
+    # (a .git FILE naming <...>/worktrees/<name>); a nested clone or a submodule does not stop it.
     $here = (Get-Location -PSProvider FileSystem).ProviderPath
     $d = $Dir
     if (-not $d) { $d = $here }
@@ -185,14 +204,11 @@ function Initialize-WikiAnchor([string]$Dir) {
     if (-not [IO.Directory]::Exists($d)) { Exit-WikiRefuse ('no such directory: ' + (ConvertTo-WikiSafe $Dir)) }
     $start = (Resolve-WikiPhysical $d).TrimEnd('\', '/')
     if ($start.Length -eq 0 -or $start -cmatch '^[A-Za-z]:\z') { $start += [string][IO.Path]::DirectorySeparatorChar }
-    # The work tree it is in: probed quietly, since "not a git repository" is a normal answer here.
-    $top = ''
-    $g = Invoke-WikiGit $start @('rev-parse', '--show-toplevel') -NoHooksOff
-    if (($g.ExitCode -eq 0) -and ($g.Out.Length -gt 0)) { $top = (Resolve-WikiPhysical $g.Out).TrimEnd('\', '/'); if ($top -cmatch '^[A-Za-z]:\z' -or $top.Length -eq 0) { $top += [string][IO.Path]::DirectorySeparatorChar } }
     $p = $start
     while (-not [IO.Directory]::Exists([IO.Path]::Combine($p, '.sumela'))) {
-        if ($top -and [string]::Equals($p, $top, $script:WikiPathCase)) {
-            Exit-WikiRefuse ('no SumelaOS install (.sumela/) in this work tree (' + (ConvertTo-WikiSafe $top) + '), at or above ' + (ConvertTo-WikiSafe $start) + '; a worktree of a branch without one is not the main checkout''s: run with -C <checkout>')
+        $gf = [IO.Path]::Combine($p, '.git')
+        if ([IO.File]::Exists($gf) -and (Test-WikiLinkedWorktree $gf)) {
+            Exit-WikiRefuse ('no SumelaOS install (.sumela/) in this linked worktree (' + (ConvertTo-WikiSafe $p) + '), at or above ' + (ConvertTo-WikiSafe $start) + ': a worktree of a branch without one never reads the main checkout''s install. Run with -C <a checkout that has one>')
         }
         $parent = [IO.Path]::GetDirectoryName($p)
         if ([string]::IsNullOrEmpty($parent) -or [string]::Equals($parent, $p, $script:WikiOrd)) {
@@ -201,24 +217,13 @@ function Initialize-WikiAnchor([string]$Dir) {
         $p = $parent
     }
     $script:WikiRoot = $p
-    $script:WikiTop = $top
-    $script:WikiPrefix = ''
-    if ($top -and -not [string]::Equals($p, $top, $script:WikiPathCase)) { $script:WikiPrefix = (Get-WikiRelOf $p $top) + '/' }
+    $script:WikiWorkTreeDone = $false
     $raw = [string]$env:WIKI_PATH
     if (-not $raw) { $raw = 'docs/second-brain/wiki' }
     $rel = ConvertTo-WikiRel $raw
     if (Test-WikiBadRel $rel) { Exit-WikiRefuse ("WIKI_PATH must name the wiki directory, not '" + (ConvertTo-WikiSafe ([string]$env:WIKI_PATH)) + "'") }
     $script:WikiRel = $rel
     if (Test-WikiAbsolute $rel) { $script:WikiDir = $rel } else { $script:WikiDir = [IO.Path]::Combine($p, $rel) }
-    $script:WikiTopRel = ''
-    if ($top) {
-        if ([IO.Directory]::Exists($script:WikiDir)) {
-            $w = (Resolve-WikiPhysical $script:WikiDir).TrimEnd('\', '/')
-            if ((Test-WikiUnder $w $top) -and -not [string]::Equals($w, $top, $script:WikiPathCase)) { $script:WikiTopRel = Get-WikiRelOf $w $top }
-        } elseif (-not (Test-WikiAbsolute $rel)) {
-            $script:WikiTopRel = $script:WikiPrefix + $rel
-        }
-    }
     $raw = [string]$env:SUMELA_SUMMARIES_DIR
     if (-not $raw) { $raw = $rel + '/session-summaries' }
     $rel = ConvertTo-WikiRel $raw
@@ -226,6 +231,32 @@ function Initialize-WikiAnchor([string]$Dir) {
     $script:WikiSummariesRel = $rel
     if (Test-WikiAbsolute $rel) { $script:WikiSummariesDir = $rel } else { $script:WikiSummariesDir = [IO.Path]::Combine($p, $rel) }
     $script:WikiState = [IO.Path]::Combine($p, '.sumela/.wiki')
+}
+
+function Initialize-WikiWorkTree {
+    # wiki_work_tree: $WikiTop, $WikiPrefix, $WikiTopRel and $WikiDirTop from git, once per run;
+    # $true when the install is in a git work tree. git's strings are compared with git's only.
+    if ($script:WikiWorkTreeDone) { return [bool]$script:WikiTop }
+    $script:WikiWorkTreeDone = $true
+    $script:WikiTop = ''; $script:WikiPrefix = ''; $script:WikiTopRel = ''; $script:WikiDirTop = ''
+    $g = Invoke-WikiGit $script:WikiRoot @('rev-parse', '--show-toplevel', '--show-prefix')
+    if (($g.ExitCode -ne 0) -or ($g.Out.Length -eq 0)) { return $false }
+    $l = $g.Out.Split([char]10)
+    $script:WikiTop = $l[0]
+    if ($l.Length -gt 1) { $script:WikiPrefix = $l[1] }
+    if ([IO.Directory]::Exists($script:WikiDir)) {
+        $w = Invoke-WikiGit $script:WikiDir @('rev-parse', '--show-toplevel', '--show-prefix')
+        if (($w.ExitCode -eq 0) -and ($w.Out.Length -gt 0)) {
+            $wl = $w.Out.Split([char]10)
+            $script:WikiDirTop = $wl[0]
+            if ([string]::Equals($script:WikiDirTop, $script:WikiTop, $script:WikiOrd) -and ($wl.Length -gt 1)) {
+                $script:WikiTopRel = $wl[1].TrimEnd('/')
+            }
+        }
+    } elseif (-not (Test-WikiAbsolute $script:WikiRel)) {
+        $script:WikiTopRel = $script:WikiPrefix + $script:WikiRel
+    }
+    return $true
 }
 
 # --- Text: CRLF in, LF out, bounded output ------------------------------------------------------
@@ -242,12 +273,26 @@ function Test-WikiRegularFile([string]$Path) {
     } catch { return $false }
 }
 
-function Read-WikiTextFile([string]$Path) {
-    # The file's text as UTF-8, a leading UTF-8 BOM dropped; $null when it starts with a UTF-16 BOM.
+function Get-WikiBodyStart([byte[]]$Data) {
+    # Where the text starts: after a UTF-8 BOM, and after a first line that holds only the BOM (a
+    # CR aside), which is no line: a file holding only a BOM reads as empty, as in bash.
+    if (($Data.Length -lt 3) -or ($Data[0] -ne 0xEF) -or ($Data[1] -ne 0xBB) -or ($Data[2] -ne 0xBF)) { return 0 }
+    $k = [Array]::IndexOf($Data, [byte]10, 3)
+    $end = $Data.Length
+    if ($k -ge 0) { $end = $k }
+    $len = $end - 3
+    if (($len -eq 0) -or (($len -eq 1) -and ($Data[3] -eq 13))) { if ($k -lt 0) { return $Data.Length } else { return $k + 1 } }
+    return 3
+}
+
+function Read-WikiTextFile([string]$Path, [switch]$DropBomLine) {
+    # The file's text as UTF-8, a leading UTF-8 BOM dropped (-DropBomLine: also a first line that
+    # holds only the BOM); $null when it starts with a UTF-16 BOM.
     $b = [IO.File]::ReadAllBytes($Path)
     if (($b.Length -ge 2) -and ((($b[0] -eq 0xFF) -and ($b[1] -eq 0xFE)) -or (($b[0] -eq 0xFE) -and ($b[1] -eq 0xFF)))) { return $null }
     $o = 0
-    if (($b.Length -ge 3) -and ($b[0] -eq 0xEF) -and ($b[1] -eq 0xBB) -and ($b[2] -eq 0xBF)) { $o = 3 }
+    if ($DropBomLine) { $o = Get-WikiBodyStart $b }
+    elseif (($b.Length -ge 3) -and ($b[0] -eq 0xEF) -and ($b[1] -eq 0xBB) -and ($b[2] -eq 0xBF)) { $o = 3 }
     return $script:WikiUtf8.GetString($b, $o, $b.Length - $o)
 }
 
@@ -267,7 +312,7 @@ function ConvertTo-WikiLf([string]$Text) {
 }
 
 function Read-WikiLines([string]$Path) {
-    $raw = Read-WikiTextFile $Path
+    $raw = Read-WikiTextFile $Path -DropBomLine
     if ($null -eq $raw) { throw ($Path + ' is UTF-16; it must be UTF-8') }
     $t = ConvertTo-WikiLf $raw
     if ($t.Length -eq 0) { return ,([string[]]@()) }
@@ -302,8 +347,7 @@ function Get-WikiCapSection([string]$Path, [int]$Cap, [string]$Hint) {
     # that leave room for the marker, then "[cut: +N lines <em dash> <hint>]", all within $Cap
     # bytes. Lines as awk reads them: split at LF, a last line without one counted.
     $data = [IO.File]::ReadAllBytes($Path)
-    $s = 0
-    if (($data.Length -ge 3) -and ($data[0] -eq 0xEF) -and ($data[1] -eq 0xBB) -and ($data[2] -eq 0xBF)) { $s = 3 }
+    $s = Get-WikiBodyStart $data
     $starts = New-Object System.Collections.Generic.List[int]
     $lens = New-Object System.Collections.Generic.List[int]
     for ($k = $s; $k -lt $data.Length; $k++) {
@@ -346,11 +390,22 @@ function Get-WikiCapSection([string]$Path, [int]$Cap, [string]$Hint) {
 
 function New-WikiTmpFile([string]$Path, [byte[]]$Bytes) {
     # Writes $Bytes to <dir>/.<name>.sumela-tmp.<random>, created exclusively (CreateNew: nothing
-    # there beforehand, a link included, is used), with the target's executable bits when it has
-    # them. Sets and returns $script:WikiTmp; $null when it cannot (said why).
+    # there beforehand, a link included, is used), with the target's permission bits when it
+    # exists; refuses a target the user cannot write. Sets and returns $script:WikiTmp; $null when
+    # it cannot (said why).
     $dir = [IO.Path]::GetDirectoryName($Path)
     if ([string]::IsNullOrEmpty($dir)) { $dir = '.' }
     if (-not [IO.Directory]::Exists($dir)) { Write-WikiErr ('cannot write ' + (ConvertTo-WikiSafe $Path) + ': no directory ' + (ConvertTo-WikiSafe $dir)); return $null }
+    $modeType = 'System.IO.UnixFileMode' -as [type]
+    $oldMode = $null
+    if (Test-WikiRegularFile $Path) {
+        if ($script:WikiOnWindows) {
+            if (([int][IO.File]::GetAttributes($Path) -band [int][IO.FileAttributes]::ReadOnly) -ne 0) { Write-WikiErr ((ConvertTo-WikiSafe $Path) + ' is read-only; it was not written'); return $null }
+        } elseif ($null -ne $modeType) {
+            $oldMode = [int][IO.File]::GetUnixFileMode($Path)
+            if (($oldMode -band 128) -eq 0) { Write-WikiErr ((ConvertTo-WikiSafe $Path) + ' is read-only; it was not written'); return $null }
+        }
+    }
     $fs = $null; $tmp = $null
     for ($try = 0; ($try -lt 20) -and ($null -eq $fs); $try++) {
         $tmp = [IO.Path]::Combine($dir, '.' + [IO.Path]::GetFileName($Path) + '.sumela-tmp.' + [IO.Path]::GetRandomFileName().Replace('.', '').Substring(0, 6))
@@ -360,14 +415,7 @@ function New-WikiTmpFile([string]$Path, [byte[]]$Bytes) {
     $script:WikiTmp = $tmp
     try {
         try { $fs.Write($Bytes, 0, $Bytes.Length) } finally { $fs.Dispose() }
-        $modeType = 'System.IO.UnixFileMode' -as [type]
-        if ((-not $script:WikiOnWindows) -and ($null -ne $modeType) -and [IO.File]::Exists($Path)) {
-            $old = [int][IO.File]::GetUnixFileMode($Path)
-            if (($old -band 64) -ne 0) {
-                $cur = [int][IO.File]::GetUnixFileMode($tmp)
-                [IO.File]::SetUnixFileMode($tmp, [Enum]::ToObject($modeType, ($cur -bor (($cur -band 292) -shr 2))))   # r -> x, as 0777 less the umask
-            }
-        }
+        if ($null -ne $oldMode) { [IO.File]::SetUnixFileMode($tmp, [Enum]::ToObject($modeType, $oldMode)) }
         return $tmp
     } catch {
         Remove-WikiTmp
@@ -563,11 +611,11 @@ function Write-WikiNotice([string]$Code, [string]$Text) {
 
 # --- git and Git Bash --------------------------------------------------------------------------
 
-function Invoke-WikiGit([string]$Dir, [string[]]$GitArgs, [switch]$Literal, [switch]$NoHooksOff) {
+function Invoke-WikiGit([string]$Dir, [string[]]$GitArgs, [switch]$Literal) {
     # git -C <dir> <args>, UTF-8 output, a hook's GIT_* cleared, pathspecs literal with -Literal,
-    # hooks off (core.hooksPath is an empty directory) unless -NoHooksOff (a query that runs none).
-    # Returns ExitCode, Out (stdout, its lines joined with LF) and Err (stderr lines). Never throws
-    # for a git failure.
+    # and nothing the repository configures runs: hooks off (core.hooksPath names a path that
+    # cannot exist) and core.fsmonitor=false. Returns ExitCode, Out (stdout, its lines joined with
+    # LF) and Err (stderr lines). Never throws for a git failure.
     $ErrorActionPreference = 'Continue'
     $names = @('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_PREFIX', 'GIT_LITERAL_PATHSPECS')
     $saved = @{}
@@ -576,8 +624,7 @@ function Invoke-WikiGit([string]$Dir, [string[]]$GitArgs, [switch]$Literal, [swi
         [Environment]::SetEnvironmentVariable($n, [NullString]::Value)
     }
     if ($Literal) { [Environment]::SetEnvironmentVariable('GIT_LITERAL_PATHSPECS', '1') }
-    $pre = @('-C', $Dir, '-c', 'core.quotepath=off')
-    if (-not $NoHooksOff) { $pre += @('-c', ('core.hooksPath=' + [IO.Path]::Combine((Get-WikiRT), 'no-hooks'))) }
+    $pre = @('-C', $Dir, '-c', 'core.quotepath=off', '-c', 'core.hooksPath=/dev/null/sumela-wiki-no-hooks', '-c', 'core.fsmonitor=false')
     $prevEnc = $null
     $all = $null
     $code = 1
@@ -608,8 +655,8 @@ function Invoke-WikiGit([string]$Dir, [string[]]$GitArgs, [switch]$Literal, [swi
 }
 
 function Invoke-WikiTopGit([string[]]$GitArgs) {
-    # wiki_git: git at the top of the work tree, literal pathspecs, hooks off.
-    if (-not $script:WikiTop) { Exit-WikiInternal ('wiki_git: ' + $script:WikiRoot + ' is not in a git work tree') }
+    # wiki_git: git at the top of the install's work tree, literal pathspecs, nothing configured runs.
+    if (-not (Initialize-WikiWorkTree)) { Exit-WikiInternal ('wiki_git: ' + (ConvertTo-WikiSafe $script:WikiRoot) + ' is not in a git work tree') }
     return (Invoke-WikiGit $script:WikiTop $GitArgs -Literal)
 }
 
@@ -663,18 +710,22 @@ function Invoke-WikiBash([string[]]$Arguments) {
         Exit-WikiRefuse ('bash not found (' + $script:WikiGitBashWhy + '): ' + $script:WikiSub + ' changes files and runs sumela-wiki.sh with bash. Nothing was done.')
     }
     $argv = New-Object System.Collections.Generic.List[string]
-    if ($script:WikiC) {
+    if ((Get-Variable -Name WikiC -Scope Script -ErrorAction SilentlyContinue) -and $script:WikiC) {
         $c = [string]$script:WikiC
         if ($script:WikiOnWindows) { $c = $c.Replace('\', '/') }
         $argv.Add('-C'); $argv.Add($c)
     }
     foreach ($a in @($Arguments)) { if ($null -eq $a) { $argv.Add('') } else { $argv.Add([string]$a) } }
+    foreach ($a in $argv) {
+        # The file separates the arguments with NUL: one that holds a NUL would arrive as two.
+        if ($a.IndexOf([char]0) -ge 0) { Exit-WikiUsage ('an argument holds a NUL character, which cannot reach bash intact: ' + (ConvertTo-WikiSafe $a)) }
+    }
     $ms = New-Object IO.MemoryStream
     foreach ($a in $argv) { $b = $script:WikiUtf8.GetBytes($a); $ms.Write($b, 0, $b.Length); $ms.WriteByte(0) }
     $file = [IO.Path]::Combine((Get-WikiRT), 'argv.' + [IO.Path]::GetRandomFileName())
     try {
         $fs = New-Object IO.FileStream($file, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
-        try { $bytes = $ms.ToArray(); $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Dispose() }
+        try { Set-WikiUnixMode $file 384; $bytes = $ms.ToArray(); $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Dispose() }
     } catch { Exit-WikiInternal ('cannot write the argument file for Git Bash: ' + $_.Exception.Message) }
     $list = @([IO.Path]::Combine($script:WikiToolDir, 'sumela-wiki.sh'), '--argv-file', $file)
     $psi = New-Object System.Diagnostics.ProcessStartInfo

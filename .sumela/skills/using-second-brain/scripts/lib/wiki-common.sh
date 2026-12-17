@@ -13,32 +13,39 @@
 #                    WIKI_TOOL_DIR). Its scripts/lib/ holds the budgets table and the state
 #                    library. Not the install the subcommand reads: that is WIKI_ROOT.
 #   WIKI_SUB         the subcommand, for messages
-#   RT               this run's temporary directory (wiki_rt), made before the module runs
-# Set by wiki_anchor (the dispatcher calls it before a subcommand's module runs). Every path is
-# physical (symbolic links resolved, as `pwd -P` and git print them), in both twins:
+# Set by wiki_anchor (the dispatcher calls it before a subcommand's module runs). It runs no git
+# and spawns nothing on its usual path:
 #   WIKI_ROOT        the install read: the nearest directory at or above -C <dir>, else the
-#                    working directory, that holds .sumela/. The walk never leaves the git work
-#                    tree it starts in [R1-16 review]: a linked worktree nested in the main
-#                    checkout, on a branch without .sumela/, is refused (exit 3), never read as
-#                    the main checkout.
-#   WIKI_TOP         the top of that work tree; empty when the install is in none (a plain
-#                    directory, or one GIT_CEILING_DIRECTORIES hides)
-#   WIKI_PREFIX      WIKI_ROOT relative to WIKI_TOP with a trailing /, empty at the top
+#                    working directory, that holds .sumela/; physical (links resolved, `cd -P`).
+#                    The walk refuses (exit 3) at the top of a linked worktree, a directory whose
+#                    .git FILE names <...>/worktrees/<name>, even a broken one [R1-16 review]: a
+#                    worktree of a branch without .sumela/ never reads the main checkout's
+#                    install. A nested clone (a .git directory) or a submodule (a .git file naming
+#                    <...>/modules/<name>) under the install does not stop the walk.
 #   WIKI_REL         the wiki directory: $WIKI_PATH (default docs/second-brain/wiki), relative to
 #                    WIKI_ROOT, with \ read as /, a leading ./, doubled slashes and a trailing /
 #                    dropped. An absolute WIKI_PATH (/x, C:/x, C:\x) is kept absolute. One that
 #                    is empty, ., / or holds a .. part is refused (exit 3).
 #   WIKI_DIR         the wiki directory, absolute
-#   WIKI_TOP_REL     the wiki directory relative to WIKI_TOP, as git names it (the physical
-#                    path when the directory exists); empty when it is not inside WIKI_TOP.
-#                    This is the path for pathspecs and <rev>:<path> reads, also in an install in
-#                    a subdirectory of the repository.
 #   WIKI_SUMMARIES_REL, WIKI_SUMMARIES_DIR
 #                    the session summaries: $SUMELA_SUMMARIES_DIR, default $WIKI_REL/session-summaries,
 #                    normalized and refused as WIKI_PATH is
 #   WIKI_STATE       $WIKI_ROOT/.sumela/.wiki: runtime state, one per worktree, gitignored.
 #                    wiki_state_mkdir creates it; nothing else does.
-#
+# Set by wiki_work_tree, which a module calls (in the main shell, once) before it uses them;
+# wiki_git calls it too. Each value is git's own output, and the tool compares git's strings only
+# with git's strings: a shell's spelling of the same directory can differ (case on a
+# case-insensitive disk, Windows 8.3 short names) [R1-16 review]:
+#   WIKI_TOP         the top of the install's work tree (git rev-parse --show-toplevel from
+#                    WIKI_ROOT); empty when there is none (wiki_work_tree then returns 1)
+#   WIKI_PREFIX      WIKI_ROOT within it, as --show-prefix prints it ("" at the top, else "x/y/")
+#   WIKI_TOP_REL     the wiki directory as git names it from WIKI_TOP (--show-prefix from the
+#                    wiki, links resolved); also in an install in a subdirectory of the
+#                    repository. Empty when the wiki is in another work tree. The path for
+#                    pathspecs and <rev>:<path> reads.
+#   WIKI_DIR_TOP     git's top seen from the wiki directory (equal to WIKI_TOP when the wiki is in
+#                    the install's own work tree)
+
 # Messages and exits (every exit code is the dispatcher's contract):
 #   wiki_err <text>          "sumela-wiki: <text>" on stderr
 #   wiki_safe <text>         <text> with control bytes as '?': run every path or name that came
@@ -50,23 +57,28 @@
 #                            shell, or test the subshell's status. An exit through any other path
 #                            (bash stopping on its own) still ends with that line: the
 #                            dispatcher's exit trap prints it when none of these ran.
-#   wiki_rt                  sets RT, a temporary directory for this run under $TMPDIR, with an
-#                            empty no-hooks/ in it; the dispatcher removes it on exit
+#   wiki_rt                  sets RT, a temporary directory for this run under $TMPDIR (0700),
+#                            made on first use; the dispatcher removes it on exit. Call it in the
+#                            main shell: one made inside a $(...) is never removed.
 #
 # git:
 #   wiki_git <args>...       git -C "$WIKI_TOP" with a hook's GIT_* variables cleared, literal
-#                            pathspecs, core.quotepath=off and hooks off (core.hooksPath is an empty
-#                            directory): the tool's own git plumbing never runs a hook. A module
-#                            that must see a hook's index (lint --staged) calls git itself.
+#                            pathspecs, core.quotepath=off, hooks off (core.hooksPath names a path
+#                            that cannot exist) and core.fsmonitor=false: the tool's own git
+#                            plumbing runs no command the repository configures. A module that
+#                            must see a hook's index (lint --staged) calls git itself.
 #
-# Text (spec B.1 [RU-C3]): every reader strips a trailing CR and a leading UTF-8 byte-order mark,
-# every writer writes LF, every write that a later session depends on is read back.
+# Text (spec B.1 [RU-C3]): every reader strips a trailing CR and a leading UTF-8 byte-order mark
+# (a first line that holds only the mark is no line: a file holding only a BOM reads as empty in
+# both twins), every writer writes LF, every write that a later session depends on is read back.
 #   wiki_regular_file <path>          0 when <path> is a regular file, not a symbolic link (a
 #                                     device or a link to one would hang or mislead a reader)
 #   strip_cr [<file>]                 <file> or stdin, each line without a trailing CR (and the
 #                                     first without a BOM), LF ends
 #   utf8_cut <max-bytes>              stdin, cut to at most <max-bytes> BYTES, never inside a
-#                                     UTF-8 sequence. Every byte but NUL is kept.
+#                                     UTF-8 sequence. Every byte but NUL is kept. Three processes.
+#   utf8_cut_str <max-bytes> <string> the same for a short string (it travels in the environment),
+#                                     one process
 #   cap_section <file> <cap> <hint>   <file> (CRs and a BOM dropped) whole when it fits in <cap>
 #                                     bytes; else the most whole lines that leave room for the
 #                                     marker, then "[cut: +N lines - <hint>]" (an em dash), all
@@ -74,14 +86,17 @@
 #                                     not fit). One awk pass [R1-16 review].
 #   write_lf <file>                   stdin to <file> with LF line ends, through a temporary file
 #                                     created exclusively beside it (<dir>/.<name>.sumela-tmp.XXXXXX)
-#                                     and a rename; an existing file's executable bit is kept, a
-#                                     new file gets 0666 less the umask. A link at <file> is
-#                                     replaced, never followed. 0 written; 1 failed (said why;
-#                                     <file> unchanged). The temporary file is removed when the
-#                                     run is cut short (INT, TERM, HUP): call it from the main shell.
+#                                     and a rename; an existing file keeps its permission bits (cp
+#                                     -p onto the new file), a new file gets 0666 less the umask,
+#                                     and a file the user cannot write is refused. A link at <file>
+#                                     is replaced, never followed. 0 written; 1 failed (said why;
+#                                     <file> unchanged). It sets its own INT, TERM and HUP traps (and
+#                                     EXIT in a subshell), so the temporary file goes when the run
+#                                     is cut short, also in a pipeline (... | write_lf f).
 #   wiki_reread_check <file> <line>...
-#                                     0 when every <line> is a whole line of <file> (CRs ignored);
-#                                     else names each missing line on stderr and returns 1
+#                                     0 when every <line> is a whole line of <file>, read as the
+#                                     line readers read it; else names each missing line (an empty
+#                                     one too) on stderr and returns 1
 #   wiki_write_checked <file> <line>...
 #                                     write_lf, but only when every <line> is a whole line of the
 #                                     new text; then <file> is read back and checked again.
@@ -131,66 +146,103 @@ internal_error() { printf 'sumela-wiki: %s failed to run (%s)\n' "${WIKI_SUB:-su
 
 wiki_rt() {  # sets RT: this run's temporary directory (an explicit template: macOS mktemp ignores TMPDIR without one)
   [ -n "$RT" ] && [ -d "$RT" ] && return 0
-  RT="$(mktemp -d "${TMPDIR:-/tmp}/sumela-wiki.XXXXXX")" && [ -n "$RT" ] && [ -d "$RT" ] && mkdir -p "$RT/no-hooks" ||
+  RT="$(mktemp -d "${TMPDIR:-/tmp}/sumela-wiki.XXXXXX")" && [ -n "$RT" ] && [ -d "$RT" ] ||
     internal_error "cannot create a temporary directory under ${TMPDIR:-/tmp}"
 }
 
 # _wiki_plain_git <args>...: git with a hook's GIT_* variables cleared (for discovery from -C)
 _wiki_plain_git() { ( unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_PREFIX; exec git "$@" ); }
 
+# The tool's own git plumbing runs nothing the repository configures: hooks are off through a
+# hooks path that cannot exist (a directory below /dev/null), and so is the fsmonitor.
 wiki_git() {
-  [ -n "${WIKI_TOP:-}" ] || { wiki_err "wiki_git: $WIKI_ROOT is not in a git work tree"; return 1; }
-  [ -n "$RT" ] || { wiki_err "wiki_git: no run directory (wiki_rt)"; return 1; }
+  wiki_work_tree || { wiki_err "wiki_git: $(wiki_safe "$WIKI_ROOT") is not in a git work tree"; return 1; }
   ( unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_PREFIX
-    GIT_LITERAL_PATHSPECS=1 exec git -C "$WIKI_TOP" -c core.hooksPath="$RT/no-hooks" -c core.quotepath=off "$@" )
+    GIT_LITERAL_PATHSPECS=1 exec git -C "$WIKI_TOP" -c core.hooksPath=/dev/null/sumela-wiki-no-hooks \
+      -c core.fsmonitor=false -c core.quotepath=off "$@" )
 }
 
-# wiki_norm_rel <path>: \ as /, a leading ./ (any number), doubled slashes and a trailing / dropped
+# wiki_work_tree: sets WIKI_TOP, WIKI_PREFIX, WIKI_TOP_REL and WIKI_DIR_TOP from git, once per
+# run; 0 when the install is in a git work tree. Every value is git's own spelling, and the tool
+# compares git's strings with git's strings only: a shell path and git's can differ in case on a
+# case-insensitive disk, or as an 8.3 short name, for the same directory [R1-16 review].
+WIKI_WT_DONE=false
+wiki_work_tree() {
+  local out p
+  if [ "$WIKI_WT_DONE" = true ]; then [ -n "$WIKI_TOP" ]; return; fi
+  WIKI_WT_DONE=true WIKI_TOP="" WIKI_PREFIX="" WIKI_TOP_REL="" WIKI_DIR_TOP=""
+  # Probed quietly: "not a git repository" is a normal answer here.
+  out="$(_wiki_plain_git -C "$WIKI_ROOT" rev-parse --show-toplevel --show-prefix 2>/dev/null)" && [ -n "$out" ] || return 1
+  WIKI_TOP="${out%%$'\n'*}"
+  case "$out" in *$'\n'*) WIKI_PREFIX="${out#*$'\n'}" ;; esac
+  if [ -d "$WIKI_DIR" ]; then
+    out="$(_wiki_plain_git -C "$WIKI_DIR" rev-parse --show-toplevel --show-prefix 2>/dev/null)" || out=""
+    WIKI_DIR_TOP="${out%%$'\n'*}"
+    if [ -n "$out" ] && [ "$WIKI_DIR_TOP" = "$WIKI_TOP" ]; then
+      case "$out" in *$'\n'*) p="${out#*$'\n'}"; WIKI_TOP_REL="${p%/}" ;; esac
+    fi
+  elif ! _wiki_abs "$WIKI_REL"; then
+    WIKI_TOP_REL="$WIKI_PREFIX$WIKI_REL"
+  fi
+  return 0
+}
+
+# wiki_norm_rel <var> <path>: sets <var> to <path> with \ as /, a leading ./ (any number), doubled
+# slashes and a trailing / dropped (in this shell: no subshell)
 wiki_norm_rel() {
-  local p="$1"
-  p="${p//\\//}"
-  while :; do case "$p" in ./*) p="${p#./}" ;; *) break ;; esac; done
-  while :; do case "$p" in *//*) p="${p%%//*}/${p#*//}" ;; *) break ;; esac; done
-  while :; do case "$p" in ?*/) p="${p%/}" ;; *) break ;; esac; done
-  printf '%s' "$p"
+  local _wn_p="$2"
+  _wn_p="${_wn_p//\\//}"
+  while :; do case "$_wn_p" in ./*) _wn_p="${_wn_p#./}" ;; *) break ;; esac; done
+  while :; do case "$_wn_p" in *//*) _wn_p="${_wn_p%%//*}/${_wn_p#*//}" ;; *) break ;; esac; done
+  while :; do case "$_wn_p" in ?*/) _wn_p="${_wn_p%/}" ;; *) break ;; esac; done
+  printf -v "$1" '%s' "$_wn_p"
 }
 _wiki_bad_rel() { case "/$1/" in //|///|/./|*/../*) return 0 ;; esac; return 1; }
 _wiki_abs() { case "$1" in /*|[A-Za-z]:/*) return 0 ;; esac; return 1; }
 
-# wiki_anchor [<dir>]: the install read, its work tree and where its wiki is. Exit 3 when there
-# is none, or when WIKI_PATH or SUMELA_SUMMARIES_DIR is not a directory of its own.
+# _wiki_linked_worktree <.git file>: 0 when it names a linked worktree's git directory
+# (gitdir: <...>/worktrees/<name>), even one whose directory is gone. A submodule's .git file
+# (gitdir: <...>/modules/<name>) is not one.
+_wiki_linked_worktree() {
+  local line="" gd
+  IFS= read -r line < "$1" || [ -n "$line" ] || return 1
+  line="${line%$'\r'}"
+  case "$line" in "gitdir: "*) gd="${line#gitdir: }" ;; *) return 1 ;; esac
+  gd="${gd//\\//}"
+  while :; do case "$gd" in ?*/) gd="${gd%/}" ;; *) break ;; esac; done
+  gd="${gd%/*}"
+  [ "${gd##*/}" = worktrees ]
+}
+
+# wiki_anchor [<dir>]: the install read and where its wiki is. Exit 3 when there is none, or when
+# WIKI_PATH or SUMELA_SUMMARIES_DIR is not a directory of its own. It runs no git: the walk up
+# from <dir> stops at the first directory that holds .sumela/ (the install), or refuses at the top
+# of a linked worktree (a .git file naming <...>/worktrees/<name>) [R1-16 review]: a worktree of a
+# branch without .sumela/ never reads the main checkout's install. A nested clone (a .git
+# directory) or a submodule (a .git file naming <...>/modules/<name>) under the install does not
+# stop it.
 wiki_anchor() {
-  local d="${1:-}" p start parent rel top w
+  local d="${1:-}" p start parent rel here="$PWD"
   [ -n "$d" ] || d="$PWD"
   [ -d "$d" ] || refuse "no such directory: $(wiki_safe "$d")"
-  start="$(cd -- "$d" && pwd -P)" && [ -n "$start" ] || refuse "cannot enter $(wiki_safe "$d")"
-  # The work tree it is in: probed quietly, since "not a git repository" is a normal answer here.
-  top="$(cd -- "$start" && _wiki_plain_git rev-parse --show-toplevel 2>/dev/null)" || top=""
-  if [ -n "$top" ]; then top="$(cd -- "$top" && pwd -P)" || top=""; fi
+  cd -P -- "$d" || refuse "cannot enter $(wiki_safe "$d")"
+  start="$PWD"
+  cd -- "$here" || internal_error "cannot go back to $(wiki_safe "$here")"
   p="$start"
   while [ ! -d "$p/.sumela" ]; do
-    if [ -n "$top" ] && [ "$p" = "$top" ]; then
-      refuse "no SumelaOS install (.sumela/) in this work tree ($(wiki_safe "$top")), at or above $(wiki_safe "$start"); a worktree of a branch without one is not the main checkout's: run with -C <checkout>"
+    if [ -f "$p/.git" ] && _wiki_linked_worktree "$p/.git"; then
+      refuse "no SumelaOS install (.sumela/) in this linked worktree ($(wiki_safe "$p")), at or above $(wiki_safe "$start"): a worktree of a branch without one never reads the main checkout's install. Run with -C <a checkout that has one>"
     fi
     parent="${p%/*}"; [ -n "$parent" ] || parent=/
     [ "$parent" = "$p" ] && refuse "no SumelaOS install (.sumela/) at or above $(wiki_safe "$start")"
     p="$parent"
   done
-  WIKI_ROOT="$p" WIKI_TOP="$top" WIKI_PREFIX=""
-  if [ -n "$top" ] && [ "$p" != "$top" ]; then WIKI_PREFIX="${p#"$top"/}/"; fi
-  rel="$(wiki_norm_rel "${WIKI_PATH:-docs/second-brain/wiki}")"
+  WIKI_ROOT="$p" WIKI_WT_DONE=false
+  wiki_norm_rel rel "${WIKI_PATH:-docs/second-brain/wiki}"
   _wiki_bad_rel "$rel" && refuse "WIKI_PATH must name the wiki directory, not '$(wiki_safe "${WIKI_PATH:-}")'"
   WIKI_REL="$rel"
   if _wiki_abs "$rel"; then WIKI_DIR="$rel"; else WIKI_DIR="$WIKI_ROOT/$rel"; fi
-  WIKI_TOP_REL=""
-  if [ -n "$top" ]; then
-    if [ -d "$WIKI_DIR" ] && w="$(cd -- "$WIKI_DIR" && pwd -P)"; then
-      case "$w" in "$top"/*) WIKI_TOP_REL="${w#"$top"/}" ;; esac
-    elif ! _wiki_abs "$rel"; then
-      WIKI_TOP_REL="$WIKI_PREFIX$rel"
-    fi
-  fi
-  rel="$(wiki_norm_rel "${SUMELA_SUMMARIES_DIR:-$WIKI_REL/session-summaries}")"
+  wiki_norm_rel rel "${SUMELA_SUMMARIES_DIR:-$WIKI_REL/session-summaries}"
   _wiki_bad_rel "$rel" && refuse "SUMELA_SUMMARIES_DIR must name the summaries directory, not '$(wiki_safe "${SUMELA_SUMMARIES_DIR:-}")'"
   WIKI_SUMMARIES_REL="$rel"
   if _wiki_abs "$rel"; then WIKI_SUMMARIES_DIR="$rel"; else WIKI_SUMMARIES_DIR="$WIKI_ROOT/$rel"; fi
@@ -205,69 +257,90 @@ wiki_state_mkdir() {  # creates WIKI_STATE (the runtime state of this worktree);
 
 wiki_regular_file() { [ -f "$1" ] && [ ! -L "$1" ]; }
 
-strip_cr() {  # strip_cr [<file>]: every line without a trailing CR, the first without a BOM; LF ends
+# Every line reader below drops a trailing CR, and a first line that holds only a UTF-8 BOM (a CR
+# aside) is not a line, so a file holding only a BOM reads as empty in both twins [R1-16 review].
+_WIKI_AWK_LINES='NR == 1 && sub(/^\357\273\277/, "") && /^\r?$/ { next } { sub(/\r$/, "") }'
+
+strip_cr() {  # strip_cr [<file>]: every line without a trailing CR (and the BOM rule above); LF ends
   if [ $# -gt 0 ]; then
-    LC_ALL=C awk 'NR == 1 { sub(/^\357\273\277/, "") } { sub(/\r$/, ""); print }' < "$1"
+    LC_ALL=C awk "$_WIKI_AWK_LINES"' { print }' < "$1"
   else
-    LC_ALL=C awk 'NR == 1 { sub(/^\357\273\277/, "") } { sub(/\r$/, ""); print }'
+    LC_ALL=C awk "$_WIKI_AWK_LINES"' { print }'
   fi
 }
 
+# wiki_cut(s, lim): the longest prefix of s within lim bytes that does not end inside a UTF-8
+# sequence (the plan's utf8_cut rule, shared by the three cuts below)
+_WIKI_AWK_CUT='function wiki_cut(s, lim,   i, c, need, t) {
+  if (length(s) <= lim) return s
+  if (lim <= 0) return ""
+  t = substr(s, 1, lim); i = lim
+  while (i > 0) { c = substr(t, i, 1); if (c < "\200" || c > "\277") break; i-- }
+  if (i > 0) { c = substr(t, i, 1); need = (c >= "\360") ? 4 : (c >= "\340") ? 3 : (c >= "\300") ? 2 : 1
+               if (lim - i + 1 < need) t = substr(t, 1, i - 1) }
+  return t }'
+
 # The plan's utf8_cut read the input as records split at \001, which dropped those bytes; the
 # input is read as lines here, with a sentinel byte appended so that whether it ended in a newline
-# is known [R1-16 review].
+# is known [R1-16 review]. That costs two processes; utf8_cut_str needs one.
 utf8_cut() {  # utf8_cut <max-bytes>: stdin -> at most max bytes, never splitting a UTF-8 sequence
-  { cat; printf x; } | LC_ALL=C awk -v max="$1" 'BEGIN { ORS = "" } { s = s $0 "\n" }
-    END { s = substr(s, 1, length(s) - 2)
-      if (length(s) <= max) { printf "%s", s; exit }
-      t = substr(s, 1, max); i = max
-      while (i > 0) { c = substr(t, i, 1); if (c < "\200" || c > "\277") break; i-- }
-      if (i > 0) { c = substr(t, i, 1); need = (c >= "\360") ? 4 : (c >= "\340") ? 3 : (c >= "\300") ? 2 : 1
-                   if (max - i + 1 < need) t = substr(t, 1, i - 1) }
-      printf "%s", t }'
+  { cat; printf x; } | LC_ALL=C awk -v max="$1" "$_WIKI_AWK_CUT"'
+    BEGIN { ORS = "" } { s = s $0 "\n" }
+    END { s = substr(s, 1, length(s) - 2); printf "%s", wiki_cut(s, max) }'
+}
+utf8_cut_str() {  # utf8_cut_str <max-bytes> <string>: the same for a short string (an environment value), one process
+  WIKI_CUT_S="$2" LC_ALL=C awk -v max="$1" "$_WIKI_AWK_CUT"' BEGIN { printf "%s", wiki_cut(ENVIRON["WIKI_CUT_S"], max) }'
 }
 
 # One awk pass [R1-16 review]: the plan's loop spawned about eight processes per line. Its two
 # fixes stay: a file that fits whole is printed whole, and a last line without a final newline
 # counts as a line.
 cap_section() {  # cap_section <file> <cap> <hint>: whole lines that fit, then "[cut: +N lines — <hint>]", all within <cap> BYTES
-  WIKI_CAP_HINT="$3" LC_ALL=C awk -v cap="$2" '
+  WIKI_CAP_HINT="$3" LC_ALL=C awk -v cap="$2" "$_WIKI_AWK_CUT"'
     function mark(n) { return "[cut: +" n " lines \342\200\224 " hint "]\n" }
-    function cut(s, lim,   i, c, need, t) {     # utf8_cut: at most lim bytes, never inside a sequence
-      if (length(s) <= lim) return s
-      if (lim <= 0) return ""
-      t = substr(s, 1, lim); i = lim
-      while (i > 0) { c = substr(t, i, 1); if (c < "\200" || c > "\277") break; i-- }
-      if (i > 0) { c = substr(t, i, 1); need = (c >= "\360") ? 4 : (c >= "\340") ? 3 : (c >= "\300") ? 2 : 1
-                   if (lim - i + 1 < need) t = substr(t, 1, i - 1) }
-      return t
-    }
     BEGIN { hint = ENVIRON["WIKI_CAP_HINT"] }
-    NR == 1 { sub(/^\357\273\277/, "") }
-    { sub(/\r$/, ""); L[NR] = $0; size += length($0) + 1 }
+    '"$_WIKI_AWK_LINES"'
+    { L[++T] = $0; size += length($0) + 1 }
     END {
-      T = NR
       if (size <= cap) { for (i = 1; i <= T; i++) print L[i]; exit }
       k = 0; used = 0
       while (k < T && used + length(L[k + 1]) + 1 + length(mark(T - k - 1)) <= cap) { used += length(L[k + 1]) + 1; k++ }
       for (i = 1; i <= k; i++) print L[i]
-      printf "%s", cut(mark(T - k), cap - used)
+      printf "%s", wiki_cut(mark(T - k), cap - used)
     }' < "$1"
 }
 
 # --- Writes: LF only, an exclusive temporary file and a rename, read back ----------------------
 
-_wiki_write_tmp() {  # <file>: stdin -> WIKI_TMP, a new file beside <file>, LF line ends
-  local f="$1" dir base um mode
+# The write primitives set their own INT, TERM and HUP traps (and EXIT in a subshell): a pipeline
+# such as `... | write_lf f` runs them in a subshell, where the dispatcher's traps do not hold.
+_wiki_tmp_gone() { [ -n "$WIKI_TMP" ] && rm -f -- "$WIKI_TMP"; WIKI_TMP=""; WIKI_EXITING=true; exit "$1"; }
+_wiki_tmp_traps() {
+  trap '_wiki_tmp_gone 129' HUP; trap '_wiki_tmp_gone 130' INT; trap '_wiki_tmp_gone 143' TERM
+  if [ "${BASH_SUBSHELL:-0}" -gt 0 ]; then trap '[ -n "$WIKI_TMP" ] && rm -f -- "$WIKI_TMP"' EXIT; fi
+}
+
+_wiki_write_tmp() {  # <file>: stdin -> WIKI_TMP, a new file beside <file>, LF line ends, <file>'s permissions
+  local f="$1" dir base um
   case "$f" in */*) dir="${f%/*}"; base="${f##*/}" ;; *) dir=.; base="$f" ;; esac
   [ -n "$dir" ] || dir=/
   [ -d "$dir" ] || { wiki_err "cannot write $(wiki_safe "$f"): no directory $(wiki_safe "$dir")"; return 1; }
+  if [ -f "$f" ] && [ ! -L "$f" ] && [ ! -w "$f" ]; then
+    wiki_err "$(wiki_safe "$f") is read-only; it was not written"; return 1
+  fi
+  _wiki_tmp_traps
   # mktemp creates it exclusively (O_EXCL, 0600): nothing there beforehand, a link included, is used.
   WIKI_TMP="$(mktemp "$dir/.$base.sumela-tmp.XXXXXX")" && [ -n "$WIKI_TMP" ] && [ -f "$WIKI_TMP" ] && [ ! -L "$WIKI_TMP" ] ||
     { WIKI_TMP=""; wiki_err "cannot write $(wiki_safe "$f"): cannot create a temporary file in $(wiki_safe "$dir")"; return 1; }
-  um="$(umask)"
-  if [ -f "$f" ] && [ -x "$f" ]; then mode=$((0777 & ~um)); else mode=$((0666 & ~um)); fi
-  if chmod "$(printf '%o' "$mode")" "$WIKI_TMP" && LC_ALL=C awk '{ sub(/\r$/, ""); print }' > "$WIKI_TMP"; then return 0; fi
+  # An existing file's permission bits (cp -p onto the new file), else 0666 less the umask; then
+  # the new text, through a redirect into that same file.
+  if [ -f "$f" ] && [ ! -L "$f" ]; then
+    cp -p -- "$f" "$WIKI_TMP" || { rm -f -- "$WIKI_TMP"; WIKI_TMP=""; wiki_err "cannot write $(wiki_safe "$f"): cannot copy its permissions"; return 1; }
+  else
+    um="$(umask)"
+    chmod "$(printf '%o' $((0666 & ~um)))" "$WIKI_TMP" || { rm -f -- "$WIKI_TMP"; WIKI_TMP=""; wiki_err "cannot write $(wiki_safe "$f"): chmod failed"; return 1; }
+  fi
+  if LC_ALL=C awk '{ sub(/\r$/, ""); print }' > "$WIKI_TMP"; then return 0; fi
   rm -f -- "$WIKI_TMP"; WIKI_TMP=""
   wiki_err "cannot write $(wiki_safe "$f"): writing its temporary file failed"; return 1
 }
@@ -281,14 +354,18 @@ write_lf() {  # write_lf <file>: stdin -> <file>, LF only, through an exclusive 
   _wiki_write_tmp "$1" && _wiki_rename_tmp "$1"
 }
 
-_wiki_missing_lines() {  # <file> <line>...: prints each <line> that is not a whole line of <file> (CRs ignored)
+# _wiki_missing_lines <file> <line>...: prints "-<line>" for each <line> that is not a whole line
+# of <file> (read as the line readers above read it). The "-" keeps a missing empty line visible
+# through $(...) [R1-16 review].
+_wiki_missing_lines() {
   local f="$1"
   shift
   case "$f" in /*) ;; *) f="./$f" ;; esac       # never an awk assignment
   printf '%s\n' "$@" | LC_ALL=C awk '
     NR == FNR { sub(/\r$/, ""); if (!($0 in w)) { w[$0] = 1; order[++n] = $0 }; next }
+    FNR == 1 && sub(/^\357\273\277/, "") && /^\r?$/ { next }
     { sub(/\r$/, ""); if ($0 in w) got[$0] = 1 }
-    END { for (i = 1; i <= n; i++) if (!(order[i] in got)) print order[i] }' - "$f"
+    END { for (i = 1; i <= n; i++) if (!(order[i] in got)) print "-" order[i] }' - "$f"
 }
 
 wiki_reread_check() {  # wiki_reread_check <file> <line>...: every <line> a whole line of <file>, CRs ignored
@@ -298,7 +375,7 @@ wiki_reread_check() {  # wiki_reread_check <file> <line>...: every <line> a whol
   [ $# -gt 0 ] || return 0
   missing="$(_wiki_missing_lines "$f" "$@")" || { wiki_err "cannot read $(wiki_safe "$f")"; return 1; }
   [ -z "$missing" ] && return 0
-  while IFS= read -r line; do wiki_err "$(wiki_safe "$f"): a line is missing: $(wiki_safe "$line")"; done <<EOF
+  while IFS= read -r line; do wiki_err "$(wiki_safe "$f"): a line is missing: $(wiki_safe "${line#-}")"; done <<EOF
 $missing
 EOF
   return 1
@@ -313,7 +390,7 @@ wiki_write_checked() {  # wiki_write_checked <file> <line>...: write_lf, only wh
       { rm -f -- "$WIKI_TMP"; WIKI_TMP=""; wiki_err "cannot write $(wiki_safe "$f"): its new text cannot be read back"; return 1; }
     if [ -n "$missing" ]; then
       rm -f -- "$WIKI_TMP"; WIKI_TMP=""
-      while IFS= read -r line; do wiki_err "$(wiki_safe "$f"): the new text is missing a line: $(wiki_safe "$line")"; done <<EOF
+      while IFS= read -r line; do wiki_err "$(wiki_safe "$f"): the new text is missing a line: $(wiki_safe "${line#-}")"; done <<EOF
 $missing
 EOF
       wiki_err "$(wiki_safe "$f") was not written"

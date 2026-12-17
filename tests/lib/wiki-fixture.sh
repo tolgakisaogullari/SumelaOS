@@ -44,7 +44,9 @@
 #   wf_commit <dir> <message>   commits every change in <dir> at the next date
 #   wf_hermetic_git <dir>
 #       Points GIT_CONFIG_GLOBAL (exported) at <dir>/gitconfig, which holds only the caller's
-#       global core.autocrlf, when it has one. A suite calls it once, before its first git
+#       global core.autocrlf, when it has one, and names an empty <dir>/git-empty as
+#       core.attributesFile and core.excludesFile (git reads ~/.config/git/attributes and
+#       .../ignore otherwise, GIT_CONFIG_GLOBAL or not). A suite calls it once, before its first git
 #       call; the builders call it themselves when no suite did (WF_GITCONFIG set means done).
 #
 # The suites' repositories never read the machine's system git config, nor the developer's
@@ -64,10 +66,13 @@ WF_T0=""
 wf_date() { printf '@%s +0000' $((WF_T0 + WF_TICK * 86400)); }
 
 wf_hermetic_git() {  # <dir>
-  local ac f="$1/gitconfig"
+  local ac f="$1/gitconfig" empty="$1/git-empty"
   [ -n "${WF_GITCONFIG:-}" ] && return 0
   ac="$(git config --global --get core.autocrlf)" || ac=""     # exit 1 and no output: not set
-  mkdir -p "$1" && : > "$f" || { echo "wf_hermetic_git: cannot write $f" >&2; return 1; }
+  mkdir -p "$1" && : > "$f" && : > "$empty" || { echo "wf_hermetic_git: cannot write $f" >&2; return 1; }
+  # git reads $XDG_CONFIG_HOME/git/attributes and .../ignore (else ~/.config/git/...) even with
+  # GIT_CONFIG_GLOBAL set: name empty files instead.
+  git config --file "$f" core.attributesFile "$empty" && git config --file "$f" core.excludesFile "$empty" || return 1
   if [ -n "$ac" ]; then git config --file "$f" core.autocrlf "$ac" || return 1; fi
   export GIT_CONFIG_GLOBAL="$f"
   WF_GITCONFIG="$f"

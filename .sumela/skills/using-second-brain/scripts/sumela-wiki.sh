@@ -48,9 +48,11 @@
 #       (no install, not a git work tree, a dirty wiki, a subcommand this version does not have
 #       yet), nothing changed. A subcommand may narrow this in its own documentation (lint exits
 #       0 on an internal error). When bash itself stops the run (an unset variable under set -u,
-#       a failed expansion), its own message comes first and the exit trap still ends the output
-#       with the one-line form, best effort [R1-16 review]. Cut short by INT, TERM or HUP: 130,
-#       143 or 129, after the temporary files are removed.
+#       for example), its own message comes first and the exit trap still ends the output with the
+#       one-line form, best effort [R1-16 review]. An error bash only reports and survives (an
+#       arithmetic error such as a division by zero in a module ends the module with status 1)
+#       leaves bash's message alone. Cut short by INT, TERM or HUP: 130, 143 or 129, after the
+#       temporary files are removed.
 #
 # Internal option (sumela-wiki.ps1 uses it; not for people):
 #   --argv-file <file>  the rest of the command line, [-C <dir>] <subcommand> <argument>...,
@@ -128,10 +130,12 @@ WIKI_MODULE="${WIKI_SPEC#*:}"; WIKI_MODULE="${WIKI_MODULE%%:*}"
 WIKI_SHIPS="${WIKI_SPEC##*:}"
 
 wiki_start_fail() { printf 'sumela-wiki: %s failed to run (%s)\n' "$WIKI_SUB" "$1" >&2; WIKI_EXITING=true; exit 1; }
-WIKI_TOOL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)" && [ -n "$WIKI_TOOL_DIR" ] ||
+case "${BASH_SOURCE[0]}" in */*) WIKI_TOOL_DIR="${BASH_SOURCE[0]%/*}" ;; *) WIKI_TOOL_DIR=. ;; esac
+WIKI_TOOL_DIR="$(cd -P -- "${WIKI_TOOL_DIR:-/}" && pwd -P)" && [ -n "$WIKI_TOOL_DIR" ] ||
   wiki_start_fail "cannot find the directory of ${BASH_SOURCE[0]}"
 WIKI_TOOL="$WIKI_TOOL_DIR/sumela-wiki.sh"
-WIKI_TOOL_ROOT="$(cd "$WIKI_TOOL_DIR/../../../.." && pwd -P)" && [ -n "$WIKI_TOOL_ROOT" ] ||
+WIKI_TOOL_ROOT="${WIKI_TOOL_DIR%/*/*/*/*}"            # .sumela/skills/using-second-brain/scripts
+[ -n "$WIKI_TOOL_ROOT" ] && [ "$WIKI_TOOL_ROOT" != "$WIKI_TOOL_DIR" ] ||
   wiki_start_fail "cannot find the install of $WIKI_TOOL"
 [ -f "$WIKI_TOOL_DIR/lib/wiki-common.sh" ] || wiki_start_fail "lib/wiki-common.sh is missing beside $WIKI_TOOL"
 # shellcheck source=lib/wiki-common.sh
@@ -141,7 +145,10 @@ WIKI_MODULE_FILE="$WIKI_TOOL_DIR/lib/wiki-$WIKI_MODULE.sh"
 if [ ! -f "$WIKI_MODULE_FILE" ]; then
   # Not built yet in this version, or missing from an install whose version has it.
   have=""
-  if wiki_regular_file "$WIKI_TOOL_ROOT/.sumela/VERSION"; then have="$(LC_ALL=C tr -d '\r\n' < "$WIKI_TOOL_ROOT/.sumela/VERSION")" || have=""; fi
+  if wiki_regular_file "$WIKI_TOOL_ROOT/.sumela/VERSION"; then
+    IFS= read -r have < "$WIKI_TOOL_ROOT/.sumela/VERSION" || [ -n "$have" ] || have=""
+    have="${have%$'\r'}"; have="${have#$'\357\273\277'}"      # as PowerShell reads it: a BOM dropped [R1-16 review]
+  fi
   if [ -n "$have" ] && WIKI_HAVE="$have" WIKI_SHIPS="$WIKI_SHIPS" LC_ALL=C awk 'BEGIN {
        a = ENVIRON["WIKI_HAVE"]; b = ENVIRON["WIKI_SHIPS"]
        if (a !~ /^[0-9]+\.[0-9]+\.[0-9]+/) exit 1
@@ -157,7 +164,6 @@ fi
 . "$WIKI_MODULE_FILE" || internal_error "lib/wiki-$WIKI_MODULE.sh cannot be read"
 command -v "wiki_${WIKI_MODULE}_main" >/dev/null 2>&1 || internal_error "lib/wiki-$WIKI_MODULE.sh defines no wiki_${WIKI_MODULE}_main"
 wiki_anchor "$WIKI_C"
-wiki_rt
 "wiki_${WIKI_MODULE}_main" "$@"
 wiki_rc=$?
 WIKI_EXITING=true

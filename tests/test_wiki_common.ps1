@@ -17,6 +17,8 @@
 #   t_twin_review_fixes                       [R1-16 review]: work-tree anchoring, links, backslashes,
 #                                             another checkout's wiki, --argv-file, control characters,
 #                                             BOM/UTF-16/device local tables, $null lines, links at a target
+#   t_twin_second_review                      [R1-16 review, second pass]: the walk, case spellings, NUL,
+#                                             0600/0700, permissions, BOM-only, empty lines, VERSION, fsmonitor
 #   t_ps_invariant_culture_under_tr_TR        a module runs under the invariant culture [RU-M2]
 # The parts that need Windows (the real Git for Windows layout) self-skip elsewhere; the layout
 # cases are plain path logic and run everywhere. bash is Git Bash on Windows (Get-GitBash), bash
@@ -179,7 +181,11 @@ try {
     $callerAutocrlf = (@(& git config --global --get core.autocrlf 2>$null) -join '').Trim()   # nothing when unset
     $ErrorActionPreference = 'Stop'
     $gitconfig = Join-Path $work 'gitconfig'
-    Write-Text $gitconfig ''
+    $gitEmpty = Join-Path $work 'git-empty'
+    Write-Text $gitconfig ''; Write-Text $gitEmpty ''
+    # git reads ~/.config/git/attributes and .../ignore (XDG) even with GIT_CONFIG_GLOBAL set.
+    tgit config --file $gitconfig core.attributesFile $gitEmpty
+    tgit config --file $gitconfig core.excludesFile $gitEmpty
     if ($callerAutocrlf.Length -gt 0) { tgit config --file $gitconfig core.autocrlf $callerAutocrlf }
     $env:GIT_CONFIG_GLOBAL = $gitconfig
     if ($onWindows) { $env:LOCALAPPDATA = Join-Path $work 'localappdata'; [void][IO.Directory]::CreateDirectory($env:LOCALAPPDATA) }
@@ -197,7 +203,9 @@ try {
         @{ Name = 'cap2'; Text = (('a' * 40) + $LF + ('b' * 50)); Hint = 'h'; Caps = @(0, 21, 22, 62, 63, 64, 91, 92, 93) },
         @{ Name = 'cap3'; Text = ('x' + $CR + $LF + 'y' + $CR + $LF + $LF + 'z'); Hint = 'crlf lines' },
         @{ Name = 'cap4'; Text = ''; Hint = 'empty' },
-        @{ Name = 'cap5'; Text = ([string][char]0xFEFF + 'bom' + $CR + $LF + 'two' + $CR + $LF); Hint = 'bom and crlf' }
+        @{ Name = 'cap5'; Text = ([string][char]0xFEFF + 'bom' + $CR + $LF + 'two' + $CR + $LF); Hint = 'bom and crlf' },
+        @{ Name = 'cap6'; Text = [string][char]0xFEFF; Hint = 'bom only' },
+        @{ Name = 'cap7'; Text = ([string][char]0xFEFF + $CR + $LF + 'x'); Hint = 'bom line' }
     )
     foreach ($c in $cases) {
         $b = $utf8.GetBytes($c.Text)
@@ -212,7 +220,7 @@ try {
     else {
         $r = Invoke-ShScript ('in=''' + $in.Replace('\', '/') + '''; out=''' + $outSh.Replace('\', '/') + '''' + $LF +
             'i=0; while [ $i -le 20 ]; do utf8_cut $i < "$in/u.txt" > "$out/u.$i"; i=$((i + 1)); done' + $LF +
-            'for n in cap1 cap1h cap2 cap3 cap4 cap5; do h="$(cat "$in/$n.hint")"; for c in $(cat "$in/$n.caps"); do cap_section "$in/$n.txt" "$c" "$h" > "$out/$n.$c"; done; done') $work
+            'for n in cap1 cap1h cap2 cap3 cap4 cap5 cap6 cap7; do h="$(cat "$in/$n.hint")"; for c in $(cat "$in/$n.caps"); do cap_section "$in/$n.txt" "$c" "$h" > "$out/$n.$c"; done; done') $work
         Same 'bash ran utf8_cut and cap_section' '0' ([string]$r.Code + $r.Err)
         $u = [IO.File]::ReadAllBytes((Join-Path $in 'u.txt'))
         $bad = @()
@@ -470,7 +478,7 @@ try {
     tgit -C $B worktree add -q --detach $nested $bareC
     $p = Invoke-Ps @('-C', $nested, 'eol', '--check') $work $null
     Same 'a nested linked worktree without .sumela/: exit 3' 3 $p.Code
-    Has '...not the main checkout''s install' $p.Err ('no SumelaOS install (.sumela/) in this work tree (' + $nested + ')')
+    Has '...not the main checkout''s install' $p.Err ('no SumelaOS install (.sumela/) in this linked worktree (' + $nested + ')')
     if ($bash) { $s = Invoke-Sh @('-C', $nested, 'eol', '--check') $work $null; Same '...bash says the same' $s.Err $p.Err }
     tgit -C $B worktree remove --force $nested
     # Backslashes (item 9).
@@ -544,6 +552,81 @@ try {
         Same 'a link at the target is replaced, never followed' ('outside' + $LF + '|regular') ([IO.File]::ReadAllText($outside) + '|' + $(if (Test-WikiRegularFile $lk) { 'regular' } else { 'link' }))
     } else { Skip 'a link at the target (Windows)' }
     Same '...no temporary file is left' 0 @([IO.Directory]::GetFiles($work) | Where-Object { $_.IndexOf('.sumela-tmp.', [StringComparison]::Ordinal) -ge 0 }).Count
+
+    # ------------------------------------------------------------------------------------------
+    Write-Host '== t_twin_second_review'
+    # [R1-16 review, second pass]
+    # The walk: a broken worktree link stops it; a nested clone and a submodule do not.
+    $bw = Join-Path $B 'broken-wt'; [void][IO.Directory]::CreateDirectory($bw)
+    Write-Text (Join-Path $bw '.git') ('gitdir: ' + $B + '/.git/worktrees/gone' + $LF)
+    $p = Invoke-Ps @('-C', $bw, 'eol', '--check') $work $null
+    Same 'a broken linked-worktree link: exit 3' 3 $p.Code
+    if ($bash) { $s = Invoke-Sh @('-C', $bw, 'eol', '--check') $work $null; Same '...as bash says it' $s.Err $p.Err }
+    $vl = Join-Path $B 'vendor/lib'; [void][IO.Directory]::CreateDirectory($vl); tgit init -q $vl
+    $p = Invoke-Ps @('-C', $vl, 'eol', '--check') $work $null
+    Same 'inside a nested clone under the install: the install''s wiki' ('0|crlf=0' + $LF) ([string]$p.Code + '|' + $p.Out)
+    $vs = Join-Path $B 'vendor/sub'; [void][IO.Directory]::CreateDirectory($vs); Write-Text (Join-Path $vs '.git') ('gitdir: ../../.git/modules/sub' + $LF)
+    $p = Invoke-Ps @('-C', $vs, 'eol', '--check') $work $null
+    Same 'inside a submodule under the install: the install''s wiki' ('0|crlf=0' + $LF) ([string]$p.Code + '|' + $p.Out)
+    # Spellings in another case (a case-insensitive disk only).
+    [void][IO.Directory]::CreateDirectory((Join-Path $work 'CaseProbe'))
+    if ([IO.Directory]::Exists((Join-Path $work 'caseprobe'))) {
+        $caseRepo = Join-Path $work 'v/CaseRepo'; New-Install $caseRepo
+        tgit -C $caseRepo config core.autocrlf true
+        Write-Text (Join-Path $caseRepo 'docs/second-brain/wiki/page.md') ('x' + $CR + $LF)
+        tgit -C $caseRepo add -A; tgit -C $caseRepo commit -qm crlf
+        $p = Invoke-Ps @('-C', (Join-Path $work 'v/caserepo/docs'), 'eol', '--check') $work $null
+        Same '-C spelled in another case: eol --check counts as usual' ('0|crlf=1' + $LF) ([string]$p.Code + '|' + $p.Out)
+        $p = Invoke-Ps @('eol', '--check') (Join-Path $work 'v/CASEREPO') $null
+        Same '...and a working directory spelled so' ('0|crlf=1' + $LF) ([string]$p.Code + '|' + $p.Out)
+    } else { Skip 'spellings in another case (this file system tells case apart)' }
+    # Arguments: one holding NUL is refused (it would reach bash as two).
+    $r = Invoke-PsScript ('$script:WikiRoot = ''' + $B + '''; $script:WikiSub = ''resolve-legacy''' + $LF + 'exit (Invoke-WikiBash @(''resolve-legacy'', (''a'' + [char]0 + ''b'')))') $work
+    Same 'Invoke-WikiBash: an argument with a NUL character: usage, exit 2' 2 $r.Code
+    Has '...saying why' $r.Err 'an argument holds a NUL character, which cannot reach bash intact: a?b'
+    if ($notWin) {
+        # The run directory and the argument file belong to the user alone, as bash's mktemp -d.
+        $fake = Join-Path $work 'fake-bash.sh'
+        Write-Text $fake ('#!/bin/sh' + $LF + 'stat -f %Lp "$3" 2>/dev/null || stat -c %a "$3"; d=$(dirname "$3"); stat -f %Lp "$d" 2>/dev/null || stat -c %a "$d"' + $LF)
+        Set-WikiUnixMode $fake 493
+        $r = Invoke-PsScript ('$script:WikiRoot = ''' + $B + '''; $script:WikiSub = ''resolve-legacy''' + $LF + 'function Get-GitBash { return ''' + $fake + ''' }' + $LF + 'exit (Invoke-WikiBash @(''resolve-legacy''))') $work
+        Same 'the argument file is 0600 and the run directory 0700' ('600' + $LF + '700' + $LF) $r.Out
+        # Permissions: an existing file keeps its bits; a file the user cannot write is refused.
+        foreach ($m in @(384, 416)) {
+            $pf = Join-Path $work ('perm-' + $m + '.md'); Write-Text $pf ('old' + $LF); Set-WikiUnixMode $pf $m
+            [void](Write-WikiLf $pf ('new' + $LF))
+            Same ('a ' + [Convert]::ToString($m, 8) + ' file keeps its mode') ([Convert]::ToString($m, 8) + '|new' + $LF) ((Get-Mode $pf) + '|' + [IO.File]::ReadAllText($pf))
+        }
+        $ro = Join-Path $work 'perm-444.md'; Write-Text $ro ('locked' + $LF); Set-WikiUnixMode $ro 292
+        $r = Invoke-PsScript ('if (Write-WikiLf ''' + $ro + ''' (''new'' + [char]10)) { exit 0 } else { exit 1 }') $work
+        Same 'a 0444 file: refused, unchanged' ('1|locked' + $LF + '|444') ([string]$r.Code + '|' + [IO.File]::ReadAllText($ro) + '|' + (Get-Mode $ro))
+        Has '...saying it is read-only' $r.Err 'perm-444.md is read-only; it was not written'
+    } else { Skip 'POSIX modes of the run directory, the argument file and written files (Windows)' }
+    # A BOM-only file and a missing empty line read as in bash.
+    $bo = Join-Path $work 'bom-only.md'; Write-Bytes $bo ([byte[]]@(0xEF, 0xBB, 0xBF))
+    Same 'Read-WikiLines: a file holding only a BOM has no line' 0 (Read-WikiLines $bo).Length
+    $bh = Join-Path $work 'bom-h.md'; Write-Bytes $bh ([byte[]]@(0xEF, 0xBB, 0xBF) + $utf8.GetBytes('## H' + $CR + $LF + 'body' + $CR + $LF))
+    $r = Invoke-PsScript ('if (Test-WikiReread ''' + $bh + ''' @(''## H'', '''')) { exit 0 } else { exit 1 }') $work
+    Same 'a BOM''d CRLF file: the heading is found, a missing empty line is reported' ('1|sumela-wiki: ' + $bh + ': a line is missing: ' + $LF) ([string]$r.Code + '|' + $r.Err)
+    if ($bash) {
+        $s = Invoke-ShScript ('wiki_reread_check ''' + $bh.Replace('\', '/') + ''' ''## H'' ''''') $work
+        Same '...as bash reports it' $r.Err $s.Err
+    }
+    # A BOM'd VERSION reads as its version in both twins.
+    Write-Bytes (Join-Path $tc '.sumela/VERSION') ([byte[]]@(0xEF, 0xBB, 0xBF) + $utf8.GetBytes('0.20.2' + $CR + $LF))
+    foreach ($f in @('lib/wiki-legacy.ps1', 'lib/wiki-legacy.sh')) { if ([IO.File]::Exists((Join-Path $tcDir $f))) { [IO.File]::Delete((Join-Path $tcDir $f)) } }
+    $p = Invoke-PsTool $tcPs @('resolve-legacy') $B
+    Same 'a VERSION with a BOM: its version (0.20.2 ships resolve-legacy: missing, exit 1)' 1 $p.Code
+    if ($bash) { $s = Invoke-ShTool (Join-Path $tcDir 'sumela-wiki.sh') @('resolve-legacy') $B; Same '...as bash reads it' $s.Err $p.Err }
+    Write-Text (Join-Path $tc '.sumela/VERSION') ('0.20.0' + $LF)
+    # A configured fsmonitor command never runs from the twin's git calls.
+    $fsm = Join-Path $work 'fsmonitor.sh'
+    Write-Text $fsm ('#!/bin/sh' + $LF + 'echo ran >> "' + $work + '/fsmonitor-ran"' + $LF + 'exit 1' + $LF)
+    if ($notWin) { Set-WikiUnixMode $fsm 493 }
+    tgit -C $E config core.fsmonitor $fsm
+    $p = Invoke-Ps @('eol', '--check') $E $null
+    tgit -C $E config --unset core.fsmonitor
+    Same 'with core.fsmonitor set, eol --check runs and the command never ran' '0|no' ([string]$p.Code + '|' + $(if ([IO.File]::Exists((Join-Path $work 'fsmonitor-ran'))) { 'yes' } else { 'no' }))
 
     # ------------------------------------------------------------------------------------------
     Write-Host '== t_ps_invariant_culture_under_tr_TR'

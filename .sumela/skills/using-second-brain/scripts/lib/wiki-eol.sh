@@ -8,10 +8,12 @@
 # subcommand reports it and, once .gitattributes pins the wiki to LF (migration step 0.20.1-02:
 # "<wiki path>/** text eol=lf"), checks the wiki out again so the files on disk are LF too.
 #
-# The wiki must lie in the install's own work tree (WIKI_TOP): a wiki directory in a nested
+# The wiki must lie in the install's own work tree: git's top seen from the install (WIKI_TOP) and
+# from the wiki directory (WIKI_DIR_TOP) must be the same string, both as git prints them, never
+# compared with a shell's spelling of a path (case, 8.3 names). A wiki directory in a nested
 # repository or a submodule, or one reached through a link into another checkout, is refused
 # (exit 3) by both modes, so --recheckout never rewrites a file of another repository
-# [R1-16 review]. Its tracked files are read at the wiki's physical path.
+# [R1-16 review]. Its tracked files are read at the path git gives the wiki (WIKI_TOP_REL).
 #
 #   eol --check        prints one line, crlf=<n>: the tracked files under the wiki whose
 #                      working-tree copy has a CRLF line end (git ls-files --eol: w/crlf or
@@ -24,6 +26,9 @@
 #                        - while a file it would rewrite differs from its index entry once its
 #                          line ends are normalized (git hash-object, through the eol rules): a
 #                          real local change, which a checkout would overwrite.
+#                        - while a file it would rewrite changed its mode (git diff-files: a
+#                          chmod +x where core.fileMode holds), which a checkout would take back.
+#                      A tracked file replaced by a link is never rewritten (named as left).
 #                      It does not refuse for untracked files (it never touches them), nor for a
 #                      file that only changed its line ends (that is what it is for). A file
 #                      flagged assume-unchanged or skip-worktree is left as it is and named.
@@ -39,10 +44,10 @@
 #                      line ends (a commit that renormalizes them fixes it); git writes CRLF there
 #                      (core.autocrlf=true and no "text eol=lf" rule covers them); or flagged.
 # Exit: 0 done (--check: always, once it could count; --recheckout: crlf=0 at the end);
-# 1 --recheckout ended with files still CRLF (named, then the one-line internal-error form; it may
-# have rewritten others), or an internal error; 2 usage; 3 refused, nothing changed (not a git
-# work tree, no wiki directory, the wiki in another work tree, staged or unmerged changes, a
-# local change in a file it would rewrite).
+# 1 --recheckout ended with files still CRLF, whether or not it rewrote any (named, then the
+# one-line internal-error form), or an internal error; 2 usage; 3 refused, nothing changed (not a
+# git work tree, no wiki directory, the wiki in another work tree, staged or unmerged changes, a
+# local change or a mode change in a file it would rewrite).
 # -----------------------------------------------------------------------------
 
 # _wiki_eol_scan: reads every tracked file under the wiki once. Sets EOL_CRLF (the count
@@ -54,7 +59,8 @@
 #   $RT/eol.unmerged  "<path>" of unmerged entries
 _wiki_eol_scan() {
   local r head info path tag mode sha stage i w last=""
-  EOL_CRLF=0
+  EOL_CRLF=0 EOL_CANDS="
+"
   for r in fix paths want blob skipped unmerged; do : > "$RT/eol.$r" || internal_error "cannot write under $RT"; done
   wiki_git ls-files -z -v -s --eol -- "$EOL_SPEC" > "$RT/eol.ls" || internal_error "git ls-files failed under $(wiki_safe "$WIKI_REL")"
   while IFS= read -r -d '' r; do
@@ -79,9 +85,12 @@ _wiki_eol_scan() {
     esac
     case "$path" in *"
 "*) printf '%s %s\0' "$tag" "$path" >> "$RT/eol.skipped"; continue ;; esac     # a newline: no --stdin-paths
+    if [ -L "$WIKI_TOP/$path" ]; then printf 'L %s\0' "$path" >> "$RT/eol.skipped"; continue; fi   # replaced by a link: never rewritten
     case "$i" in
       i/crlf|i/mixed) printf '%s\0' "$path" >> "$RT/eol.blob" ;;
-      i/lf|i/none|i/) printf '%s %s\t%s\0' "$mode" "$sha" "$path" >> "$RT/eol.fix"
+      i/lf|i/none|i/) EOL_CANDS="$EOL_CANDS$path
+"
+                      printf '%s %s\t%s\0' "$mode" "$sha" "$path" >> "$RT/eol.fix"
                       printf '%s\0' "$path" >> "$RT/eol.paths"; printf '%s\n' "$sha" >> "$RT/eol.want" ;;
     esac
   done < "$RT/eol.ls"
@@ -96,20 +105,20 @@ _wiki_eol_list() {
 _wiki_eol_count() { LC_ALL=C tr -cd '\0' < "$1" | wc -c | tr -d ' '; }
 
 wiki_eol_main() {
-  local mode="" n rc wphys wtop
+  local mode="" n rc meta path src dst
   [ $# -eq 1 ] || usage_error "eol takes one of --check or --recheckout"
   case "$1" in --check|--recheckout) mode="$1" ;; *) usage_error "eol: unknown argument '$(wiki_safe "$1")' (--check or --recheckout)" ;; esac
-  if [ -z "$WIKI_TOP" ]; then
-    ( cd -- "$WIKI_ROOT" && _wiki_plain_git rev-parse --show-toplevel > /dev/null )     # git's own reason, on stderr
+  wiki_rt
+  if ! wiki_work_tree; then
+    _wiki_plain_git -C "$WIKI_ROOT" rev-parse --show-toplevel > /dev/null     # git's own reason, on stderr
     refuse "eol: $(wiki_safe "$WIKI_ROOT") is not in a git work tree"
   fi
   [ -d "$WIKI_DIR" ] || refuse "eol: no wiki directory at $(wiki_safe "$WIKI_REL") (WIKI_PATH)"
-  wphys="$(cd -- "$WIKI_DIR" && pwd -P)" && [ -n "$wphys" ] || refuse "eol: cannot enter the wiki directory $(wiki_safe "$WIKI_REL")"
-  [ "$wphys" != "$WIKI_TOP" ] || refuse "eol: the wiki directory $(wiki_safe "$WIKI_REL") is the top of the work tree; it must be a directory of its own"
-  wtop="$(cd -- "$wphys" && _wiki_plain_git rev-parse --show-toplevel 2>/dev/null)" && wtop="$(cd -- "$wtop" && pwd -P)" || wtop=""
-  if [ "$wtop" != "$WIKI_TOP" ] || [ -z "$WIKI_TOP_REL" ]; then
-    refuse "eol: the wiki directory $(wiki_safe "$WIKI_REL") is not in this install's work tree ($(wiki_safe "$WIKI_TOP")) but in $(wiki_safe "${wtop:-no work tree}"): a nested repository, a submodule or a link out of the checkout. Nothing was changed."
+  # Same work tree: git's top seen from the install and from the wiki, two strings git printed.
+  if [ "$WIKI_DIR_TOP" != "$WIKI_TOP" ]; then
+    refuse "eol: the wiki directory $(wiki_safe "$WIKI_REL") is not in this install's work tree ($(wiki_safe "$WIKI_TOP")) but in $(wiki_safe "${WIKI_DIR_TOP:-no work tree}"): a nested repository, a submodule or a link out of the checkout. Nothing was changed."
   fi
+  [ -n "$WIKI_TOP_REL" ] || refuse "eol: the wiki directory $(wiki_safe "$WIKI_REL") is the top of the work tree; it must be a directory of its own"
   EOL_SPEC="$WIKI_TOP_REL"
   _wiki_eol_scan
   if [ "$mode" = --check ]; then
@@ -131,6 +140,22 @@ wiki_eol_main() {
     WIKI_EXITING=true; exit 3
   fi
   [ "$rc" -eq 0 ] || internal_error "git diff --cached failed under $(wiki_safe "$WIKI_REL")"
+  # A mode change (chmod +x) on a file it would rewrite: a checkout would take it back
+  # [R1-16 review]. git reports one only where core.fileMode holds.
+  wiki_git diff-files --raw -z -- "$EOL_SPEC" > "$RT/eol.raw" || internal_error "git diff-files failed under $(wiki_safe "$WIKI_REL")"
+  : > "$RT/eol.modes"
+  while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
+    src="${meta#:}"; src="${src%% *}"; dst="${meta#* }"; dst="${dst%% *}"
+    [ "$src" = "$dst" ] && continue
+    case "$EOL_CANDS" in *"
+$path
+"*) printf '%s %s -> %s\0' "$path" "$src" "$dst" >> "$RT/eol.modes" ;; esac
+  done < "$RT/eol.raw"
+  if [ -s "$RT/eol.modes" ]; then
+    wiki_err "eol --recheckout refused: these wiki files changed their mode (git diff shows it), which a checkout would take back; nothing was changed. Commit the change, or undo it (chmod), then run it again:"
+    _wiki_eol_list "$RT/eol.modes" 20 >&2
+    WIKI_EXITING=true; exit 3
+  fi
   n="$(_wiki_eol_count "$RT/eol.paths")"
   if [ "$n" -gt 0 ]; then
     # Each file must hash, through the eol rules, to its index entry: anything else is a local
@@ -166,7 +191,7 @@ wiki_eol_main() {
     _wiki_eol_list "$RT/eol.blob" 20 >&2
   fi
   if [ -s "$RT/eol.skipped" ]; then
-    wiki_err "still CRLF, left as they are: flagged assume-unchanged or skip-worktree (h, s or S), so git status would not show a change in them (git update-index --no-assume-unchanged --no-skip-worktree -- <path> clears it), or a name that holds a newline:"
+    wiki_err "still CRLF, left as they are: flagged assume-unchanged or skip-worktree (h, s or S), so git status would not show a change in them (git update-index --no-assume-unchanged --no-skip-worktree -- <path> clears it); replaced by a link (L); or a name that holds a newline:"
     _wiki_eol_list "$RT/eol.skipped" 20 >&2
   fi
   internal_error "$EOL_CRLF files under $(wiki_safe "$WIKI_REL") are still checked out with CRLF line ends (named above)"

@@ -123,7 +123,8 @@ echo "== t_suites_check_mktemp"
 # its working directory when mktemp fails: WORK is empty, `cd ""` stays put and `pwd -P` names
 # the current directory (from the repository root, the checkout). Every mktemp assignment in a
 # suite or a fixture builder handles the failure on its own line.
-r="$(cd "$REPO_ROOT" && LC_ALL=C grep -nE '^[^#]*="\$\(mktemp' tests/*.sh tests/lib/*.sh tests/eval/*.sh tests/eval/*/*.sh 2>/dev/null | LC_ALL=C grep -v '||')"
+# Quoted or not, $( ) or backticks: x="$(mktemp …)", x=$(mktemp …), x=`mktemp …`.
+r="$(cd "$REPO_ROOT" && LC_ALL=C grep -nE '^[^#]*="?(\$\(|`)[[:space:]]*mktemp' tests/*.sh tests/lib/*.sh tests/eval/*.sh tests/eval/*/*.sh 2>/dev/null | LC_ALL=C grep -v '||')"
 same "every mktemp assignment under tests/ checks its result before anything uses it" "" "$r"
 
 # ---------------------------------------------------------------------------------------------
@@ -414,7 +415,7 @@ tree="$(printf '100644 blob %s\tREADME\n' "$blob" | git -C "$B" mktree)"
 bare_commit="$(GIT_AUTHOR_NAME=F GIT_AUTHOR_EMAIL=f@example.com GIT_COMMITTER_NAME=F GIT_COMMITTER_EMAIL=f@example.com git -C "$B" commit-tree -m "no install" "$tree")"
 git -C "$B" worktree add -q --detach "$B/.claude/worktrees/wt" "$bare_commit" > /dev/null 2>&1
 same "a nested linked worktree without .sumela/: exit 3, not the main checkout's install" 3 "$(cd "$WORK" && bash "$TOOL" -C "$B/.claude/worktrees/wt" eol --check > "$WORK/a.out" 2> "$WORK/a.err"; echo $?)"
-has "…saying so, and how to name a checkout" "$(cat "$WORK/a.err")" "sumela-wiki: no SumelaOS install (.sumela/) in this work tree ($B/.claude/worktrees/wt), at or above $B/.claude/worktrees/wt; a worktree of a branch without one is not the main checkout's: run with -C <checkout>"
+has "…saying so, and how to name a checkout" "$(cat "$WORK/a.err")" "sumela-wiki: no SumelaOS install (.sumela/) in this linked worktree ($B/.claude/worktrees/wt), at or above $B/.claude/worktrees/wt: a worktree of a branch without one never reads the main checkout's install. Run with -C <a checkout that has one>"
 same "…and prints nothing on stdout" "" "$(cat "$WORK/a.out")"
 git -C "$B" worktree remove --force "$B/.claude/worktrees/wt"
 # The work tree and the wiki's path in it, for an install in a subdirectory of the repository.
@@ -422,11 +423,11 @@ MONO="$WORK/mono"; mkdir -p "$MONO/svc/a/.sumela" "$MONO/svc/a/docs/second-brain
 git init -q -b main "$MONO" && git -C "$MONO" config core.autocrlf true
 printf 'x\r\n' > "$MONO/svc/a/docs/second-brain/wiki/page.md"; printf 'y\r\n' > "$MONO/docs-outside.md"
 git -C "$MONO" add -A && GIT_AUTHOR_NAME=F GIT_AUTHOR_EMAIL=f@example.com GIT_COMMITTER_NAME=F GIT_COMMITTER_EMAIL=f@example.com git -C "$MONO" commit -qm mono
-topinfo() { printf '%s|%s|%s|%s' "$WIKI_TOP" "$WIKI_PREFIX" "$WIKI_TOP_REL" "$(wiki_git ls-files -- "$WIKI_TOP_REL" | tr '\n' ' ')"; }
+topinfo() { wiki_work_tree; printf '%s|%s|%s|%s' "$WIKI_TOP" "$WIKI_PREFIX" "$WIKI_TOP_REL" "$(wiki_git ls-files -- "$WIKI_TOP_REL" | tr '\n' ' ')"; }
 same "an install in a subdirectory: WIKI_TOP, WIKI_PREFIX and WIKI_TOP_REL, and wiki_git lists its wiki" \
   "$MONO|svc/a/|svc/a/docs/second-brain/wiki|svc/a/docs/second-brain/wiki/page.md " "$(lib "$MONO/svc/a/src" topinfo)"
 same "…eol --check counts its wiki only" "crlf=1" "$(bash "$TOOL" -C "$MONO/svc/a/src" eol --check 2>&1)"
-topvars() { printf '%s|%s|%s' "$WIKI_ROOT" "$WIKI_TOP" "$WIKI_TOP_REL"; }
+topvars() { wiki_work_tree; printf '%s|%s|%s' "$WIKI_ROOT" "$WIKI_TOP" "$WIKI_TOP_REL"; }
 same "outside any work tree: WIKI_TOP and WIKI_TOP_REL are empty" "$P||" "$(GIT_CEILING_DIRECTORIES="$WORK" lib "$P" topvars)"
 # Links: both twins resolve them (physical paths); bash already did, this pins it.
 cat > "$TC/.sumela/skills/using-second-brain/scripts/lib/wiki-legacy.sh" <<'MOD'
@@ -436,6 +437,33 @@ if ln -s "$B" "$WORK/link-to-install" 2>/dev/null && [ -L "$WORK/link-to-install
   same "-C through a symbolic link anchors at the physical install" "root=$B" "$(cd "$WORK" && bash "$TCT" -C "$WORK/link-to-install/sub" resolve-legacy 2>&1)"
   same "…and so does a working directory reached through it" "$B" "$(lib "$WORK/link-to-install/sub" topvars | cut -d'|' -f1)"
 else skip "-C through a symbolic link (no symlinks here)"; fi
+# The walk is bounded by the file system, not by git [R1-16 review, second pass]: a broken
+# linked-worktree link still stops it; a nested clone or a submodule under the install does not.
+mkdir -p "$B/broken-wt/deeper"; printf 'gitdir: %s/.git/worktrees/gone\n' "$B" > "$B/broken-wt/.git"
+same "a broken linked-worktree link (.git file into worktrees/ that is gone): exit 3" 3 "$(bash "$TOOL" -C "$B/broken-wt/deeper" eol --check > /dev/null 2> "$WORK/a.err"; echo $?)"
+has "…in the worktree wording" "$(cat "$WORK/a.err")" "in this linked worktree ($B/broken-wt)"
+mkdir -p "$B/vendor"; git init -q "$B/vendor/lib"
+out="$(bash "$TOOL" -C "$B/vendor/lib" eol --check 2>&1)"; rc=$?
+same "inside a nested clone (a .git directory) under the install: the install's wiki" "0|crlf=0" "$rc|$out"
+mkdir -p "$B/vendor/sub/src"; printf 'gitdir: ../../.git/modules/sub\n' > "$B/vendor/sub/.git"
+same "inside a submodule (a .git file naming modules/) under the install: the install" "root=$B" "$(bash "$TCT" -C "$B/vendor/sub/src" resolve-legacy 2>&1)"
+# Spelling: a case-insensitive disk lets the shell spell a directory one way and git another.
+mkdir -p "$WORK/CaseProbe"
+if [ -d "$WORK/caseprobe" ]; then
+  mkdir -p "$WORK/v"; mkinstall "$WORK/v/CaseRepo" || bad "the case install could not be built"
+  git -C "$WORK/v/CaseRepo" config core.autocrlf true
+  printf 'x\r\n' > "$WORK/v/CaseRepo/docs/second-brain/wiki/page.md"; printf 'docs/second-brain/wiki/** text eol=lf\n' > "$WORK/v/CaseRepo/.gitattributes"
+  git -C "$WORK/v/CaseRepo" add -A && git -C "$WORK/v/CaseRepo" commit -qm crlf
+  same "a working directory spelled in another case: eol --check counts as usual" "crlf=1" "$(cd "$WORK/v/caserepo" && bash "$TOOL" eol --check 2>&1)"
+  same "…and -C spelled so" "crlf=1" "$(bash "$TOOL" -C "$WORK/v/caserepo/docs" eol --check 2>&1)"
+  same "…and --recheckout runs" "0|checked out again: 1 files under docs/second-brain/wiki|crlf=0|" "$(bash "$TOOL" -C "$WORK/v/CASEREPO" eol --recheckout > "$WORK/a.out" 2>&1; echo "$?|$(tr '\n' '|' < "$WORK/a.out")")"
+  mkinstall "$WORK/v/W" || bad "the worktree install could not be built"
+  wt_tree="$(git -C "$WORK/v/W" mktree < /dev/null)"
+  wt_commit="$(GIT_AUTHOR_NAME=F GIT_AUTHOR_EMAIL=f@example.com GIT_COMMITTER_NAME=F GIT_COMMITTER_EMAIL=f@example.com git -C "$WORK/v/W" commit-tree -m "no install" "$wt_tree")"
+  git -C "$WORK/v/W" worktree add -q --detach "$WORK/v/W/.claude/worktrees/wt-old" "$wt_commit" > /dev/null 2>&1
+  same "a nested linked worktree reached in another case: exit 3, never the main checkout's install" 3 "$(bash "$TOOL" -C "$WORK/v/w/.claude/worktrees/wt-old" eol --check > /dev/null 2> "$WORK/a.err"; echo $?)"
+  has "…in the worktree wording" "$(cat "$WORK/a.err")" "in this linked worktree"
+else skip "spellings in another case (this file system tells case apart)"; fi
 # A backslash reads as a slash, so it cannot hide a .. part; C:\x is absolute in both twins.
 same "WIKI_PATH='docs\\..\\..\\x' is refused (exit 3)" 3 "$(WIKI_PATH='docs\..\..\x' lib "$B" anchor > /dev/null 2>&1; echo $?)"
 same "WIKI_PATH='docs\\kb\\' reads as docs/kb" "docs/kb" "$(WIKI_PATH='docs\kb\' lib "$B" anchor | cut -d'|' -f2)"
@@ -513,6 +541,35 @@ pid=$!
 sleep 1; kill -TERM "$pid" 2>/dev/null; wait "$pid"; rc=$?
 same "TERM while it writes: exit 143" 143 "$rc"
 same "…no temporary file and no half-written page are left" "" "$(cd "$D" && ls -A | grep 'slow')"
+# The pipeline form (... | write_lf f) runs the write in a subshell, where the dispatcher's traps
+# do not hold: TERM to the whole process group still leaves no temporary file [R1-16 review].
+cat > "$TC/.sumela/skills/using-second-brain/scripts/lib/wiki-legacy.sh" <<'MOD'
+wiki_legacy_main() { { sleep 2; printf 'x\n'; } | write_lf "$WIKI_ROOT/piped.md"; }
+MOD
+set -m
+( cd "$D" && exec bash "$TCT" resolve-legacy ) > /dev/null 2>&1 &
+pid=$!
+set +m
+sleep 1; kill -TERM -- "-$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+same "TERM to the process group during a piped write: no temporary file and no page left" "" "$(cd "$D" && ls -A | grep 'piped')"
+# Permissions: an existing file keeps its bits; a file the user cannot write is refused.
+if [ "$ON_WINDOWS" = true ]; then skip "permission bits (Windows)"
+else
+  mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+  for m in 600 640 755; do
+    printf 'old\n' > "$D/perm-$m.md"; chmod "$m" "$D/perm-$m.md"
+    printf 'new\r\n' | lib "$D" write_lf "$D/perm-$m.md"
+    same "a $m file keeps $m and takes the new text" "$m|new" "$(mode_of "$D/perm-$m.md")|$(cat "$D/perm-$m.md")"
+  done
+  printf 'locked\n' > "$D/perm-444.md"; chmod 444 "$D/perm-444.md"
+  printf 'new\n' | lib "$D" write_lf "$D/perm-444.md" 2> "$WORK/w.err"; rc=$?
+  same "a 0444 file: refused, unchanged" "1|locked|444" "$rc|$(cat "$D/perm-444.md")|$(mode_of "$D/perm-444.md")"
+  has "…saying it is read-only" "$(cat "$WORK/w.err")" "perm-444.md is read-only; it was not written"
+  chmod 644 "$D/perm-444.md"
+  printf 'new\n' | lib "$D" write_lf "$D/brand-new.md"
+  same "a new file gets 0666 less the umask" "$(printf '%o' $((0666 & ~$(umask))))" "$(mode_of "$D/brand-new.md")"
+fi
+same "no temporary file is left in the directory" "" "$(cd "$D" && ls -A | grep 'sumela-tmp')"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_reader_edge_inputs"
@@ -524,6 +581,14 @@ printf '\357\273\277first\r\nsecond\r\n' > "$R2/bom.md"
 same "strip_cr drops a leading UTF-8 BOM" "first|second|" "$(lib "$R2" strip_cr "$R2/bom.md" | tr '\n' '|')"
 same "…so does cap_section" "first|second|" "$(lib "$R2" cap_section "$R2/bom.md" 100 h | tr '\n' '|')"
 same "utf8_cut keeps 0x01 bytes" "$(printf 'a\001b\001' | od -An -tx1)" "$(printf 'a\001b\001' | lib "$R2" utf8_cut 10 | od -An -tx1)"
+printf '\357\273\277' > "$R2/bom-only.md"; printf '\357\273\277\r\n' > "$R2/bom-crlf-line.md"
+same "a file holding only a BOM reads as empty (strip_cr)" 0 "$(lib "$R2" strip_cr "$R2/bom-only.md" | wc -c | tr -d ' ')"
+same "…(cap_section)" 0 "$(lib "$R2" cap_section "$R2/bom-only.md" 100 h | wc -c | tr -d ' ')"
+same "…and a BOM alone on its first line is no line either" 0 "$(lib "$R2" cap_section "$R2/bom-crlf-line.md" 100 h | wc -c | tr -d ' ')"
+printf '\357\273\277## H\r\nbody\r\n' > "$R2/bom-h.md"
+same "wiki_reread_check finds a heading on a BOM'd CRLF first line" 0 "$(lib "$R2" wiki_reread_check "$R2/bom-h.md" '## H' 2>/dev/null; echo $?)"
+same "…and reports a missing empty line" "1|sumela-wiki: $R2/bom-h.md: a line is missing: " "$(lib "$R2" wiki_reread_check "$R2/bom-h.md" '## H' '' 2> "$WORK/r.err"; echo "$?|$(cat "$WORK/r.err")")"
+same "utf8_cut_str: the same cut as utf8_cut, from a string" "$(printf 'aö€' | lib "$R2" utf8_cut 4 | od -An -tx1)" "$(lib "$R2" utf8_cut_str 4 'aö€' | od -An -tx1)"
 awk 'BEGIN { for (i = 1; i <= 300; i++) printf "- line %03d of a long section, with some text to make it longer\n", i }' > "$R2/long.md"
 start=$SECONDS; k=0
 while [ "$k" -lt 20 ]; do lib "$R2" cap_section "$R2/long.md" 3040 "task show" > /dev/null; k=$((k + 1)); done
@@ -562,6 +627,11 @@ wiki_legacy_main() { return 5; }
 MOD
 ( cd "$B" && bash "$TCT" resolve-legacy ) > /dev/null 2> "$WORK/x.err"; rc=$?
 same "a module's own non-zero return gets no extra line" "5|" "$rc|$(cat "$WORK/x.err")"
+mv "$TC/.sumela/skills/using-second-brain/scripts/lib/wiki-legacy.sh" "$WORK/legacy.off"
+printf '\357\273\2770.20.2\r\n' > "$TC/.sumela/VERSION"
+same "a VERSION file with a BOM reads as its version (0.20.2 ships resolve-legacy: missing, exit 1)" 1 "$( (cd "$B" && bash "$TCT" resolve-legacy) > /dev/null 2> "$WORK/x.err"; echo $?)"
+has "…named as such" "$(cat "$WORK/x.err")" "lib/wiki-legacy.sh is missing from this install of SumelaOS 0.20.2"
+printf '0.20.0\n' > "$TC/.sumela/VERSION"; mv "$WORK/legacy.off" "$TC/.sumela/skills/using-second-brain/scripts/lib/wiki-legacy.sh"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_eol_check_and_recheckout_refuses_dirty_wiki"
@@ -631,6 +701,34 @@ printf '# Öğrenim notları\r\n' > "$W/notes-öğrenim.md"
 same "…a CRLF re-save after the pin: git diff shows nothing" 0 "$(git -C "$E" diff --quiet; echo $?)"
 ( cd "$E" && bash "$TOOL" eol --recheckout ) > "$WORK/e.out" 2> "$WORK/e.err"; rc=$?
 same "…and --recheckout fixes it, exit 0" "0|checked out again: 1 files under docs/second-brain/wiki|crlf=0|" "$rc|$(tr '\n' '|' < "$WORK/e.out")$(cat "$WORK/e.err")"
+# A mode change in a file it would rewrite: refused, since a checkout would take it back
+# [R1-16 review, second pass].
+if [ "$ON_WINDOWS" = true ]; then skip "a mode change in a file it would rewrite (core.fileMode is false on Windows)"
+else
+  printf '# Öğrenim notları\r\n' > "$W/notes-öğrenim.md"; chmod 755 "$W/notes-öğrenim.md"
+  before_m="$(snap "$E")"
+  ( cd "$E" && bash "$TOOL" eol --recheckout ) > "$WORK/e.out" 2> "$WORK/e.err"; rc=$?
+  same "a chmod +x on a file it would rewrite: refused (exit 3)" 3 "$rc"
+  has "…naming it with both modes" "$(cat "$WORK/e.err")" "  docs/second-brain/wiki/notes-öğrenim.md 100644 -> 100755"
+  same "…the file keeps its mode and its bytes" "x|$before_m" "$( [ -x "$W/notes-öğrenim.md" ] && echo x)|$(snap "$E")"
+  chmod 644 "$W/notes-öğrenim.md"
+  same "…once the mode is back, it runs" 0 "$(cd "$E" && bash "$TOOL" eol --recheckout > /dev/null 2>&1; echo $?)"
+  # A tracked file replaced by a link to a CRLF file outside: never rewritten through the link.
+  printf 'outside\r\n' > "$WORK/link-target.md"; cp "$WORK/link-target.md" "$WORK/link-target.before"
+  rm -f "$W/_tasks/2026-01-01-task-one.md"; ln -s "$WORK/link-target.md" "$W/_tasks/2026-01-01-task-one.md"
+  ( cd "$E" && bash "$TOOL" eol --recheckout ) > /dev/null 2>&1
+  same "a tracked file replaced by a link stays a link" yes "$( [ -L "$W/_tasks/2026-01-01-task-one.md" ] && echo yes)"
+  if cmp -s "$WORK/link-target.md" "$WORK/link-target.before"; then ok "…and the file it points to is untouched"; else bad "…and the file it points to is untouched"; fi
+  rm -f "$W/_tasks/2026-01-01-task-one.md"; git -C "$E" checkout -- docs/second-brain/wiki/_tasks/2026-01-01-task-one.md
+fi
+# A configured fsmonitor command never runs from the tool's git calls.
+printf '#!/bin/sh\necho ran >> "%s/fsmonitor-ran"\nexit 1\n' "$WORK" > "$WORK/fsmonitor.sh"; chmod 755 "$WORK/fsmonitor.sh"
+printf '# Öğrenim notları\r\n' > "$W/notes-öğrenim.md"
+git -C "$E" config core.fsmonitor "$WORK/fsmonitor.sh"
+( cd "$E" && bash "$TOOL" eol --recheckout ) > "$WORK/e.out" 2>&1; rc=$?
+git -C "$E" config --unset core.fsmonitor
+same "with core.fsmonitor set: --recheckout runs (exit 0)" 0 "$rc"
+same "…and the fsmonitor command never ran" no "$( [ -e "$WORK/fsmonitor-ran" ] && echo yes || echo no)"
 ( cd "$E" && bash "$TOOL" eol --recheckout ) > "$WORK/e.out" 2>&1; rc=$?
 same "a second run: nothing to do, exit 0" "0|nothing to check out again under docs/second-brain/wiki|crlf=0" "$rc|$(tr '\n' '|' < "$WORK/e.out" | sed 's/|$//')"
 # Unmerged entries: refused.
@@ -761,9 +859,15 @@ printf '[core]\n\thooksPath = %s/hooks\n\texcludesFile = %s/excludes\n\tautocrlf
 ( unset WF_GITCONFIG; GIT_CONFIG_GLOBAL="$HOSTILE/gitconfig" wf_build "$WORK/fx6" > "$WORK/fx6.log" 2>&1 ) || bad "a build under a developer's global config: $(tail -3 "$WORK/fx6.log")"
 same "a global core.hooksPath never runs in the fixtures" no "$( [ -e "$HOSTILE/hook-ran" ] && echo yes || echo no)"
 same "a global core.excludesFile never drops fixture files" yes "$(git -C "$WORK/fx6/main" ls-files --error-unmatch docs/second-brain/wiki/_INDEX.md > /dev/null 2>&1 && echo yes || echo no)"
-same "the fixture's global config holds the caller's core.autocrlf and nothing else" "core.autocrlf=input" "$(git config --file "$WORK/fx6/gitconfig" --list | tr '\n' ' ' | sed 's/ $//')"
+# The developer's XDG attributes and ignore files never reach the fixtures either.
+mkdir -p "$HOSTILE/xdg/git"; printf '*.md\n' > "$HOSTILE/xdg/git/ignore"; printf '*.md text eol=crlf\n' > "$HOSTILE/xdg/git/attributes"
+( unset WF_GITCONFIG; export XDG_CONFIG_HOME="$HOSTILE/xdg"; wf_build "$WORK/fx7" > "$WORK/fx7.log" 2>&1 ) || bad "a build under a developer's XDG git files: $(tail -3 "$WORK/fx7.log")"
+same "a global ignore file (XDG) never drops fixture files" yes "$(git -C "$WORK/fx7/main" ls-files --error-unmatch docs/second-brain/wiki/_INDEX.md > /dev/null 2>&1 && echo yes || echo no)"
+same "…and a global attributes file never applies" "unspecified" "$(XDG_CONFIG_HOME="$HOSTILE/xdg" GIT_CONFIG_GLOBAL="$WORK/fx7/gitconfig" git -C "$WORK/fx7/main" check-attr eol -- docs/second-brain/wiki/_INDEX.md | sed 's/.*: eol: //')"
+same "the fixture's global config holds the caller's core.autocrlf and nothing else (and empty attributes and ignore files)" \
+  "core.attributesfile=$WORK/fx6/git-empty core.excludesfile=$WORK/fx6/git-empty core.autocrlf=input" "$(git config --file "$WORK/fx6/gitconfig" --list | tr '\n' ' ' | sed 's/ $//')"
 same "this suite's own global config holds only core.autocrlf, when the caller has one" \
-  "$(GIT_CONFIG_GLOBAL="$CALLER_GITCONFIG" git config --global --get core.autocrlf 2>/dev/null | sed 's/^/core.autocrlf=/')" "$(git config --file "$WF_GITCONFIG" --list | tr '\n' ' ' | sed 's/ $//')"
+  "$(GIT_CONFIG_GLOBAL="$CALLER_GITCONFIG" git config --global --get core.autocrlf 2>/dev/null | sed 's/^/core.autocrlf=/')" "$(git config --file "$WF_GITCONFIG" --list | grep -v '^core.attributesfile=\|^core.excludesfile=' | tr '\n' ' ' | sed 's/ $//')"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_scale_fixture_shape"
