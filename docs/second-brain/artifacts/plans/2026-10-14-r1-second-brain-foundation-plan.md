@@ -1160,11 +1160,11 @@ All new tool files live under `.sumela/skills/using-second-brain/scripts/`. They
   - `tests/test_wiki_common.sh` and `.ps1`.
 - **Modify:** `scripts/lib/sumela-context-budgets.tsv`: the wiki rows of spec §B.7, plus output caps (`catalog` 16 KB, `entry --list` 8 KB, `entry <ID>` 16 KB, `search` 4 KB, `digest` 8,000 B, `digest --branch` 2,900 B, `--wip`/`--team` 4 KB), plus the record (12,000 B), rules in force (2,000 B; info from 1,500 B) and focus-file (600 B) budgets [RT-13].
 - **Contract:**
-  - **Subcommands:** `digest`, `bases`, `catalog`, `search`, `entry`, `lint`, `task`, `team`, `eol` (`--check` prints `crlf=<n>`, the wiki files checked out with CRLF; `--recheckout` re-checks out the wiki's tracked CRLF files and refuses, changing nothing, while the wiki has staged changes (`git diff --cached`) or unmerged entries, or a file it would rewrite differs from its index entry beyond its line ends; untracked files never block it, and assume-unchanged or skip-worktree entries are left and named [R1-16 review]: the clean-status gate blocked the files it exists to fix, a CRLF re-save after the LF pin; both modes refuse a wiki outside the install's own work tree) and `review-tree` (R1-28b) in v0.20.1; `compact`, `resolve-legacy` (v0.20.2). A global `-C <dir>` runs any subcommand against another worktree [RQ-07].
-  - **Anchoring:** the nearest `.sumela/` above the working directory (or `-C`). It honors `WIKI_PATH` and `SUMELA_SUMMARIES_DIR`. The digest header prints the absolute path of the main checkout's copy of this tool; skills use it once a session leaves the main checkout [RT-10].
+  - **Subcommands:** `digest`, `bases`, `catalog`, `search`, `entry`, `lint`, `task`, `team`, `eol` (`--check` prints `crlf=<n>`, the wiki files checked out with CRLF; `--recheckout` re-checks out the wiki's tracked CRLF files and refuses, changing nothing, while the wiki has staged changes (`git diff --cached`) or unmerged entries, or a file it would rewrite differs from its index entry beyond its line ends or changed its mode (`chmod +x` where `core.fileMode` holds: a checkout would take it back; second pass); untracked files never block it, a tracked file replaced by a link is never rewritten, and assume-unchanged or skip-worktree entries are left and named [R1-16 review]: the clean-status gate blocked the files it exists to fix, a CRLF re-save after the LF pin; both modes refuse a wiki outside the install's own work tree) and `review-tree` (R1-28b) in v0.20.1; `compact`, `resolve-legacy` (v0.20.2). A global `-C <dir>` runs any subcommand against another worktree [RQ-07].
+  - **Anchoring:** the nearest `.sumela/` above the working directory (or `-C`). [R1-16 review] The walk up runs no git and is bounded by the file system: it refuses (exit 3) at the top of a linked worktree, a directory whose `.git` file names `<...>/worktrees/<name>` (a broken link included), so a worktree of a branch without `.sumela/` never reads the main checkout's install; a nested clone (a `.git` directory) or a submodule (a `.git` file naming `<...>/modules/<name>`) does not stop it. The work tree's top, the install's prefix and the wiki's path in it come from git (`rev-parse --show-toplevel --show-prefix`), and the tool compares git's strings only with git's: a shell's spelling of the same directory can differ in case or as an 8.3 short name. It honors `WIKI_PATH` and `SUMELA_SUMMARIES_DIR`. The digest header prints the absolute path of the main checkout's copy of this tool; skills use it once a session leaves the main checkout [RT-10].
   - **Runtime state:** `.sumela/.wiki/` per worktree. Notices go to the state directory.
   - **Budgets** are read from the TSV and the optional consumer-owned `.sumela/context-budgets.local.tsv`. Rows marked `overridable=no` (the digest and current state) refuse an override, with a notice.
-  - **Exit codes:** 0 ok; 1 internal error, as one line `sumela-wiki: <sub> failed to run (<reason>)`; 2 usage; 3 precondition refused (nothing changed). [R1-16 review] `eol --recheckout` exits 1 when files remain CRLF after it rewrote others, never 3; when bash itself stops a run, the dispatcher's exit trap still ends the output with the one-line form.
+  - **Exit codes:** 0 ok; 1 internal error, as one line `sumela-wiki: <sub> failed to run (<reason>)`; 2 usage; 3 precondition refused (nothing changed). [R1-16 review] `eol --recheckout` exits 1 whenever files remain CRLF at its end, whether it rewrote any or not (named, then the one-line form), and never 3 once it may have rewritten files; when bash itself stops a run (an unset variable, for example), the dispatcher's exit trap still ends the output with the one-line form.
   - **CRLF and verified writes** [RU-C3]: `wiki-common` provides `strip_cr`, LF-only temp-then-rename writes, and the re-read check that R1-19's `write_verified` uses.
   - **Culture** [RU-M2]: the `.ps1` entry point sets the invariant culture first.
 - **Code** (output bounds; every subcommand prints through these):
@@ -1343,16 +1343,20 @@ plan: -
 # strip_cr is lib/wiki-common.sh's (stdin when given no file); never redefined here [R1-16 review]
 candidate_refs() {  # the bases, then refs merged into no base and active within 30 days (<=40): ONE for-each-ref [RU-I12]
   local cut; cut="$(( $(date -u +%s) - 30 * 86400 ))"
-  git for-each-ref --sort=-committerdate --format='%(refname) %(committerdate:unix)' \
-      ${FIRST_BASE:+--no-merged="$FIRST_BASE"} refs/heads refs/remotes |
+  wiki_git for-each-ref --sort=-committerdate --format='%(refname) %(committerdate:unix)' \
+      ${FIRST_BASE:+--no-merged="$FIRST_BASE"} refs/heads refs/remotes |   # wiki_git: lib/wiki-common.sh [R1-16 review]
     LC_ALL=C awk -v cut="$cut" '$2 >= cut && n++ < 40 { print $1 }'
   printf '%s\n' $BASE_REFS
 }
 all_copies() {  # all_copies <wiki-relative path>: every visible version of one record, worktree files first
+  # A worktree's top and a <ref>: path need the wiki's path from the top of the work tree
+  # (WIKI_TOP_REL, set by wiki_work_tree), not WIKI_REL, which is relative to the install: they
+  # differ in an install in a subdirectory of the repository. git runs through wiki_git [R1-16 review].
   local wt rel="$1"
-  git worktree list --porcelain | sed -n 's/^worktree //p' |
-    while IFS= read -r wt; do [ -f "$wt/$WIKI_REL/$rel" ] && strip_cr < "$wt/$WIKI_REL/$rel"; done
-  candidate_refs | sed "s|\$|:$WIKI_REL/$rel|" | git cat-file --batch 2>/dev/null | strip_cr
+  wiki_work_tree || return 1
+  wiki_git worktree list --porcelain | sed -n 's/^worktree //p' |
+    while IFS= read -r wt; do [ -f "$wt/$WIKI_TOP_REL/$rel" ] && strip_cr < "$wt/$WIKI_TOP_REL/$rel"; done
+  candidate_refs | sed "s|\$|:$WIKI_TOP_REL/$rel|" | wiki_git cat-file --batch 2>/dev/null | strip_cr
 }
 next_id() {  # next_id <R|D|Q|N> <record-rel>: max across every visible copy, plus 1 (two branches never reuse an ID)
   all_copies "$2" | LC_ALL=C awk -v L="$1" '
