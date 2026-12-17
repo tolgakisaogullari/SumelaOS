@@ -1,0 +1,27 @@
+---
+type: task
+task: <YYYY-MM-DD>-<slug>
+title: <title>
+owner: <git user.name>
+owner_key: <dev-key>
+status: active
+created: <UTC>
+spec: -
+plan: -
+---
+
+# Task — <title>
+
+## Task Ground Rules
+
+## Task Decisions
+
+## Open Questions
+
+## Agent Notes
+
+## Continue Point
+
+## Sessions
+
+## Close-out
