@@ -37,7 +37,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 README="$REPO_ROOT/.sumela/git-hooks/README.md"
 LIB="$REPO_ROOT/.sumela/git-hooks/_lib.sh"
 
-WORK="$(mktemp -d)"
+WORK="$(mktemp -d)" && [ -n "$WORK" ] && [ -d "$WORK" ] || { echo "FAIL: cannot create a temporary directory (mktemp -d)" >&2; exit 1; }
 trap 'rm -rf "$WORK"' EXIT
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE   # when run from inside a git hook
 

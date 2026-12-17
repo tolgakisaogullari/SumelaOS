@@ -66,9 +66,9 @@ GI_LIB="$REPO_ROOT/scripts/lib/sumela-gitignore.sh"
 # shellcheck source=lib/msys-argconv.sh
 . "$SCRIPT_DIR/lib/msys-argconv.sh"
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/test_old_updater_handoff.XXXXXX")"   # a template: macOS mktemp ignores TMPDIR without one
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/test_old_updater_handoff.XXXXXX")" && [ -n "$WORK" ] && [ -d "$WORK" ] || { echo "FAIL: cannot create a temporary directory (mktemp -d)" >&2; exit 1; }   # a template: macOS mktemp ignores TMPDIR without one
 trap 'cd / 2>/dev/null; rm -rf "$WORK"' EXIT
-WORK="$(cd "$WORK" && pwd -P)"
+WORK="$(cd "$WORK" && pwd -P)" && [ -n "$WORK" ] || { echo "FAIL: cannot enter the temporary directory" >&2; exit 1; }
 # A run that forgot to cd finds no install here, never the checkout this suite started from.
 mkdir "$WORK/cwd" && cd "$WORK/cwd" || { echo "FAIL: cannot enter $WORK/cwd"; exit 1; }
 

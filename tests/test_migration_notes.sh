@@ -89,9 +89,9 @@ RUNNER="$REPO_ROOT/scripts/sumela-migrate.sh"
 # shellcheck source=../scripts/lib/sumela-provenance.sh
 . "$REPO_ROOT/scripts/lib/sumela-provenance.sh"
 
-WORK="$(mktemp -d)"
+WORK="$(mktemp -d)" && [ -n "$WORK" ] && [ -d "$WORK" ] || { echo "FAIL: cannot create a temporary directory (mktemp -d)" >&2; exit 1; }
 trap 'rm -rf "$WORK"' EXIT
-WORK="$(cd "$WORK" && pwd -P)"
+WORK="$(cd "$WORK" && pwd -P)" && [ -n "$WORK" ] || { echo "FAIL: cannot enter the temporary directory" >&2; exit 1; }
 
 PASS=0 FAIL=0
 ok()   { echo "  PASS  $1"; PASS=$((PASS + 1)); }
@@ -677,7 +677,7 @@ fingerprint() { { git -C "$1" rev-parse HEAD; LC_ALL=C sed -n 's/^[a-z]*\t\([^\t
 counts() { LC_ALL=C awk -F'\t' '!/^#/ { c[$1]++ } END { printf "%d add, %d apply, %d keep", c["add"], c["apply"], c["keep"] }' "$UPG/plan.tsv"; }
 case "$MODE" in
   --plan)
-    W="$(mktemp -d)"; base="v$(tr -d '[:space:]' < .sumela/VERSION)"
+    W="$(mktemp -d)" && [ -n "$W" ] || { echo "stub update.sh: mktemp -d failed" >&2; exit 1; }; base="v$(tr -d '[:space:]' < .sumela/VERSION)"
     tree "$SRC" "$base" "$W/base" && tree "$SRC" HEAD "$W/theirs" || { echo "stub update.sh: cannot read $SRC" >&2; exit 1; }
     { printf '# source %s\n' "$SRC"
       (cd "$W/theirs" && find . -type f | sed 's#^\./##' | LC_ALL=C sort) | while IFS= read -r p; do
@@ -697,7 +697,7 @@ case "$MODE" in
     echo "plan ok: $(counts)" ;;
   --apply-plan)
     [ -f "$UPG/plan.tsv" ] && [ "$(sed -n 's/^# fingerprint //p' "$UPG/plan.tsv")" = "$(fingerprint "$SRC")" ] || { echo "stale plan" >&2; exit 4; }
-    W="$(mktemp -d)"; tree "$SRC" HEAD "$W/theirs"; : > "$UPG/applied.tsv"
+    W="$(mktemp -d)" && [ -n "$W" ] || { echo "stub update.sh: mktemp -d failed" >&2; exit 1; }; tree "$SRC" HEAD "$W/theirs"; : > "$UPG/applied.tsv"
     while IFS="$(printf '\t')" read -r a p _; do
       case "$a" in add|apply) mkdir -p "$(dirname "$ROOT/$p")"; cp "$W/theirs/$p" "$ROOT/$p.tmp.$$" && mv -f "$ROOT/$p.tmp.$$" "$ROOT/$p"; printf '%s\n' "$p" >> "$UPG/applied.tsv" ;; esac
     done < "$UPG/plan.tsv"

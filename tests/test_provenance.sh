@@ -33,9 +33,9 @@ PSLIB="$REPO_ROOT/scripts/lib/sumela-provenance.ps1"
 # shellcheck source=../scripts/lib/sumela-provenance.sh
 . "$LIB"
 
-WORK="$(mktemp -d)"
+WORK="$(mktemp -d)" && [ -n "$WORK" ] && [ -d "$WORK" ] || { echo "FAIL: cannot create a temporary directory (mktemp -d)" >&2; exit 1; }
 trap 'rm -rf "$WORK"' EXIT
-WORK="$(cd "$WORK" && pwd -P)"
+WORK="$(cd "$WORK" && pwd -P)" && [ -n "$WORK" ] || { echo "FAIL: cannot enter the temporary directory" >&2; exit 1; }
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_PREFIX
 export GIT_AUTHOR_DATE='2026-10-14T00:00:00 +0000' GIT_COMMITTER_DATE='2026-10-14T00:00:00 +0000'
 

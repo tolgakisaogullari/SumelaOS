@@ -42,7 +42,7 @@ if [ ! -f "$HOOK" ] || [ ! -f "$LIB" ]; then
   echo "SKIP: hooks not present ($HOOK)"; exit 0
 fi
 
-WORK="$(mktemp -d)"
+WORK="$(mktemp -d)" && [ -n "$WORK" ] && [ -d "$WORK" ] || { echo "FAIL: cannot create a temporary directory (mktemp -d)" >&2; exit 1; }
 trap 'rm -rf "$WORK"' EXIT
 
 PASS=0 FAIL=0

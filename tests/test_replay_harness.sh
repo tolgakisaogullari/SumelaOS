@@ -38,7 +38,7 @@ H="$REPO_ROOT/tests/eval/wiki-retrieval-replay.sh"
 
 [ -f "$H" ] || { echo "FAIL: harness missing: $H"; exit 1; }
 
-WORK="$(mktemp -d)"
+WORK="$(mktemp -d)" && [ -n "$WORK" ] && [ -d "$WORK" ] || { echo "FAIL: cannot create a temporary directory (mktemp -d)" >&2; exit 1; }
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/no-hooks"
 # The developer's environment must not steer the harness or the stub tools.

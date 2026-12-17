@@ -191,9 +191,9 @@ PTY="$SCRIPT_DIR/lib/pty_run.py"
 # shellcheck source=../scripts/lib/sumela-provenance.sh
 . "$REPO_ROOT/scripts/lib/sumela-provenance.sh"
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/test_update_merge.XXXXXX")"   # a template: macOS mktemp ignores TMPDIR without one
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/test_update_merge.XXXXXX")" && [ -n "$WORK" ] && [ -d "$WORK" ] || { echo "FAIL: cannot create a temporary directory (mktemp -d)" >&2; exit 1; }   # a template: macOS mktemp ignores TMPDIR without one
 trap 'cd / 2>/dev/null; rm -rf "$WORK"' EXIT
-WORK="$(cd "$WORK" && pwd -P)"
+WORK="$(cd "$WORK" && pwd -P)" && [ -n "$WORK" ] || { echo "FAIL: cannot enter the temporary directory" >&2; exit 1; }
 # Every case runs the updater inside its own fixture. The suite itself stands in an empty scratch
 # directory, so a run that forgot to cd finds no install ("No .sumela/ found") instead of updating
 # the checkout this suite was started from.

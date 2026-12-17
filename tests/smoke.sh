@@ -30,7 +30,7 @@ export SUMELA_SKIP_MEMORY_SETUP=1
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-WORK="$(mktemp -d)"
+WORK="$(mktemp -d)" && [ -n "$WORK" ] && [ -d "$WORK" ] || { echo "FAIL: cannot create a temporary directory (mktemp -d)" >&2; exit 1; }
 WORK_TEAM=""
 trap 'rm -rf "$WORK" ${WORK_TEAM:+"$WORK_TEAM"}' EXIT
 
@@ -278,7 +278,7 @@ fi
 
 echo ""
 echo "Run 3 — team mode + domains (domain-scope generation + parity)"
-WORK_TEAM="$(mktemp -d)"
+WORK_TEAM="$(mktemp -d)" && [ -n "$WORK_TEAM" ] && [ -d "$WORK_TEAM" ] || { echo "FAIL: cannot create a temporary directory (mktemp -d)" >&2; exit 1; }
 stage_copy "$WORK_TEAM"
 if ( cd "$WORK_TEAM" && bash scripts/setup.sh --non-interactive \
       --project-name "SmokeTeam" \

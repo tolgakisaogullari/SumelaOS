@@ -42,9 +42,9 @@ done
 # shellcheck source=../scripts/lib/sumela-state.sh
 . "$REPO_ROOT/scripts/lib/sumela-state.sh"
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/wiki-common.XXXXXX")"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/wiki-common.XXXXXX")" && [ -n "$WORK" ] && [ -d "$WORK" ] || { echo "FAIL: cannot create a temporary directory (mktemp -d)" >&2; exit 1; }
 trap 'rm -rf "$WORK"' EXIT
-WORK="$(cd "$WORK" && pwd -P)"
+WORK="$(cd "$WORK" && pwd -P)" && [ -n "$WORK" ] || { echo "FAIL: cannot enter the temporary directory" >&2; exit 1; }
 mkdir -p "$WORK/tmp"
 export TMPDIR="$WORK/tmp"
 
@@ -105,6 +105,15 @@ snap() {  # <dir>: a checksum of every file under <dir> but .git, one line each
 }
 crs() { LC_ALL=C tr -cd '\r' < "$1" | wc -c | tr -d ' '; }
 P="$WORK/plain"; mkdir -p "$P/.sumela"     # an install for the library calls that need no repository
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_suites_check_mktemp"
+# A suite that arms `trap 'rm -rf "$WORK"' EXIT` after an unchecked WORK="$(mktemp -d)" deletes
+# its working directory when mktemp fails: WORK is empty, `cd ""` stays put and `pwd -P` names
+# the current directory (from the repository root, the checkout). Every mktemp assignment in a
+# suite or a fixture builder handles the failure on its own line.
+r="$(cd "$REPO_ROOT" && LC_ALL=C grep -nE '^[^#]*="\$\(mktemp' tests/*.sh tests/lib/*.sh tests/eval/*.sh tests/eval/*/*.sh 2>/dev/null | LC_ALL=C grep -v '||')"
+same "every mktemp assignment under tests/ checks its result before anything uses it" "" "$r"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_utf8_cut_never_splits"

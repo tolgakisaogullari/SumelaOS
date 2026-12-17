@@ -36,8 +36,8 @@ if ! command -v python3 > /dev/null 2>&1; then echo "SKIP: python3 unavailable (
 if [ ! -f "$RUN" ]; then echo "FAIL: $RUN is missing"; exit 1; fi
 
 # A neutral name: the agent sees paths under TMPDIR, and section 5 checks that they name no evaluation.
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/tch.XXXXXX")"
-WORK="$(cd "$WORK" && pwd -P)"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/tch.XXXXXX")" && [ -n "$WORK" ] && [ -d "$WORK" ] || { echo "FAIL: cannot create a temporary directory (mktemp -d)" >&2; exit 1; }
+WORK="$(cd "$WORK" && pwd -P)" && [ -n "$WORK" ] || { echo "FAIL: cannot enter the temporary directory" >&2; exit 1; }
 trap 'rm -rf "$WORK"' EXIT
 export TMPDIR="$WORK/tmp"; mkdir -p "$TMPDIR"
 for v in $(env | LC_ALL=C sed -n 's/^\(CMP_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done

@@ -27,7 +27,7 @@ pass() { echo "  PASS  $1"; }
 fail() { echo "  FAIL  $1"; FAILED=$((FAILED + 1)); }
 check() { if [ "$2" = "yes" ]; then pass "$1"; else fail "$1"; fi; }
 
-WORK="$(mktemp -d)"
+WORK="$(mktemp -d)" && [ -n "$WORK" ] && [ -d "$WORK" ] || { echo "FAIL: cannot create a temporary directory (mktemp -d)" >&2; exit 1; }
 trap 'rm -rf "$WORK"' EXIT
 
 # --- a throwaway project the script will anchor to (nearest .sumela upward) ---

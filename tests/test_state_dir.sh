@@ -27,9 +27,9 @@ PSLIB="$REPO_ROOT/scripts/lib/sumela-state.ps1"
 # shellcheck source=../scripts/lib/sumela-state.sh
 . "$LIB"
 
-WORK="$(mktemp -d)"
+WORK="$(mktemp -d)" && [ -n "$WORK" ] && [ -d "$WORK" ] || { echo "FAIL: cannot create a temporary directory (mktemp -d)" >&2; exit 1; }
 trap 'rm -rf "$WORK"' EXIT
-WORK="$(cd "$WORK" && pwd -P)"
+WORK="$(cd "$WORK" && pwd -P)" && [ -n "$WORK" ] || { echo "FAIL: cannot enter the temporary directory" >&2; exit 1; }
 
 PASS=0 FAIL=0
 ok()   { echo "  PASS  $1"; PASS=$((PASS + 1)); }

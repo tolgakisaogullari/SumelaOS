@@ -27,7 +27,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 GB_RUNNER="$SCRIPT_DIR/run-gitbash-fixtures.sh"
 PS_RUNNER="$SCRIPT_DIR/run-ps-fixtures.ps1"
 
-WORK="$(mktemp -d)"
+WORK="$(mktemp -d)" && [ -n "$WORK" ] && [ -d "$WORK" ] || { echo "FAIL: cannot create a temporary directory (mktemp -d)" >&2; exit 1; }
 trap 'rm -rf "$WORK"' EXIT
 unset SUMELA_FIXTURE_LOG_DIR        # set only by the runs that check the saved full logs
 
