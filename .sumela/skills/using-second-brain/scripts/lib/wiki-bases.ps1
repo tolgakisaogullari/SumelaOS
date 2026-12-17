@@ -5,7 +5,7 @@
 # (Get-GitBash; never bash from PATH on Windows) [RU-I9], as every subcommand that changes
 # something does. Keep this file ASCII-only.
 #
-# Shared ref helpers, the twins of wiki-bases.sh's (R1-18 and R1-19 call these):
+# Shared ref helpers, the twins of wiki-bases.sh's (R1-18, R1-19 and R1-20 call these):
 #   Load: at the top level of a module file (never inside a function: functions dot-sourced
 #   there vanish when it returns):
 #       . ([IO.Path]::Combine($script:WikiToolDir, 'lib/wiki-bases.ps1'))
@@ -20,19 +20,25 @@
 #       $script:WikiBaseNames  [string[]] their names as configured or as the chain names them (BASE_NAMES)
 #       $script:WikiFirstBase  the first of them, '' when none (FIRST_BASE)
 #       $script:WikiBaseSource configured | fallback | none (BASE_SOURCE)
+#       $script:WikiRemotes    [string[]] the configured remotes' names (WIKI_REMOTES)
 #   Find-WikiHeadBase         (wiki_head_base_find) -> $true or $false. Sets $script:WikiHeadRef,
-#                             WikiHeadOnBase, WikiHeadBase, WikiHeadBaseName, WikiHeadBaseHow and
-#                             WikiHeadBaseCounts (HEAD_REF ... HEAD_BASE_COUNTS)
+#                             WikiHeadOnBase, WikiHeadSelfBase, WikiHeadBase, WikiHeadBaseName,
+#                             WikiHeadBaseHow and WikiHeadBaseCounts (HEAD_REF ... HEAD_BASE_COUNTS)
 #   Get-WikiHeadBase          (wiki_head_base) -> the full refname, or $null when there is no base
 #   Get-WikiCandidateRefs     (wiki_candidate_refs) -> [string[]] full refnames (cached in
 #                             $script:WikiCandidates), or $null when git fails
+#   Reset-WikiBases           (wiki_bases_reset) forgets what this run loaded
 #   Get-WikiCopySources <wiki-relative path>
 #                             (wiki_copy_sources) -> [string[]] "worktree<TAB><path>" and
 #                             "ref<TAB><refname>" lines, exactly as bash prints them; $null on failure
+#   Get-WikiCopies <wiki-relative path>
+#                             (wiki_copies_framed) -> one object per copy, in the same order:
+#                             Kind ('worktree' or 'ref'), Where (the absolute path or the refname)
+#                             and Lines ([string[]], the copy's lines as bash frames them, NUL read
+#                             as U+0001); $null on failure
 #   Get-WikiAllCopies <wiki-relative path>
 #                             (wiki_all_copies) -> [string[]] every line of every copy, in the same
-#                             order (CRs and a leading BOM per copy dropped; NUL read as U+0001);
-#                             $null on failure
+#                             order; $null on failure
 #   Invoke-WikiGitRaw <args> [<stdin text>]
 #                             git at $WikiTop as Invoke-WikiTopGit runs it, with <stdin text> (UTF-8)
 #                             on stdin; returns ExitCode, Out (stdout, [byte[]]) and Err (stderr lines)
@@ -42,8 +48,10 @@ if (-not (Get-Variable -Name WikiBasesLib -Scope Script -ErrorAction SilentlyCon
     $script:WikiBasesLoaded = $false
     $script:WikiBaseRefs = [string[]]@()
     $script:WikiBaseNames = [string[]]@()
+    $script:WikiBaseTrees = [string[]]@()
     $script:WikiFirstBase = ''
     $script:WikiBaseSource = ''
+    $script:WikiRemotes = [string[]]@()
     $script:WikiBasesConfigured = ''
     $script:WikiBasesHaveConfig = $false
     $script:WikiBasesFallback = ''
@@ -51,16 +59,30 @@ if (-not (Get-Variable -Name WikiBasesLib -Scope Script -ErrorAction SilentlyCon
     $script:WikiHeadDone = $false
     $script:WikiHeadRef = ''
     $script:WikiHeadOnBase = $false
+    $script:WikiHeadSelfBase = ''
     $script:WikiHeadBase = ''
     $script:WikiHeadBaseName = ''
     $script:WikiHeadBaseHow = ''
     $script:WikiHeadBaseCounts = ''
     $script:WikiCandidatesDone = $false
     $script:WikiCandidates = [string[]]@()
+    $script:WikiCandidateTrees = [string[]]@()
     $script:WikiAB = ''
     $script:WikiBasesRefMap = $null
     $script:WikiBasesDef = ''
     $script:WikiGitExe = $null
+}
+
+function Reset-WikiBases {
+    # wiki_bases_reset: the next helper call reads git again (after this run made refs or commits)
+    $script:WikiBasesLoaded = $false
+    $script:WikiBaseRefs = [string[]]@(); $script:WikiBaseNames = [string[]]@(); $script:WikiBaseTrees = [string[]]@()
+    $script:WikiFirstBase = ''; $script:WikiBaseSource = ''; $script:WikiRemotes = [string[]]@()
+    $script:WikiBasesConfigured = ''; $script:WikiBasesHaveConfig = $false; $script:WikiBasesFallback = ''; $script:WikiBasesSkipped = ''
+    $script:WikiHeadDone = $false; $script:WikiHeadRef = ''; $script:WikiHeadOnBase = $false; $script:WikiHeadSelfBase = ''
+    $script:WikiHeadBase = ''; $script:WikiHeadBaseName = ''; $script:WikiHeadBaseHow = ''; $script:WikiHeadBaseCounts = ''
+    $script:WikiCandidatesDone = $false; $script:WikiCandidates = [string[]]@(); $script:WikiCandidateTrees = [string[]]@()
+    $script:WikiAB = ''
 }
 
 # --- git with stdin and raw output -------------------------------------------------------------
@@ -85,9 +107,9 @@ function ConvertTo-WikiArgText([string]$Value) {
 }
 
 function Invoke-WikiGitRaw([string[]]$GitArgs, [string]$InputText) {
-    # git -C $WikiTop with Invoke-WikiTopGit's settings (a hook's GIT_* cleared, literal
-    # pathspecs, hooks and the fsmonitor off, core.quotepath=off); $InputText as UTF-8 on stdin;
-    # stdout kept as bytes, so a blob's size counts what git sent.
+    # git -C $WikiTop with Invoke-WikiTopGit's settings (a hook's GIT_* and GIT_CONFIG cleared,
+    # literal pathspecs, no lazy fetch, hooks and the fsmonitor off, core.quotepath=off);
+    # $InputText as UTF-8 on stdin; stdout kept as bytes, so a blob's size counts what git sent.
     if (-not (Initialize-WikiWorkTree)) { Exit-WikiInternal ('wiki_git: ' + (ConvertTo-WikiSafe $script:WikiRoot) + ' is not in a git work tree') }
     if ($null -eq $script:WikiGitExe) {
         $g = @(Get-Command git -CommandType Application -ErrorAction SilentlyContinue)
@@ -105,12 +127,25 @@ function Invoke-WikiGitRaw([string[]]$GitArgs, [string]$InputText) {
     $psi.RedirectStandardError = $true
     $psi.StandardErrorEncoding = $script:WikiUtf8
     $psi.WorkingDirectory = (Get-Location -PSProvider FileSystem).ProviderPath
-    foreach ($n in @('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_PREFIX')) {
+    foreach ($n in @('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_PREFIX', 'GIT_CONFIG')) {
         if ($psi.EnvironmentVariables.ContainsKey($n)) { $psi.EnvironmentVariables.Remove($n) }
     }
     $psi.EnvironmentVariables['GIT_LITERAL_PATHSPECS'] = '1'
-    try { $p = [Diagnostics.Process]::Start($psi) }
-    catch { return [pscustomobject]@{ ExitCode = 127; Out = [byte[]]@(); Err = [string[]]@([string]$_.Exception.Message) } }
+    $psi.EnvironmentVariables['GIT_NO_LAZY_FETCH'] = '1'
+    # [R1-17 review] On .NET Framework (Windows PowerShell 5.1) Process.Start wraps stdin in a
+    # StreamWriter of Console.InputEncoding with AutoFlush on, which writes that encoding's
+    # preamble at once: under chcp 65001, a BOM that git would read as the first bytes of the
+    # first input line. The bytes below go to the base stream, so only that preamble matters:
+    # the console's input encoding is UTF-8 without BOM while the process starts, then restored.
+    # A host without a console may refuse the setter; then nothing changes.
+    $savedIn = $null
+    try { $savedIn = [Console]::InputEncoding; [Console]::InputEncoding = $script:WikiUtf8 } catch { $savedIn = $null }
+    try {
+        try { $p = [Diagnostics.Process]::Start($psi) }
+        catch { return [pscustomobject]@{ ExitCode = 127; Out = [byte[]]@(); Err = [string[]]@([string]$_.Exception.Message) } }
+    } finally {
+        if ($null -ne $savedIn) { try { [Console]::InputEncoding = $savedIn } catch { } }
+    }
     try {
         $ms = New-Object IO.MemoryStream
         $copy = $p.StandardOutput.BaseStream.CopyToAsync($ms)
@@ -145,6 +180,11 @@ function Get-WikiTextLines([string]$Text) {
     return ,([string[]]$Text.Split([char]10))
 }
 
+function Test-WikiOrdinalIn([string[]]$List, [string]$Item) {
+    foreach ($x in @($List)) { if ([string]::Equals($x, $Item, $script:WikiOrd)) { return $true } }
+    return $false
+}
+
 # --- Names and refs --------------------------------------------------------------------------------
 
 function Test-WikiBaseName([string]$Name) {
@@ -155,7 +195,7 @@ function Test-WikiBaseName([string]$Name) {
 }
 
 function Read-WikiBasesRefs([string[]]$Names) {
-    # _wiki_bases_refs: one for-each-ref; $script:WikiBasesRefMap: refname -> symbolic ref target
+    # _wiki_bases_refs: one for-each-ref; $script:WikiBasesRefMap: refname -> @(symbolic ref target, tree)
     $pats = New-Object System.Collections.Generic.List[string]
     foreach ($n in @($Names)) {
         if ($n.StartsWith('refs/heads/', $script:WikiOrd) -or $n.StartsWith('refs/remotes/', $script:WikiOrd)) { $pats.Add($n) }
@@ -166,32 +206,36 @@ function Read-WikiBasesRefs([string[]]$Names) {
     }
     if ($script:WikiBasesDef) { $pats.Add('refs/heads/' + $script:WikiBasesDef) }
     foreach ($x in @('refs/remotes/origin/HEAD', 'refs/remotes/origin/main', 'refs/remotes/origin/master', 'refs/heads/main', 'refs/heads/master')) { $pats.Add($x) }
-    $r = Invoke-WikiBasesGit (@('for-each-ref', '--format=%(refname)%09%(symref)') + $pats.ToArray())
+    $r = Invoke-WikiBasesGit (@('for-each-ref', '--format=%(refname)%09%(symref)%09%(tree)') + $pats.ToArray())
     if ($r.ExitCode -ne 0) { Write-WikiErr 'git for-each-ref failed (listing the bases)'; return $false }
-    $map = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
+    $map = New-Object 'System.Collections.Generic.Dictionary[string,string[]]' ([StringComparer]::Ordinal)
     foreach ($l in (Get-WikiTextLines $r.Out)) {
-        $i = $l.IndexOf([char]9)
-        if ($i -lt 0) { continue }
-        $map[$l.Substring(0, $i)] = $l.Substring($i + 1)
+        $f = $l.Split([char]9)
+        if ($f.Length -lt 3) { continue }
+        $map[$f[0]] = [string[]]@($f[1], $f[2])
     }
     $script:WikiBasesRefMap = $map
     return $true
 }
 
 function Find-WikiBaseRef([string]$Name) {
-    # _wiki_bases_lookup: the full refname <name> names (a symbolic ref resolved), or $null
+    # _wiki_bases_lookup: $null, or Hit (the full refname, a symbolic ref resolved), Tree, First
+    # (the ref git reads the name as) and Ambig (a second ref the short name also names, or '')
     if ($Name.StartsWith('refs/heads/', $script:WikiOrd) -or $Name.StartsWith('refs/remotes/', $script:WikiOrd)) { $c = @($Name) }
     elseif ($Name.StartsWith('refs/', $script:WikiOrd)) { return $null }
     elseif ($Name.StartsWith('heads/', $script:WikiOrd) -or $Name.StartsWith('remotes/', $script:WikiOrd)) { $c = @(('refs/' + $Name), ('refs/heads/' + $Name), ('refs/remotes/' + $Name), ('refs/remotes/' + $Name + '/HEAD')) }
     else { $c = @(('refs/heads/' + $Name), ('refs/remotes/' + $Name), ('refs/remotes/' + $Name + '/HEAD')) }
+    $first = $null; $hit = $null; $tree = ''; $ambig = ''
     foreach ($x in $c) {
-        if ($script:WikiBasesRefMap.ContainsKey($x)) {
-            $s = $script:WikiBasesRefMap[$x]
-            if ($s) { return $s }
-            return $x
-        }
+        if (-not $script:WikiBasesRefMap.ContainsKey($x)) { continue }
+        $v = $script:WikiBasesRefMap[$x]
+        if ($null -eq $first) {
+            $first = $x; $tree = $v[1]
+            if ($v[0]) { $hit = $v[0] } else { $hit = $x }
+        } elseif ((-not $ambig) -and -not [string]::Equals($x, $first, $script:WikiOrd)) { $ambig = $x }
     }
-    return $null
+    if ($null -eq $first) { return $null }
+    return [pscustomobject]@{ Hit = $hit; Tree = $tree; First = $first; Ambig = $ambig }
 }
 
 function Get-WikiShortRef([string]$Ref) {
@@ -205,21 +249,27 @@ function Get-WikiShortRef([string]$Ref) {
 function Import-WikiBases {
     if ($script:WikiBasesLoaded) { return $true }
     if (-not (Initialize-WikiWorkTree)) { Write-WikiErr ('bases: ' + (ConvertTo-WikiSafe $script:WikiRoot) + ' is not in a git work tree'); return $false }
-    $r = Invoke-WikiBasesGit @('config', '--show-scope', '--get-regexp', '^(sumela\.baserefs|init\.defaultbranch)$')
+    $r = Invoke-WikiBasesGit @('config', '--show-scope', '--get-regexp', '^(sumela\.baserefs|init\.defaultbranch|remote\..+\.url)$')
     if ($r.ExitCode -gt 1) { Write-WikiErr ('git config failed (exit ' + $r.ExitCode + ') reading sumela.baseRefs'); return $false }
     $script:WikiBasesConfigured = ''
     $script:WikiBasesHaveConfig = $false
+    $remotes = New-Object System.Collections.Generic.List[string]
     $def = ''
     foreach ($line in (Get-WikiTextLines $r.Out)) {
         if ($line.Length -eq 0) { continue }
         $t = $line.IndexOf([char]9)
         if ($t -lt 0) { $scope = $line; $rest = $line } else { $scope = $line.Substring(0, $t); $rest = $line.Substring($t + 1) }
-        $s = $rest.IndexOf(' ')
+        $s = $rest.IndexOf([char]32)
         if ($s -lt 0) { $key = $rest; $val = '' } else { $key = $rest.Substring(0, $s); $val = $rest.Substring($s + 1) }
         if ([string]::Equals($key, 'sumela.baserefs', $script:WikiOrd)) {
             if ([string]::Equals($scope, 'local', $script:WikiOrd)) { $script:WikiBasesConfigured = $val; $script:WikiBasesHaveConfig = $true }
         } elseif ([string]::Equals($key, 'init.defaultbranch', $script:WikiOrd)) { $def = $val }
+        elseif ($key.StartsWith('remote.', $script:WikiOrd) -and $key.EndsWith('.url', $script:WikiOrd) -and ($key.Length -gt 11)) {
+            $rn = $key.Substring(7, $key.Length - 11)
+            if (-not (Test-WikiOrdinalIn $remotes.ToArray() $rn)) { $remotes.Add($rn) }
+        }
     }
+    $script:WikiRemotes = $remotes.ToArray()
     $script:WikiBasesDef = ''
     if ($def -and (Test-WikiBaseName $def) -and -not $def.StartsWith('refs/', $script:WikiOrd)) { $script:WikiBasesDef = $def }
     $names = New-Object System.Collections.Generic.List[string]
@@ -230,6 +280,7 @@ function Import-WikiBases {
     if (-not (Read-WikiBasesRefs $names.ToArray())) { return $false }
     $refs = New-Object System.Collections.Generic.List[string]
     $shown = New-Object System.Collections.Generic.List[string]
+    $trees = New-Object System.Collections.Generic.List[string]
     $skipped = New-Object System.Collections.Generic.List[string]
     $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     foreach ($n in $names) {
@@ -239,29 +290,37 @@ function Import-WikiBases {
             Write-WikiNotice 'base-missing' ('sumela.baseRefs names ' + (ConvertTo-WikiSafe $n) + ', which is not a branch here (deleted, pruned, or not fetched yet); it is skipped. bases --detect proposes a new list; bases --write records it')
             continue
         }
-        if ($seen.Contains($hit)) { continue }
+        if ($hit.Ambig) {
+            Write-WikiNotice 'base-ambiguous' ('sumela.baseRefs names ' + (ConvertTo-WikiSafe $n) + ', which is both ' + (ConvertTo-WikiSafe $hit.First) + ' and ' + (ConvertTo-WikiSafe $hit.Ambig) + '; ' + (ConvertTo-WikiSafe $hit.First) + ' is used, as git reads the name. Record the full name (bases --write ' + (ConvertTo-WikiSafe $hit.Ambig) + ' ...) or delete the other ref')
+        }
+        if ($seen.Contains($hit.Hit)) { continue }
         if ($refs.Count -ge 10) {
             $skipped.Add($n)
             Write-WikiNotice 'base-too-many' ('sumela.baseRefs names more than 10 bases; the first 10 are used and ' + (ConvertTo-WikiSafe $n) + ' is skipped')
             continue
         }
-        [void]$seen.Add($hit)
-        $refs.Add($hit); $shown.Add($n)
+        [void]$seen.Add($hit.Hit)
+        $refs.Add($hit.Hit); $shown.Add($n); $trees.Add($hit.Tree)
     }
     $script:WikiBasesSkipped = [string]::Join(' ', $skipped.ToArray())
     # The fallback chain
     $map = $script:WikiBasesRefMap
-    $fbRef = $null; $fbName = $null
+    $fbRef = $null; $fbName = $null; $fbTree = ''
     if ($map.ContainsKey('refs/remotes/origin/HEAD')) {
-        $sym = $map['refs/remotes/origin/HEAD']
-        if ($sym) { $fb = 'origin/HEAD (= ' + (Get-WikiShortRef $sym) + ')'; $fbRef = $sym } else { $fb = 'origin/HEAD'; $fbRef = 'refs/remotes/origin/HEAD' }
-        $fbName = 'origin/HEAD'
-    } else { $fb = 'origin/HEAD (missing)' }
+        $v = $map['refs/remotes/origin/HEAD']
+        if ($v[0]) { $fb = 'origin/HEAD (= ' + (Get-WikiShortRef $v[0]) + ')'; $fbRef = $v[0] } else { $fb = 'origin/HEAD'; $fbRef = 'refs/remotes/origin/HEAD' }
+        $fbName = 'origin/HEAD'; $fbTree = $v[1]
+    } else {
+        $q = Invoke-WikiBasesGit @('symbolic-ref', '-q', 'refs/remotes/origin/HEAD')
+        if (($q.ExitCode -eq 0) -and ([string]$q.Out).Length -gt 0) {
+            $fb = 'origin/HEAD (missing: it names ' + (Get-WikiShortRef ([string]$q.Out)) + ', which does not exist; git remote set-head origin -a sets it again)'
+        } else { $fb = 'origin/HEAD (missing)' }
+    }
     foreach ($c in @('main', 'master')) {
         $k = 'refs/remotes/origin/' + $c
         if ($map.ContainsKey($k)) {
             $fb += ', origin/' + $c
-            if ($null -eq $fbRef) { $s2 = $map[$k]; if ($s2) { $fbRef = $s2 } else { $fbRef = $k }; $fbName = 'origin/' + $c }
+            if ($null -eq $fbRef) { $v = $map[$k]; if ($v[0]) { $fbRef = $v[0] } else { $fbRef = $k }; $fbName = 'origin/' + $c; $fbTree = $v[1] }
         } else { $fb += ', origin/' + $c + ' (missing)' }
     }
     $found = $null
@@ -271,14 +330,15 @@ function Import-WikiBases {
     foreach ($c in $locals) { if ($map.ContainsKey('refs/heads/' + $c)) { $found = $c; break } }
     if ($null -ne $found) {
         $fb += ', ' + $found + ' (the local default branch)'
-        if ($null -eq $fbRef) { $fbRef = 'refs/heads/' + $found; $fbName = $found }
+        if ($null -eq $fbRef) { $fbRef = 'refs/heads/' + $found; $fbName = $found; $fbTree = $map['refs/heads/' + $found][1] }
     } else { $fb += ', the local default branch (missing)' }
     $script:WikiBasesFallback = $fb
     if ($refs.Count -gt 0) { $script:WikiBaseSource = 'configured' }
-    elseif ($null -ne $fbRef) { $script:WikiBaseSource = 'fallback'; $refs.Add($fbRef); $shown.Add($fbName) }
+    elseif ($null -ne $fbRef) { $script:WikiBaseSource = 'fallback'; $refs.Add($fbRef); $shown.Add($fbName); $trees.Add($fbTree) }
     else { $script:WikiBaseSource = 'none' }
     $script:WikiBaseRefs = $refs.ToArray()
     $script:WikiBaseNames = $shown.ToArray()
+    $script:WikiBaseTrees = $trees.ToArray()
     if ($refs.Count -gt 0) { $script:WikiFirstBase = $refs[0] } else { $script:WikiFirstBase = '' }
     $script:WikiBasesLoaded = $true
     return $true
@@ -296,8 +356,8 @@ function Get-WikiBaseNameOf([string]$Ref) {
 function Find-WikiHeadBase {
     if ($script:WikiHeadDone) { return $true }
     if (-not (Import-WikiBases)) { return $false }
-    $script:WikiHeadRef = ''; $script:WikiHeadOnBase = $false; $script:WikiHeadBase = ''; $script:WikiHeadBaseName = ''
-    $script:WikiHeadBaseHow = 'none'; $script:WikiHeadBaseCounts = ''
+    $script:WikiHeadRef = ''; $script:WikiHeadOnBase = $false; $script:WikiHeadSelfBase = ''; $script:WikiHeadBase = ''
+    $script:WikiHeadBaseName = ''; $script:WikiHeadBaseHow = 'none'; $script:WikiHeadBaseCounts = ''
     $r = Invoke-WikiTopGit @('symbolic-ref', '-q', 'HEAD')
     if ($r.ExitCode -eq 0) {
         if (@($r.Err).Count -gt 0) { Write-WikiGitErr $r }
@@ -307,59 +367,64 @@ function Find-WikiHeadBase {
     if (-not $script:WikiFirstBase) { $script:WikiHeadDone = $true; return $true }
     $bases = $script:WikiBaseRefs
     $nb = $bases.Length
-    if (-not $script:WikiHeadRef) {
-        $script:WikiHeadBase = $script:WikiFirstBase; $script:WikiHeadBaseHow = 'detached'
-    } else {
+    # A base checkout: HEAD's branch is a base, or a base is <configured remote>/<that branch>.
+    if ($script:WikiHeadRef) {
         $headRef = $script:WikiHeadRef
-        $branch = $headRef.Substring(11)
+        $suffix = '/' + $headRef.Substring(11)
         foreach ($b in $bases) {
-            if ([string]::Equals($b, $headRef, $script:WikiOrd)) { $script:WikiHeadOnBase = $true; continue }
-            $suffix = '/' + $branch
+            if ([string]::Equals($b, $headRef, $script:WikiOrd)) { $script:WikiHeadSelfBase = $b; break }
             if ($b.StartsWith('refs/remotes/', $script:WikiOrd) -and $b.EndsWith($suffix, $script:WikiOrd) -and ($b.Length -gt 13 + $suffix.Length)) {
                 $rem = $b.Substring(13, $b.Length - 13 - $suffix.Length)
-                if ($rem.IndexOf('/') -lt 0) { $script:WikiHeadOnBase = $true }
+                if (Test-WikiOrdinalIn $script:WikiRemotes $rem) { $script:WikiHeadSelfBase = $b; break }
             }
         }
+    }
+    if ($script:WikiHeadSelfBase) { $script:WikiHeadOnBase = $true }
+    if (-not $script:WikiHeadRef) {
+        $script:WikiHeadBase = $script:WikiFirstBase; $script:WikiHeadBaseHow = 'detached'
+    } elseif ($script:WikiHeadOnBase) {
+        $script:WikiHeadBase = $script:WikiFirstBase; $script:WikiHeadBaseHow = 'base-checkout'
+    } elseif ($nb -eq 1) {
+        $script:WikiHeadBase = $script:WikiFirstBase; $script:WikiHeadBaseHow = 'only'
+    } else {
         $lines = [string[]]@()
         $ab = $false
-        if ((-not $script:WikiHeadOnBase) -and ($nb -gt 1) -and -not [string]::Equals($script:WikiAB, 'no', $script:WikiOrd)) {
-            $q = Invoke-WikiTopGit (@('for-each-ref', '--format=%(refname)%09%(upstream)%09%(ahead-behind:HEAD)') + $bases + @($headRef))
+        $unborn = $false
+        if (-not [string]::Equals($script:WikiAB, 'no', $script:WikiOrd)) {
+            $q = Invoke-WikiTopGit (@('for-each-ref', '--format=%(refname)%09%(ahead-behind:HEAD)') + $bases)
             if ($q.ExitCode -eq 0) { $script:WikiAB = 'yes'; $ab = $true; $lines = Get-WikiTextLines $q.Out }
-            else { $script:WikiAB = 'no' }     # git before 2.41 (or an unborn HEAD): rev-list --count below
         }
-        if ((-not $ab) -and (-not $script:WikiHeadOnBase)) {
-            $q = Invoke-WikiBasesGit @('for-each-ref', '--format=%(refname)%09%(upstream)', $headRef)
-            if ($q.ExitCode -ne 0) { Write-WikiErr ('git for-each-ref failed (reading the upstream of ' + (ConvertTo-WikiSafe $branch) + ')'); return $false }
-            $lines = Get-WikiTextLines $q.Out
+        if (-not $ab) {
+            # The probe failed: git before 2.41, or a branch with no commit yet (then nothing is counted).
+            $q = Invoke-WikiBasesGit @('rev-parse', '-q', '--verify', 'HEAD')
+            if ($q.ExitCode -eq 0) { $script:WikiAB = 'no' } else { $unborn = $true }
         }
-        foreach ($l in $lines) {
-            $f = $l.Split([char]9)
-            if (-not [string]::Equals($f[0], $headRef, $script:WikiOrd)) { continue }
-            if (($f.Length -ge 2) -and $f[1] -and ($bases -ccontains $f[1])) { $script:WikiHeadOnBase = $true }
-        }
-        if ($script:WikiHeadOnBase) {
-            $script:WikiHeadBase = $script:WikiFirstBase; $script:WikiHeadBaseHow = 'base-checkout'
-        } elseif ($nb -eq 1) {
-            $script:WikiHeadBase = $script:WikiFirstBase; $script:WikiHeadBaseHow = 'only'
+        if ($unborn) {
+            $script:WikiHeadBase = $script:WikiFirstBase; $script:WikiHeadBaseHow = 'unborn'
         } else {
-            $best = $null; $bestN = 0
+            $best = $null; $bestN = 0L; $bestA = 0L
             $counts = New-Object System.Collections.Generic.List[string]
             foreach ($b in $bases) {
-                $n = ''
+                $n = ''; $a = ''
                 if ($ab) {
                     foreach ($l in $lines) {
                         $f = $l.Split([char]9)
-                        if ([string]::Equals($f[0], $b, $script:WikiOrd) -and ($f.Length -ge 3)) { $s = $f[2]; $i = $s.IndexOf(' '); if ($i -ge 0) { $n = $s.Substring($i + 1) } else { $n = $s } }
+                        if ([string]::Equals($f[0], $b, $script:WikiOrd) -and ($f.Length -ge 2)) {
+                            $s = $f[$f.Length - 1]; $i = $s.IndexOf([char]32)
+                            if ($i -ge 0) { $a = $s.Substring(0, $i); $n = $s.Substring($i + 1) }
+                        }
                     }
                 } else {
-                    $q = Invoke-WikiBasesGit @('rev-list', '--count', ($b + '..HEAD'))
-                    if ($q.ExitCode -eq 0) { $n = [string]$q.Out } else { $n = '' }
+                    $q = Invoke-WikiBasesGit @('rev-list', '--left-right', '--count', ($b + '...HEAD'))
+                    if ($q.ExitCode -eq 0) { $f = ([string]$q.Out).Split([char]9); if ($f.Length -eq 2) { $a = $f[0]; $n = $f[1] } }
                 }
                 if (-not ($n -cmatch '\A[0-9]+\z')) { $n = '?' }
-                $counts.Add((Get-WikiBaseNameOf $b) + ' ' + $n)
+                if (-not ($a -cmatch '\A[0-9]+\z')) { $a = '?' }
+                $counts.Add((Get-WikiBaseNameOf $b) + ' ' + $n + '/' + $a)
                 if ($n -ceq '?') { continue }
-                $v = [long]$n
-                if (($null -eq $best) -or ($v -lt $bestN)) { $best = $b; $bestN = $v }
+                $vn = [long]$n
+                if ($a -ceq '?') { $va = 999999999L } else { $va = [long]$a }
+                if (($null -eq $best) -or ($vn -lt $bestN) -or (($vn -eq $bestN) -and ($va -lt $bestA))) { $best = $b; $bestN = $vn; $bestA = $va }
             }
             $script:WikiHeadBaseCounts = [string]::Join(', ', $counts.ToArray())
             if ($null -ne $best) { $script:WikiHeadBase = $best; $script:WikiHeadBaseHow = 'nearest' }
@@ -379,44 +444,67 @@ function Get-WikiHeadBase {
 
 # --- Candidate refs and the copies of a wiki file ------------------------------------------------------
 
-function Get-WikiUnixNow { return [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
+function Get-WikiUnixNow {
+    # seconds since 1970, from DateTime (.NET 4.5: no DateTimeOffset.ToUnixTimeSeconds)
+    return [long][Math]::Floor(([DateTime]::UtcNow - (New-Object DateTime 1970, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc))).TotalSeconds)
+}
 
 function Get-WikiCandidateRefs {
     if ($script:WikiCandidatesDone) { return ,$script:WikiCandidates }
     if (-not (Import-WikiBases)) { return $null }
     $args2 = New-Object System.Collections.Generic.List[string]
-    foreach ($x in @('for-each-ref', '--sort=-committerdate', '--format=%(refname)%09%(committerdate:unix)%09%(symref)')) { $args2.Add($x) }
+    foreach ($x in @('for-each-ref', '--sort=-committerdate', '--format=%(refname)%09%(committerdate:unix)%09%(symref)%09%(tree)')) { $args2.Add($x) }
     foreach ($b in $script:WikiBaseRefs) { $args2.Add('--no-merged=' + $b) }
     $args2.Add('refs/heads'); $args2.Add('refs/remotes')
     $r = Invoke-WikiBasesGit $args2.ToArray()
     if ($r.ExitCode -ne 0) { Write-WikiErr 'git for-each-ref failed (listing the refs merged into no base)'; return $null }
     $cut = (Get-WikiUnixNow) - 30 * 86400
     $out = New-Object System.Collections.Generic.List[string]
+    $trees = New-Object System.Collections.Generic.List[string]
     $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
-    foreach ($b in $script:WikiBaseRefs) { if ($seen.Add($b)) { $out.Add($b) } }
+    for ($i = 0; $i -lt $script:WikiBaseRefs.Length; $i++) {
+        if ($seen.Add($script:WikiBaseRefs[$i])) { $out.Add($script:WikiBaseRefs[$i]); $trees.Add($script:WikiBaseTrees[$i]) }
+    }
     $k = 0
     foreach ($l in (Get-WikiTextLines $r.Out)) {
         $f = $l.Split([char]9)
-        if (($f.Length -lt 3) -or ($f[0].Length -eq 0) -or ($f[2].Length -ne 0) -or $seen.Contains($f[0])) { continue }
+        if (($f.Length -lt 4) -or ($f[0].Length -eq 0) -or ($f[2].Length -ne 0) -or $seen.Contains($f[0])) { continue }
         $t = 0L
         if (-not [long]::TryParse($f[1], [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$t)) { $t = 0L }
         if ($t -lt $cut) { break }
-        [void]$seen.Add($f[0]); $out.Add($f[0]); $k++
+        [void]$seen.Add($f[0]); $out.Add($f[0]); $trees.Add($f[3]); $k++
         if ($k -eq 40) { break }
     }
     $script:WikiCandidates = $out.ToArray()
+    $script:WikiCandidateTrees = $trees.ToArray()
     $script:WikiCandidatesDone = $true
     return ,$script:WikiCandidates
 }
 
 function Test-WikiCopyPath([string]$Path) {
     # _wiki_copy_path_ok
-    if (($Path.Length -eq 0) -or ($Path -cmatch '[\x00-\x1F\x7F]') -or ($Path -cmatch '\A(/|[A-Za-z]:)') -or
-        ($Path -cmatch '\A\.\.(/|\z)') -or ($Path -cmatch '/\.\.(/|\z)')) {
+    $w = '/' + $Path + '/'
+    if (($Path.Length -eq 0) -or ($w.IndexOf('//', $script:WikiOrd) -ge 0) -or ($w.IndexOf('/./', $script:WikiOrd) -ge 0) -or
+        ($w.IndexOf('/../', $script:WikiOrd) -ge 0) -or ($Path -cmatch '[\x00-\x1F\x7F"\\]') -or ($Path -cmatch '\A[A-Za-z]:')) {
         Write-WikiErr ('''' + (ConvertTo-WikiSafe $Path) + ''' is not a path relative to the wiki directory')
         return $false
     }
     return $true
+}
+
+function Test-WikiIsLink([string]$Path) {
+    try { $a = [int](New-Object IO.FileInfo $Path).Attributes } catch { return $false }
+    return (($a -ne -1) -and (($a -band [int][IO.FileAttributes]::ReparsePoint) -ne 0))
+}
+
+function Test-WikiCopyFile([string]$Root, [string]$Rel) {
+    # _wiki_copy_file_ok: <root>/<rel> is a regular file and no part of <rel> is a symbolic link
+    $p = $Root
+    foreach ($c in $Rel.Split([char]'/')) {
+        $p = $p + '/' + $c
+        if (Test-WikiIsLink $p) { return $false }
+    }
+    return (Test-WikiRegularFile $p)
 }
 
 function Get-WikiWorktreeCopies([string]$Rel) {
@@ -425,10 +513,42 @@ function Get-WikiWorktreeCopies([string]$Rel) {
     $out = New-Object System.Collections.Generic.List[string]
     foreach ($l in (Get-WikiTextLines $r.Out)) {
         if (-not $l.StartsWith('worktree ', $script:WikiOrd) -or $l.Length -le 9) { continue }
-        $f = $l.Substring(9) + '/' + $script:WikiTopRel + '/' + $Rel
-        if (Test-WikiRegularFile $f) { $out.Add($f) }
+        $wt = $l.Substring(9)
+        if (Test-WikiCopyFile $wt ($script:WikiTopRel + '/' + $Rel)) { $out.Add($wt + '/' + $script:WikiTopRel + '/' + $Rel) }
     }
     return ,($out.ToArray())
+}
+
+function Get-WikiRefCopies([string]$Rel) {
+    # _wiki_ref_copies: @(ref, blob) pairs for the candidate refs whose tree holds <rel> as a
+    # regular file, from one diff-tree --stdin against the empty tree
+    $pairs = New-Object System.Collections.Generic.List[object]
+    $cands = $script:WikiCandidates
+    $trees = $script:WikiCandidateTrees
+    if ($cands.Length -eq 0) { return ,($pairs.ToArray()) }
+    $want = $script:WikiTopRel + '/' + $Rel
+    $e = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+    if ($trees[0].Length -eq 64) { $e = '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321' }
+    $sb = New-Object System.Text.StringBuilder
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    foreach ($t in $trees) { if ($t -and $seen.Add($t)) { [void]$sb.Append($e).Append(' ').Append($t).Append([char]10) } }
+    $r = Invoke-WikiGitRaw @('diff-tree', '--stdin', '-r', '--raw', '--no-relative', '--', $want) $sb.ToString()
+    if (@($r.Err).Count -gt 0) { Write-WikiGitErr $r }
+    if ($r.ExitCode -ne 0) { Write-WikiErr ('git diff-tree failed (reading the candidate refs'' trees for ' + (ConvertTo-WikiSafe $Rel) + ')'); return $null }
+    $blob = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
+    $cur = ''
+    foreach ($l in $script:WikiUtf8.GetString($r.Out).Split([char]10)) {
+        if ($l -cmatch '\A[0-9a-f]+ ([0-9a-f]+)\z') { $cur = $Matches[1]; continue }
+        if (-not $l.StartsWith(':', $script:WikiOrd)) { continue }
+        $tab = $l.IndexOf([char]9)
+        if (($tab -lt 0) -or -not [string]::Equals($l.Substring($tab + 1), $want, $script:WikiOrd)) { continue }
+        $m = $l.Substring(0, $tab).Split([char]32)
+        if (($m.Length -ge 4) -and ([string]::Equals($m[1], '100644', $script:WikiOrd) -or [string]::Equals($m[1], '100755', $script:WikiOrd))) { $blob[$cur] = $m[3] }
+    }
+    for ($i = 0; $i -lt $cands.Length; $i++) {
+        if ($blob.ContainsKey($trees[$i])) { $pairs.Add([string[]]@($cands[$i], $blob[$trees[$i]])) }
+    }
+    return ,($pairs.ToArray())
 }
 
 function Get-WikiCopySources([string]$Path) {
@@ -437,30 +557,23 @@ function Get-WikiCopySources([string]$Path) {
     if ($null -eq $cands) { return $null }
     $out = New-Object System.Collections.Generic.List[string]
     if (-not $script:WikiTopRel) {
-        $f = $script:WikiDir + '/' + $Path
-        if (Test-WikiRegularFile $f) { $out.Add('worktree' + $script:WikiTab + $f) }
+        if (Test-WikiCopyFile $script:WikiDir $Path) { $out.Add('worktree' + $script:WikiTab + $script:WikiDir + '/' + $Path) }
         return ,($out.ToArray())
     }
     $wts = Get-WikiWorktreeCopies $Path
     if ($null -eq $wts) { return $null }
+    $refs = Get-WikiRefCopies $Path
+    if ($null -eq $refs) { return $null }
     foreach ($f in $wts) { $out.Add('worktree' + $script:WikiTab + $f) }
-    if ($cands.Length -eq 0) { return ,($out.ToArray()) }
-    $sb = New-Object System.Text.StringBuilder
-    foreach ($c in $cands) { [void]$sb.Append($c).Append(':').Append($script:WikiTopRel).Append('/').Append($Path).Append([char]10) }
-    $r = Invoke-WikiGitRaw @('cat-file', '--batch-check=%(objecttype)') $sb.ToString()
-    if (@($r.Err).Count -gt 0) { Write-WikiGitErr $r }
-    if ($r.ExitCode -ne 0) { Write-WikiErr 'git cat-file --batch-check failed'; return $null }
-    $types = $script:WikiUtf8.GetString($r.Out).Split([char]10)
-    for ($i = 0; $i -lt $cands.Length; $i++) {
-        if (($i -lt $types.Length) -and [string]::Equals($types[$i], 'blob', $script:WikiOrd)) { $out.Add('ref' + $script:WikiTab + $cands[$i]) }
-    }
+    foreach ($p in $refs) { $out.Add('ref' + $script:WikiTab + $p[0]) }
     return ,($out.ToArray())
 }
 
-function Add-WikiCopyLines([System.Collections.Generic.List[string]]$Into, [byte[]]$Data, [int]$Start, [int]$Count) {
-    # One copy's lines, as strip_cr reads a file: split at LF, a trailing CR dropped, a leading
-    # UTF-8 BOM dropped (and a first line that holds only it, a CR aside), a last line without LF
-    # kept; NUL read as U+0001 (bash maps it before awk counts the bytes).
+function Get-WikiCopyLines([byte[]]$Data, [int]$Start, [int]$Count) {
+    # One copy's lines, as bash frames them: split at LF, a trailing CR dropped, a leading UTF-8
+    # BOM dropped (and a first line that holds only it, a CR aside), a last line without LF kept;
+    # NUL read as U+0001 (bash maps it before awk counts the bytes).
+    $into = New-Object System.Collections.Generic.List[string]
     $end = $Start + $Count
     $s = $Start
     $first = $true
@@ -481,46 +594,79 @@ function Add-WikiCopyLines([System.Collections.Generic.List[string]]$Into, [byte
             $buf = New-Object byte[] $len
             [Array]::Copy($Data, $a, $buf, 0, $len)
             for ($j = 0; $j -lt $len; $j++) { if ($buf[$j] -eq 0) { $buf[$j] = 1 } }
-            $Into.Add($script:WikiUtf8.GetString($buf))
+            $into.Add($script:WikiUtf8.GetString($buf))
         }
         $s = $next
     }
+    return ,($into.ToArray())
 }
 
-function Get-WikiAllCopies([string]$Path) {
+function Get-WikiCopies([string]$Path) {
+    # wiki_copies_framed: one object per copy (Kind, Where, Lines); $null on failure
     if (-not (Test-WikiCopyPath $Path)) { return $null }
     $cands = Get-WikiCandidateRefs
     if ($null -eq $cands) { return $null }
-    $out = New-Object System.Collections.Generic.List[string]
+    $out = New-Object System.Collections.Generic.List[object]
+    $files = @()
+    $refs = @()
     if (-not $script:WikiTopRel) {
-        $f = $script:WikiDir + '/' + $Path
-        if (Test-WikiRegularFile $f) { $d = [IO.File]::ReadAllBytes($f); Add-WikiCopyLines $out $d 0 $d.Length }
-        return ,($out.ToArray())
+        if (Test-WikiCopyFile $script:WikiDir $Path) { $files = @($script:WikiDir + '/' + $Path) }
+    } else {
+        $files = Get-WikiWorktreeCopies $Path
+        if ($null -eq $files) { return $null }
+        $refs = Get-WikiRefCopies $Path
+        if ($null -eq $refs) { return $null }
     }
-    $wts = Get-WikiWorktreeCopies $Path
-    if ($null -eq $wts) { return $null }
-    foreach ($f in $wts) { $d = [IO.File]::ReadAllBytes($f); Add-WikiCopyLines $out $d 0 $d.Length }
-    if ($cands.Length -eq 0) { return ,($out.ToArray()) }
-    $sb = New-Object System.Text.StringBuilder
-    foreach ($c in $cands) { [void]$sb.Append($c).Append(':').Append($script:WikiTopRel).Append('/').Append($Path).Append([char]10) }
-    $r = Invoke-WikiGitRaw @('cat-file', '--batch=%(objecttype) %(objectsize)') $sb.ToString()
-    if (@($r.Err).Count -gt 0) { Write-WikiGitErr $r }
-    if ($r.ExitCode -ne 0) { Write-WikiErr 'git cat-file --batch failed'; return $null }
-    $data = $r.Out
-    $pos = 0
-    while ($pos -lt $data.Length) {
-        $k = [Array]::IndexOf($data, [byte]10, $pos)
-        if ($k -lt 0) { break }
-        $head = $script:WikiUtf8.GetString($data, $pos, $k - $pos)
-        $pos = $k + 1
-        $m = [regex]::Match($head, '\A([a-z]+) ([0-9]+)\z')
-        if (-not $m.Success) { continue }                   # "<ref>:<path> missing": no content follows
-        $size = [int]$m.Groups[2].Value
-        if ($pos + $size -gt $data.Length) { break }
-        if ([string]::Equals($m.Groups[1].Value, 'blob', $script:WikiOrd)) { Add-WikiCopyLines $out $data $pos $size }
-        $pos += $size + 1
+    foreach ($f in @($files)) {
+        try { $d = [IO.File]::ReadAllBytes($f) }
+        catch { Write-WikiErr 'cannot read the worktree copies (one changed or vanished while it was read)'; return $null }
+        $out.Add([pscustomobject]@{ Kind = 'worktree'; Where = $f; Lines = (Get-WikiCopyLines $d 0 $d.Length) })
+    }
+    if (@($refs).Count -gt 0) {
+        $blobs = New-Object System.Collections.Generic.List[string]
+        $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+        foreach ($p in $refs) { if ($seen.Add($p[1])) { $blobs.Add($p[1]) } }
+        $sb = New-Object System.Text.StringBuilder
+        foreach ($b in $blobs) { [void]$sb.Append($b).Append([char]10) }
+        $r = Invoke-WikiGitRaw @('cat-file', '--batch=%(objecttype) %(objectsize)') $sb.ToString()
+        if (@($r.Err).Count -gt 0) { Write-WikiGitErr $r }
+        if ($r.ExitCode -ne 0) { Write-WikiErr 'git cat-file --batch failed (reading the refs'' copies)'; return $null }
+        $text = New-Object 'System.Collections.Generic.Dictionary[string,string[]]' ([StringComparer]::Ordinal)
+        $miss = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+        $data = $r.Out
+        $pos = 0
+        foreach ($b in $blobs) {
+            if ($pos -ge $data.Length) { [void]$miss.Add($b); continue }
+            $k = [Array]::IndexOf($data, [byte]10, $pos)
+            if ($k -lt 0) { [void]$miss.Add($b); $pos = $data.Length; continue }
+            $head = $script:WikiUtf8.GetString($data, $pos, $k - $pos)
+            $pos = $k + 1
+            $m = [regex]::Match($head, '\A([a-z]+) ([0-9]+)\z')
+            if (-not $m.Success) { [void]$miss.Add($b); continue }      # "<blob> missing": no content follows
+            $size = [int]$m.Groups[2].Value
+            if ($pos + $size -gt $data.Length) { Write-WikiErr 'git cat-file --batch failed (reading the refs'' copies)'; return $null }
+            $text[$b] = Get-WikiCopyLines $data $pos $size
+            $pos += $size + 1
+        }
+        $missed = New-Object System.Collections.Generic.List[string]
+        foreach ($p in $refs) { if ($miss.Contains($p[1])) { $missed.Add($p[0]) } }
+        if ($missed.Count -gt 0) {
+            Write-WikiNotice 'partial-clone' ('this clone is partial (git clone --filter): the copy on ' + [string]::Join(' ', $missed.ToArray()) + ' was never fetched, and the tool never fetches; git fetch, or reading the file once (git show <ref>:<path>), brings it')
+            Write-WikiErr 'cannot read every copy: a blob was never fetched into this partial clone'
+            return $null
+        }
+        foreach ($p in $refs) { $out.Add([pscustomobject]@{ Kind = 'ref'; Where = $p[0]; Lines = $text[$p[1]] }) }
     }
     return ,($out.ToArray())
+}
+
+function Get-WikiAllCopies([string]$Path) {
+    # wiki_all_copies: every line of every copy, in order
+    $copies = Get-WikiCopies $Path
+    if ($null -eq $copies) { return $null }
+    $all = New-Object System.Collections.Generic.List[string]
+    foreach ($c in $copies) { foreach ($l in $c.Lines) { $all.Add($l) } }
+    return ,($all.ToArray())
 }
 
 # --- The subcommand -----------------------------------------------------------------------------
@@ -564,9 +710,10 @@ function Show-WikiBases {
     switch -CaseSensitive ($script:WikiHeadBaseHow) {
         'none' { $why = 'no base' }
         'detached' { $why = 'a detached HEAD: the first base' }
-        'base-checkout' { $why = 'a base checkout: the first base' }
+        'base-checkout' { $why = 'a base checkout of ' + (Get-WikiBaseNameOf $script:WikiHeadSelfBase) + ': the first base' }
         'only' { $why = 'the only base' }
-        'nearest' { $why = 'the nearest base; commits in <base>..HEAD: ' + $script:WikiHeadBaseCounts }
+        'unborn' { $why = 'HEAD has no commit yet: the first base' }
+        'nearest' { $why = 'the nearest base; <base>..HEAD/HEAD..<base>: ' + $script:WikiHeadBaseCounts }
         'uncounted' { $why = 'the first base: commits in <base>..HEAD could not be counted (' + $script:WikiHeadBaseCounts + ')' }
     }
     $name = $script:WikiHeadBaseName
@@ -581,17 +728,21 @@ function Get-WikiDetectLine {
     $r = Invoke-WikiBasesGit @('for-each-ref', '--sort=-committerdate', '--format=%(refname)%09%(objectname)%09%(committerdate:unix)%09%(symref)', 'refs/heads', 'refs/remotes')
     if ($r.ExitCode -ne 0) { Exit-WikiInternal 'git for-each-ref failed (listing the remote refs)' }
     $heads = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    $headt = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     $cref = New-Object System.Collections.Generic.List[string]
     $ctip = New-Object System.Collections.Generic.List[string]
+    $csl = New-Object System.Collections.Generic.List[int]
     $tips = New-Object 'System.Collections.Generic.SortedSet[string]' ([StringComparer]::Ordinal)
     foreach ($l in (Get-WikiTextLines $r.Out)) {
         $f = $l.Split([char]9)
         if ($f.Length -lt 4) { continue }
         if ($f[0].StartsWith('refs/heads/', $script:WikiOrd)) { [void]$heads.Add($f[0].Substring(11)); continue }
+        if (-not $f[0].StartsWith('refs/remotes/', $script:WikiOrd)) { continue }
+        if ($f[3].Length -ne 0) { if ($f[0].EndsWith('/HEAD', $script:WikiOrd)) { [void]$headt.Add($f[3]) }; continue }
         $t = 0L
         if (-not [long]::TryParse($f[2], [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$t)) { $t = 0L }
-        if (-not $f[0].StartsWith('refs/remotes/', $script:WikiOrd) -or ($f[3].Length -ne 0) -or ($t -lt $cut)) { continue }
-        $cref.Add($f[0]); $ctip.Add($f[1]); [void]$tips.Add($f[1])
+        if ($t -lt $cut) { continue }
+        $cref.Add($f[0]); $ctip.Add($f[1]); $csl.Add($f[0].Split([char]'/').Length - 1); [void]$tips.Add($f[1])
     }
     $inw = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     $fp = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
@@ -617,42 +768,58 @@ function Get-WikiDetectLine {
     $taken = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     $picked = New-Object 'System.Collections.Generic.HashSet[int]'
     $order = New-Object System.Collections.Generic.List[int]
-    $cm = @{}
     $bo = 0; $ba = 0
     while ($order.Count -lt 10) {
-        $own = New-Object 'System.Collections.Generic.Dictionary[string,int]' ([StringComparer]::Ordinal)
-        $abv = New-Object 'System.Collections.Generic.Dictionary[string,int]' ([StringComparer]::Ordinal)
+        # seg: the untaken first-parent line from each tip, memoized for this round: all merges,
+        # own merges (that bring in no chosen line), commits that are no merge, commits above the
+        # first merge
+        $mAll = New-Object 'System.Collections.Generic.Dictionary[string,int]' ([StringComparer]::Ordinal)
+        $mOwn = New-Object 'System.Collections.Generic.Dictionary[string,int]' ([StringComparer]::Ordinal)
+        $mNm = New-Object 'System.Collections.Generic.Dictionary[string,int]' ([StringComparer]::Ordinal)
+        $mAb = New-Object 'System.Collections.Generic.Dictionary[string,int]' ([StringComparer]::Ordinal)
         $best = -1
         for ($k = 0; $k -lt $nc; $k++) {
             if ($picked.Contains($k)) { continue }
             $t = $ctip[$k]
             if ((-not $inw.Contains($t)) -or $taken.Contains($t)) { continue }
-            # seg: the untaken first-parent line from t, memoized for this round
             $stk = New-Object System.Collections.Generic.List[string]
             $c = $t
-            while (($null -ne $c) -and $inw.Contains($c) -and (-not $taken.Contains($c)) -and (-not $own.ContainsKey($c))) {
+            while (($null -ne $c) -and $inw.Contains($c) -and (-not $taken.Contains($c)) -and (-not $mAll.ContainsKey($c))) {
                 $stk.Add($c)
                 if ($fp.ContainsKey($c)) { $c = $fp[$c] } else { $c = $null }
             }
-            if (($null -ne $c) -and $own.ContainsKey($c)) { $o = $own[$c]; $a = $abv[$c] } else { $o = 0; $a = 0 }
+            if (($null -ne $c) -and $mAll.ContainsKey($c)) { $o1 = $mAll[$c]; $o2 = $mOwn[$c]; $m1 = $mNm[$c]; $a1 = $mAb[$c] } else { $o1 = 0; $o2 = 0; $m1 = 0; $a1 = 0 }
             for ($j = $stk.Count - 1; $j -ge 0; $j--) {
                 $x = $stk[$j]
-                if ($par[$x].Length -gt 1) { $o++; $a = 0 } else { $a++ }
-                $own[$x] = $o; $abv[$x] = $a
+                $px = $par[$x]
+                if ($px.Length -gt 1) {
+                    $sy = $false
+                    for ($q = 1; $q -lt $px.Length; $q++) { if ($taken.Contains($px[$q])) { $sy = $true } }
+                    $o1++; if (-not $sy) { $o2++ }; $a1 = 0
+                } else { $m1++; $a1++ }
+                $mAll[$x] = $o1; $mOwn[$x] = $o2; $mNm[$x] = $m1; $mAb[$x] = $a1
             }
-            $o = $own[$t]; $a = $abv[$t]
-            if (($best -lt 0) -or ($o -gt $bo) -or (($o -eq $bo) -and (($a -lt $ba) -or (($a -eq $ba) -and ([string]::CompareOrdinal($cref[$k], $cref[$best]) -lt 0))))) { $best = $k; $bo = $o; $ba = $a }
+            if ($mNm[$t] -gt 0) { $o = $mOwn[$t] } else { $o = $mAll[$t] }
+            $a = $mAb[$t]
+            $win = $false
+            if (($best -lt 0) -or ($o -gt $bo)) { $win = $true }
+            elseif (($o -eq $bo) -and ($a -lt $ba)) { $win = $true }
+            elseif (($o -eq $bo) -and ($a -eq $ba)) {
+                # a tie: the ref a remote HEAD names, then fewer "/", then the name
+                $hk = $headt.Contains($cref[$k]); $hb = $headt.Contains($cref[$best])
+                if ($hk -ne $hb) { $win = $hk }
+                elseif ($csl[$k] -ne $csl[$best]) { $win = ($csl[$k] -lt $csl[$best]) }
+                else { $win = ([string]::CompareOrdinal($cref[$k], $cref[$best]) -lt 0) }
+            }
+            if ($win) { $best = $k; $bo = $o; $ba = $a }
         }
         if (($best -lt 0) -or ($bo -lt 10)) { break }
         [void]$picked.Add($best); $order.Add($best)
-        $mine = New-Object System.Collections.Generic.List[string]
         $c = $ctip[$best]
         while (($null -ne $c) -and $inw.Contains($c) -and (-not $taken.Contains($c))) {
             [void]$taken.Add($c)
-            if ($par[$c].Length -gt 1) { $mine.Add($c) }
             if ($fp.ContainsKey($c)) { $c = $fp[$c] } else { $c = $null }
         }
-        $cm[$best] = $mine.ToArray()
     }
     $chosen = $order.Count
     if ($chosen -eq 0) { return '' }
@@ -669,18 +836,14 @@ function Get-WikiDetectLine {
             if (-not $par.ContainsKey($c)) { continue }
             foreach ($p in $par[$c]) { if ($inw.Contains($p) -and $seen.Add($p)) { $q.Enqueue($p) } }
         }
-        $k1 = 0; $k2 = 0
-        for ($j = 0; $j -lt $chosen; $j++) {
-            if ($j -eq $i) { continue }
-            $b = $order[$j]
-            if ($seen.Contains($ctip[$b])) { $k1++ }
-            foreach ($m in $cm[$b]) { if ($seen.Contains($m)) { $k2++ } }
-        }
-        $key1[$i] = $k1; $key2[$i] = $k2
+        $k1 = 0
+        for ($j = 0; $j -lt $chosen; $j++) { if (($j -ne $i) -and $seen.Contains($ctip[$order[$j]])) { $k1++ } }
+        $key1[$i] = $k1
+        if ($headt.Contains($cref[$a])) { $key2[$i] = 1 } else { $key2[$i] = 0 }
     }
     $pos = New-Object System.Collections.Generic.List[int]
     for ($i = 0; $i -lt $chosen; $i++) { $pos.Add($i) }
-    for ($i = 1; $i -lt $chosen; $i++) {          # insertion sort: key1, then key2, descending; stable
+    for ($i = 1; $i -lt $chosen; $i++) {          # insertion sort: key1, then a remote HEAD, descending; stable
         $x = $pos[$i]; $j = $i - 1
         while (($j -ge 0) -and (($key1[$x] -gt $key1[$pos[$j]]) -or (($key1[$x] -eq $key1[$pos[$j]]) -and ($key2[$x] -gt $key2[$pos[$j]])))) {
             $pos[$j + 1] = $pos[$j]; $j--
