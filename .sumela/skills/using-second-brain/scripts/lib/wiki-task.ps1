@@ -3,7 +3,8 @@
 # Dot-sourced by the dispatcher.
 #   - show and list are full twins: the same stdout, stderr and exit code, byte for byte (paths as
 #     git spells them; invalid UTF-8 read with .NET's replacement, which the bash twin's u8fix
-#     follows; Get-WtUnion mirrors _WT_AWK_UNION line for line).
+#     follows; Get-WtViewCore mirrors _WT_AWK_VIEW, Get-WtScan and Get-WtRep _WT_AWK_ENT, line
+#     for line; Get-WtCpCopies _wt_cp_framed; Resolve-WtRecord _wt_resolve).
 #   - Every other command, list --legacy-pending, and any malformed show or list invocation (a
 #     usage error) runs sumela-wiki.sh through Git Bash (Invoke-WikiBash; never bash from PATH on
 #     Windows) [RU-I9]: the writes, their locks and their messages exist once, in bash.
@@ -145,7 +146,7 @@ function Get-WtBytesFields([byte[]]$Data) {
     return $v
 }
 
-# --- The union (_WT_AWK_UNION) -------------------------------------------------------------------
+# --- Entries and the read view (_WT_AWK_ENT, _WT_AWK_VIEW) ---------------------------------------
 
 function Get-WtLetter([string]$Sec) {
     if ($Sec -ceq '## Task Ground Rules') { return 'R' }
@@ -159,190 +160,34 @@ function Get-WtIdOf([string]$S) {
     $t = $S -creplace '\A- (~~)?', ''
     return ($t -creplace '[ ~].*\z', '')
 }
+$script:WtStubRe = New-Object Regex '\A- ~~[RDQN][0-9]+~~'
+$script:WtAgentRe = New-Object Regex ('\A- [RDQN][0-9]+ ' + $script:WtDot + ' [^ ]+ ' + $script:WtDot + ' agent ' + $script:WtDot + ' ')
+$script:WtAgentStRe = New-Object Regex ('\A- ~~[RDQN][0-9]+ ' + $script:WtDot + ' [^ ]+ ' + $script:WtDot + ' agent ' + $script:WtDot + ' ')
+$script:WtScanCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
 
-function Get-WtUnion($Copies, [string]$Key) {
-    # Copies: objects (Kind, Where, Lines), the skeleton first. Returns Lines and Notes (code, text).
-    $notes = New-Object System.Collections.Generic.List[object]
-    $nc = @($Copies).Count
-    $cps = @($Copies)
-    $out = New-Object System.Collections.Generic.List[string]
-    if ($nc -eq 0) { return [pscustomobject]@{ Lines = $out.ToArray(); Notes = $notes } }
-    $keep = New-Object bool[] ($nc)
-    $cr = New-Object string[] ($nc); $ok = New-Object string[] ($nc)
-    for ($c = 0; $c -lt $nc; $c++) {
-        $fm = $false; $sn = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal); $cr[$c] = ''; $ok[$c] = ''
-        $lines = @($cps[$c].Lines)
-        for ($i = 0; $i -lt $lines.Count; $i++) {
-            $s = [string]$lines[$i]
-            if (($i -eq 0) -and ($s -ceq '---')) { $fm = $true; continue }
-            if (-not $fm) { break }
-            if ($s -ceq '---') { break }
-            $j = $s.IndexOf(':')
-            if ($j -ge 0) { $k = $s.Substring(0, $j); $v = $s.Substring($j + 1).TrimStart(' ', [char]9) } else { $k = $s; $v = '' }
-            if (-not $sn.Add($k)) { continue }
-            $v = $v.TrimEnd(' ', [char]9)
-            if ($k -ceq 'created') { $cr[$c] = $v } elseif ($k -ceq 'owner_key') { $ok[$c] = $v }
-        }
-        $keep[$c] = ($c -eq 0) -or (($cr[$c] -ceq $cr[0]) -and ($ok[$c] -ceq $ok[0]))
-        if (-not $keep[$c]) { $notes.Add(@('task-other', ('record ' + $Key + ': the copy in ' + $cps[$c].Kind + ' ' + $cps[$c].Where + ' belongs to another task (its created or owner_key differs); it is left out (task merge keeps both)'))) }
-    }
-    # every entry, copy by copy (the skeleton first)
-    $ents = New-Object System.Collections.Generic.List[object]
-    $idord = New-Object System.Collections.Generic.List[string]; $idseen = @{}
-    $dupord = New-Object System.Collections.Generic.List[string]; $dupseen = @{}
-    $cnt = @{}
-    $brord = New-Object System.Collections.Generic.List[string]; $brseen = @{}
-    $cpbest = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
-    $cpstamp = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
-    $sl = @{}
-    $idseen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
-    $dupseen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
-    $brseen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
-    $cnt = New-Object 'System.Collections.Generic.Dictionary[string,int]' ([StringComparer]::Ordinal)
-    $sl = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
-    for ($c = 0; $c -lt $nc; $c++) {
-        if (-not $keep[$c]) { continue }
-        $sc = ''; $lt = ''; $cb = ''; $got = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
-        foreach ($s in @($cps[$c].Lines)) {
-            $s = [string]$s
-            if ($s.StartsWith('## ', $script:WikiOrd)) { $sc = $s; $lt = Get-WtLetter $s; $cb = ''; continue }
-            if (Test-WtEntry $s $lt) {
-                $e = Get-WtParse $s $lt
-                $e | Add-Member -NotePropertyName Copy -NotePropertyValue $c
-                $ents.Add($e)
-                if ($idseen.Add($e.Id)) { $idord.Add($e.Id) }
-                $ck = [string]$c + [char]28 + $e.Id
-                $x = 0; [void]$cnt.TryGetValue($ck, [ref]$x); $x++; $cnt[$ck] = $x
-                if (($x -eq 2) -and $dupseen.Add($e.Id)) { $dupord.Add($e.Id) }
-                continue
-            }
-            if ($sc -ceq '## Continue Point') {
-                if ($s.StartsWith('### ', $script:WikiOrd)) { $cb = $s.Substring(4); if ($brseen.Add($cb)) { $brord.Add($cb) }; [void]$got.Remove($cb); continue }
-                if ($s.StartsWith('- ', $script:WikiOrd) -and ($cb.Length -gt 0) -and -not $got.Contains($cb)) {
-                    [void]$got.Add($cb)
-                    $stp = ''
-                    if ($script:WtStampRe.IsMatch($s)) { $stp = $s.Substring(2, [Math]::Min(20, $s.Length - 2)) }
-                    $have = $cpstamp.ContainsKey($cb)
-                    if ((-not $have) -or ([string]::CompareOrdinal($stp, $cpstamp[$cb]) -gt 0)) { $cpbest[$cb] = $s; $cpstamp[$cb] = $stp }
-                }
-                continue
-            }
-            if ((($sc -ceq '## Sessions') -or ($sc -ceq '## Close-out')) -and -not ($s -cmatch '\A[ \t]*\z')) {
-                $sk = [string]$c + [char]28 + $sc
-                if (-not $sl.ContainsKey($sk)) { $sl[$sk] = New-Object System.Collections.Generic.List[string] }
-                $sl[$sk].Add($s)
-            }
-        }
-    }
-    # clusters
-    $ncl = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)     # id -> List of identities
-    foreach ($e in $ents) {
-        if ($e.Stub) { continue }
-        if (-not $ncl.ContainsKey($e.Id)) { $ncl[$e.Id] = New-Object System.Collections.Generic.List[string] }
-        $lst = $ncl[$e.Id]; $f = -1
-        for ($k = 0; $k -lt $lst.Count; $k++) { if ($lst[$k] -ceq $e.Ident) { $f = $k; break } }
-        if ($f -lt 0) { $lst.Add($e.Ident); $f = $lst.Count - 1 }
-        $e | Add-Member -NotePropertyName Cl -NotePropertyValue $f
-    }
-    foreach ($e in $ents) {
-        if (-not $e.Stub) { continue }
-        if (-not $ncl.ContainsKey($e.Id)) { $ncl[$e.Id] = New-Object System.Collections.Generic.List[string]; $ncl[$e.Id].Add([string][char]3) }
-        $e | Add-Member -NotePropertyName Cl -NotePropertyValue 0
-    }
-    $srep = @{}; $sstub = @{}; $urep = @{}; $uscore = @{}; $nh = @{}; $hseen = @{}
-    $srep = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
-    $sstub = New-Object 'System.Collections.Generic.Dictionary[string,bool]' ([StringComparer]::Ordinal)
-    $urep = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
-    $uscore = New-Object 'System.Collections.Generic.Dictionary[string,int]' ([StringComparer]::Ordinal)
-    $nh = New-Object 'System.Collections.Generic.Dictionary[string,int]' ([StringComparer]::Ordinal)
-    $hseen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
-    foreach ($e in $ents) {
-        $ik = $e.Id + [char]28 + [string]$e.Cl
-        if ($e.Struck) {
-            if ((-not $srep.ContainsKey($ik)) -or ($sstub[$ik] -and -not $e.Stub)) { $srep[$ik] = $e.Line; $sstub[$ik] = $e.Stub }
-        } else {
-            $sc2 = $e.Score
-            if ((-not $urep.ContainsKey($ik)) -or ($sc2 -gt $uscore[$ik])) { $urep[$ik] = $e.Line; $uscore[$ik] = $sc2 }
-        }
-        if ($e.Home.Length -gt 0) {
-            if ($hseen.Add($ik + [char]28 + $e.Home)) { $x = 0; [void]$nh.TryGetValue($ik, [ref]$x); $nh[$ik] = $x + 1 }
-        }
-    }
-    $rep = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)      # id -> List of lines
-    $dl = New-Object System.Collections.Generic.List[string]; $hl = New-Object System.Collections.Generic.List[string]
-    foreach ($id in $idord) {
-        $lst = New-Object System.Collections.Generic.List[string]
-        $hn = $false
-        for ($k = 0; $k -lt $ncl[$id].Count; $k++) {
-            $ik = $id + [char]28 + [string]$k
-            if ($srep.ContainsKey($ik)) { $lst.Add($srep[$ik]) } else { $lst.Add($urep[$ik]) }
-            $x = 0; [void]$nh.TryGetValue($ik, [ref]$x)
-            if (($x -gt 1) -and -not $hn) { $hn = $true; $hl.Add($id) }
-        }
-        $rep[$id] = $lst
-        if ($ncl[$id].Count -gt 1) { $dl.Add($id) }
-    }
-    if ($dl.Count -gt 0) { $notes.Add(@('task-differ', ('record ' + $Key + ': ' + [string]::Join(', ', $dl.ToArray()) + ' name different entries in different copies; each is shown. Run: task merge --repair ' + $Key))) }
-    if ($dupord.Count -gt 0) { $notes.Add(@('task-dup', ('record ' + $Key + ': ' + [string]::Join(', ', $dupord.ToArray()) + ' appear more than once in one copy (a merge kept both sides); a struck line wins. Run: task merge --repair ' + $Key))) }
-    if ($hl.Count -gt 0) { $notes.Add(@('task-home', ('record ' + $Key + ': the home of ' + [string]::Join(', ', $hl.ToArray()) + ' differs between copies; the promoted one is shown'))) }
-    # the skeleton, with the union in place
-    $u = [pscustomobject]@{ Out = $out; Emitted = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)); Nbk = 0; Mode = ''; L = ''; Sec = '';
-        CpSeen = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)); Pl = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal));
-        IdOrd = $idord; Rep = $rep; BrOrd = $brord; CpBest = $cpbest; Sl = $sl; Keep = $keep; Nc = $nc }
-    $secseen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
-    $curb = ''
-    foreach ($s in @($cps[0].Lines)) {
-        $s = [string]$s
-        if ($s.StartsWith('## ', $script:WikiOrd)) {
-            Close-WtSection $u
-            $u.Sec = $s; $u.L = Get-WtLetter $s; [void]$secseen.Add($s)
-            if ($u.L.Length -gt 0) { $u.Mode = 'entry' } elseif ($s -ceq '## Continue Point') { $u.Mode = 'cp' } elseif (($s -ceq '## Sessions') -or ($s -ceq '## Close-out')) { $u.Mode = 'lines' } else { $u.Mode = '' }
-            $out.Add($s); $u.Nbk = 0; $curb = ''
-            continue
-        }
-        if ($u.Mode.Length -eq 0) { $out.Add($s); continue }
-        if ($s -cmatch '\A[ \t]*\z') { $u.Nbk++; continue }
-        Write-WtBlanks $u
-        if ($u.Mode -ceq 'entry') {
-            if (Test-WtEntry $s $u.L) { $id = Get-WtIdOf $s; if (-not $u.Emitted.Contains($id)) { Add-WtEmit $u $id }; continue }
-            $out.Add($s); continue
-        }
-        if ($u.Mode -ceq 'cp') {
-            if ($s.StartsWith('### ', $script:WikiOrd)) { $curb = $s.Substring(4); [void]$u.CpSeen.Add($curb); $out.Add($s); if ($cpbest.ContainsKey($curb)) { $out.Add($cpbest[$curb]) }; continue }
-            if ($s.StartsWith('- ', $script:WikiOrd) -and ($curb.Length -gt 0)) { continue }
-            $out.Add($s); continue
-        }
-        $out.Add($s); [void]$u.Pl.Add($u.Sec + [char]28 + $s)
-    }
-    Close-WtSection $u
-    foreach ($h in @('## Task Ground Rules', '## Task Decisions', '## Open Questions', '## Agent Notes')) {
-        if ($secseen.Contains($h)) { continue }
-        $L = Get-WtLetter $h; $o = $false
-        foreach ($id in $idord) {
-            if ((-not $u.Emitted.Contains($id)) -and $id.StartsWith($L, $script:WikiOrd)) { if (-not $o) { $out.Add(''); $out.Add($h); $o = $true }; Add-WtEmit $u $id }
-        }
-    }
-    if ((-not $secseen.Contains('## Continue Point')) -and ($brord.Count -gt 0)) { $out.Add(''); $out.Add('## Continue Point'); $u.Mode = 'cp'; $u.Nbk = 0; Close-WtSection $u }
-    foreach ($h in @('## Sessions', '## Close-out')) {
-        if ($secseen.Contains($h)) { continue }
-        $o = $false
-        for ($c = 1; $c -lt $nc; $c++) {
-            if (-not $keep[$c]) { continue }
-            $sk = [string]$c + [char]28 + $h
-            if (-not $sl.ContainsKey($sk)) { continue }
-            foreach ($x in $sl[$sk]) { if ($u.Pl.Add($h + [char]28 + $x)) { if (-not $o) { $out.Add(''); $out.Add($h); $o = $true }; $out.Add($x) } }
-        }
-    }
-    return [pscustomobject]@{ Lines = $out.ToArray(); Notes = $notes }
+function Get-WtHRank([string]$H) {
+    if ($H.Length -eq 0) { return 0 }
+    if ($H -ceq 'task') { return 1 }
+    if ($H -ceq 'session') { return 2 }
+    if ($H.StartsWith('IMP-', $script:WikiOrd)) { return 3 }
+    if ($H -ceq 'wiki candidate (deferred)') { return 4 }
+    if ($H -ceq 'AD candidate (deferred)') { return 5 }
+    if ($H.StartsWith('AD declined ', $script:WikiOrd)) { return 6 }
+    return 7
 }
-function Get-WtParse([string]$S, [string]$L) {
-    # parse(): the entry's ID, strike, stub, identity (date and text: strike, renumbering, ID, <by>
-    # and a decision's home aside), <by>, home and score
-    $e = [pscustomobject]@{ Id = (Get-WtIdOf $S); Struck = $S.StartsWith('- ~~', $script:WikiOrd); Stub = ($S -cmatch '\A- ~~[RDQN][0-9]+~~'); Line = $S; By = ''; Home = ''; Ident = ''; Score = 0 }
+function Get-WtEnt([string]$S, [string]$L) {
+    # parse(): an entry line's ID, strike, stub, <by>, home, text, identity and strike verb
+    $e = @{ Id = (Get-WtIdOf $S); St = $S.StartsWith('- ~~', $script:WikiOrd); Stub = $script:WtStubRe.IsMatch($S); By = ''; Home = ''; Txt = ''; Ident = ''; Verb = '' }
     if ($e.Stub) { return $e }
-    if ($e.Struck) {
+    if ($e.St) {
         $p = $S.LastIndexOf($script:WtTil, [StringComparison]::Ordinal)
-        if ($p -ge 4) { $inner = $S.Substring(4, $p - 4) } elseif ($p -ge 0) { $inner = '' } else { $inner = $S.Substring(4) }
+        if ($p -ge 0) {
+            if ($p -ge 4) { $inner = $S.Substring(4, $p - 4) } else { $inner = '' }
+            $v = $S.Substring($p + $script:WtTil.Length)
+            $m = [regex]::Match($v, '\Asuperseded by D[0-9]+')
+            if ($m.Success) { $e.Verb = $m.Value }
+            else { $m = [regex]::Match($v, '\A(lifted|resolved|pruned)'); if ($m.Success) { $e.Verb = $m.Value } }
+        } else { $inner = $S.Substring(4) }
     } else { $inner = $S.Substring(2) }
     $inner = $inner -creplace ' \(renumbered from [RDQN][0-9]+ on [0-9-]+\)\z', ''
     $inner = $inner -creplace ('\A[RDQN][0-9]+ ' + $script:WtDot + ' '), ''
@@ -354,72 +199,376 @@ function Get-WtParse([string]$S, [string]$L) {
         $p = $rest.LastIndexOf($script:WtArw, [StringComparison]::Ordinal)
         if (($p -ge 0) -and $script:WtHomeRe.IsMatch($rest.Substring($p + 3))) { $e.Home = $rest.Substring($p + 3); $rest = $rest.Substring(0, $p) }
     }
-    $e.Ident = $d + [char]2 + $rest
-    $sc = 0
-    if ($e.By -ceq 'user') { $sc += 4 }
-    if ($e.Home.Length -gt 0) { $sc += 2; if (-not ($e.Home -ceq 'task')) { $sc += 1 } }
-    $e.Score = $sc
+    $e.Txt = $rest; $e.Ident = $d + [char]2 + $rest
     return $e
 }
-function Write-WtBlanks($U) { while ($U.Nbk -gt 0) { $U.Out.Add(''); $U.Nbk-- } }
-function Add-WtEmit($U, [string]$Id) { foreach ($x in $U.Rep[$Id]) { $U.Out.Add($x) }; [void]$U.Emitted.Add($Id) }
-function Close-WtSection($U) {
-    if ($U.Mode -ceq 'entry') {
-        foreach ($id in $U.IdOrd) { if ((-not $U.Emitted.Contains($id)) -and $id.StartsWith($U.L, $script:WikiOrd)) { Add-WtEmit $U $id } }
-        Write-WtBlanks $U
-    } elseif ($U.Mode -ceq 'cp') {
-        Write-WtBlanks $U
-        $new = New-Object System.Collections.Generic.List[string]
-        foreach ($b in $U.BrOrd) { if (-not $U.CpSeen.Contains($b)) { $new.Add($b) } }
-        $arr = $new.ToArray()
-        [Array]::Sort($arr, [StringComparer]::Ordinal)
-        foreach ($b in $arr) { $U.Out.Add('### ' + $b); if ($U.CpBest.ContainsKey($b)) { $U.Out.Add($U.CpBest[$b]) }; $U.Out.Add(''); [void]$U.CpSeen.Add($b) }
-    } elseif ($U.Mode -ceq 'lines') {
-        for ($c = 1; $c -lt $U.Nc; $c++) {
-            if (-not $U.Keep[$c]) { continue }
-            $sk = [string]$c + [char]28 + $U.Sec
-            if (-not $U.Sl.ContainsKey($sk)) { continue }
-            foreach ($x in $U.Sl[$sk]) { if ($U.Pl.Add($U.Sec + [char]28 + $x)) { $U.Out.Add($x) } }
+function New-WtCluster { return @{ Ci = ''; Ct = ''; FL = ''; SL = ''; SlStub = $false; St = $false; Vb = ''; By = ''; Hr = 0; Hm = '' } }
+function Get-WtScan([string[]]$Lines) {
+    # scan() and add(): per ID, one cluster per identity (a stub joins the first); a text read
+    # once more is scanned once
+    $ck = [string]::Join([string][char]10, $Lines)
+    $v = $null
+    if ($script:WtScanCache.TryGetValue($ck, [ref]$v)) { return $v }
+    $sc = @{ Ids = (New-Object System.Collections.Generic.List[string])
+             Cl = (New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal))
+             Cnt = (New-Object 'System.Collections.Generic.Dictionary[string,int]' ([StringComparer]::Ordinal))
+             Lt = (New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)) }
+    $lt = ''
+    foreach ($s in $Lines) {
+        if ($s.StartsWith('## ', $script:WikiOrd)) { $lt = Get-WtLetter $s; continue }
+        if (-not (Test-WtEntry $s $lt)) { continue }
+        $e = Get-WtEnt $s $lt
+        $id = $e.Id
+        if (-not $sc.Cl.ContainsKey($id)) { $sc.Cl[$id] = New-Object System.Collections.Generic.List[object]; $sc.Ids.Add($id); $sc.Lt[$id] = $lt; $sc.Cnt[$id] = 0 }
+        $sc.Cnt[$id] = $sc.Cnt[$id] + 1
+        $cl = $sc.Cl[$id]
+        $f = $null
+        if ($e.Stub) {
+            if ($cl.Count -eq 0) { $f = New-WtCluster; $cl.Add($f) } else { $f = $cl[0] }
+        } else {
+            foreach ($x in $cl) { if (($x.Ci -ceq $e.Ident) -or ($x.Ci.Length -eq 0)) { $f = $x; break } }
+            if ($null -eq $f) { $f = New-WtCluster; $cl.Add($f) }
+            if ($f.Ci.Length -eq 0) { $f.Ci = $e.Ident; $f.Ct = $e.Txt }
         }
-        Write-WtBlanks $U
+        if ($f.FL.Length -eq 0) { $f.FL = $s }
+        if ($e.St) {
+            $f.St = $true
+            if (($f.SL.Length -eq 0) -or ($f.SlStub -and -not $e.Stub)) { $f.SL = $s; $f.SlStub = $e.Stub }
+            if (($f.Vb.Length -eq 0) -and ($e.Verb.Length -gt 0)) { $f.Vb = $e.Verb }
+        }
+        if ($e.By -ceq 'user') { $f.By = 'user' } elseif (($e.By -ceq 'agent') -and ($f.By.Length -eq 0)) { $f.By = 'agent' }
+        $hr = Get-WtHRank $e.Home
+        if ($hr -gt $f.Hr) { $f.Hr = $hr; $f.Hm = $e.Home }
     }
-    $U.Mode = ''
+    $script:WtScanCache[$ck] = $sc
+    return $sc
+}
+function Set-WtBy([string]$S, [bool]$St) {
+    if ($St) { $m = $script:WtAgentStRe.Match($S) } else { $m = $script:WtAgentRe.Match($S) }
+    if (-not $m.Success) { return $S }
+    $tail = 'agent ' + $script:WtDot + ' '
+    return ($m.Value.Substring(0, $m.Value.Length - $tail.Length) + 'user ' + $script:WtDot + ' ' + $S.Substring($m.Length))
+}
+function Set-WtHome([string]$S, [bool]$St, [string]$H) {
+    if ($St) {
+        $p = $S.LastIndexOf($script:WtTil, [StringComparison]::Ordinal)
+        if ($p -lt 0) { return $S }
+        $a = $S.Substring(0, $p); $t = $S.Substring($p)
+    } else { $a = $S; $t = '' }
+    $q = $a.LastIndexOf($script:WtArw, [StringComparison]::Ordinal)
+    if (($q -ge 0) -and $script:WtHomeRe.IsMatch($a.Substring($q + 3))) { $a = $a.Substring(0, $q) }
+    return ($a + $script:WtArw + $H + $t)
+}
+function Get-WtRep($K, [string]$L) {
+    # rep(): the cluster's one line: struck when any line is, the user's <by>, the most promoted home
+    if ($K.St) { $s = $K.SL } else { $s = $K.FL }
+    if ($script:WtStubRe.IsMatch($s)) { return $s }
+    if ($K.By -ceq 'user') { $s = Set-WtBy $s $K.St }
+    if (($L -ceq 'D') -and ($K.Hr -gt 0)) {
+        $e = Get-WtEnt $s $L
+        if ($K.Hr -gt (Get-WtHRank $e.Home)) { $s = Set-WtHome $s $K.St $K.Hm }
+    }
+    return $s
+}
+function Get-WtLabel([string]$Kind, [string]$Where, [string]$Rel) {
+    $w = $Where
+    if ($Kind -ceq 'worktree') {
+        if (($Rel.Length -gt 0) -and ($w.Length -gt $Rel.Length + 1) -and $w.EndsWith('/' + $Rel, $script:WikiOrd)) { $w = $w.Substring(0, $w.Length - $Rel.Length - 1) }
+        return ('worktree ' + $w)
+    }
+    if ($w.StartsWith('refs/heads/', $script:WikiOrd)) { return $w.Substring(11) }
+    if ($w.StartsWith('refs/remotes/', $script:WikiOrd)) { return $w.Substring(13) }
+    return $w
+}
+function Get-WtQuote([string]$S) { return ('"' + $script:WikiUtf8.GetString((Get-WikiUtf8Cut ($script:WikiUtf8.GetBytes($S)) 80)) + '"') }
+function Get-WtCreated([string[]]$Lines) {
+    $fm = $false
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    for ($i = 0; $i -lt $Lines.Length; $i++) {
+        $s = $Lines[$i]
+        if (($i -eq 0) -and ($s -ceq '---')) { $fm = $true; continue }
+        if ((-not $fm) -or ($s -ceq '---')) { break }
+        $j = $s.IndexOf(':')
+        if ($j -ge 0) { $k = $s.Substring(0, $j) } else { $k = $s }
+        if (-not $seen.Add($k)) { continue }
+        if ($k -ceq 'created') {
+            if ($j -ge 0) { $v = $s.Substring($j + 1).TrimStart(' ', [char]9) } else { $v = '' }
+            return $v.TrimEnd(' ', [char]9)
+        }
+    }
+    return ''
 }
 
-# --- The read view (_wt_view) --------------------------------------------------------------------
+function Get-WtViewCore($Cs, [string]$Key, [string]$Rel, [bool]$Local, [bool]$CopiesMode) {
+    # _WT_AWK_VIEW. $Cs: Kind, Where, Upd, Lines; the skeleton first. Returns Lines (the skeleton,
+    # read per D-b), Notes (code, text) and Copies (the show --copies listing).
+    $notes = New-Object System.Collections.Generic.List[object]
+    $out = New-Object System.Collections.Generic.List[string]
+    $nc = @($Cs).Count
+    $res = @{ Lines = [string[]]@(); Notes = $notes; Copies = '' }
+    if ($nc -eq 0) { return $res }
+    $Dt = $script:WtDot
+    $lab = New-Object string[] $nc
+    for ($c = 0; $c -lt $nc; $c++) { $lab[$c] = Get-WtLabel ([string]$Cs[$c].Kind) ([string]$Cs[$c].Where) $Rel }
+    if ($Local) { $which = 'this checkout''s copy' } else { $which = 'the copy shown' }
+    if (-not $Local) { $notes.Add(@('task-newest', ('record ' + $Key + ': this checkout has no copy; showing the copy on ' + $lab[0] + ' (the newest)'))) }
+    $cr = New-Object string[] $nc
+    $same = New-Object bool[] $nc
+    $sc = New-Object object[] $nc
+    for ($c = 0; $c -lt $nc; $c++) {
+        $cr[$c] = Get-WtCreated $Cs[$c].Lines
+        $same[$c] = (($c -eq 0) -or ($cr[$c] -ceq $cr[0]))
+        if ($same[$c]) { $sc[$c] = Get-WtScan $Cs[$c].Lines }
+    }
+    $sk = $sc[0]
+    # the skeleton, one line per entry (D-b)
+    $done = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    $lt = ''
+    foreach ($s in $Cs[0].Lines) {
+        if ($s.StartsWith('## ', $script:WikiOrd)) { $lt = Get-WtLetter $s; $out.Add($s); continue }
+        if (Test-WtEntry $s $lt) {
+            $id = Get-WtIdOf $s
+            if (-not $done.Add($id)) { continue }
+            foreach ($k in $sk.Cl[$id]) { $out.Add((Get-WtRep $k $lt)) }
+            continue
+        }
+        $out.Add($s)
+    }
+    $res.Lines = $out.ToArray()
+    # an ID twice in the skeleton
+    $pl = New-Object System.Collections.Generic.List[string]; $pc = New-Object System.Collections.Generic.List[string]; $dl = New-Object System.Collections.Generic.List[string]
+    foreach ($id in $sk.Ids) {
+        if ($sk.Cnt[$id] -lt 2) { continue }
+        if ($sk.Cl[$id].Count -gt 1) { $dl.Add($id); continue }
+        $k = $sk.Cl[$id][0]
+        $pl.Add($id)
+        $t = $id + ': '
+        if ($k.St) { $t += 'struck' } else { $t += 'in force' }
+        if ($k.By.Length -gt 0) { $t += ', by ' + $k.By }
+        if ($k.Hm.Length -gt 0) { $t += ', home ' + $k.Hm }
+        $pc.Add($t)
+    }
+    if ($pl.Count -gt 0) { $notes.Add(@('task-dup', ('record ' + $Key + ': ' + [string]::Join(', ', $pl.ToArray()) + ' appear more than once in ' + $which + ' (a merge kept both sides); each reads as one entry (' + [string]::Join('; ', $pc.ToArray()) + '). Run: task merge --repair ' + $Key))) }
+    if ($dl.Count -gt 0) { $notes.Add(@('task-dup', ('record ' + $Key + ': ' + [string]::Join(', ', $dl.ToArray()) + ': different entries share one ID in ' + $which + '; each is shown. Run: task merge --repair ' + $Key))) }
+    # copies of another task
+    $no = 0; $ol = ''
+    for ($c = 1; $c -lt $nc; $c++) { if (-not $same[$c]) { $no++; if ($no -le 2) { if ($ol) { $ol += ', ' }; $ol += $lab[$c] } } }
+    if ($no -gt 0) {
+        $t = 'record ' + $Key + ': another task has this key (its created differs) on ' + $ol
+        if ($no -gt 2) { $t += ' and ' + ($no - 2) + ' more' }
+        $notes.Add(@('task-other', ($t + '; it is not compared (task merge keeps both)')))
+    }
+    # what the other copies of this task hold that the skeleton does not: information, never applied
+    $gi = New-Object 'System.Collections.Generic.Dictionary[string,int]' ([StringComparer]::Ordinal)
+    $gt = New-Object System.Collections.Generic.List[string]; $gl = New-Object System.Collections.Generic.List[string]; $gn = New-Object System.Collections.Generic.List[int]
+    $gs = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    $citem = New-Object object[] $nc
+    for ($c = 1; $c -lt $nc; $c++) {
+        $citem[$c] = New-Object System.Collections.Generic.List[string]
+        if (-not $same[$c]) { continue }
+        $cs2 = $sc[$c]
+        $cset = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+        $items = New-Object System.Collections.Generic.List[string]
+        foreach ($id in $cs2.Ids) {
+            $l = $cs2.Lt[$id]
+            foreach ($k in $cs2.Cl[$id]) {
+                if (-not $sk.Cl.ContainsKey($id)) {
+                    if (-not $k.St) {
+                        if ($l -ceq 'Q') { $t = $id + ' open only there' } elseif ($l -ceq 'N') { $t = $id + ' only there' } else { $t = $id + ' in force only there' }
+                        if (($l -ceq 'R') -and ($k.By -ceq 'agent')) { $t += ' (unconfirmed)' }
+                        $items.Add($t + ': ' + (Get-WtQuote $k.Ct))
+                    }
+                    continue
+                }
+                $h = $null
+                foreach ($x in $sk.Cl[$id]) { if (($k.Ci.Length -eq 0) -or ($x.Ci.Length -eq 0) -or ($x.Ci -ceq $k.Ci)) { $h = $x; break } }
+                if ($null -eq $h) { $items.Add($id + ' means something else there: ' + (Get-WtQuote $k.Ct)); continue }
+                if ($h.St) { continue }
+                if ($k.St) {
+                    if ($k.Vb.StartsWith('superseded by ', $script:WikiOrd)) { $items.Add($id + ' superseded there by ' + $k.Vb.Substring(14)) }
+                    elseif ($k.Vb.Length -gt 0) { $items.Add($id + ' ' + $k.Vb + ' there') }
+                    else { $items.Add($id + ' struck there') }
+                    continue
+                }
+                if (($k.By -ceq 'user') -and ($h.By -ceq 'agent')) { $items.Add($id + ' confirmed there') }
+                if (($l -ceq 'D') -and ($k.Hr -gt $h.Hr)) { $items.Add($id + ' homed there as ' + $k.Hm) }
+            }
+        }
+        foreach ($t in $items) {
+            if ($cset.Add($t)) { $citem[$c].Add($t) }
+            if (-not $gi.ContainsKey($t)) { $gi[$t] = $gt.Count; $gt.Add($t); $gl.Add($lab[$c]); $gn.Add(1); [void]$gs.Add([string]($gt.Count - 1) + [char]28 + $lab[$c]); continue }
+            $j = $gi[$t]
+            if ($gs.Add([string]$j + [char]28 + $lab[$c])) { $gn[$j] = $gn[$j] + 1; if ($gn[$j] -le 2) { $gl[$j] = $gl[$j] + ', ' + $lab[$c] } }
+        }
+    }
+    if (-not $CopiesMode) {
+        for ($g = 0; ($g -lt $gt.Count) -and ($g -lt 10); $g++) {
+            $l = $gl[$g]
+            if ($gn[$g] -gt 2) { $l += ' and ' + ($gn[$g] - 2) + ' more' }
+            $notes.Add(@('task-copy', ('on ' + $l + ': ' + $gt[$g])))
+        }
+        if ($gt.Count -gt 10) { $notes.Add(@('task-copy', ('+' + ($gt.Count - 10) + ' more ' + $script:WtDash + ' task show --task ' + $Key + ' --copies'))) }
+        return $res
+    }
+    $sb = New-Object System.Text.StringBuilder
+    $LF = [string][char]10
+    [void]$sb.Append('copies of ' + $Key + ' (the one shown binds; the others are information, never applied):' + $LF)
+    for ($c = 0; $c -lt $nc; $c++) {
+        if (-not $same[$c]) {
+            $x = $cr[$c]; if ($x.Length -eq 0) { $x = '-' }
+            [void]$sb.Append($lab[$c] + ' ' + $Dt + ' another task (created ' + $x + ')' + $LF)
+            continue
+        }
+        $f1 = @{ R = 0; D = 0; Q = 0; N = 0 }; $s1 = @{ R = 0; D = 0; Q = 0; N = 0 }
+        foreach ($id in $sc[$c].Ids) {
+            $l = $sc[$c].Lt[$id]
+            foreach ($k in $sc[$c].Cl[$id]) { if ($k.St) { $s1[$l] = $s1[$l] + 1 } else { $f1[$l] = $f1[$l] + 1 } }
+        }
+        $t = $lab[$c] + ' ' + $Dt + ' updated ' + $Cs[$c].Upd + ' ' + $Dt + ' rules ' + $f1['R'] + ' in force, ' + $s1['R'] + ' lifted ' + $Dt + ' decisions ' + $f1['D'] + ' in force, ' + $s1['D'] + ' superseded ' + $Dt + ' questions ' + $f1['Q'] + ' open, ' + $s1['Q'] + ' resolved ' + $Dt + ' notes ' + $f1['N'] + ' open, ' + $s1['N'] + ' pruned'
+        if ($c -eq 0) { if ($Local) { $t += ' ' + $Dt + ' this checkout''s copy, shown' } else { $t += ' ' + $Dt + ' the newest copy, shown' } }
+        [void]$sb.Append($t + $LF)
+        if ($c -gt 0) { foreach ($x in $citem[$c]) { [void]$sb.Append('  ' + $x + $LF) } }
+    }
+    $res.Copies = $sb.ToString()
+    return $res
+}
 
-function Get-WtView([string]$Key, [string]$LocalFile) {
-    # Sets $script:WtViewN, WtViewKind, WtViewWhere, WtViewUpd and WtViewLines; prints the notices.
-    $copies = Get-WikiCopies ('_tasks/' + $Key + '.md') -All
-    if ($null -eq $copies) { Exit-WikiInternal ('cannot read every copy of ' + $Key + ' (git''s message is above)') }
+# --- The copies of R-2's scope (_wt_cp_framed, _wt_view) ------------------------------------------
+
+function Test-WtBranchName([string]$B) {
+    return (($B -cmatch '\A[A-Za-z0-9._/@+-]+\z') -and -not $B.StartsWith('-', $script:WikiOrd) -and ($B.IndexOf('..', [StringComparison]::Ordinal) -lt 0))
+}
+function Get-WtCpCopies([string]$Key, $Have, $MineLines) {
+    # _wt_cp_framed: the copies on the refs the Continue Point headings name, not read yet. Sets
+    # $script:WtCpRefs (every such ref that exists).
+    $script:WtCpRefs = [string[]]@()
+    $res = New-Object System.Collections.Generic.List[object]
+    if (-not $script:WikiTopRel) { return ,($res.ToArray()) }
+    if (-not (Import-WikiBases)) { Exit-WikiInternal 'cannot read the bases (git''s message is above)' }
+    $names = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    $texts = New-Object System.Collections.Generic.List[object]
+    foreach ($c in @($Have)) { $texts.Add([string[]]@($c.Lines)) }
+    if ($null -ne $MineLines) { $texts.Add([string[]]@($MineLines)) }
+    foreach ($ls in $texts) {
+        $cp = $false
+        foreach ($s in $ls) {
+            if ($s.StartsWith('## ', $script:WikiOrd)) { $cp = ($s -ceq '## Continue Point'); continue }
+            if ($cp -and $s.StartsWith('### ', $script:WikiOrd)) { [void]$names.Add($s.Substring(4)) }
+        }
+    }
+    $pats = New-Object System.Collections.Generic.List[string]
+    $sorted = @($names); [Array]::Sort($sorted, [StringComparer]::Ordinal)
+    foreach ($b in $sorted) {
+        if (-not (Test-WtBranchName $b)) { continue }
+        $pats.Add('refs/heads/' + $b)
+        foreach ($r in $script:WikiRemotes) { if ($r) { $pats.Add('refs/remotes/' + $r + '/' + $b) } }
+    }
+    if ($pats.Count -eq 0) { return ,($res.ToArray()) }
+    $r = Invoke-WikiTopGit (@('for-each-ref', '--format=%(refname)') + $pats.ToArray())
+    if ($r.ExitCode -ne 0) { Write-WikiGitErr $r; Exit-WikiInternal 'git for-each-ref failed (the branches the record names)' }
+    $pset = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    foreach ($p in $pats) { [void]$pset.Add($p) }
+    $cps = New-Object System.Collections.Generic.List[string]
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    foreach ($l in (Get-WikiTextLines $r.Out)) { if ($pset.Contains($l) -and $seen.Add($l)) { $cps.Add($l) } }
+    $script:WtCpRefs = $cps.ToArray()
+    if ($cps.Count -eq 0) { return ,($res.ToArray()) }
+    $framed = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    foreach ($c in @($Have)) { if ([string]$c.Kind -ceq 'ref') { [void]$framed.Add([string]$c.Where) } }
+    $want = New-Object System.Collections.Generic.List[string]
+    foreach ($x in $cps) { if (-not $framed.Contains($x)) { $want.Add($x) } }
+    if ($want.Count -eq 0) { return ,($res.ToArray()) }
+    $sb = New-Object System.Text.StringBuilder
+    foreach ($x in $want) { [void]$sb.Append($x + ':' + $script:WikiTopRel + '/_tasks/' + $Key + '.md').Append([char]10) }
+    $r = Invoke-WikiGitRaw @('cat-file', '--batch-check=%(objectname) %(objecttype)') $sb.ToString()
+    if (@($r.Err).Count -gt 0) { Write-WikiGitErr $r }
+    if ($r.ExitCode -ne 0) { Exit-WikiInternal 'git cat-file failed (the branches the record names)' }
+    $chk = $script:WikiUtf8.GetString($r.Out).Split([char]10)
+    $map = New-Object System.Collections.Generic.List[object]
+    for ($i = 0; $i -lt $want.Count; $i++) {
+        if ($i -ge $chk.Length) { break }
+        $a = $chk[$i].Split(' ')
+        if (($a.Length -ge 2) -and ($a[1] -ceq 'blob')) { $map.Add(@($want[$i], $a[0])) }
+    }
+    if ($map.Count -eq 0) { return ,($res.ToArray()) }
+    $sb = New-Object System.Text.StringBuilder
+    $seenO = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    foreach ($x in $map) { if ($seenO.Add($x[1])) { [void]$sb.Append($x[1]).Append([char]10) } }
+    $r = Invoke-WikiGitRaw @('cat-file', '--batch=%(objectname) %(objecttype) %(objectsize)') $sb.ToString()
+    if (@($r.Err).Count -gt 0) { Write-WikiGitErr $r }
+    if ($r.ExitCode -ne 0) { Exit-WikiInternal 'git cat-file failed (the branches the record names)' }
+    $text = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+    $data = $r.Out; $pos = 0
+    while ($pos -lt $data.Length) {
+        $k = [Array]::IndexOf($data, [byte]10, $pos)
+        if ($k -lt 0) { break }
+        $head = $script:WikiUtf8.GetString($data, $pos, $k - $pos)
+        $pos = $k + 1
+        $m = [regex]::Match($head, '\A([0-9a-f]+) ([a-z]+) ([0-9]+)\z')
+        if (-not $m.Success) {
+            if ($head.EndsWith(' missing', $script:WikiOrd)) { Exit-WikiInternal ('cannot read a copy of ' + $Key + ' on a branch the record names (a blob was never fetched into this partial clone?)') }
+            continue
+        }
+        $size = [int]$m.Groups[3].Value
+        $text[$m.Groups[1].Value] = Get-WikiCopyLines $data $pos ([Math]::Min($size, $data.Length - $pos))
+        $pos += $size + 1
+    }
+    foreach ($x in $map) {
+        $ls = [string[]]@()
+        if ($text.ContainsKey($x[1])) { $ls = [string[]]$text[$x[1]] }
+        $res.Add([pscustomobject]@{ Kind = 'ref'; Where = $x[0]; Lines = $ls })
+    }
+    return ,($res.ToArray())
+}
+
+function Get-WtView([string]$Key, [string]$LocalFile, [bool]$CopiesMode) {
+    # _wt_view: sets $script:WtViewN, WtViewKind, WtViewWhere, WtViewUpd, WtViewLocal, WtViewLines
+    # and WtViewCopies; prints the notices.
+    $path = '_tasks/' + $Key + '.md'
+    $copies = Get-WikiCopies $path
+    if ($null -eq $copies) { Exit-WikiInternal ('cannot read the copies of ' + $Key + ' (git''s message is above)') }
     $list = New-Object System.Collections.Generic.List[object]
     $want = ''
+    $mineLines = $null
     if ($LocalFile) {
         $want = Get-WtAbs $Key
         $found = $false
         foreach ($c in @($copies)) { if (([string]$c.Kind -ceq 'worktree') -and ([string]$c.Where -ceq $want)) { $found = $true; break } }
-        if (-not $found) { $list.Add([pscustomobject]@{ Kind = 'worktree'; Where = $want; Lines = (Read-WtLines $LocalFile) }) }
+        $mineLines = Read-WtLines $LocalFile
+        if (-not $found) { $list.Add([pscustomobject]@{ Kind = 'worktree'; Where = $want; Lines = $mineLines }) }
     }
     foreach ($c in @($copies)) { $list.Add([pscustomobject]@{ Kind = [string]$c.Kind; Where = [string]$c.Where; Lines = [string[]]@($c.Lines) }) }
+    foreach ($x in (Get-WtCpCopies $Key $list.ToArray() $mineLines)) { $list.Add($x) }
+    if ($list.Count -eq 0) {
+        # no copy in the window: every unmerged ref [N9]
+        $copies = Get-WikiCopies $path -All
+        if ($null -eq $copies) { Exit-WikiInternal ('cannot read every copy of ' + $Key + ' (git''s message is above)') }
+        foreach ($c in @($copies)) { $list.Add([pscustomobject]@{ Kind = [string]$c.Kind; Where = [string]$c.Where; Lines = [string[]]@($c.Lines) }) }
+        foreach ($x in (Get-WtCpCopies $Key $list.ToArray() $null)) { $list.Add($x) }
+    }
     $script:WtViewN = $list.Count
+    $script:WtViewLocal = $false
     if ($list.Count -eq 0) { return }
     $mine = -1; $best = -1; $bu = ''
     for ($i = 0; $i -lt $list.Count; $i++) {
         $f = Get-WtFields $list[$i].Lines ''
-        $list[$i] | Add-Member -NotePropertyName Fields -NotePropertyValue $f
+        $list[$i] | Add-Member -NotePropertyName Upd -NotePropertyValue $f.Updated
         if (-not ($f.Fut -ceq '-')) { Write-WikiNotice 'task-future' ('record ' + $Key + ': the copy in ' + $list[$i].Kind + ' ' + $list[$i].Where + ' holds a stamp in the future (' + $f.Fut + '); it is ignored when choosing the newest copy') }
         if ($want -and ($list[$i].Kind -ceq 'worktree') -and ($list[$i].Where -ceq $want) -and ($mine -lt 0)) { $mine = $i }
         if (($best -lt 0) -or ([string]::CompareOrdinal($f.Updated, $bu) -gt 0)) { $best = $i; $bu = $f.Updated }
     }
     $p = $best
-    if ($mine -ge 0) { $p = $mine }
-    $script:WtViewKind = $list[$p].Kind; $script:WtViewWhere = $list[$p].Where; $script:WtViewUpd = $list[$p].Fields.Updated
+    if ($mine -ge 0) { $p = $mine; $script:WtViewLocal = $true }
+    $script:WtViewKind = $list[$p].Kind; $script:WtViewWhere = $list[$p].Where; $script:WtViewUpd = $list[$p].Upd
     $ord = New-Object System.Collections.Generic.List[object]
     $ord.Add($list[$p])
     for ($i = 0; $i -lt $list.Count; $i++) { if ($i -ne $p) { $ord.Add($list[$i]) } }
-    $un = Get-WtUnion $ord.ToArray() $Key
-    $script:WtViewLines = $un.Lines
-    foreach ($n in $un.Notes) { Write-WikiNotice $n[0] $n[1] }
+    $rel = ''
+    if ($script:WikiTopRel) { $rel = $script:WikiTopRel + '/_tasks/' + $Key + '.md' }
+    $v = Get-WtViewCore $ord.ToArray() $Key $rel $script:WtViewLocal $CopiesMode
+    $script:WtViewLines = $v.Lines
+    $script:WtViewCopies = $v.Copies
+    foreach ($n in $v.Notes) { Write-WikiNotice $n[0] $n[1] }
 }
 
 # --- Which record (as _wt_resolve) ---------------------------------------------------------------
@@ -484,35 +633,147 @@ function Write-WtCandidates($Rows, [string]$Me) {
     if ($arr.Length -eq 0) { Write-WikiErrRaw '  (none)' }
 }
 
+function Test-WtLive($X) { return (($X.Status -ceq 'active') -or ($X.Status -ceq 'paused')) }
+
+function Get-WtStackParents($Rows, [string]$Me) {
+    # _wt_stack_parents (rule 1b): the keys of my live records whose Continue Point names another
+    # branch HEAD is stacked on (its tip an ancestor of HEAD and of no base, and of no local branch
+    # a remote base is named after)
+    $par = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    $names = New-Object System.Collections.Generic.List[string]
+    $seenN = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    foreach ($x in $Rows) {
+        if (-not ((Test-WtLive $x) -and $Me -and ($x.Owner -ceq $Me) -and -not ($x.Branches -ceq '-'))) { continue }
+        foreach ($b in $x.Branches.Split(',')) { if ((-not ($b -ceq $script:WtBranch)) -and $seenN.Add($b)) { $names.Add($b) } }
+    }
+    if ($names.Count -eq 0) { return ,$par }
+    $pmap = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
+    $pats = New-Object System.Collections.Generic.List[string]
+    foreach ($b in $names) {
+        if (-not (Test-WtBranchName $b)) { continue }
+        $pats.Add('refs/heads/' + $b); $pmap['refs/heads/' + $b] = $b
+        foreach ($r in $script:WikiRemotes) { if ($r) { $pats.Add('refs/remotes/' + $r + '/' + $b); $pmap['refs/remotes/' + $r + '/' + $b] = $b } }
+    }
+    if ($pats.Count -eq 0) { return ,$par }
+    $bpats = New-Object System.Collections.Generic.List[string]
+    foreach ($base in $script:WikiBaseRefs) {
+        if (-not $base.StartsWith('refs/remotes/', $script:WikiOrd)) { continue }
+        $rb = $base.Substring(13)
+        foreach ($x in $script:WikiRemotes) { if ($x -and $rb.StartsWith($x + '/', $script:WikiOrd) -and ($rb.Length -gt $x.Length + 1)) { $bpats.Add('refs/heads/' + $rb.Substring($x.Length + 1)) } }
+    }
+    $r = Invoke-WikiTopGit (@('for-each-ref', '--format=%(refname)%09%(objectname)') + $pats.ToArray() + $bpats.ToArray())
+    if ($r.ExitCode -ne 0) { Write-WikiGitErr $r; Exit-WikiInternal 'git for-each-ref failed (the branches the records name)' }
+    $bset = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    foreach ($x in $bpats) { [void]$bset.Add($x) }
+    $tips = New-Object System.Collections.Generic.List[object]
+    $bl = New-Object System.Collections.Generic.List[string]
+    foreach ($l in (Get-WikiTextLines $r.Out)) {
+        $t = $l.IndexOf([char]9)
+        if ($t -lt 0) { continue }
+        $ref = $l.Substring(0, $t)
+        if ($pmap.ContainsKey($ref)) { $tips.Add(@($ref, $l.Substring($t + 1))) }
+        if ($bset.Contains($ref)) { $bl.Add($ref) }
+    }
+    if ($tips.Count -eq 0) { return ,$par }
+    $r = Invoke-WikiTopGit (@('rev-list', 'HEAD', '--not') + @($script:WikiBaseRefs) + $bl.ToArray() + @('--'))
+    if ($r.ExitCode -ne 0) { Write-WikiGitErr $r; Exit-WikiInternal 'git rev-list failed (the branches HEAD is stacked on)' }
+    $st = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    foreach ($l in (Get-WikiTextLines $r.Out)) { [void]$st.Add($l) }
+    if ($st.Count -eq 0) { return ,$par }
+    $ok = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    foreach ($x in $tips) { if ($st.Contains($x[1])) { [void]$ok.Add($pmap[$x[0]]) } }
+    foreach ($x in $Rows) {
+        if (-not ((Test-WtLive $x) -and $Me -and ($x.Owner -ceq $Me) -and -not ($x.Branches -ceq '-'))) { continue }
+        foreach ($b in $x.Branches.Split(',')) { if ((-not ($b -ceq $script:WtBranch)) -and $ok.Contains($b)) { [void]$par.Add($x.Name); break } }
+    }
+    return ,$par
+}
+
+function Get-WtOtherPreBranch([string]$Me) {
+    # _wt_other_pre_branch: the untracked, live records of mine with no block in the OTHER worktrees
+    $rows = New-Object System.Collections.Generic.List[object]
+    if ((-not $script:WikiTopRel) -or (-not $Me)) { return ,($rows.ToArray()) }
+    $wl = Invoke-WikiTopGit @('worktree', 'list', '--porcelain')
+    if ($wl.ExitCode -ne 0) { Write-WikiGitErr $wl; Exit-WikiInternal 'git worktree list failed' }
+    $wts = New-Object System.Collections.Generic.List[string]
+    $p = $null
+    foreach ($l in (Get-WikiTextLines $wl.Out)) {
+        if ($l.StartsWith('worktree ', $script:WikiOrd)) { if ($null -ne $p) { $wts.Add($p) }; $p = $l.Substring(9); continue }
+        if ($l -ceq 'bare') { $p = $null }
+    }
+    if ($null -ne $p) { $wts.Add($p) }
+    $dirs = New-Object System.Collections.Generic.List[string]
+    foreach ($wt in $wts) {
+        if ($wt -ceq $script:WikiTop) { continue }
+        $d = $wt + '/' + $script:WikiTopRel + '/_tasks'
+        if (-not [IO.Directory]::Exists($d)) { continue }
+        if ((([int](New-Object IO.DirectoryInfo $d).Attributes) -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+        $dirs.Add($wt)
+    }
+    if ($dirs.Count -eq 0) { return ,($rows.ToArray()) }
+    $res = Invoke-WtGitEach $dirs.ToArray() @('ls-files', '-o', '--', ($script:WikiTopRel + '/_tasks/'))
+    for ($i = 0; $i -lt $dirs.Count; $i++) {
+        $wt = $dirs[$i]
+        if ($res[$i].ExitCode -ne 0) { Write-WikiGitErr $res[$i]; Exit-WikiInternal ('git ls-files failed in ' + (ConvertTo-WikiSafe $wt)) }
+        foreach ($f in (Get-WikiTextLines $res[$i].Out)) {
+            $n = $f.Substring($f.LastIndexOf('/') + 1)
+            if (-not $n.EndsWith('.md', $script:WikiOrd)) { continue }
+            $n = $n.Substring(0, $n.Length - 3)
+            if (-not ($f -ceq ($script:WikiTopRel + '/_tasks/' + $n + '.md'))) { continue }
+            if (-not (Test-WtKey $n)) { continue }
+            $full = $wt + '/' + $f
+            if (-not (Test-WikiRegularFile $full)) { continue }
+            $x = Get-WtFields (Read-WtLines $full) ''
+            if (-not ((Test-WtLive $x) -and ($x.Owner -ceq $Me) -and ($x.NB -eq 0))) { continue }
+            $x | Add-Member -NotePropertyName Name -NotePropertyValue ($n + ' (worktree ' + $wt + ')')
+            $x | Add-Member -NotePropertyName Tracked -NotePropertyValue $false
+            $rows.Add($x)
+        }
+    }
+    return ,($rows.ToArray())
+}
+
+function Join-WtSorted($List) {
+    $a = @($List)
+    [Array]::Sort($a, [StringComparer]::Ordinal)
+    return [string]::Join(', ', [string[]]$a)
+}
+
 function Resolve-WtRecord {
     # _wt_resolve no: sets $script:WtKey and $script:WtFile, or exits 3 with the candidates
     Initialize-WtBranch
     $me = Get-WtMe
     $rows = Get-WtHereRows $script:WtBranch
-    $chg = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
-    if ($script:WtTaskBr -and $script:WikiHeadBase -and $script:WikiTopRel) {
-        $r = Invoke-WikiTopGit @('diff', '--name-only', '--no-renames', ($script:WikiHeadBase + '...HEAD'), '--', ($script:WikiTopRel + '/_tasks/'))
-        if ($r.ExitCode -ne 0) { Write-WikiGitErr $r; Exit-WikiInternal 'git diff failed (the records changed on this branch since its base)' }
-        foreach ($l in (Get-WikiTextLines $r.Out)) { [void]$chg.Add($l) }
-    }
-    $r1 = @(); $r1b = @(); $r2 = @(); $r3 = @()
+    $par = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    if ($script:WtTaskBr -and -not ($script:WikiHeadBaseHow -ceq 'unborn')) { $par = Get-WtStackParents $rows $me }
+    $r1 = @(); $r1b = @(); $r2 = @(); $r3 = @(); $dead = @(); $dk = ''; $ds = ''
     foreach ($x in $rows) {
-        $live = ($x.Status -ceq 'active') -or ($x.Status -ceq 'paused')
+        $live = Test-WtLive $x
         $mine = [bool]$me -and ($x.Owner -ceq $me)
         if ($script:WtBranch -and ($x.HasB -eq 1) -and $live) { $r1 += $x.Name }
-        if ($script:WtTaskBr -and $live -and $mine -and $chg.Contains($script:WikiTopRel + '/_tasks/' + $x.Name + '.md')) { $r1b += $x.Name }
+        if ($script:WtBranch -and ($x.HasB -eq 1) -and -not $live) { $dead += ($x.Name + ' (' + $x.Status + ')'); $dk = $x.Name; $ds = $x.Status }
+        if ($script:WtTaskBr -and $live -and $mine -and $par.Contains($x.Name)) { $r1b += $x.Name }
         if ($script:WtTaskBr -and (-not $x.Tracked) -and $live -and $mine -and ($x.NB -eq 0)) { $r2 += $x.Name }
         if ((-not $script:WtTaskBr) -and (-not $x.Tracked) -and $live -and $mine) { $r3 += $x.Name }
     }
-    $pick = $null; $how = 'none'; $n = ''
+    $pick = $null; $how = 'none'; $n = ''; $l1b = Join-WtSorted $r1b; $l2 = Join-WtSorted $r2
     if ($r1.Count -eq 1) { $pick = $r1[0] }
     elseif ($r1.Count -gt 1) { $how = 'many1'; $n = [string]$r1.Count }
-    elseif ($script:WtTaskBr) {
-        if ($r1b.Count -eq 1) { $pick = $r1b[0] }
-        elseif ($r1b.Count -gt 1) { $how = 'many1b'; $n = [string]::Join(', ', [string[]]$r1b) }
-        elseif ($r2.Count -eq 1) { $pick = $r2[0] }
-        elseif ($r2.Count -gt 1) { $how = 'many2'; $n = [string]$r2.Count }
+    elseif ($script:WtTaskBr -and ($r1b.Count -ge 1)) {
+        # rule 1b yields to a record made before any branch existed, here or in another worktree
+        $other = Get-WtOtherPreBranch $me
+        if ($other.Count -gt 0) {
+            $ol = New-Object System.Collections.Generic.List[string]
+            foreach ($x in $other) { $ol.Add($x.Name) }
+            if ($l2) { $l2 += ', ' }
+            $l2 += [string]::Join(', ', $ol.ToArray())
+            $rows = @($rows) + @($other)
+        }
+        if ($l2) { $how = 'both' }
+        elseif ($r1b.Count -eq 1) { $pick = $r1b[0] }
+        else { $how = 'many1b'; $n = $l1b }
     }
+    elseif ($script:WtTaskBr) { if ($r2.Count -eq 1) { $pick = $r2[0] } elseif ($r2.Count -gt 1) { $how = 'many2'; $n = [string]$r2.Count } }
     else { if ($r3.Count -eq 1) { $pick = $r3[0] } elseif ($r3.Count -gt 1) { $how = 'many3'; $n = [string]$r3.Count } }
     if ($null -ne $pick) {
         $script:WtKey = $pick
@@ -522,8 +783,11 @@ function Resolve-WtRecord {
     if ($script:WtBranch) { $where = 'branch ' + (ConvertTo-WikiSafe $script:WtBranch) } else { $where = 'a detached HEAD' }
     $cands = 'Candidates (key ' + $script:WtDot + ' status ' + $script:WtDot + ' branch ' + $script:WtDot + ' updated):'
     if ($how -ceq 'many1') { Write-WikiErr ('task: which record? ' + $n + ' active or paused records have a Continue Point block for ' + $where + '. Pass --task <key>. ' + $cands) }
-    elseif ($how -ceq 'many1b') { Write-WikiErr ('task: which record? records of yours changed on ' + $where + ' since its base: ' + $n + '. Pass --task <key>. ' + $cands) }
+    elseif ($how -ceq 'both') { Write-WikiErr ('task: which record? ' + $where + ' is stacked on a branch that records of yours continue (' + (ConvertTo-WikiSafe $l1b) + '), and records of yours made before any branch existed have no branch yet (' + (ConvertTo-WikiSafe $l2) + '); either could be this branch''s. Pass --task <key>. ' + $cands) }
+    elseif ($how -ceq 'many1b') { Write-WikiErr ('task: which record? ' + $where + ' is stacked on a branch that records of yours continue: ' + (ConvertTo-WikiSafe $n) + '. Pass --task <key>. ' + $cands) }
     elseif (($how -ceq 'many2') -or ($how -ceq 'many3')) { Write-WikiErr ('task: which record? ' + $n + ' untracked active or paused records of yours are in this checkout. Pass --task <key>. ' + $cands) }
+    elseif ($dead.Count -eq 1) { Write-WikiErr ('task: no active or paused record for ' + $where + ' in this checkout: ' + $dk + ' has this branch''s Continue Point block but is ' + $ds + '. Pass --task ' + $dk + ' to read it (a write with --task ' + $dk + ' reopens it). ' + $cands) }
+    elseif ($dead.Count -gt 1) { Write-WikiErr ('task: no active or paused record for ' + $where + ' in this checkout: the records with this branch''s Continue Point block are closed (' + (Join-WtSorted $dead) + '). Pass --task <key> to read one (a write with --task <key> reopens it). ' + $cands) }
     elseif (-not $me) { Write-WikiErr ('task: no record for ' + $where + ' in this checkout, and sumela.devKey is not set, so no record counts as yours. Pass --task <key> (task list shows the keys), or set the key: git config --local sumela.devKey <key>. ' + $cands) }
     else { Write-WikiErr ('task: no record for ' + $where + ' in this checkout. Pass --task <key> (task list --mine shows yours; task attach --task <key> brings one here), or create one with task new. ' + $cands) }
     Write-WtCandidates $rows $me
@@ -703,13 +967,14 @@ function Invoke-WtShow([string]$Task, [string]$Mode) {
         Resolve-WtRecord
         $file = $script:WtFile
     }
-    Get-WtView $script:WtKey $file
+    Get-WtView $script:WtKey $file ($Mode -ceq 'copies')
     if ($script:WtViewN -eq 0) { Exit-WikiRefuse ('task show: no record ' + $script:WtKey + ' (looked in this checkout, its worktrees, the bases and every unmerged ref)') }
     $rel = Get-WtRel $script:WtKey
+    $rec = [int](Get-WikiBudget 'wiki-record' 'task')
+    if ($Mode -ceq 'copies') { Write-WtCapped $script:WtViewCopies ($rec + 4000) ('read ' + $rel); return 0 }
     if ($file) { $abs = Get-WtAbs $script:WtKey }
     elseif ($script:WtViewKind -ceq 'worktree') { $abs = $script:WtViewWhere }
     else { $abs = $script:WtViewWhere + ':' + $rel }
-    $rec = [int](Get-WikiBudget 'wiki-record' 'task')
     $cut = [DateTime]::UtcNow.AddDays(-7).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
     $text = Get-WtShowText $script:WtViewLines $Mode $script:WtKey $rel $abs (Get-WtToolPath) $cut $script:WtViewUpd
     Write-WtCapped $text ($rec + 4000) ('read ' + $rel)
@@ -995,7 +1260,7 @@ function Invoke-WikiTask([string[]]$Arguments) {
                 $mm = $null
                 switch -CaseSensitive ($x) {
                     '--rules' { $mm = 'rules' } '--decisions' { $mm = 'decisions' } '--open-items' { $mm = 'open' }
-                    '--handoff-block' { $mm = 'handoff' } '--payload' { $mm = 'payload' } '--json' { $mm = 'json' }
+                    '--handoff-block' { $mm = 'handoff' } '--payload' { $mm = 'payload' } '--json' { $mm = 'json' } '--copies' { $mm = 'copies' }
                 }
                 if (($null -eq $mm) -or -not ($mode -ceq 'default')) { $toBash = $true; break }
                 $mode = $mm
