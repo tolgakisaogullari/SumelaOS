@@ -1160,11 +1160,11 @@ All new tool files live under `.sumela/skills/using-second-brain/scripts/`. They
   - `tests/test_wiki_common.sh` and `.ps1`.
 - **Modify:** `scripts/lib/sumela-context-budgets.tsv`: the wiki rows of spec §B.7, plus output caps (`catalog` 16 KB, `entry --list` 8 KB, `entry <ID>` 16 KB, `search` 4 KB, `digest` 8,000 B, `digest --branch` 2,900 B, `--wip`/`--team` 4 KB), plus the record (12,000 B), rules in force (2,000 B; info from 1,500 B) and focus-file (600 B) budgets [RT-13].
 - **Contract:**
-  - **Subcommands:** `digest`, `bases`, `catalog`, `search`, `entry`, `lint`, `task`, `team`, `eol` (`--check` prints `crlf=<n>`, the wiki files checked out with CRLF; `--recheckout` re-checks out the wiki's tracked files and refuses unless `git status --porcelain -- <wiki>` is empty) and `review-tree` (R1-28b) in v0.20.1; `compact`, `resolve-legacy` (v0.20.2). A global `-C <dir>` runs any subcommand against another worktree [RQ-07].
+  - **Subcommands:** `digest`, `bases`, `catalog`, `search`, `entry`, `lint`, `task`, `team`, `eol` (`--check` prints `crlf=<n>`, the wiki files checked out with CRLF; `--recheckout` re-checks out the wiki's tracked CRLF files and refuses, changing nothing, while the wiki has staged changes (`git diff --cached`) or unmerged entries, or a file it would rewrite differs from its index entry beyond its line ends; untracked files never block it, and assume-unchanged or skip-worktree entries are left and named [R1-16 review]: the clean-status gate blocked the files it exists to fix, a CRLF re-save after the LF pin; both modes refuse a wiki outside the install's own work tree) and `review-tree` (R1-28b) in v0.20.1; `compact`, `resolve-legacy` (v0.20.2). A global `-C <dir>` runs any subcommand against another worktree [RQ-07].
   - **Anchoring:** the nearest `.sumela/` above the working directory (or `-C`). It honors `WIKI_PATH` and `SUMELA_SUMMARIES_DIR`. The digest header prints the absolute path of the main checkout's copy of this tool; skills use it once a session leaves the main checkout [RT-10].
   - **Runtime state:** `.sumela/.wiki/` per worktree. Notices go to the state directory.
   - **Budgets** are read from the TSV and the optional consumer-owned `.sumela/context-budgets.local.tsv`. Rows marked `overridable=no` (the digest and current state) refuse an override, with a notice.
-  - **Exit codes:** 0 ok; 1 internal error, as one line `sumela-wiki: <sub> failed to run (<reason>)`; 2 usage; 3 precondition refused.
+  - **Exit codes:** 0 ok; 1 internal error, as one line `sumela-wiki: <sub> failed to run (<reason>)`; 2 usage; 3 precondition refused (nothing changed). [R1-16 review] `eol --recheckout` exits 1 when files remain CRLF after it rewrote others, never 3; when bash itself stops a run, the dispatcher's exit trap still ends the output with the one-line form.
   - **CRLF and verified writes** [RU-C3]: `wiki-common` provides `strip_cr`, LF-only temp-then-rename writes, and the re-read check that R1-19's `write_verified` uses.
   - **Culture** [RU-M2]: the `.ps1` entry point sets the invariant culture first.
 - **Code** (output bounds; every subcommand prints through these):
@@ -1193,6 +1193,7 @@ cap_section() {  # cap_section <file> <cap> <hint>: whole lines that fit, then "
 }
 ```
 
+- [R1-16 review] **What shipped.** The code above is the plan's original, kept for reference. `lib/wiki-common.sh` ships `cap_section` as one awk pass with the same signature and output: the per-line loop above spawns about eight processes a line (0.29 s at a 3,040 B cap on a 300-line file, 1.42 s at 16,000 B on macOS; Git Bash is slower), too slow under R1-18's and R1-21's 2 s gates. It keeps two fixes that a test proved the loop needs: a file within the cap is printed whole (the loop reserved a marker's room after every line), and a last line without a final newline counts (`wc -l` misses it, and the loop dropped it without a marker). It also drops CRs and a leading BOM. `utf8_cut` reads its input as lines with a sentinel byte appended, since records split at `\001` dropped those bytes.
 - **The PowerShell equivalents:**
   - `utf8_cut` works on `[Text.Encoding]::UTF8.GetBytes()`: it backs off over bytes with `($b -band 0xC0) -eq 0x80`, then drops an incomplete lead sequence.
   - `Get-GitBash` returns `<git --exec-path>/../../../bin/bash.exe`, else `<git --exec-path>/../../../usr/bin/bash.exe`. `git --exec-path` is `<install>/mingw64/libexec/git-core` (or the `clangarm64` or `mingw32` equivalent), so two levels up is `<install>/mingw64`, which has no bash [RU-I9]. It refuses with "Git for Windows bash not found; install Git for Windows" and never falls back to `bash` on PATH.
@@ -1339,7 +1340,7 @@ plan: -
 - **Code** (data-correctness core; prototyped under bash 3.2 and BSD awk: a CRLF record gets the rule and comes out LF; a missing heading fails the write; per-branch blocks are replaced and inserted in order; two branches that change different sections and their own blocks merge cleanly in git):
 
 ```bash
-strip_cr() { LC_ALL=C tr -d '\r'; }                        # every reader: a CRLF checkout reads as LF [RU-C3]
+# strip_cr is lib/wiki-common.sh's (stdin when given no file); never redefined here [R1-16 review]
 candidate_refs() {  # the bases, then refs merged into no base and active within 30 days (<=40): ONE for-each-ref [RU-I12]
   local cut; cut="$(( $(date -u +%s) - 30 * 86400 ))"
   git for-each-ref --sort=-committerdate --format='%(refname) %(committerdate:unix)' \
@@ -1359,25 +1360,26 @@ next_id() {  # next_id <R|D|Q|N> <record-rel>: max across every visible copy, pl
     END { print m + 1 }'
 }
 insert_under() {  # insert_under <file> <heading> <line>: append at the section's end; reads CRLF, writes LF [RU-C3]
-  local tmp="$1.sumela-tmp.$$"
-  SUMELA_H="$2" SUMELA_L="$3" LC_ALL=C awk '
-    BEGIN { h = ENVIRON["SUMELA_H"]; l = ENVIRON["SUMELA_L"] }
+  # The new text goes through lib/wiki-common.sh's wiki_write_checked: an exclusive temporary file,
+  # the new line checked before and after the rename [R1-16 review]. WIKI_*: the env-table test
+  # (R1-12) lists every SUMELA_* name read under .sumela/.
+  wiki_write_checked "$1" "$3" < <(WIKI_H="$2" WIKI_L="$3" LC_ALL=C awk '
+    BEGIN { h = ENVIRON["WIKI_H"]; l = ENVIRON["WIKI_L"] }
     { sub(/\r$/, "") }
     $0 == h { ins = 1; print; next }
     ins && /^## / { if (!done) print l; done = 1; for (i = 0; i < nb; i++) print ""; nb = 0; ins = 0; print; next }
     ins && /^[ \t]*$/ { nb++; next }
     ins { for (i = 0; i < nb; i++) print ""; nb = 0; print; next }
     { print }
-    END { if (ins) { if (!done) print l; for (i = 0; i < nb; i++) print "" } }' "$1" > "$tmp" && mv -f "$tmp" "$1"
+    END { if (ins) { if (!done) print l; for (i = 0; i < nb; i++) print "" } }' < "$1")
 }
 write_verified() {  # write_verified <file> <heading> <line>: a write that did not land is an error, never a silent exit 0
-  insert_under "$1" "$2" "$3" && LC_ALL=C grep -qxF -- "$3" "$1" && return 0
-  err "write did not land in $1: the line is missing after the write"; return 1
+  insert_under "$1" "$2" "$3" && return 0          # wiki_write_checked read the line back [R1-16 review]
+  wiki_err "write did not land in $1: the line is missing after the write"; return 1
 }
 set_continue() {  # set_continue <file> <branch> <line>: replace this branch's block in place, else insert it in branch order [RT-06]
-  local tmp="$1.sumela-tmp.$$"
-  SUMELA_B="### $2" SUMELA_L="$3" LC_ALL=C awk '
-    BEGIN { b = ENVIRON["SUMELA_B"]; l = ENVIRON["SUMELA_L"] }
+  wiki_write_checked "$1" "$3" < <(WIKI_B="### $2" WIKI_L="$3" LC_ALL=C awk '
+    BEGIN { b = ENVIRON["WIKI_B"]; l = ENVIRON["WIKI_L"] }
     function emit() { print b; print l; print ""; done = 1 }
     { sub(/\r$/, "") }
     /^## / { if (incp && !done) emit(); incp = ($0 == "## Continue Point"); skip = 0; print; next }
@@ -1386,11 +1388,11 @@ set_continue() {  # set_continue <file> <branch> <line>: replace this branch's b
                       if (!done && $0 > b) emit() }
     skip { if ($0 ~ /^[ \t]*$/) { skip = 0; print }; next }   # drop this branch'"'"'s old line, keep the separator
     { print }
-    END { if (incp && !done) { print b; print l } }' "$1" > "$tmp" && mv -f "$tmp" "$1"
+    END { if (incp && !done) { print b; print l } }' < "$1")
 }
 ```
 
-  - `set_continue` is followed by the same re-read check as `write_verified` (`grep -qxF` of the new line).
+  - `set_continue` writes through `wiki_write_checked` as `insert_under` does, so its new line is checked before and after the rename [R1-16 review].
   - The PowerShell twin reads with `[IO.File]::ReadAllText` and splits on `"\r?\n"`; its `show` output is byte-identical to bash's (`t_ps_show_equals_bash_show`).
 - **Tests** (`tests/test_wiki_tasks.sh`):
   - **`t_q6_continuity`** [RT-01][RQ-08]:
@@ -2636,7 +2638,7 @@ agent: Say in one sentence that it reads this machine's transcripts for this pro
     - `run: bash scripts/sumela-claude-settings.sh --add-rule wiki-digest-bash`;
     - `verify: … --has-rule wiki-digest-bash`, `expect: equals:yes`;
     - `rollback: … --remove-rule wiki-digest-bash`.
-  - **07** an LF re-checkout of the wiki (Windows with `core.autocrlf=true` only; else not-applicable) [RU-C3]: `run: bash .sumela/skills/using-second-brain/scripts/sumela-wiki.sh eol --recheckout` (refuses unless `git status --porcelain -- <wiki>` is empty); `verify: … eol --check`, `expect: equals:crlf=0`.
+  - **07** an LF re-checkout of the wiki (Windows with `core.autocrlf=true` only; else not-applicable) [RU-C3]: `run: bash .sumela/skills/using-second-brain/scripts/sumela-wiki.sh eol --recheckout` (refuses while the wiki has staged changes, unmerged entries, or a file it would rewrite with a real local change [R1-16 review]); `verify: … eol --check`, `expect: equals:crlf=0`.
   - **08** `--save-baseline pre-0.20.2` (canary; `until: 0.20.2`).
 
 ### 5.4 `0.20.2.md`
