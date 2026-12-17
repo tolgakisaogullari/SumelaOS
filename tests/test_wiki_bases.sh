@@ -7,8 +7,10 @@
 #                                             with and without back-merges; a synced feature is not
 #   t_detect_ties_synced_features_release_lines
 #                                             [R1-17 review] a branch at a base's tip never beats the
-#                                             base; a feature kept current by merging main is no base;
-#                                             the trunk before a younger release line
+#                                             base; a feature kept current by merging main is no base,
+#                                             also when it out-counts main (an epic: a second pass,
+#                                             review 2); the trunk before a younger release line; a
+#                                             stale synced branch (the documented limit)
 #   t_detect_nothing_qualifies                stdout empty, the reason on stderr, exit 0
 #   t_fallback_chain                          origin/HEAD, origin/main, origin/master, the local default
 #                                             branch (init.defaultBranch, main, master), none; a missing
@@ -36,7 +38,15 @@
 #                                             missing path; frames no file can forge; symbolic links
 #                                             never read; path checks; an install in a subdirectory
 #   t_copies_fail_when_git_fails              exit 1 and no output when git fails, and in a partial
-#                                             clone, which is never fetched from [R1-17 review]
+#                                             clone, which is never fetched from [R1-17 review]; a tree
+#                                             never fetched (treeless clone), a missing root tree, a
+#                                             missing subtree, a missing blob; an unreadable worktree
+#                                             copy; a copy that changes size while it is read [review 2]
+#   t_copies_all_unmerged_refs                --all [review 2]: a record on the 45th newest unmerged
+#                                             ref, and on one older than 30 days, is found with --all
+#                                             only; the lists are cached apart; wiki_bases_reset clears
+#                                             both; a tree never fetched still fails; wiki_all_copies
+#                                             --distinct prints each ref blob once
 #   t_usage_and_refusals                      exit 2 and 3 cases
 #
 # Every case builds its own throwaway repositories under one temporary directory; the state base
@@ -192,6 +202,17 @@ same "…it is no base: only the trunk is proposed" "0 origin/main" "$RC $OUT"
 if wbf_trunk "$WORK/rel" release > "$WORK/rel.log" 2>&1; then ok "a trunk and a release line cut from it"; else bad "wbf_trunk release: $(tail -3 "$WORK/rel.log")"; fi
 run -C "$WBF_MAIN" bases --detect
 same "both proposed, the trunk (origin/HEAD's target) first" "origin/main origin/release/2.x" "$OUT"
+if wbf_trunk "$WORK/epic" epic > "$WORK/epic.log" 2>&1; then ok "a trunk and an epic kept current (review 2)"; else bad "wbf_trunk epic: $(tail -3 "$WORK/epic.log")"; fi
+same "the epic's first-parent line holds more merges than the trunk's (23 > 20)" "23 20" \
+  "$(git -C "$WBF_MAIN" rev-list --first-parent --merges --count --since=90.days refs/remotes/origin/feature/epic) $(git -C "$WBF_MAIN" rev-list --first-parent --merges --count --since=90.days refs/remotes/origin/main)"
+run -C "$WBF_MAIN" bases --detect
+same "…it is no base: the second pass leaves its merges of main out" "0 origin/main" "$RC $OUT"
+git -C "$WBF_MAIN" symbolic-ref -d refs/remotes/origin/HEAD
+run -C "$WBF_MAIN" bases --detect
+same "…also without origin/HEAD" "0 origin/main" "$RC $OUT"
+if wbf_trunk "$WORK/stale" stale > "$WORK/stale.log" 2>&1; then ok "a trunk and a stale branch synced in the window"; else bad "wbf_trunk stale: $(tail -3 "$WORK/stale.log")"; fi
+run -C "$WBF_MAIN" bases --detect
+same "the documented limit: a stale branch with only merges of main in the window is proposed, first" "origin/feature/legacy origin/main" "$OUT"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_detect_nothing_qualifies"
@@ -288,6 +309,9 @@ same "git-flow with back-merges: a hotfix from main goes to main, though develop
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_base_checkout_uses_first"
+git -C "$F" config --local --unset sumela.baseRefs
+run -C "$F" bases --show
+same "the fallback chain's base checkout names origin/HEAD's target (review 2)" "HEAD: main -> origin/HEAD (a base checkout of origin/HEAD (= origin/main): the first base)" "$(line 4 "$OUT")"
 git -C "$F" config --local sumela.baseRefs "origin/main origin/develop"
 wf_git "$F" worktree add -q "$WORK/wt-dev" develop || bad "a worktree on develop"
 run -C "$WORK/wt-dev" bases --show
@@ -452,6 +476,17 @@ n="$(lib "$SM" wiki_all_copies "$REC" | wc -l | tr -d ' ')"; rc=$?
 t1="$(ms)"
 if [ "$n" -gt 0 ] && [ $((t1 - t0)) -le 2000 ]; then ok "wiki_all_copies of a record in 15 worktrees and 30 refs within 2 s ($((t1 - t0)) ms, $n lines)"
 else bad "wiki_all_copies of a record in 15 worktrees and 30 refs within 2 s ($((t1 - t0)) ms, $n lines)"; fi
+nall="$(lib "$SM" wiki_candidate_refs --all | wc -l | tr -d ' ')"
+t0="$(ms)"
+n="$(lib "$SM" wiki_copy_sources --all "$REC" | wc -l | tr -d ' ')"
+t1="$(ms)"
+if [ "$n" -gt 0 ] && [ $((t1 - t0)) -le 2000 ]; then ok "wiki_copy_sources --all over the $nall refs within 2 s ($((t1 - t0)) ms, $n copies)"
+else bad "wiki_copy_sources --all over the $nall refs within 2 s ($((t1 - t0)) ms, $n copies)"; fi
+t0="$(ms)"
+n="$(lib "$SM" wiki_copies_framed --all "$REC" | wc -l | tr -d ' ')"
+t1="$(ms)"
+if [ "$n" -gt 0 ] && [ $((t1 - t0)) -le 2000 ]; then ok "wiki_copies_framed --all over the $nall refs within 2 s ($((t1 - t0)) ms, $n lines)"
+else bad "wiki_copies_framed --all over the $nall refs within 2 s ($((t1 - t0)) ms, $n lines)"; fi
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_helpers_load_once_no_side_effects"
@@ -605,6 +640,102 @@ has "…with a notice: a partial clone, never fetched" "$(cat "$WORK/pc.err")" "
 if git_at_least 2 44; then
   hasnt "…and no fetch was tried (GIT_NO_LAZY_FETCH)" "$(cat "$WORK/pc.err")" "does not appear to be a git repository"
 else skip "git before 2.44 ignores GIT_NO_LAZY_FETCH: a partial clone would try to fetch"; fi
+
+# A treeless partial clone whose remote is gone: the ref's tree was never fetched [review 2].
+PT="$WORK/tl-src"; mkrepo "$PT" || bad "mkrepo"
+git -C "$PT" checkout -q -b feat && mkdir -p "$PT/$WD/_tasks" && printf -- '- D7 x\n' > "$PT/$WD/_tasks/k.md" &&
+  git -C "$PT" add -A && git -C "$PT" commit -qm f && git -C "$PT" checkout -q main && git -C "$PT" config uploadpack.allowFilter true || bad "the treeless clone's source"
+if git clone -q --filter=tree:0 "$(furl "$PT")" "$WORK/tl" 2> "$WORK/tl.err"; then ok "a treeless partial clone"; else bad "git clone --filter=tree:0: $(cat "$WORK/tl.err")"; fi
+mv "$PT" "$WORK/tl-src-gone"
+for h in wiki_copy_sources wiki_copies_framed wiki_all_copies; do
+  r="$(lib "$WORK/tl" "$h" _tasks/k.md 2> "$WORK/tl.err")"; rc=$?
+  same "a tree never fetched: $h exits 1 and prints nothing (never 'no copy')" "1|" "$rc|$r"
+done
+has "…with the partial-clone notice naming the ref" "$(cat "$WORK/tl.err")" "notice: this clone is partial (git clone --filter): the tree of refs/remotes/origin/feat was never fetched"
+# An ordinary clone with a missing root tree, a missing subtree, a missing blob (loose objects removed).
+X="$WORK/broken"; mkrepo "$X" || bad "mkrepo"
+for b in roottree subtree blob; do
+  git -C "$X" checkout -q -b "$b" main && mkdir -p "$X/$WD/_tasks" && printf 'only %s\n' "$b" > "$X/$WD/_tasks/k.md" &&
+    git -C "$X" add -A && git -C "$X" commit -qm "$b" && git -C "$X" checkout -q main || bad "branch $b"
+done
+rmobj() { rm -f "$X/.git/objects/$(printf '%s' "$1" | cut -c1-2)/$(printf '%s' "$1" | cut -c3-)"; }
+subt="$(git -C "$X" rev-parse "subtree:$WD/_tasks")" blobo="$(git -C "$X" rev-parse "blob:$WD/_tasks/k.md")"
+same "the setup: the objects are loose" yes "$( [ -f "$X/.git/objects/$(printf '%s' "$blobo" | cut -c1-2)/$(printf '%s' "$blobo" | cut -c3-)" ] && echo yes)"
+rmobj "$(git -C "$X" rev-parse 'roottree^{tree}')"
+r="$(lib "$X" wiki_copy_sources _tasks/k.md 2> "$WORK/x.err")"; rc=$?
+same "a missing root tree in an ordinary clone: exit 1, nothing printed" "1|" "$rc|$r"
+has "…naming the ref, no partial-clone notice" "$(cat "$WORK/x.err")" "cannot read the tree of refs/heads/roottree (git's message is above): a missing or damaged object"
+git -C "$X" update-ref -d refs/heads/roottree
+rmobj "$subt"
+r="$(lib "$X" wiki_copy_sources _tasks/k.md 2> "$WORK/x.err")"; rc=$?
+same "a missing subtree: exit 1 (git dies)" "1|" "$rc|$r"
+has "…git's message and the tool's" "$(cat "$WORK/x.err")" "git diff-tree failed"
+git -C "$X" update-ref -d refs/heads/subtree
+rmobj "$blobo"
+same "a missing blob: the sources still list the ref (trees only)" "ref	refs/heads/blob" "$(lib "$X" wiki_copy_sources _tasks/k.md 2>/dev/null)"
+r="$(lib "$X" wiki_all_copies _tasks/k.md 2> "$WORK/x.err")"; rc=$?
+same "…wiki_all_copies: exit 1, nothing printed" "1|" "$rc|$r"
+has "…a missing or damaged blob, no partial-clone notice" "$(cat "$WORK/x.err")" "cannot read the copy on refs/heads/blob: its blob is missing or damaged"
+hasnt "…" "$(cat "$WORK/x.err")" "partial"
+# An unreadable worktree copy; a copy that changes size between wc and cat (a wc that lies).
+printf 'secret\n' > "$F/$WD/_tasks/locked.md"; chmod 000 "$F/$WD/_tasks/locked.md"
+if [ -r "$F/$WD/_tasks/locked.md" ]; then skip "an unreadable worktree copy: this user reads every file (root)"
+else
+  r="$(lib "$F" wiki_all_copies _tasks/locked.md 2> "$WORK/u.err")"; rc=$?
+  same "an unreadable worktree copy: exit 1, nothing printed" "1|" "$rc|$r"
+  same "…the tool's line (the twins print the same)" "sumela-wiki: cannot read a worktree copy (the message above names it)" "$(tail -1 "$WORK/u.err")"
+fi
+chmod 644 "$F/$WD/_tasks/locked.md"; rm -f "$F/$WD/_tasks/locked.md"
+REAL_WC="$(command -v wc)"; WCW="$WORK/wcw"; mkdir -p "$WCW"
+for d in -1 1; do
+  printf '#!/bin/sh
+"%s" "$@" | awk -v d=%s '"'"'NR == 1 { $1 = $1 + d } { print }'"'"'
+' "$REAL_WC" "$d" > "$WCW/wc"; chmod +x "$WCW/wc"
+  r="$(PATH="$WCW:$PATH" lib "$F" wiki_all_copies "$P" 2> "$WORK/w.err")"; rc=$?
+  same "a worktree copy one byte $( [ "$d" = 1 ] && echo shorter || echo longer) than wc said: exit 1, nothing printed" "1|" "$rc|$r"
+  same "…saying it changed size" "sumela-wiki: cannot read the worktree copies: one changed size while it was read (read them again)" "$(tail -1 "$WORK/w.err")"
+done
+same "…and the same copies read whole without the lying wc" 7 "$(lib "$F" wiki_all_copies "$P" | wc -l | tr -d ' ')"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_copies_all_unmerged_refs"
+if wbf_many "$WORK/many" > "$WORK/many.log" 2>&1; then ok "45 unmerged refs and an old one"; else bad "wbf_many: $(tail -3 "$WORK/many.log")"; fi
+MM="$WBF_MAIN" FAR=_tasks/2026-01-01-far.md OLD=_tasks/2026-01-01-old.md
+same "the candidate refs: the base and the 40 newest; with --all, the base and all 46" "41 47" \
+  "$(lib "$MM" wiki_candidate_refs | wc -l | tr -d ' ') $(lib "$MM" wiki_candidate_refs --all | wc -l | tr -d ' ')"
+same "--all: the base first, then newest first, the old ref last" "refs/remotes/origin/main|refs/remotes/origin/topic/01|refs/remotes/origin/old/one" \
+  "$(lib "$MM" wiki_candidate_refs --all | sed -n '1p;2p;$p' | tr '\n' '|' | sed 's/|$//')"
+for h in wiki_copy_sources wiki_copies_framed wiki_all_copies; do
+  same "$h: a record on the 45th newest unmerged ref is not read without --all" "0|" "$(r="$(lib "$MM" "$h" "$FAR")"; echo "$?|$r")"
+done
+same "wiki_copy_sources --all finds it" "ref	refs/remotes/origin/topic/45" "$(lib "$MM" wiki_copy_sources --all "$FAR")"
+same "wiki_copies_framed --all reads it" "$(printf '@\tref\trefs/remotes/origin/topic/45\n|- D9 far')" "$(lib "$MM" wiki_copies_framed --all "$FAR")"
+same "wiki_all_copies --all reads it" "- D9 far" "$(lib "$MM" wiki_all_copies --all "$OLD" | sed 's/D4 old/D9 far/')"
+same "a record on a ref older than 30 days: only with --all" "|ref	refs/remotes/origin/old/one" "$(lib "$MM" wiki_copy_sources "$OLD")|$(lib "$MM" wiki_copy_sources --all "$OLD")"
+r="$(lib "$MM" eval 'wiki_candidate_refs_load; wiki_candidate_refs_load --all
+  a="$(printf "%s\n" "$WIKI_CANDIDATES" | wc -l | tr -d " ")"; b="$(printf "%s\n" "$WIKI_CANDIDATES_ALL" | wc -l | tr -d " ")"
+  wiki_bases_reset; printf "%s %s %s %s|%s" "$a" "$b" "$WIKI_CANDIDATES_DONE" "$WIKI_CANDIDATES_ALL_DONE" "$WIKI_CANDIDATES_ALL"')"
+same "the two lists are cached apart; wiki_bases_reset clears both" "41 47 false false|" "$r"
+for h in wiki_copy_sources wiki_copies_framed wiki_all_copies; do
+  r="$(lib "$WORK/tl" "$h" --all _tasks/k.md 2> "$WORK/tl.err")"; rc=$?
+  same "--all keeps the failure contract: a tree never fetched, $h exits 1 and prints nothing" "1|" "$rc|$r"
+done
+same "--all with a bad path: exit 1" 1 "$(lib "$MM" wiki_copy_sources --all "../x" > /dev/null 2>&1; echo $?)"
+# --distinct: the same blob on the base and five refs, another on a sixth.
+DD="$WORK/dist"; mkrepo "$DD" || bad "mkrepo"
+mkdir -p "$DD/$WD/_tasks" && printf 'D1 same\nD2 same\n' > "$DD/$WD/_tasks/r.md" && git -C "$DD" add -A && git -C "$DD" commit -qm r &&
+  git -C "$DD" update-ref refs/remotes/origin/main main || bad "the record on the base"
+for i in 1 2 3 4 5; do
+  git -C "$DD" update-ref "refs/remotes/origin/s$i" "$(git -C "$DD" commit-tree -p main -m "s$i" "$(git -C "$DD" rev-parse 'main^{tree}')")"
+done
+put_blob "$DD" refs/remotes/origin/s5 "$WD/_tasks/keep.md" 'x\n' && git -C "$DD" update-ref refs/remotes/origin/s6 refs/remotes/origin/s5 &&
+  put_blob "$DD" refs/remotes/origin/s6 "$WD/_tasks/r.md" 'D1 same\nD3 other\n' || bad "the refs"
+same "without --distinct: the worktree copy and seven ref copies" 16 "$(lib "$DD" wiki_all_copies _tasks/r.md | wc -l | tr -d ' ')"
+same "--distinct: the worktree copy, the shared blob once (the base's, first), the other blob" \
+  "$(printf 'D1 same\nD2 same\nD1 same\nD2 same\nD1 same\nD3 other')" "$(lib "$DD" wiki_all_copies --distinct _tasks/r.md)"
+same "…--distinct --all and --all --distinct alike" "$(lib "$DD" wiki_all_copies --distinct _tasks/r.md)|$(lib "$DD" wiki_all_copies --distinct _tasks/r.md)" \
+  "$(lib "$DD" wiki_all_copies --distinct --all _tasks/r.md)|$(lib "$DD" wiki_all_copies --all --distinct _tasks/r.md)"
+same "…the framed reader is unchanged (every ref framed)" 8 "$(lib "$DD" wiki_copies_framed _tasks/r.md | LC_ALL=C grep -c '^@')"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_usage_and_refusals"

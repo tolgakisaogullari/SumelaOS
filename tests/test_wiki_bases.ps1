@@ -8,15 +8,20 @@
 #                                             from origin/<base>, detached, unborn, a shallow clone,
 #                                             GIT_CONFIG in the environment
 #   t_ps_detect_equals_bash_detect            git-flow with and without back-merges, branches at the
-#                                             bases' tips, a synced feature, a release line, nothing
-#                                             to propose, the scale fixture with 12 more merge targets
+#                                             bases' tips, a synced feature, an epic that out-counts
+#                                             main, a stale synced branch, a release line, nothing to
+#                                             propose, the scale fixture with 12 more merge targets
 #   t_ps_helpers_equal_bash_helpers           Import-WikiBases, Find-WikiHeadBase, Get-WikiHeadBase,
 #                                             Get-WikiCandidateRefs, Get-WikiCopySources, Get-WikiCopies
 #                                             (framed as bash frames) and Get-WikiAllCopies print what
 #                                             the bash helpers print (CRLF, BOM, NUL in a blob and a
 #                                             file, no final newline, a tree, a forged frame, an empty
 #                                             copy, links, a missing copy, an install in a subdirectory)
-#   t_ps_helpers_fail_as_bash                 git failing, a partial clone: $null, the same messages
+#   t_ps_copies_all_and_distinct              -All finds a record beyond the 40 newest or 30 days;
+#                                             -Distinct prints each ref blob once (review 2)
+#   t_ps_helpers_fail_as_bash                 git failing, a partial clone (a blob, a tree never
+#                                             fetched), a missing root tree, subtree and blob, an
+#                                             unreadable worktree copy: $null, the same messages
 #   t_ps_ahead_behind_fallback                a git that rejects %(ahead-behind:...) (outside Windows:
 #                                             a script named git first on PATH)
 #   t_ps_write_runs_through_bash              --write delegates and changes the config
@@ -185,6 +190,7 @@ try {
     $r = Invoke-BashText ('. "' + $lib + '/wiki-scale-fixture.sh"; . "' + $lib + '/wiki-bases-fixture.sh"' + $LF +
         'w="' + $w + '"; m="$w/fx/main"' + $LF +
         'wbf_gitflow "$w/gfy" yes && wbf_gitflow "$w/gfn" no && wbf_trunk "$w/syn" synced && wbf_trunk "$w/rel" release && wf_build "$w/fx" &&' + $LF +
+        'wbf_trunk "$w/epic" epic && wbf_trunk "$w/stale" stale && wbf_many "$w/many" &&' + $LF +
         'wsf_build "$w/sc" && wbf_lines "$w/sc/main" 12 11 60 || exit 1' + $LF +
         'wf_git "$m" worktree add -q -b feature/stack "$w/fx/wt-stack" feature/beta-export &&' + $LF +
         'wf_write "$w/fx/wt-stack/src/stack.txt" stack && wf_commit "$w/fx/wt-stack" "feat: stacked" &&' + $LF +
@@ -210,7 +216,8 @@ try {
 
     # ------------------------------------------------------------------------------------------
     Write-Host '== t_ps_show_equals_bash_show'
-    [void](Compare-Twins 'no configuration: the fallback chain' @('-C', $F, 'bases', '--show') $null)
+    $s = Compare-Twins 'no configuration: the fallback chain' @('-C', $F, 'bases', '--show') $null
+    Same '...its base checkout names origin/HEAD''s target' 'HEAD: main -> origin/HEAD (a base checkout of origin/HEAD (= origin/main): the first base)' (Show-Line $s.Out 4)
     [void](Compare-Twins 'a worktree, one base' @('-C', (Join-Path $work 'fx/wt-beta'), 'bases', '--show') $null)
     [void](tgit -C $F config --local sumela.baseRefs 'origin/main origin/develop')
     foreach ($d in @('main', 'wt-beta', 'wt-gamma', 'wt-stack', 'wt-dev', 'wt-det', 'wt-sw', 'wt-wa')) {
@@ -274,6 +281,13 @@ try {
     Same '...is no base' ('origin/main' + $LF) $s.Out
     $s = Compare-Twins 'a release line cut from the trunk' @('-C', (Join-Path $work 'rel/main'), 'bases', '--detect') $null
     Same '...the trunk first' ('origin/main origin/release/2.x' + $LF) $s.Out
+    $s = Compare-Twins 'an epic that out-counts main by merging it' @('-C', (Join-Path $work 'epic/main'), 'bases', '--detect') $null
+    Same '...is no base (a second pass)' ('origin/main' + $LF) $s.Out
+    [void](tgit -C (Join-Path $work 'epic/main') symbolic-ref -d refs/remotes/origin/HEAD)
+    $s = Compare-Twins '...also without origin/HEAD' @('-C', (Join-Path $work 'epic/main'), 'bases', '--detect') $null
+    Same '...still main alone' ('origin/main' + $LF) $s.Out
+    $s = Compare-Twins 'a stale synced branch (the documented limit)' @('-C', (Join-Path $work 'stale/main'), 'bases', '--detect') $null
+    Same '...is proposed, first' ('origin/feature/legacy origin/main' + $LF) $s.Out
     [void](Compare-Twins 'nothing qualifies: the same message' @('-C', $F, 'bases', '--detect') $null)
     [void](Compare-Twins 'a shallow clone' @('-C', $sh, 'bases', '--detect') $null)
     $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -322,11 +336,12 @@ try {
         'printf "refs=%s\nnames=%s\nfirst=%s\nsource=%s\nremotes=%s\n" "$BASE_REFS" "$BASE_NAMES" "$FIRST_BASE" "$BASE_SOURCE" "$(printf "%s" "$WIKI_REMOTES" | tr "\n" " ")"' + $LF +
         'wiki_head_base_find || exit 1' + $LF +
         'printf "head=%s|%s|%s|%s|%s|%s|%s|%s\n" "$HEAD_BASE" "$HEAD_BASE_NAME" "$HEAD_BASE_HOW" "$HEAD_ON_BASE" "$HEAD_SELF_BASE" "$HEAD_REF" "$HEAD_BASE_COUNTS" "$(wiki_head_base)"' + $LF +
-        'echo candidates:; wiki_candidate_refs || exit 1' + $LF +
-        'echo sources:; wiki_copy_sources "$2" || exit 1' + $LF +
-        'echo framed:; wiki_copies_framed "$2" || exit 1' + $LF +
-        'echo copies:; wiki_all_copies "$2" || exit 1'
-    $dumpPs = 'param([string]$Dir, [string]$Rel)' + $LF +
+        'A=""; X=""; case "${3:-}" in *all*) A=--all ;; esac; case "${3:-}" in *distinct*) X=--distinct ;; esac' + $LF +
+        'echo candidates:; wiki_candidate_refs $A || exit 1' + $LF +
+        'echo sources:; wiki_copy_sources $A "$2" || exit 1' + $LF +
+        'echo framed:; wiki_copies_framed $A "$2" || exit 1' + $LF +
+        'echo copies:; wiki_all_copies $X $A "$2" || exit 1'
+    $dumpPs = 'param([string]$Dir, [string]$Rel, [string]$Mode)' + $LF +
         '$ErrorActionPreference = ''Stop''' + $LF + 'Set-StrictMode -Version Latest' + $LF +
         '$script:WikiToolDir = ''' + $toolDir + '''' + $LF + '$script:WikiToolRoot = ''' + $repoRoot + '''' + $LF + '$script:WikiSub = ''test''' + $LF +
         '. (Join-Path $script:WikiToolDir ''lib/wiki-common.ps1'')' + $LF + '. (Join-Path $script:WikiToolDir ''lib/wiki-bases.ps1'')' + $LF +
@@ -339,20 +354,21 @@ try {
         '$on = ''false''; if ($script:WikiHeadOnBase) { $on = ''true'' }' + $LF +
         '$hb = Get-WikiHeadBase; if ($null -eq $hb) { $hb = '''' }' + $LF +
         '$o += ''head='' + $script:WikiHeadBase + ''|'' + $script:WikiHeadBaseName + ''|'' + $script:WikiHeadBaseHow + ''|'' + $on + ''|'' + $script:WikiHeadSelfBase + ''|'' + $script:WikiHeadRef + ''|'' + $script:WikiHeadBaseCounts + ''|'' + $hb + "`n"' + $LF +
-        '$o += "candidates:`n"; $c = Get-WikiCandidateRefs; if ($null -eq $c) { Write-WikiOut $o; exit 1 }' + $LF +
+        '$modeAll = ($Mode.IndexOf(''all'', [StringComparison]::Ordinal) -ge 0); $modeDistinct = ($Mode.IndexOf(''distinct'', [StringComparison]::Ordinal) -ge 0)' + $LF +
+        '$o += "candidates:`n"; $c = Get-WikiCandidateRefs -All:$modeAll; if ($null -eq $c) { Write-WikiOut $o; exit 1 }' + $LF +
         'foreach ($x in $c) { $o += $x + "`n" }' + $LF +
-        '$o += "sources:`n"; $s = Get-WikiCopySources $Rel; if ($null -eq $s) { Write-WikiOut $o; exit 1 }' + $LF +
+        '$o += "sources:`n"; $s = Get-WikiCopySources $Rel -All:$modeAll; if ($null -eq $s) { Write-WikiOut $o; exit 1 }' + $LF +
         'foreach ($x in $s) { $o += $x + "`n" }' + $LF +
-        '$o += "framed:`n"; $f = Get-WikiCopies $Rel; if ($null -eq $f) { Write-WikiOut $o; exit 1 }' + $LF +
+        '$o += "framed:`n"; $f = Get-WikiCopies $Rel -All:$modeAll; if ($null -eq $f) { Write-WikiOut $o; exit 1 }' + $LF +
         'foreach ($x in $f) { $o += ''@'' + "`t" + $x.Kind + "`t" + $x.Where + "`n"; foreach ($l in $x.Lines) { $o += ''|'' + $l + "`n" } }' + $LF +
-        '$o += "copies:`n"; $a = Get-WikiAllCopies $Rel; if ($null -eq $a) { Write-WikiOut $o; exit 1 }' + $LF +
+        '$o += "copies:`n"; $a = Get-WikiAllCopies $Rel -All:$modeAll -Distinct:$modeDistinct; if ($null -eq $a) { Write-WikiOut $o; exit 1 }' + $LF +
         'foreach ($x in $a) { $o += $x + "`n" }' + $LF +
         'Write-WikiOut $o' + $LF
     $fSh = Join-Path $work 'dump.sh'; Write-Text $fSh ('set -u' + $LF + $dumpSh + $LF)
     $fPs = Join-Path $work 'dump.ps1'; Write-Text $fPs $dumpPs
-    function Compare-Dump([string]$label, [string]$dir, [string]$path, [hashtable]$envs) {
-        $s = Invoke-Child $bash @((P $fSh), (P $dir), $path) $work $envs
-        $p = Invoke-Child $hostExe @('-NoProfile', '-File', $fPs, $dir, $path) $work $envs
+    function Compare-Dump([string]$label, [string]$dir, [string]$path, [hashtable]$envs, [string]$mode = '') {
+        $s = Invoke-Child $bash @((P $fSh), (P $dir), $path, $mode) $work $envs
+        $p = Invoke-Child $hostExe @('-NoProfile', '-File', $fPs, $dir, $path, $mode) $work $envs
         if ([string]::Equals($s.Out, $p.Out, [StringComparison]::Ordinal) -and ($s.Code -eq $p.Code) -and [string]::Equals($s.Err, $p.Err, [StringComparison]::Ordinal)) {
             Ok ($label + ' (exit ' + $s.Code + ')')
         } else { Bad ($label + (Show-Diff $s $p)) }
@@ -372,6 +388,28 @@ try {
     $r = Invoke-PsText ('Initialize-WikiAnchor ''' + $F + '''' + $LF + '$c = Get-WikiCopies ''_tasks/forge.md''' + $LF +
         'Write-WikiOut ([string]$c.Count + '' '' + $c[0].Kind + '' '' + $c[0].Lines.Count + '' '' + $c[1].Kind + '' '' + $c[1].Lines.Count + "`n")')
     Same 'Get-WikiCopies: objects with Kind, Where and Lines (an empty copy has no line)' ('2 worktree 2 worktree 0' + $LF) $r.Out
+
+    # ------------------------------------------------------------------------------------------
+    Write-Host '== t_ps_copies_all_and_distinct'
+    $mm = Join-Path $work 'many/main'
+    $s = Compare-Dump 'a record on the 45th newest unmerged ref, without -All' $mm '_tasks/2026-01-01-far.md' $null ''
+    Has '...not read' $s.Out ('sources:' + $LF + 'framed:' + $LF + 'copies:' + $LF)
+    $s = Compare-Dump '...with -All: found and read' $mm '_tasks/2026-01-01-far.md' $null 'all'
+    Has '...the ref' $s.Out ('sources:' + $LF + 'ref' + [char]9 + 'refs/remotes/origin/topic/45' + $LF)
+    $s = Compare-Dump 'a record on a ref older than 30 days, with -All' $mm '_tasks/2026-01-01-old.md' $null 'all'
+    Has '...read' $s.Out ('copies:' + $LF + '- D4 old' + $LF)
+    $r = Invoke-BashText ('d="' + $w + '/dist"; mkdir -p "$d/.sumela" "$d/' + $wd + '/_tasks" && git init -q -b main "$d" && printf "0.20.0\n" > "$d/.sumela/VERSION" &&' + $LF +
+        'printf "D1 same\nD2 same\n" > "$d/' + $wd + '/_tasks/r.md" && git -C "$d" add -A && git -C "$d" commit -qm r && git -C "$d" update-ref refs/remotes/origin/main main &&' + $LF +
+        'for i in 1 2 3 4 5; do git -C "$d" update-ref "refs/remotes/origin/s$i" "$(git -C "$d" commit-tree -p main -m "s$i" "$(git -C "$d" rev-parse "main^{tree}")")" || exit 1; done &&' + $LF +
+        'b="$(printf "D1 same\nD3 other\n" | git -C "$d" hash-object -w --stdin)" && rm -f "' + $w + '/didx" && GIT_INDEX_FILE="' + $w + '/didx" git -C "$d" read-tree main &&' + $LF +
+        'GIT_INDEX_FILE="' + $w + '/didx" git -C "$d" update-index --add --cacheinfo "100644,$b,' + $wd + '/_tasks/r.md" && t="$(GIT_INDEX_FILE="' + $w + '/didx" git -C "$d" write-tree)" &&' + $LF +
+        'git -C "$d" update-ref refs/remotes/origin/s6 "$(git -C "$d" commit-tree -p refs/remotes/origin/s5 -m s6 "$t")"')
+    if ($r.Code -ne 0) { Bad ('the repository for -Distinct: ' + $r.Err) }
+    $dd = Join-Path $work 'dist'
+    $s = Compare-Dump 'the same blob on six refs, another on one: without -Distinct' $dd '_tasks/r.md' $null ''
+    $s = Compare-Dump '...with -Distinct' $dd '_tasks/r.md' $null 'distinct'
+    Has '...the worktree copy, the shared blob once, the other' $s.Out ('copies:' + $LF + 'D1 same' + $LF + 'D2 same' + $LF + 'D1 same' + $LF + 'D2 same' + $LF + 'D1 same' + $LF + 'D3 other' + $LF)
+    [void](Compare-Dump '...with -All -Distinct' $dd '_tasks/r.md' $null 'all-distinct')
 
     # ------------------------------------------------------------------------------------------
     Write-Host '== t_ps_helpers_fail_as_bash'
@@ -399,6 +437,49 @@ try {
         $s = Compare-Dump 'a partial clone: the same notice, exit 1' (Join-Path $work 'pc') '_tasks/k.md' $null
         Has '...the notice' $s.Err 'notice: this clone is partial (git clone --filter)'
     }
+    # A treeless clone whose remote is gone: the ref's tree was never fetched (review 2).
+    $r = Invoke-BashText ('s="' + $w + '/tl-src"; mkdir -p "$s/.sumela" "$s/' + $wd + '/_tasks" && git init -q -b main "$s" && printf "0.20.0\n" > "$s/.sumela/VERSION" &&' + $LF +
+        'printf "log\n" > "$s/' + $wd + '/_LOG.md" && git -C "$s" add -A && git -C "$s" commit -qm init && git -C "$s" checkout -q -b feat &&' + $LF +
+        'printf -- "- D7 x\n" > "$s/' + $wd + '/_tasks/k.md" && git -C "$s" add -A && git -C "$s" commit -qm f && git -C "$s" checkout -q main &&' + $LF +
+        'git -C "$s" config uploadpack.allowFilter true && u="file://$s" && case "$(uname -s)" in MINGW*|MSYS*) u="file:///$(cygpath -m "$s")" ;; esac &&' + $LF +
+        'git clone -q --filter=tree:0 "$u" "' + $w + '/tl" && mv "$s" "' + $w + '/tl-gone"')
+    if ($r.Code -ne 0) { Bad ('the treeless clone: ' + $r.Err) }
+    else {
+        $s = Compare-Dump 'a tree never fetched: the same notice, exit 1 (never "no copy")' (Join-Path $work 'tl') '_tasks/k.md' $null
+        Same '...exit 1' 1 $s.Code
+        $s = Compare-Dump '...and with -All' (Join-Path $work 'tl') '_tasks/k.md' $null 'all'
+        Same '...exit 1' 1 $s.Code
+        Has '...the notice names the ref' $s.Err 'the tree of refs/remotes/origin/feat was never fetched'
+    }
+    # An ordinary clone with a missing root tree, then a missing subtree, then a missing blob.
+    $x = $w + '/broken'
+    $r = Invoke-BashText ('x="' + $x + '"; mkdir -p "$x/.sumela" && git init -q -b main "$x" && printf "0.20.0\n" > "$x/.sumela/VERSION" && git -C "$x" add -A && git -C "$x" commit -qm init &&' + $LF +
+        'for b in roottree subtree blob; do git -C "$x" checkout -q -b "$b" main && mkdir -p "$x/' + $wd + '/_tasks" && printf "only %s\n" "$b" > "$x/' + $wd + '/_tasks/k.md" && git -C "$x" add -A && git -C "$x" commit -qm "$b" && git -C "$x" checkout -q main || exit 1; done' + $LF +
+        'o() { rm -f "$x/.git/objects/$(printf "%s" "$1" | cut -c1-2)/$(printf "%s" "$1" | cut -c3-)"; }' + $LF +
+        'git -C "$x" rev-parse "subtree:' + $wd + '/_tasks" > "$x/.git/subt" && git -C "$x" rev-parse "blob:' + $wd + '/_tasks/k.md" > "$x/.git/blobo" && o "$(git -C "$x" rev-parse "roottree^{tree}")"')
+    if ($r.Code -ne 0) { Bad ('the broken repository: ' + $r.Err) }
+    $s = Compare-Dump 'a missing root tree: the same message, exit 1' $x '_tasks/k.md' $null
+    Has '...naming the ref' $s.Err 'cannot read the tree of refs/heads/roottree'
+    $r = Invoke-BashText ('x="' + $x + '"; git -C "$x" update-ref -d refs/heads/roottree && s="$(cat "$x/.git/subt")" && rm -f "$x/.git/objects/$(printf "%s" "$s" | cut -c1-2)/$(printf "%s" "$s" | cut -c3-)"')
+    $s = Compare-Dump 'a missing subtree: the same message, exit 1' $x '_tasks/k.md' $null
+    Same '...exit 1' 1 $s.Code
+    $r = Invoke-BashText ('x="' + $x + '"; git -C "$x" update-ref -d refs/heads/subtree && s="$(cat "$x/.git/blobo")" && rm -f "$x/.git/objects/$(printf "%s" "$s" | cut -c1-2)/$(printf "%s" "$s" | cut -c3-)"')
+    $s = Compare-Dump 'a missing blob: the same message, exit 1' $x '_tasks/k.md' $null
+    Has '...a missing or damaged blob' $s.Err 'cannot read the copy on refs/heads/blob: its blob is missing or damaged'
+    # An unreadable worktree copy: the reader's own message differs (wc, .NET), the tool's line not.
+    $locked = Join-Path $F ($wd + '/_tasks/locked.md')
+    Write-Text $locked ('secret' + $LF)
+    if ($onWindows) { Skip 'an unreadable worktree copy: chmod 000 outside Windows only' }
+    else {
+        & chmod 000 $locked
+        $s = Invoke-Child $bash @((P $fSh), (P $F), '_tasks/locked.md') $work $null
+        $p = Invoke-Child $hostExe @('-NoProfile', '-File', $fPs, $F, '_tasks/locked.md') $work $null
+        $ls = @($s.Err.TrimEnd([char]10).Split([char]10)); $lp = @($p.Err.TrimEnd([char]10).Split([char]10))
+        Same 'an unreadable worktree copy: the same output, exit 1 and tool line' ($s.Out + '|' + $s.Code + '|' + $ls[$ls.Count - 1]) ($p.Out + '|' + $p.Code + '|' + $lp[$lp.Count - 1])
+        Same '...the line' 'sumela-wiki: cannot read a worktree copy (the message above names it)' $lp[$lp.Count - 1]
+        & chmod 644 $locked
+    }
+    [IO.File]::Delete($locked)
 
     # ------------------------------------------------------------------------------------------
     Write-Host '== t_ps_ahead_behind_fallback'

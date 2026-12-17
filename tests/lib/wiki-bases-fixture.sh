@@ -25,7 +25,7 @@
 #       the commit of develop's first-parent line that is <days-ago> days old, each taking
 #       <merges> merges (--no-ff shape, a one-commit topic each) dated between 50 and 10 days ago.
 #       Merge targets that are no base, for the at-most-10 cut.
-#   wbf_trunk <dir> <shape: release|synced>   [R1-17 review]
+#   wbf_trunk <dir> <shape: release|synced|epic|stale>   [R1-17 review, review 2]
 #       Builds <dir>/origin.git (empty, bare) and <dir>/main (the install, on main) with a trunk:
 #       origin/main takes PR merges (--no-ff shape) over the last 80 days; origin/HEAD names it.
 #         release  30 merges; refs/remotes/origin/release/2.x cut from main after its 15th merge,
@@ -34,7 +34,21 @@
 #         synced   26 merges; refs/remotes/origin/feature/migration cut after the 2nd, then a
 #                  commit of its own and a merge of main into it after every second merge of the
 #                  trunk (12 such merges): a long-lived feature kept current, never a base
+#         epic     20 merges; refs/remotes/origin/feature/epic cut after the 2nd, a commit of its
+#                  own, 3 sub-PR merges and a merge of main after each later merge of the trunk
+#                  (23 first-parent merges, more than the trunk's): never a base
+#         stale    20 merges; refs/remotes/origin/feature/legacy: two commits of its own 110 and 100
+#                  days ago (outside the 90-day window), then a merge of main after each of the
+#                  trunk's last 12 merges: a line of merges only in the window (a documented limit:
+#                  it is proposed)
 #       Sets WBF_DIR, WBF_MAIN.
+#   wbf_many <dir>   [R1-17 review 2]
+#       Builds <dir>/origin.git (empty, bare) and <dir>/main (the install, on main): origin/main at
+#       the first commit (origin/HEAD names it), 45 unmerged refs refs/remotes/origin/topic/NN,
+#       12 hours apart (topic/01 the newest), and refs/remotes/origin/old/one, 40 days old. Only
+#       topic/45 (the 45th newest: beyond the 40 the copy readers read) holds
+#       docs/second-brain/wiki/_tasks/2026-01-01-far.md, and only old/one (older than 30 days)
+#       holds .../_tasks/2026-01-01-old.md: records only --all finds. Sets WBF_DIR, WBF_MAIN.
 # Requires git 2.28+.
 # -----------------------------------------------------------------------------
 
@@ -141,7 +155,7 @@ wbf_lines() {  # <repo> <count> <merges> <days-ago>
 
 wbf_trunk() {  # <dir> <release|synced>
   local d="$1" shape="$2" m now t0
-  case "$shape" in release|synced) ;; *) echo "wbf_trunk: the shape must be release or synced" >&2; return 1 ;; esac
+  case "$shape" in release|synced|epic|stale) ;; *) echo "wbf_trunk: the shape must be release, synced, epic or stale" >&2; return 1 ;; esac
   mkdir -p "$d" || { echo "wbf_trunk: cannot create $d" >&2; return 1; }
   d="$(cd "$d" && pwd -P)" && [ -n "$d" ] || return 1
   [ -z "$(ls -A "$d")" ] || { echo "wbf_trunk: $d is not empty" >&2; return 1; }
@@ -149,7 +163,7 @@ wbf_trunk() {  # <dir> <release|synced>
   WBF_DIR="$d" WBF_MAIN="$d/main"
   m="$WBF_MAIN"
   now="$(date +%s)"
-  t0=$((now - 85 * 86400))
+  case "$shape" in stale) t0=$((now - 125 * 86400)) ;; *) t0=$((now - 85 * 86400)) ;; esac
   {
     git init -q --bare -b main "$d/origin.git" &&
       git init -q -b main "$m" && mkdir -p "$m/.git/fx-no-hooks" &&
@@ -181,6 +195,25 @@ wbf_trunk() {  # <dir> <release|synced>
           t = now - (38 - 3 * j) * 86400; tp = c("refs/sumela-fixture/topic", r, "", t - 100, "hotfix")
           r = c("refs/remotes/origin/release/2.x", r, tp, t, "Merge pull request #h" j)
         }
+      } else if (shape == "epic" || shape == "stale") {
+        if (shape == "stale") {
+          f = c("refs/remotes/origin/feature/legacy", m, "", now - 110 * 86400, "old work")
+          f = c("refs/remotes/origin/feature/legacy", f, "", now - 100 * 86400, "more old work")
+        }
+        for (i = 1; i <= 20; i++) {
+          t = now - (82 - 4 * i) * 86400; tp = c("refs/sumela-fixture/topic", m, "", t - 100, "topic")
+          m = c("refs/heads/main", m, tp, t, "Merge pull request #" i)
+          if (shape == "epic") {
+            if (i == 2) f = c("refs/remotes/origin/feature/epic", m, "", t + 50, "start the epic")
+            if (i > 2) {
+              if (i == 5 || i == 9 || i == 13) {
+                sp = c("refs/sumela-fixture/topic", f, "", t + 40, "sub-PR")
+                f = c("refs/remotes/origin/feature/epic", f, sp, t + 45, "Merge pull request #s" i " into feature/epic")
+              }
+              f = c("refs/remotes/origin/feature/epic", f, m, t + 60, "Merge branch \047main\047 into feature/epic")
+            }
+          } else if (i > 8) f = c("refs/remotes/origin/feature/legacy", f, m, t + 60, "Merge branch \047main\047 into feature/legacy")
+        }
       } else {
         for (i = 1; i <= 26; i++) {
           t = now - (82 - 3 * i) * 86400; tp = c("refs/sumela-fixture/topic", m, "", t - 100, "topic")
@@ -201,5 +234,48 @@ wbf_trunk() {  # <dir> <release|synced>
       git -C "$m" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main &&
       git -C "$m" reset -q --hard main
   } || { echo "wbf_trunk: checking out main failed" >&2; return 1; }
+  return 0
+}
+
+wbf_many() {  # <dir>
+  local d="$1" m now t0
+  mkdir -p "$d" || { echo "wbf_many: cannot create $d" >&2; return 1; }
+  d="$(cd "$d" && pwd -P)" && [ -n "$d" ] || return 1
+  [ -z "$(ls -A "$d")" ] || { echo "wbf_many: $d is not empty" >&2; return 1; }
+  wf_hermetic_git "$d" || return 1
+  WBF_DIR="$d" WBF_MAIN="$d/main"
+  m="$WBF_MAIN"
+  now="$(date +%s)"
+  t0=$((now - 60 * 86400))
+  {
+    git init -q --bare -b main "$d/origin.git" &&
+      git init -q -b main "$m" && mkdir -p "$m/.git/fx-no-hooks" &&
+      git -C "$m" config core.hooksPath "$m/.git/fx-no-hooks" &&
+      git -C "$m" remote add origin "$d/origin.git" &&
+      mkdir -p "$m/.sumela" "$m/docs/second-brain/wiki/_tasks" && printf '0.20.0\n' > "$m/.sumela/VERSION" &&
+      printf '# Log\n' > "$m/docs/second-brain/wiki/_LOG.md" && git -C "$m" add -A &&
+      GIT_AUTHOR_NAME="Dev 01" GIT_AUTHOR_EMAIL="dev-01@example.com" GIT_AUTHOR_DATE="@$t0 +0000" \
+      GIT_COMMITTER_NAME="Dev 01" GIT_COMMITTER_EMAIL="dev-01@example.com" GIT_COMMITTER_DATE="@$t0 +0000" \
+      git -C "$m" commit -q --no-verify -m "init: install"
+  } || { echo "wbf_many: git init failed" >&2; return 1; }
+  LC_ALL=C awk -v base="$(git -C "$m" rev-parse HEAD)" -v now="$now" '
+    function data(s) { printf "data %d\n%s\n", length(s), s }
+    BEGIN {
+      for (i = 1; i <= 45; i++) {
+        printf "commit refs/remotes/origin/topic/%02d\ncommitter Dev 02 <dev-02@example.com> %d +0000\n", i, now - i * 43200
+        data(sprintf("topic %02d", i)); printf "from %s\nM 100644 inline src/t%02d.txt\n", base, i; data("t")
+        if (i == 45) { printf "M 100644 inline docs/second-brain/wiki/_tasks/2026-01-01-far.md\n"; data("- D9 far\n") }
+        print ""
+      }
+      printf "commit refs/remotes/origin/old/one\ncommitter Dev 03 <dev-03@example.com> %d +0000\n", now - 40 * 86400
+      data("old one"); printf "from %s\n", base
+      printf "M 100644 inline docs/second-brain/wiki/_tasks/2026-01-01-old.md\n"; data("- D4 old\n"); print ""
+    }' > "$d/stream" || { echo "wbf_many: writing the fast-import stream failed" >&2; return 1; }
+  git -C "$m" fast-import --quiet < "$d/stream" || { echo "wbf_many: git fast-import failed" >&2; return 1; }
+  rm -f "$d/stream"
+  {
+    git -C "$m" update-ref refs/remotes/origin/main main &&
+      git -C "$m" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+  } || { echo "wbf_many: the remote refs failed" >&2; return 1; }
   return 0
 }
