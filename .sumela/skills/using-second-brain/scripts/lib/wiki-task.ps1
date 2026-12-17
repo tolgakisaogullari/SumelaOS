@@ -29,6 +29,7 @@ $script:WtStrikeRe = New-Object Regex ('~~ ' + $script:WtDash + ' (lifted|resolv
 $script:WtSupRe = New-Object Regex ('~~ ' + $script:WtDash + ' superseded by D[0-9]+ \(([0-9]{4}-[0-9]{2}-[0-9]{2})\)')
 $script:WtStampRe = New-Object Regex '\A- [0-9]{4}-[0-9]{2}-[0-9]{2}T'
 $script:WtNow1 = [DateTime]::UtcNow.AddDays(1).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture)
+$script:WtNow = [DateTime]::UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture)
 Remove-Variable D
 
 function Test-WtKey([string]$Key) {
@@ -51,11 +52,13 @@ function Get-WtStamp([string]$d) {
 }
 function Get-WtDash([string]$x) { if ($x.Length -eq 0) { return '-' }; return $x }
 
-# --- Text safety (_WT_AWK_SAN) [R1-19 review 3] ---------------------------------------------------
+# --- Text safety (_WT_AWK_SAN) [R1-19 review 3][R1-19 review 4] ------------------------------------
 # ConvertTo-WtSan: the bash twin's san(), byte for byte: controls (a tab included), C1, U+2028,
-# U+2029 and the bidi controls as "?", then the secret shapes as "[redacted]" (lib/wiki-task.sh
+# U+2029, the bidi controls and the invisible format characters as "?" (a run of two or more
+# variation selectors U+FE00-U+FE0F: each), then the secret shapes as "[redacted]" (lib/wiki-task.sh
 # documents them). Letters match as ASCII only (no culture folds them); lengths are UTF-8 bytes.
-$script:WtSanRe = New-Object Regex '[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u2028-\u202E\u2066-\u2069]'
+$script:WtSanRe = New-Object Regex '[\u0000-\u001F\u007F-\u009F\u061C\u180E\u200B\u200E\u200F\u2028-\u202E\u2060-\u2064\u2066-\u206F\uFEFF\uFFF9-\uFFFB]|\uDB40[\uDC00-\uDC7F\uDD00-\uDDEF]'
+$script:WtVsRunRe = New-Object Regex '[\uFE00-\uFE0F]{2,}'
 $script:WtSanGate = New-Object Regex '-----begin|://|akia|asia|bearer|eyj|pass|pwd|token|secret|api', ([Text.RegularExpressions.RegexOptions]::IgnoreCase -bor [Text.RegularExpressions.RegexOptions]::CultureInvariant)
 $script:WtUrlRe = New-Object Regex '[A-Za-z]+://[^/:]+:[^@/]+@'
 $script:WtKvRe = New-Object Regex '(password|passwd|pwd|token|secret|api[_-]?key)[ \t]*[:=]'
@@ -108,7 +111,7 @@ function Get-WtRedBearer([string]$S) {
         if ((($p -eq 0) -or -not (Test-WtAlnum $S[$p - 1])) -and ($i -lt $n) -and ($S[$i] -eq ' ')) {
             $j = $i; while (($j -lt $n) -and ($S[$j] -eq ' ')) { $j++ }
             $k = $j; while (($k -lt $n) -and (Test-WtTokChar $S[$k])) { $k++ }
-            if ($k - $j -ge 8) { [void]$o.Append($S.Substring($from, $j - $from)).Append('[redacted]'); $from = $k; continue }
+            if (($k - $j -ge 8) -and (($k - $j -ge 20) -or ($S.Substring($j, $k - $j) -cmatch '[0-9]'))) { [void]$o.Append($S.Substring($from, $j - $from)).Append('[redacted]'); $from = $k; continue }
         }
         [void]$o.Append($S.Substring($from, $i - $from)); $from = $i
     }
@@ -145,7 +148,7 @@ function Get-WtRedKv([string]$S) {
         $j = $i; while (($j -lt $n) -and (($S[$j] -eq ' ') -or ($S[$j] -eq [char]9))) { $j++ }
         $k = $j; while (($k -lt $n) -and ($S[$k] -ne ' ') -and ($S[$k] -ne [char]9)) { $k++ }
         $v = $S.Substring($j, $k - $j)
-        if (($v.Length -gt 0) -and (($v -cmatch '[0-9]') -or ((-not $sp) -and ($script:WikiUtf8.GetByteCount($v) -ge 6)))) {
+        if (($v.Length -gt 0) -and -not ($v -cmatch '\A[0-9]+[,.;:)]*\z') -and -not $v.StartsWith('/', $script:WikiOrd) -and -not $v.StartsWith('[redacted]', $script:WikiOrd) -and (($v -cmatch '[0-9]') -or ((-not $sp) -and ($script:WikiUtf8.GetByteCount($v) -ge 6)))) {
             [void]$o.Append($S.Substring($from, $j - $from)).Append('[redacted]'); $from = $k
         } else { [void]$o.Append($S.Substring($from, $i - $from)); $from = $i }
     }
@@ -154,6 +157,7 @@ function Get-WtRedKv([string]$S) {
 function ConvertTo-WtSan([string]$S) {
     if ($null -eq $S) { return '' }
     $S = $script:WtSanRe.Replace($S, '?')
+    if ($script:WtVsRunRe.IsMatch($S)) { $S = $script:WtVsRunRe.Replace($S, [Text.RegularExpressions.MatchEvaluator]{ param($m) New-Object string ([char]'?', $m.Length) }) }
     if (-not $script:WtSanGate.IsMatch($S)) { return $S }
     return (Get-WtRedKv (Get-WtRedJwt (Get-WtRedBearer (Get-WtRedAkia (Get-WtRedUrl (Get-WtRedPem $S))))))
 }
@@ -238,7 +242,10 @@ function Get-WtFields([string[]]$Lines, [string]$Cur) {
         if ([string]::CompareOrdinal($d, $up) -gt 0) { $up = $d }
     }
     $ti = $ti.Replace([string][char]9, ' '); $br = $br.Replace([string][char]9, ' ')
-    return [pscustomobject]@{ Key = (Get-WtDash $key); Status = (Get-WtDash $stv); Owner = (Get-WtDash $own); Branches = (Get-WtDash $br); Updated = (Get-WtDash $up); HasB = $hasb; NB = $nb; Title = $ti; Fut = (Get-WtDash $fut) }
+    # Rank: updated capped at now, what every ranking of copies uses [R1-19 review 4]
+    $rank = $up
+    if (($rank.Length -gt 0) -and ([string]::CompareOrdinal($rank, $script:WtNow) -gt 0)) { $rank = $script:WtNow }
+    return [pscustomobject]@{ Key = (Get-WtDash $key); Status = (Get-WtDash $stv); Owner = (Get-WtDash $own); Branches = (Get-WtDash $br); Updated = (Get-WtDash $up); HasB = $hasb; NB = $nb; Title = $ti; Fut = (Get-WtDash $fut); Rank = (Get-WtDash $rank) }
 }
 
 # The fields of a text, by its bytes: most worktree copies are byte-identical, so each distinct text
@@ -406,6 +413,15 @@ function Get-WtCreated([string[]]$Lines) {
     return ''
 }
 
+function Get-WtSig($Sc) {
+    # sig(): a copy's entries, one line each, sorted: two copies agree when equal
+    $a = New-Object System.Collections.Generic.List[string]
+    foreach ($id in $Sc.Ids) { foreach ($k in $Sc.Cl[$id]) { $a.Add((Get-WtRep $k $Sc.Lt[$id])) } }
+    $arr = $a.ToArray()
+    [Array]::Sort($arr, [StringComparer]::Ordinal)
+    return [string]::Join([string][char]10, $arr)
+}
+
 function Get-WtViewCore($Cs, [string]$Key, [string]$Rel, [bool]$Local, [bool]$CopiesMode, [int]$Tier) {
     # _WT_AWK_VIEW. $Cs: Kind, Where, Upd, Lines; the skeleton first. Returns Lines (the skeleton,
     # read per D-b), Notes (code, text, through ConvertTo-WtSan), Copies (the show --copies listing),
@@ -413,14 +429,15 @@ function Get-WtViewCore($Cs, [string]$Key, [string]$Rel, [bool]$Local, [bool]$Co
     $notes = New-Object System.Collections.Generic.List[object]
     $out = New-Object System.Collections.Generic.List[string]
     $nc = @($Cs).Count
-    $res = @{ Lines = [string[]]@(); Notes = $notes; Copies = ''; Source = ''; DiffN = 0; DiffAt = (New-Object System.Collections.Generic.List[string]); Labels = (New-Object System.Collections.Generic.List[string]) }
+    $res = @{ Lines = [string[]]@(); Notes = $notes; Copies = ''; Source = ''; DiffN = 0; Differs = $false; DiffAt = (New-Object System.Collections.Generic.List[string]); Labels = (New-Object System.Collections.Generic.List[string]) }
     if ($nc -eq 0) { return $res }
     $Dt = $script:WtDot
     $tt = @('', 'a live worktree', 'a base', 'a branch in this branch''s history', 'an unmerged branch outside this branch''s line')
     $lab = New-Object string[] $nc
     for ($c = 0; $c -lt $nc; $c++) { $lab[$c] = Get-WtLabel ([string]$Cs[$c].Kind) ([string]$Cs[$c].Where) $Rel }
     if ($Local) { $which = 'this checkout''s copy' } else { $which = 'the copy shown' }
-    if (-not $Local) { $notes.Add(@('task-source', (ConvertTo-WtSan ('record ' + $Key + ': this checkout has no copy; reading the copy on ' + $lab[0] + ' (' + $tt[$Tier] + ')')))) }
+    if ($Tier -eq 5) { $notes.Add(@('task-source', (ConvertTo-WtSan ('record ' + $Key + ': reading the copy on ' + $lab[0] + ' (chosen with --copy)')))) }
+    elseif (-not $Local) { $notes.Add(@('task-source', (ConvertTo-WtSan ('record ' + $Key + ': this checkout has no copy; reading the copy on ' + $lab[0] + ' (' + $tt[$Tier] + ')')))) }
     $cr = New-Object string[] $nc
     $same = New-Object bool[] $nc
     $sc = New-Object object[] $nc
@@ -472,6 +489,7 @@ function Get-WtViewCore($Cs, [string]$Key, [string]$Rel, [bool]$Local, [bool]$Co
     $gt = New-Object System.Collections.Generic.List[string]; $gl = New-Object System.Collections.Generic.List[string]; $gn = New-Object System.Collections.Generic.List[int]
     $gs = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     $citem = New-Object object[] $nc
+    $nl = -not $Local
     for ($c = 1; $c -lt $nc; $c++) {
         $citem[$c] = New-Object System.Collections.Generic.List[string]
         if (-not $same[$c]) { continue }
@@ -497,10 +515,21 @@ function Get-WtViewCore($Cs, [string]$Key, [string]$Rel, [bool]$Local, [bool]$Co
                 $h = $null
                 foreach ($x in $sk.Cl[$id]) { if (($k.Ci.Length -eq 0) -or ($x.Ci.Length -eq 0) -or ($x.Ci -ceq $k.Ci)) { $h = $x; break } }
                 if ($null -eq $h) { $items.Add($id + ' means something else there: ' + (Get-WtQuote $k.Ct)); continue }
-                if ($h.St) { continue }
+                if ($h.St -and $k.St) { continue }
+                if ($h.St) { if ($nl) { $items.Add($id + ' still in force there') }; continue }
                 if ($k.St) { $items.Add($struck); continue }
                 if (($k.By -ceq 'user') -and ($h.By -ceq 'agent')) { $items.Add($id + ' confirmed there') }
+                if ($nl -and ($h.By -ceq 'user') -and ($k.By -ceq 'agent')) { $items.Add($id + ' unconfirmed there') }
                 if (($l -ceq 'D') -and ($k.Hr -gt $h.Hr)) { $items.Add($id + ' homed there as ' + $k.Hm) }
+                if ($nl -and ($l -ceq 'D') -and ($h.Hr -gt $k.Hr)) { if ($k.Hm.Length -gt 0) { $items.Add($id + ' homed there as ' + $k.Hm) } else { $items.Add($id + ' has no home there') } }
+            }
+        }
+        # what the skeleton holds that this copy does not hold at all [R1-19 review 4]
+        foreach ($id in $sk.Ids) {
+            if ($cs2.Cl.ContainsKey($id)) { continue }
+            foreach ($h in $sk.Cl[$id]) {
+                if (-not $h.St) { $items.Add($id + ' only in the copy shown') }
+                elseif ($nl) { $items.Add($id + ' only in the copy shown, struck') }
             }
         }
         foreach ($t in $items) {
@@ -512,6 +541,8 @@ function Get-WtViewCore($Cs, [string]$Key, [string]$Rel, [bool]$Local, [bool]$Co
     }
     # what the reader is told on stdout
     $res.Source = ConvertTo-WtSan $lab[0]
+    $s1 = Get-WtSig $sk
+    for ($c = 1; $c -lt $nc; $c++) { if ((-not $same[$c]) -or -not ((Get-WtSig $sc[$c]) -ceq $s1)) { $res.Differs = $true; break } }
     $res.DiffN = $gt.Count
     for ($c = 1; $c -lt $nc; $c++) { if ($citem[$c].Count -gt 0) { $res.DiffAt.Add((ConvertTo-WtSan $lab[$c])) } }
     for ($c = 0; $c -lt $nc; $c++) { $res.Labels.Add((ConvertTo-WtSan $lab[$c])) }
@@ -539,7 +570,7 @@ function Get-WtViewCore($Cs, [string]$Key, [string]$Rel, [bool]$Local, [bool]$Co
             foreach ($k in $sc[$c].Cl[$id]) { if ($k.St) { $s1[$l] = $s1[$l] + 1 } else { $f1[$l] = $f1[$l] + 1 } }
         }
         $t = $lab[$c] + ' ' + $Dt + ' updated ' + $Cs[$c].Upd + ' ' + $Dt + ' rules ' + $f1['R'] + ' in force, ' + $s1['R'] + ' lifted ' + $Dt + ' decisions ' + $f1['D'] + ' in force, ' + $s1['D'] + ' superseded ' + $Dt + ' questions ' + $f1['Q'] + ' open, ' + $s1['Q'] + ' resolved ' + $Dt + ' notes ' + $f1['N'] + ' open, ' + $s1['N'] + ' pruned'
-        if ($c -eq 0) { if ($Local) { $t += ' ' + $Dt + ' this checkout''s copy, shown' } else { $t += ' ' + $Dt + ' ' + $tt[$Tier] + ', shown' } }
+        if ($c -eq 0) { if ($Local) { $t += ' ' + $Dt + ' this checkout''s copy, shown' } elseif ($Tier -eq 5) { $t += ' ' + $Dt + ' chosen with --copy, shown' } else { $t += ' ' + $Dt + ' ' + $tt[$Tier] + ', shown' } }
         [void]$sb.Append((ConvertTo-WtSan $t) + $LF)
         if ($c -gt 0) { foreach ($x in $citem[$c]) { [void]$sb.Append('  ' + (ConvertTo-WtSan $x) + $LF) } }
     }
@@ -673,7 +704,7 @@ function Get-WtTierPick($List) {
     $best = -1; $bt = 0; $bd = ''; $bx = [long]0
     for ($i = 0; $i -lt $List.Count; $i++) {
         $c = $List[$i]; $w = [string]$c.Where
-        $u = [string]$c.Upd; $d = $u.Substring(0, [Math]::Min(10, $u.Length))
+        $u = [string]$c.Rank; $d = $u.Substring(0, [Math]::Min(10, $u.Length))
         if ([string]$c.Kind -ceq 'worktree') { $t = 1; $x = [long]0; if ($mt.ContainsKey($w)) { $x = $mt[$w] } }
         else {
             if ($base.Contains($w)) { $t = 2 } elseif ($mg.Contains($w)) { $t = 3 } else { $t = 4 }
@@ -685,7 +716,7 @@ function Get-WtTierPick($List) {
     return @($best, $bt)
 }
 
-function Get-WtView([string]$Key, [string]$LocalFile, [bool]$CopiesMode) {
+function Get-WtView([string]$Key, [string]$LocalFile, [bool]$CopiesMode, [string]$Pick) {
     # _wt_view: sets $script:WtViewN, WtViewKind, WtViewWhere, WtViewUpd, WtViewLocal, WtViewLines
     # and WtViewCopies; prints the notices.
     $path = '_tasks/' + $Key + '.md'
@@ -717,23 +748,33 @@ function Get-WtView([string]$Key, [string]$LocalFile, [bool]$CopiesMode) {
     for ($i = 0; $i -lt $list.Count; $i++) {
         $f = Get-WtFields $list[$i].Lines ''
         $list[$i] | Add-Member -NotePropertyName Upd -NotePropertyValue $f.Updated
+        $list[$i] | Add-Member -NotePropertyName Rank -NotePropertyValue $f.Rank
         if (-not ($f.Fut -ceq '-')) { Write-WikiNotice 'task-future' (ConvertTo-WtSan ('record ' + $Key + ': the copy in ' + $list[$i].Kind + ' ' + $list[$i].Where + ' holds a stamp in the future (' + $f.Fut + '); it is ignored when choosing a copy')) }
         if ($want -and ($list[$i].Kind -ceq 'worktree') -and ($list[$i].Where -ceq $want) -and ($mine -lt 0)) { $mine = $i }
     }
     $script:WtViewTier = 0
-    if ($mine -ge 0) { $p = $mine; $script:WtViewLocal = $true }
+    $rel = ''
+    if ($script:WikiTopRel) { $rel = $script:WikiTopRel + '/_tasks/' + $Key + '.md' }
+    if ($Pick) {
+        $hits = New-Object System.Collections.Generic.List[int]
+        for ($i = 0; $i -lt $list.Count; $i++) { if ((ConvertTo-WtSan (Get-WtLabel ([string]$list[$i].Kind) ([string]$list[$i].Where) $rel)) -ceq $Pick) { $hits.Add($i) } }
+        if ($hits.Count -eq 0) { Exit-WikiRefuse ('task: --copy ' + (ConvertTo-WtSan $Pick) + ': no copy of ' + $Key + ' is there (task show --task ' + $Key + ' --copies lists them, as --copy takes them)') }
+        if ($hits.Count -gt 1) { Exit-WikiRefuse ('task: --copy ' + (ConvertTo-WtSan $Pick) + ': ' + $hits.Count + ' copies of ' + $Key + ' print as that name (a ? stands for a character that cannot be printed); --copy cannot choose between them: rename or remove one') }
+        $p = $hits[0]
+        if ($p -eq $mine) { $script:WtViewLocal = $true } else { $script:WtViewTier = 5 }
+    }
+    elseif ($mine -ge 0) { $p = $mine; $script:WtViewLocal = $true }
     else { $pk = Get-WtTierPick $list; $p = $pk[0]; $script:WtViewTier = $pk[1] }
     $script:WtViewKind = $list[$p].Kind; $script:WtViewWhere = $list[$p].Where; $script:WtViewUpd = $list[$p].Upd
     $ord = New-Object System.Collections.Generic.List[object]
     $ord.Add($list[$p])
     for ($i = 0; $i -lt $list.Count; $i++) { if ($i -ne $p) { $ord.Add($list[$i]) } }
-    $rel = ''
-    if ($script:WikiTopRel) { $rel = $script:WikiTopRel + '/_tasks/' + $Key + '.md' }
     $v = Get-WtViewCore $ord.ToArray() $Key $rel $script:WtViewLocal $CopiesMode $script:WtViewTier
     $script:WtViewLines = $v.Lines
     $script:WtViewCopies = $v.Copies
     $script:WtViewSource = $v.Source
     $script:WtViewDiffN = $v.DiffN
+    $script:WtViewDiffers = $v.Differs
     $script:WtViewDiffAt = $v.DiffAt.ToArray()
     foreach ($n in $v.Notes) { Write-WikiNotice $n[0] $n[1] }
 }
@@ -787,7 +828,7 @@ function Write-WtCandidates($Rows, [string]$Me) {
     }
     $arr = $c.ToArray()
     [Array]::Sort($arr, [Comparison[object]]{ param($a, $b)
-        $r = [string]::CompareOrdinal([string]$b.Updated, [string]$a.Updated)
+        $r = [string]::CompareOrdinal([string]$b.Rank, [string]$a.Rank)
         if ($r -ne 0) { return $r }
         return [string]::CompareOrdinal([string]$a.Name, [string]$b.Name) })
     $k = 0
@@ -1002,7 +1043,7 @@ function ConvertTo-WtJsonArray($a) {
     return ('[' + [string]::Join(', ', $p.ToArray()) + ']')
 }
 
-function Get-WtShowText([string[]]$Lines, [string]$Mode, [string]$Key, [string]$Rel, [string]$Abs, [string]$Tool, [string]$Cutoff, [string]$Updated, [string]$Src, [bool]$SrcT4, [int]$DiffN, [string]$DiffOn, [string[]]$DiffAt) {
+function Get-WtShowText([string[]]$Lines, [string]$Mode, [string]$Key, [string]$Rel, [string]$Abs, [string]$Tool, [string]$Cutoff, [string]$Updated, [string]$Src, [bool]$SrcT4, [int]$DiffN, [string]$DiffOn, [string[]]$DiffAt, [bool]$SrcPick, [bool]$SrcDiff) {
     # _WT_AWK_SHOW: every line and name through ConvertTo-WtSan; TASK_SOURCE, TASK_COPIES and the
     # "(copies: ...)" line as the bash twin writes them
     $D = $script:WtDot
@@ -1026,7 +1067,13 @@ function Get-WtShowText([string[]]$Lines, [string]$Mode, [string]$Key, [string]$
     $ln = 0; $fm = $false; $sec = ''
     $Rel = ConvertTo-WtSan $Rel; $Abs = ConvertTo-WtSan $Abs; $Tool = ConvertTo-WtSan $Tool; $Updated = ConvertTo-WtSan $Updated
     if ($Src.Length -eq 0) { $srcv = 'this checkout' }
-    else { $srcv = $Src + ' (this checkout has no copy'; if ($SrcT4) { $srcv += '; an unmerged branch outside this branch''s line' }; $srcv += ')' }
+    elseif ($SrcPick) { $srcv = $Src + ' (chosen with --copy)' }
+    else {
+        $srcv = $Src + ' (this checkout has no copy'
+        if ($SrcT4) { $srcv += '; an unmerged branch outside this branch''s line' }
+        if ($SrcDiff) { $srcv += '; copies differ ' + $script:WtDash + ' choose with --copy' }
+        $srcv += ')'
+    }
     if ($DiffN -eq 0) { $copv = 'None' }
     else { $copv = [string]$DiffN + ' difference'; if ($DiffN -ne 1) { $copv += 's' }; $copv += ' on ' + $DiffOn + ' ' + $script:WtDash + ' task show --task ' + $Key + ' --copies' }
     $tl = ''
@@ -1103,6 +1150,7 @@ function Get-WtShowText([string[]]$Lines, [string]$Mode, [string]$Key, [string]$
         P 'Task Decisions (in force):'; Lines $di 'None.'
         P 'Open Questions:'; Lines $qi 'None.'
         P 'Agent Notes:'; Lines $ni 'None.'
+        if ($tl) { P $tl }
     } elseif ($Mode -ceq 'json') {
         P '{'
         P ('  "key": ' + (ConvertTo-WtJson $Key) + ','); P ('  "record": ' + (ConvertTo-WtJson $Abs) + ',')
@@ -1141,7 +1189,7 @@ function Assert-WtGit {
     if (-not (Initialize-WikiWorkTree)) { Exit-WikiRefuse ('task: ' + (ConvertTo-WikiSafe $script:WikiRoot) + ' is not in a git work tree') }
 }
 
-function Invoke-WtShow([string]$Task, [string]$Mode) {
+function Invoke-WtShow([string]$Task, [string]$Mode, [string]$Pick) {
     Assert-WtGit
     [void](Get-WikiRT)
     $file = $null
@@ -1153,12 +1201,12 @@ function Invoke-WtShow([string]$Task, [string]$Mode) {
         Resolve-WtRecord
         $file = $script:WtFile
     }
-    Get-WtView $script:WtKey $file ($Mode -ceq 'copies')
+    Get-WtView $script:WtKey $file ($Mode -ceq 'copies') $Pick
     if ($script:WtViewN -eq 0) { Exit-WikiRefuse ('task show: no record ' + $script:WtKey + ' (looked in this checkout, its worktrees, the bases and every unmerged ref)') }
     $rel = Get-WtRel $script:WtKey
     $rec = [int](Get-WikiBudget 'wiki-record' 'task')
     if ($Mode -ceq 'copies') { Write-WtCapped $script:WtViewCopies ($rec + 4000) ('read ' + $rel); return 0 }
-    if ($file) { $abs = Get-WtAbs $script:WtKey }
+    if ($script:WtViewLocal) { $abs = Get-WtAbs $script:WtKey }
     elseif ($script:WtViewKind -ceq 'worktree') { $abs = $script:WtViewWhere }
     else { $abs = $script:WtViewWhere + ':' + $rel }
     $cut = [DateTime]::UtcNow.AddDays(-7).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
@@ -1168,7 +1216,7 @@ function Invoke-WtShow([string]$Task, [string]$Mode) {
     $on = ''
     for ($i = 0; ($i -lt $at.Count) -and ($i -lt 2); $i++) { if ($i -gt 0) { $on += ', ' }; $on += $at[$i] }
     if ($at.Count -gt 2) { $on += ' and ' + ($at.Count - 2) + ' more' }
-    $text = Get-WtShowText $script:WtViewLines $Mode $script:WtKey $rel $abs (Get-WtToolPath) $cut $script:WtViewUpd $src ($script:WtViewTier -eq 4) $script:WtViewDiffN $on ([string[]]$at)
+    $text = Get-WtShowText $script:WtViewLines $Mode $script:WtKey $rel $abs (Get-WtToolPath) $cut $script:WtViewUpd $src ($script:WtViewTier -eq 4) $script:WtViewDiffN $on ([string[]]$at) ($script:WtViewTier -eq 5) ([bool]$script:WtViewDiffers)
     Write-WtCapped $text ($rec + 4000) ('read ' + $rel)
     return 0
 }
@@ -1390,11 +1438,11 @@ function Invoke-WtList([bool]$Mine, [string]$Status, [int]$Skip) {
     # per key, the newest copy (ties: the first source)
     $best = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     foreach ($x in $src) {
-        if ((-not $best.ContainsKey($x.Key)) -or ([string]::CompareOrdinal($x.Fields.Updated, $best[$x.Key].Fields.Updated) -gt 0)) { $best[$x.Key] = $x }
+        if ((-not $best.ContainsKey($x.Key)) -or ([string]::CompareOrdinal($x.Fields.Rank, $best[$x.Key].Fields.Rank) -gt 0)) { $best[$x.Key] = $x }
     }
     $arr = @($best.Values)
     [Array]::Sort($arr, [Comparison[object]]{ param($a, $b)
-        $c = [string]::CompareOrdinal([string]$b.Fields.Updated, [string]$a.Fields.Updated)
+        $c = [string]::CompareOrdinal([string]$b.Fields.Rank, [string]$a.Fields.Rank)
         if ($c -ne 0) { return $c }
         return [string]::CompareOrdinal([string]$a.Key, [string]$b.Key) })
     $Dt = ' ' + $script:WtDot + ' '
@@ -1437,7 +1485,7 @@ function Invoke-WtList([bool]$Mine, [string]$Status, [int]$Skip) {
 function Invoke-WikiTask([string[]]$Arguments) {
     $a = @($Arguments)
     $toBash = $true
-    $task = ''; $mode = 'default'; $mine = $false; $status = ''; $skip = 0
+    $task = ''; $mode = 'default'; $mine = $false; $status = ''; $skip = 0; $copy = $null
     if (($a.Count -ge 1) -and (($a[0] -ceq 'show') -or ($a[0] -ceq 'list'))) {
         $toBash = $false
         $cmd = $a[0]
@@ -1449,6 +1497,10 @@ function Invoke-WikiTask([string[]]$Arguments) {
                 $task = [string]$a[$i + 1]; $i += 2; continue
             }
             if ($cmd -ceq 'show') {
+                if ($x -ceq '--copy') {
+                    if (($i + 1 -ge $a.Count) -or ([string]$a[$i + 1]).Length -eq 0 -or ($null -ne $copy)) { $toBash = $true; break }
+                    $copy = [string]$a[$i + 1]; $i += 2; continue
+                }
                 $mm = $null
                 switch -CaseSensitive ($x) {
                     '--rules' { $mm = 'rules' } '--decisions' { $mm = 'decisions' } '--open-items' { $mm = 'open' }
@@ -1467,6 +1519,6 @@ function Invoke-WikiTask([string[]]$Arguments) {
         if (($cmd -ceq 'list') -and $task) { $toBash = $true }
     }
     if ($toBash) { return (Invoke-WikiBash (@('task') + $a)) }
-    if ($a[0] -ceq 'show') { return (Invoke-WtShow $task $mode) }
+    if ($a[0] -ceq 'show') { return (Invoke-WtShow $task $mode ([string]$copy)) }
     return (Invoke-WtList $mine $status $skip)
 }

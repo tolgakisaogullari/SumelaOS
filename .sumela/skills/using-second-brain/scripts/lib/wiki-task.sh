@@ -50,15 +50,21 @@
 #   2 a copy on a base;
 #   3 a ref copy whose tip the target's history holds (one for-each-ref --merged);
 #   4 any other copy (an unmerged branch outside this branch's line).
-# Within a tier, the newest by the DATE of the derived updated (entries carry a date only, so a
-# Continue Point's full stamp never beats a later entry of the same day; a stamp in the future is
-# ignored), then a worktree copy by its file's mtime and a ref copy by its tip's committer time,
-# then the readers' order. Derived updated itself is unchanged. The notice task-source says which:
-# "record <key>: this checkout has no copy; reading the copy on <where> (a live worktree | a base |
-# a branch in this branch's history | an unmerged branch outside this branch's line)", and so do
-# TASK_SOURCE and the "(copies: ...)" line on stdout (show, below). attach and new --from refuse a
-# tier-4 copy (exit 3, naming the copies) when any other copy differs in its entries or is another
-# task's, and take --copy <where> (as --copies names it) to choose any copy. Every show mode prints that copy, read per D-b: an ID that appears
+# Within a tier, the newest by the DATE of its rank (the derived updated, every stamp capped at now:
+# a stamp ahead of the clock counts as now [R1-19 review 4]; entries carry a date only, so a
+# Continue Point's full stamp never beats a later entry of the same day), then a worktree copy by
+# its file's mtime and a ref copy by its tip's committer time, then the readers' order (a
+# same-second tie: a documented limit). list and the candidates rank by the same capped value.
+# Derived updated itself is unchanged (R1-19b's merge order uses it). The notice task-source says
+# which: "record <key>: this checkout has no copy; reading the copy on <where> (a live worktree |
+# a base | a branch in this branch's history | an unmerged branch outside this branch's line)",
+# and so do TASK_SOURCE and the "(copies: ...)" line on stdout (show, below). A read never refuses;
+# show --copy <where> binds the copy named ("(chosen with --copy)"). A WRITE never picks silently
+# [R1-19 review 4]: attach and new --from, when this checkout has no copy and no --copy is given,
+# exit 3 naming the copies when they differ in their entries (by D-b signature) or one is another
+# task's, on any tier (attach's move source, an untracked record with no block in another
+# worktree, is never ambiguous). --copy <where> matches the name --copies prints (a ? for what it
+# cannot print); a name no copy prints, or two copies print, exits 3. Every show mode prints that copy, read per D-b: an ID that appears
 # twice in it is one entry, field by field: struck when any of its lines is struck; the user's
 # when any line is the user's; the most promoted home (AD-<n> > AD declined (<date>) > AD
 # candidate (deferred) > wiki candidate (deferred) > IMP-<id> > session > task); a notice
@@ -70,26 +76,31 @@
 # days: R1-17's readers without --all), and refs/heads/<b> and refs/remotes/<remote>/<b> for
 # each branch <b> a Continue Point heading names; when none of these holds a copy, every
 # unmerged ref (--all) is read instead (N9: so show --task finds a record that list, which reads
-# the window, does not show). What a copy holds that the shown one does not is one notice each
-# (task-copy, never cut, at most 10, then "record <key>: +<n> more — task show --task <key>
-# --copies"), the same difference on several copies once, naming two of them then "and <n> more":
+# the window, does not show). Where a copy and the shown one disagree is one notice each, both ways
+# [R1-19 review 4] (task-copy, never cut, at most 10, then "record <key>: +<n> more — task show
+# --task <key> --copies"), the same difference on several copies once, naming two of them then
+# "and <n> more":
 #   record <key>: on <where>: R4 in force only there: "<text, at most 80 B>"   (Q: open only there;
 #                 N: only there; an agent's rule: in force only there (unconfirmed))
 #   record <key>: on <where>: R1 lifted there | D1 superseded there by D3 | Q1 resolved there |
 #                 N1 pruned there (also for an entry the shown copy does not hold at all)
 #   record <key>: on <where>: R1 confirmed there | D2 homed there as AD-12 (a more promoted home)
 #   record <key>: on <where>: R9 means something else there: "<text>"
-# <where> is "worktree <path>" or the ref's name without refs/heads/ or refs/remotes/. What the
-# shown copy holds and the other lacks (an older copy) is not reported. A copy with the same key
+#   record <key>: on <where>: R9 only in the copy shown       (the copy lacks the ID)
+# and, only when the shown copy is NOT this checkout's (else an older copy is not reported):
+#   record <key>: on <where>: R1 still in force there | R1 unconfirmed there | D2 homed there as
+#                 task | D2 has no home there | R5 only in the copy shown, struck
+# <where> is "worktree <path>" or the ref's name without refs/heads/ or refs/remotes/. A copy with the same key
 # and another created is another task: one task-other notice, never compared. show --copies lists
 # every copy: "<where> · updated <u> · rules <n> in force, <n> lifted · decisions ... superseded ·
 # questions ... resolved · notes ... pruned", the shown one first and marked, each other followed
 # by its differences, indented. The PowerShell twin mirrors all of it (_WT_AWK_VIEW).
-#   OUTPUT SAFETY [R1-19 review 3]: every show mode, --copies, list, the candidates and every notice
-# print record text through san() (_WT_AWK_SAN): a C0 or C1 control (a tab included), U+2028,
-# U+2029 and a bidi control (U+200E, U+200F, U+061C, U+202A-U+202E, U+2066-U+2069) print as "?",
-# and a secret shape (TEXT SAFETY, below) as "[redacted]"; this checkout's copy too (a hand edit can
-# put anything there). Other UTF-8 text prints as it is. Both twins print the same bytes.
+#   OUTPUT SAFETY [R1-19 review 3][R1-19 review 4]: every show mode, --copies, list, the candidates
+# and every notice print record text through san() (_WT_AWK_SAN): a C0 or C1 control (a tab
+# included), U+2028, U+2029, a bidi control and an invisible format character (_WT_AWK_SAN lists
+# them) print as "?", and a secret shape (TEXT SAFETY, below) as "[redacted]"; this checkout's copy
+# too (a hand edit can put anything there). Other UTF-8 text prints as it is, emoji sequences
+# included (U+200D, a single U+FE0F). Both twins print the same bytes.
 #
 # WHICH RECORD [RQ-07][RT-07]. Every command takes --task <key>; skills pass it once the key is
 # known. Without it, from the records of THIS checkout (the -C one):
@@ -132,25 +143,29 @@
 #       gets that branch's block and the setup memory commit is printed; elsewhere it stays
 #       untracked until task attach. --from carries every in-force rule and decision, the open
 #       questions and the notes of ONE copy of <key>, read per D-b: this checkout's, else by tier
-#       (THE READ VIEW), or the one --copy <where> names [R1-19 review 3]; a tier-4 copy while other
-#       copies differ exits 3 (choose with --copy). The output names it: "carried from <key>'s copy
-#       in <kind> <where> (<how>):", <how> this checkout's copy | chosen with --copy | this checkout
-#       has no copy; <tier>. Every line carried passes TEXT SAFETY's checks (exit 3 naming the copy
-#       and the ID). They are renumbered from 1, each with a backlink "(from <key> <old ID>)" after
+#       (THE READ VIEW), or the one --copy <where> names [R1-19 review 3]; copies that differ,
+#       without --copy, exit 3 (THE READ VIEW). The output names it: "carried from <key>'s copy in
+#       <where> (<how>):" (<where>: "worktree <file>", or the ref's name as --copies prints it),
+#       <how> this checkout's copy | chosen with --copy | this checkout has no copy; <tier>. Every
+#       line carried passes TEXT SAFETY's checks (exit 3 naming the copy and the ID), and an entry
+#       carried in force that any copy of <key> in scope holds struck exits 3, even with --copy:
+#       "task new: --from <key>: R2 would be carried in force, but on <where> it is struck (<why>).
+#       Leave it out with --except R2, or carry it and restate it later with --reinstate (add --by
+#       user when the user said it)." [R1-19 review 4]. They are renumbered from 1, each with a backlink "(from <key> <old ID>)" after
 #       its text and before a decision's home; --except drops the IDs named [RT-03][R1-19 review 2].
 #   attach [--worktree P] [--branch B] [--copy <where>]
 #       Run BEFORE cd. Under the key's lock: the record (--task, or resolution here) goes to the
 #       worktree P, or the one that has B checked out, or this one. When the target has a copy, it
 #       only gains the target branch's block. Else ONE copy goes there, as it is, never a union
 #       [R1-19 review 2]: this checkout's when it has one, else by tier relative to the target
-#       branch (THE READ VIEW), or the one --copy <where> names; a tier-4 copy while other copies
-#       differ exits 3 (choose with --copy); every line passes TEXT SAFETY's checks (exit 3 naming
+#       branch (THE READ VIEW), or the one --copy <where> names; copies that differ, without --copy,
+#       exit 3 (the move source never does); every line passes TEXT SAFETY's checks (exit 3 naming
 #       the copy, the entry or section, and the line) [R1-19 review 3]; the read view's notices
 #       name what the other copies hold. When that copy is an untracked record with
 #       no block in another worktree, the file is MOVED (read under the lock, written to the target
 #       and read back, and removed only if it still holds what was copied; else it stays and the run
 #       exits 1); otherwise it is COPIED. The line says which (N8): "(moved from <path>)" or
-#       "(copied from <kind> <where> (<how>))". Then the setup
+#       "(copied from <where> (<how>))", <where> as for new --from. Then the setup
 #       memory commit is printed:
 #         git -C <worktree> add -- <record> && git -C <worktree> commit -m "docs(memory): attach <key>" -- <record>
 #       A base or detached target, a branch checked out nowhere, a path that is no worktree of
@@ -193,7 +208,10 @@
 #       adopts its struck form ("R2: adopted from <where> in its struck form ..."). Every adopted
 #       line passes TEXT SAFETY's checks (exit 3 naming the copy and the ID). An ID the copies give
 #       different texts exits 3 naming them and "task merge --task <key> --from <where>"; an ID no
-#       copy has exits 3. Idempotency then holds against this copy and the adopted lines. confirm
+#       copy has exits 3. Idempotency then holds against this copy and the adopted lines. confirm or
+#       home on an entry this copy holds in force, while another copy in scope holds it struck,
+#       writes and adds one notice, task-state: "record <key>: R1 is struck on <where> (<why>); this
+#       write changed this checkout's copy only" [R1-19 review 4]. confirm
 #       takes R<n> only: "decisions are confirmed by restating them: task decide "<text>" --by
 #       user". When two first writes on a new branch run at once, only the one that writes the
 #       Continue Point block says "attached".
@@ -232,14 +250,17 @@
 #                          updated, spec, plan, branches, rules, unconfirmed, lifted, decisions,
 #                          superseded, questions, notes (the last eight: arrays of IDs)
 #         --copies         every copy of R-2's scope (the read view, above), the shown one first,
-#                          each other with what it holds that the shown one does not
-#       What stdout says of the other copies [R1-19 review 3], so a pasted payload carries it:
+#                          each other with where it and the shown one disagree (both ways)
+#       show takes --copy <where> too: that copy binds (the read view, above).
+#       What stdout says of the other copies [R1-19 review 3][R1-19 review 4], so a pasted payload
+#       carries it:
 #         --payload adds, after TASK_DECISIONS:
-#           TASK_SOURCE: this checkout | <where> (this checkout has no copy[; an unmerged branch
-#                        outside this branch's line])
+#           TASK_SOURCE: this checkout | <where> (chosen with --copy) | <where> (this checkout has
+#                        no copy[; an unmerged branch outside this branch's line][; copies differ
+#                        — choose with --copy])
 #           TASK_COPIES: None | <n> difference[s] on <where>[, <where>][ and <m> more] — task show
-#                        --task <key> --copies
-#         --rules, --handoff-block and the default mode end with one more line when the copy read
+#                        --task <key> --copies    (<n>: both ways, as the notices count them)
+#         --rules, --handoff-block, --open-items and the default mode end with one more line when the copy read
 #         is not this checkout's or a difference exists: "(copies: source <TASK_SOURCE's value>;
 #         <TASK_COPIES' value>)", either part left out when it says nothing;
 #         --json adds, before "notes": "source" (this checkout | <where>), "source_outside_line"
@@ -264,8 +285,11 @@
 #   without those files they exit 3.
 #
 # TEXT SAFETY. Entry text is data: one line, valid UTF-8, no control character (C0 or C1), no line
-# or paragraph separator (U+2028, U+2029) and no bidi control (U+200E, U+200F, U+061C,
-# U+202A-U+202E, U+2066-U+2069),
+# or paragraph separator (U+2028, U+2029), no bidi control (U+200E, U+200F, U+061C,
+# U+202A-U+202E, U+2066-U+2069) and no invisible format character (U+180E, U+200B,
+# U+2060-U+2064, U+206A-U+206F, U+FEFF, U+FFF9-U+FFFB, U+E0000-U+E007F, U+E0100-U+E01EF, a run of
+# two or more of U+FE00-U+FE0F) [R1-19 review 4]; U+200C, U+200D, U+00AD and a single variation
+# selector are text,
 # no "~~", not starting like an entry ("R3 · ..."), at most 400 B as a whole entry line (a why or
 # an answer: 300 B; a title: 200 B; a next step: 200 B). Every text-bearing argument (entries,
 # reasons, answers, titles, next steps, --spec, --plan and session paths, --owner, --worktree,
@@ -276,9 +300,12 @@
 # : or = and a value that is one token shaped like one: it holds a digit, or it follows the
 # separator at once and is 6 or more bytes long ("password=hunter2", "token: ghp_abc123" and
 # "api_key=XYZ12345" are refused; "the pwd: prompt", "secret: none are kept here" and "never log
-# the password= field" are text); "Bearer" and 8 or more of [A-Za-z0-9._~+/=-]; a JSON web token
+# the password= field" are text; a value of digits only (trailing ,.;:) aside) or starting with
+# "/" is no secret: "MAX_TOKEN=4096", "MAX_TOKEN=4096,", "pwd: /src/v2" [R1-19 review 4]); "Bearer" and 8 or more of [A-Za-z0-9._~+/=-]
+# holding a digit or 20 or more long ("use Bearer authentication" is text); a JSON web token
 # (three runs of [A-Za-z0-9_-] joined by ".", the first starting "eyJ") [R1-19 review 3]. The
 # narrowed name=value shape is a documented limit: "secret=xyz" (no digit, under 6 bytes) passes.
+# Output redacts on the same rules, so text a write accepted never reads as "[redacted]".
 # A line taken from another copy (adoption, attach, new --from, --copy) passes the same checks or
 # the write exits 3, naming the copy and the ID (or section and line) [R1-19 review 3]. A refused
 # value, and the value of a usage error, is never printed. A
@@ -334,7 +361,7 @@ WT_LOCK="" WT_LOCK_ME="" WT_LOCKS="" WT_NOW="" WT_TODAY="" WT_NOW1="" WT_ME="" W
 WT_BOOT="" WT_BREAK_EMPTY=0 WT_FILE_TOP="" WT_SCOPE_KEY="" WT_CP_REFS="" WT_AD="" WT_AD_WHERE="" WT_AD_VERB="" WT_ADOPTED=""
 WT_VIEW_COPIES="" WT_VIEW_FILE="" WT_VIEW_LOCAL=false WT_PARENTS="" WT_OTHER_ROWS="" WT_CARRIED=""
 WT_VIEW_PICK="" WT_VIEW_TARGET="" WT_VIEW_TIER=0 WT_VIEW_LABEL="" WT_VIEW_DIFFN=0 WT_VIEW_DIFFERS=0 WT_PICKED="" WT_STAT=""
-WT_SRC="" WT_SRCT4="" WT_DIFFON="" WT_DIFFAT=""
+WT_SRC="" WT_SRCT4="" WT_SRCPICK="" WT_SRCDIFF="" WT_DIFFON="" WT_DIFFAT=""
 AD_X="" AD_AW="" AD_AI="" AD_AL="" AD_SW="" AD_SI="" AD_SL="" AD_SO="" AD_SY=""
 WT_MARK="$(printf '\001')"     # marks an argument given after "--": text, never an option
 
@@ -405,21 +432,28 @@ function u8fix(s,   o, i, n, c, d, k, j, lo, hi) {
   }
   return o }'
 
-# Text safety for output and for lines taken from another copy [R1-19 review 3]. san(s): s (valid
-# UTF-8, as u8fix leaves it) with each C0 or C1 control (a tab included), U+2028, U+2029 and bidi
-# control (U+200E, U+200F, U+061C, U+202A-U+202E, U+2066-U+2069) as "?", and each secret shape
-# redacted as "[redacted]", in this order: a PEM block (from -----BEGIN to the end), a URL's
-# user:password@, an access key id (AKIA or ASIA and 16 [0-9A-Z], upper case, not touching a letter
-# or digit), a bearer token ("Bearer", spaces, 8 or more of [A-Za-z0-9._~+/=-]), a JSON web token
-# (three runs of [A-Za-z0-9_-] joined by ".", the first starting "eyJ"), and the value of
-# (password|passwd|pwd|token|secret|api[_-]?key)[:=] when it is one token that holds a digit, or
-# that follows the separator at once and is 6 or more bytes long. secretkind(t) names the first
+# Text safety for output and for lines taken from another copy [R1-19 review 3][R1-19 review 4].
+# san(s): s (valid UTF-8, as u8fix leaves it) with each C0 or C1 control (a tab included), U+2028,
+# U+2029, bidi control (U+200E, U+200F, U+061C, U+202A-U+202E, U+2066-U+2069) and invisible format
+# character (U+180E, U+200B, U+2060-U+2064, U+206A-U+206F, U+FEFF, U+FFF9-U+FFFB, the tags
+# U+E0000-U+E007F, the variation selectors U+E0100-U+E01EF, and each of a run of two or more of
+# U+FE00-U+FE0F: one alone is an emoji's presentation) as "?"; U+200C, U+200D and U+00AD stay. Then
+# each secret shape redacted as "[redacted]", in this order: a PEM block (from -----BEGIN to the
+# end), a URL's user:password@, an access key id (AKIA or ASIA and 16 [0-9A-Z], upper case, not
+# touching a letter or digit), a bearer token ("Bearer", spaces, 8 or more of [A-Za-z0-9._~+/=-]
+# holding a digit or 20 or more long), a JSON web token (three runs of [A-Za-z0-9_-] joined by ".",
+# the first starting "eyJ"), and the value of (password|passwd|pwd|token|secret|api[_-]?key)[:=]
+# when it is one token, not all digits (trailing ,.;:) aside), not starting with "/" (nor with
+# "[redacted]"), that holds a digit, or that follows
+# the separator at once and is 6 or more bytes long. Input is refused on the same rules, so text a
+# write accepted is never redacted on read. secretkind(t) names the first
 # shape t holds ("" when none); textbad(t) names what keeps t out of a record: a control character,
 # bytes that are not UTF-8, an invisible character, a secret shape. The PowerShell twin mirrors it
 # byte for byte (ConvertTo-WtSan).
 _WT_AWK_SAN='
 function sansetup(   i) { SANOK = 1
-  INVRE = "\302[\200-\237]|\330\234|\342\200[\216\217\250-\256]|\342\201[\246-\251]"
+  INVRE = "\302[\200-\237]|\330\234|\341\240\216|\342\200[\213\216\217\250-\256]|\342\201[\240-\244\246-\257]|\357\273\277|\357\277[\271-\273]|\363\240[\200\201][\200-\277]|\363\240\204[\200-\277]|\363\240[\205\206][\200-\277]|\363\240\207[\200-\257]"
+  VSRUN = "\357\270[\200-\217]\357\270[\200-\217](\357\270[\200-\217])*"
   SANRE = "[\001-\037\177]|" INVRE
   KEY16 = "^"; for (i = 0; i < 16; i++) KEY16 = KEY16 "[0-9A-Z]"; KEY16 = KEY16 "$" }
 function isan(c) { return c ~ /^[0-9A-Za-z]$/ }
@@ -441,7 +475,7 @@ function red_bearer(s,   l, o, from, p, i, j, k, pc, n) { l = tolower(s); o = ""
     if ((pc == "" || !isan(pc)) && substr(s, i, 1) == " ") {
       j = i; while (substr(s, j, 1) == " ") j++
       k = j; while (k <= n && istok(substr(s, k, 1))) k++
-      if (k - j >= 8) { o = o substr(s, from, j - from) "[redacted]"; from = k; continue } }
+      if (k - j >= 8 && (k - j >= 20 || substr(s, j, k - j) ~ /[0-9]/)) { o = o substr(s, from, j - from) "[redacted]"; from = k; continue } }
     o = o substr(s, from, i - from); from = i }
   return o substr(s, from) }
 function red_jwt(s,   o, from, p, i, j, k, pc, n) { o = ""; from = 1; n = length(s)
@@ -460,11 +494,16 @@ function red_kv(s,   o, from, i, j, k, v, sp, n, c) { o = ""; from = 1; n = leng
     j = i; while ((c = substr(s, j, 1)) == " " || c == "\t") j++
     k = j; while (k <= n && (c = substr(s, k, 1)) != " " && c != "\t") k++
     v = substr(s, j, k - j)
-    if (v != "" && (v ~ /[0-9]/ || (!sp && length(v) >= 6))) { o = o substr(s, from, j - from) "[redacted]"; from = k }
+    if (v != "" && v !~ /^[0-9]+[,.;:)]*$/ && substr(v, 1, 1) != "/" && index(v, "[redacted]") != 1 && (v ~ /[0-9]/ || (!sp && length(v) >= 6))) { o = o substr(s, from, j - from) "[redacted]"; from = k }
     else { o = o substr(s, from, i - from); from = i } }
   return o substr(s, from) }
+function vsrun(s,   o, q, i) { o = ""
+  while (match(s, VSRUN)) { q = ""; for (i = 0; i < RLENGTH / 3; i++) q = q "?"
+    o = o substr(s, 1, RSTART - 1) q; s = substr(s, RSTART + RLENGTH) }
+  return o s }
 function san(s,   l) { if (!SANOK) sansetup()
   if (s ~ SANRE) gsub(SANRE, "?", s)
+  if (s ~ VSRUN) s = vsrun(s)
   l = tolower(s)
   if (l !~ /-----begin|:\/\/|akia|asia|bearer|eyj|pass|pwd|token|secret|api/) return s
   return red_kv(red_jwt(red_bearer(red_akia(red_url(red_pem(s)))))) }
@@ -482,7 +521,7 @@ function textbad(t,   k) { if (!SANOK) sansetup()
   if (t ~ /[\001-\037\177]/) return "a control character"
   if (U8RE == "") u8init()
   if (t !~ U8RE) return "bytes that are not UTF-8"
-  if (t ~ INVRE) return "a line or paragraph separator, a C1 control or a bidi control"
+  if (t ~ INVRE || t ~ VSRUN) return "an invisible character (a line or paragraph separator, a C1, bidi or format control)"
   k = secretkind(t); if (k != "") return "a secret (" k ")"
   return "" }'
 
@@ -490,7 +529,9 @@ function textbad(t,   k) { if (!SANOK) sansetup()
 # TSV row per file: label, key (frontmatter task:), status, owner_key, branches ("," joined, "-"
 # when none), updated, has-block-for-WT_CUR (1|0), blocks, title, the newest ignored future stamp
 # ("-" when none). Lines as strip_cr reads them; a frontmatter key counts the first time; title
-# and branches through u8fix; a stamp later than WT_NOW1 is ignored [R1-19 review]. A file read
+# and branches through u8fix; a stamp later than WT_NOW1 is ignored [R1-19 review]. An eleventh
+# column, rank: updated capped at WT_NOW, what every ranking of copies uses, so a stamp ahead of
+# the clock never wins one [R1-19 review 4]. A file read
 # once more (the same path, or the same text) is parsed once. With a second file, a git cat-file --batch
 # stream (NUL as \001), each of its blobs is parsed once and a list path "blob:<id>" names it; a
 # "missing" object exits 2.
@@ -530,10 +571,10 @@ function one(n,   s, ln, fm, sec, k, v, b, d, i, seen) {
   }
   ti = u8fix(ti); br = u8fix(br)
   gsub(/\t/, " ", ti); gsub(/\t/, " ", br)
-  return (key == "" ? "-" : key) "\t" (stv == "" ? "-" : stv) "\t" (own == "" ? "-" : own) "\t" (br == "" ? "-" : br) "\t" (up == "" ? "-" : up) "\t" hasb "\t" nb "\t" ti "\t" (fut == "" ? "-" : fut)
+  return (key == "" ? "-" : key) "\t" (stv == "" ? "-" : stv) "\t" (own == "" ? "-" : own) "\t" (br == "" ? "-" : br) "\t" (up == "" ? "-" : up) "\t" hasb "\t" nb "\t" ti "\t" (fut == "" ? "-" : fut) "\t" (up == "" ? "-" : (nowc != "" && up > nowc) ? nowc : up)
 }
 BEGIN {
-  cur = ENVIRON["WT_CUR"]; now1 = ENVIRON["WT_NOW1"]
+  cur = ENVIRON["WT_CUR"]; now1 = ENVIRON["WT_NOW1"]; nowc = ENVIRON["WT_NOW"]
   if (batch != "") {                 # "<id> <type> <size>", then the blob (NUL read as \001)
     need = -1
     while ((getline s < batch) > 0) {
@@ -559,7 +600,7 @@ BEGIN {
   }
 }'
 _wt_fields() {  # <list file> [<cat-file --batch stream>]: the rows above (WT_CUR: the branch whose block is looked for)
-  WT_CUR="${WT_CUR:-}" WT_NOW1="$WT_NOW1" LC_ALL=C awk -v list="$1" -v batch="${2:-}" "$_WT_AWK_U8$_WT_AWK_FIELDS"
+  WT_CUR="${WT_CUR:-}" WT_NOW1="$WT_NOW1" WT_NOW="$WT_NOW" LC_ALL=C awk -v list="$1" -v batch="${2:-}" "$_WT_AWK_U8$_WT_AWK_FIELDS"
 }
 
 # Entries (THE READ VIEW, header): the shared parse of an entry line and the cluster of an ID within
@@ -660,6 +701,7 @@ function struckthere(id, v) {
   return id " struck there" }
 function onlythere(id, l, k, tx) {
   return id ((l == "Q") ? " open only there" : (l == "N") ? " only there" : " in force only there") ((l == "R" && BY[k] == "agent") ? " (unconfirmed)" : "") ": " quote(tx) }
+function whyof(k,   p) { p = lasttilde(SL[k]); return p ? substr(SL[k], p + 7) : (VB[k] != "" ? VB[k] : "struck") }
 function sig(c,   j, id, q, n, a, i, t, o) { n = 0
   for (j = 1; j <= NID[c]; j++) { id = IDS[c, j]; for (q = 1; q <= NCL[c, id]; q++) a[++n] = rep(c SUBSEP id SUBSEP q, LT[c, id]) }
   for (i = 2; i <= n; i++) { t = a[i]; for (j = i - 1; j >= 1 && a[j] > t; j--) a[j + 1] = a[j]; a[j + 1] = t }
@@ -697,7 +739,11 @@ END {
   no = 0
   for (c = 2; c <= nc; c++) if (!SAME[c]) { no++; if (no <= 2) ol = ol (ol == "" ? "" : ", ") label(c) }
   if (no > 0) note("task-other", "record " KEY ": another task has this key (its created differs) on " ol (no > 2 ? " and " (no - 2) " more" : "") "; it is not compared (task merge keeps both)")
-  # what the other copies of this task hold that the skeleton does not: information, never applied
+  # where the other copies of this task disagree with the skeleton: information, never applied.
+  # Both ways [R1-19 review 4]: what a copy holds that the skeleton does not, and what the skeleton
+  # holds that a copy does not; when the skeleton is the copy of this checkout, an older copy (one that
+  # holds in force what is struck here, or is behind on <by> or a home) is not reported.
+  nl = (LOCAL == "")
   for (c = 2; c <= nc; c++) { if (!SAME[c]) continue
     for (j = 1; j <= NID[c]; j++) { id = IDS[c, j]; l = LT[c, id]
       for (q = 1; q <= NCL[c, id]; q++) { k = c SUBSEP id SUBSEP q; ti = CI[c, id, q]; tx = CT[c, id, q]
@@ -705,10 +751,17 @@ END {
         f = 0; for (r = 1; r <= NCL[1, id]; r++) if (ti == "" || CI[1, id, r] == "" || CI[1, id, r] == ti) { f = r; break }
         if (!f) { item(c, id " means something else there: " quote(tx)); continue }
         h = 1 SUBSEP id SUBSEP f
-        if (ST[h]) continue
-        if (ST[k]) { item(c, struckthere(id, VB[k])); continue }
+        if (ST[h] && ST[k]) continue
+        if (ST[h]) { if (nl) item(c, id " still in force there"); continue }
+        if (ST[k]) { item(c, struckthere(id, VB[k])); if (!(id in SE)) { SE[id] = 1; print "struckelse\t" id "\t" san(u8fix(label(c))) "\t" san(u8fix(whyof(k))) > META }; continue }
         if (BY[k] == "user" && BY[h] == "agent") item(c, id " confirmed there")
-        if (l == "D" && HR[k] + 0 > HR[h] + 0) item(c, id " homed there as " HM[k]) } } }
+        if (nl && BY[h] == "user" && BY[k] == "agent") item(c, id " unconfirmed there")
+        if (l == "D" && HR[k] + 0 > HR[h] + 0) item(c, id " homed there as " HM[k])
+        if (nl && l == "D" && HR[h] + 0 > HR[k] + 0) item(c, id (HM[k] != "" ? " homed there as " HM[k] : " has no home there")) } }
+    for (j = 1; j <= NID[1]; j++) { id = IDS[1, j]; if ((c, id) in NCL) continue
+      for (q = 1; q <= NCL[1, id]; q++) { h = 1 SUBSEP id SUBSEP q
+        if (!ST[h]) item(c, id " only in the copy shown")
+        else if (nl) item(c, id " only in the copy shown, struck") } } }
   # what the reader is told on stdout (TASK_SOURCE, TASK_COPIES) and what attach and new --from check
   print "source\t" san(u8fix(label(1))) > META; print "diffn\t" NG + 0 > META
   differs = 0; s1 = sig(1)
@@ -866,7 +919,7 @@ _wt_text() {
       t = ENVIRON["WIKI_T"]
       if (t ~ /[\001-\037\177]/) { print "control"; exit 4 }
       u8init(); if (t !~ U8RE) { print "utf8"; exit 4 }
-      sansetup(); if (t ~ INVRE) { print "invisible"; exit 4 }
+      sansetup(); if (t ~ INVRE || t ~ VSRUN) { print "invisible"; exit 4 }
       gsub(/ +/, " ", t); sub(/^ /, "", t); sub(/ $/, "", t)
       if (t == "") { print "empty"; exit 4 }
       if (index(t, "~~")) { print "tilde"; exit 4 }
@@ -878,7 +931,7 @@ _wt_text() {
     4) case "$out" in
          control) usage_error "task: the $what holds a control character (a tab or a line break); give one line of plain text" ;;
          utf8) usage_error "task: the $what is not valid UTF-8" ;;
-         invisible) usage_error "task: the $what holds a line or paragraph separator, a C1 control or a bidi control character; give plain text" ;;
+         invisible) usage_error "task: the $what holds an invisible character (a line or paragraph separator, a C1, bidi or format control); give plain text" ;;
          empty) usage_error "task: the $what is empty" ;;
          head) usage_error "task: the $what starts like a record entry (\"R3 $_WT_DOT ...\"); give the text alone" ;;
          *) usage_error "task: the $what holds \"~~\", which marks a strike in a record; rephrase it" ;;
@@ -1077,7 +1130,7 @@ _wt_view() {
     FILENAME == ARGV[1] { KIND[$1] = $2; WHERE[$1] = $3; next }
     { n = $1; if ($10 != "-") print "N\ttask-future\t" san(u8fix("record " k ": the copy in " KIND[n] " " WHERE[n] " holds a stamp in the future (" $10 "); it is ignored when choosing a copy"))
       if (ENVIRON["WIKI_W"] != "" && KIND[n] == "worktree" && WHERE[n] == ENVIRON["WIKI_W"] && !mine) mine = n
-      print "C\t" n "\t" KIND[n] "\t" substr($6, 1, 10) "\t" san(u8fix(label(n))) }
+      print "C\t" n "\t" KIND[n] "\t" substr($11, 1, 10) "\t" san(u8fix(label(n))) }
     END { print "M\t" mine }' "$RT/v.src" "$RT/v.fields" > "$RT/v.pick" || internal_error "choosing the copy of $key failed"
   while IFS="$WIKI_TAB" read -r n pick; do
     [ "$n" = N ] && wiki_notice "${pick%%"$WIKI_TAB"*}" "$(wiki_safe "${pick#*"$WIKI_TAB"}")"
@@ -1085,8 +1138,11 @@ _wt_view() {
   mine="$(LC_ALL=C sed -n 's/^M\t//p' "$RT/v.pick")"
   WT_VIEW_TIER=0
   if [ -n "$WT_VIEW_PICK" ]; then
-    n="$(WIKI_P="$WT_VIEW_PICK" LC_ALL=C awk -F '\t' '$1 == "C" && $5 == ENVIRON["WIKI_P"] { print $2; exit }' "$RT/v.pick")"
-    [ -n "$n" ] || refuse "task: --copy $(wiki_safe "$WT_VIEW_PICK"): no copy of $key is there (task show --task $key --copies lists them, as --copy takes them). Nothing was written."
+    n="$(WIKI_P="$WT_VIEW_PICK" LC_ALL=C awk -F '\t' '$1 == "C" && $5 == ENVIRON["WIKI_P"] { print $2 }' "$RT/v.pick")"
+    [ -n "$n" ] || refuse "task: --copy $(_wt_san_str "$WT_VIEW_PICK"): no copy of $key is there (task show --task $key --copies lists them, as --copy takes them)"
+    case "$n" in *"$WIKI_NL"*)
+      refuse "task: --copy $(_wt_san_str "$WT_VIEW_PICK"): $(printf '%s\n' "$n" | LC_ALL=C grep -c .) copies of $key print as that name (a ? stands for a character that cannot be printed); --copy cannot choose between them: rename or remove one" ;;
+    esac
     WT_VIEW_TIER=5; mine=""
     [ "$n" = "$(LC_ALL=C sed -n 's/^M\t//p' "$RT/v.pick")" ] && { mine="$n"; WT_VIEW_TIER=0; }
   elif [ -n "$mine" ]; then
@@ -1115,6 +1171,18 @@ _wt_view() {
   WT_VIEW_DIFFN="$(LC_ALL=C sed -n 's/^diffn\t//p' "$RT/v.meta")"
   WT_VIEW_DIFFERS="$(LC_ALL=C sed -n 's/^differs\t//p' "$RT/v.meta")"
   return 0
+}
+_wt_san_str() {  # <text>: san()'s output for it, for a message that echoes a value given
+  WIKI_T="$1" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN"'BEGIN { printf "%s", san(u8fix(ENVIRON["WIKI_T"])) }'
+}
+# _wt_view_labels: every copy's where (as --copies names it), comma-separated
+_wt_view_labels() {
+  LC_ALL=C awk -F '\t' '$1 == "label" { o = o (o == "" ? "" : ", ") substr($0, 7) } END { print o }' "$RT/v.meta"
+}
+# _wt_view_place: the copy read, for the messages of attach and new --from: a worktree's file path,
+# else the ref's name as --copies names it
+_wt_view_place() {
+  if [ "$WT_VIEW_KIND" = worktree ]; then printf 'worktree %s' "$(wiki_safe "$WT_VIEW_WHERE")"; else printf '%s' "$WT_VIEW_LABEL"; fi
 }
 
 # _wt_tier_pick: for a checkout without a copy, the copy to read [R1-19 review 3]: the first tier
@@ -1273,6 +1341,9 @@ _wt_adopt_id() {
   _wt_adopt_lookup "$id"; _wt_ad_parse
   _wt_ad_conflict "$cmd" "$id is not in $rel"
   if [ -n "$AD_SI" ] && [ "$mode" = force ]; then
+    if [ "$cmd" = supersede ]; then
+      refuse "task $cmd: $id is not in $rel, and on $(wiki_safe "$AD_SW") it is struck ($(wiki_safe "$AD_SY")); it comes back in force only on the user's word: restate it with --reinstate (add --by user when the user said it). Nothing was written."
+    fi
     refuse "task $cmd: $id is not in $rel, and on $(wiki_safe "$AD_SW") it is struck ($(wiki_safe "$AD_SY"); that copy's owner_key: $(wiki_safe "${AD_SO:--}")); it comes back in force only on the user's word: restate it with --reinstate (add --by user when the user said it). Nothing was written."
   fi
   if [ -n "$AD_SI" ]; then line="$AD_SL" lab="$AD_SW"
@@ -1284,6 +1355,13 @@ _wt_adopt_id() {
   WT_ADOPTED="${WT_ADOPTED:+$WT_ADOPTED$WIKI_NL}$id$WIKI_TAB$lab"
   [ -n "$AD_SI" ] && return 2
   return 0
+}
+# _wt_state_notice <id>: after a write to an entry this copy holds in force, one notice when another
+# copy of R-2's scope holds it struck: the write changed this checkout's copy only [R1-19 review 4]
+_wt_state_notice() {
+  _wt_adopt_lookup "$1"; _wt_ad_parse
+  [ -n "$AD_SI" ] || return 0
+  wiki_notice task-state "record $WT_KEY: $1 is struck on $(wiki_safe "$AD_SW") ($(wiki_safe "$AD_SY")); this write changed this checkout's copy only"
 }
 _wt_adopted_from() {  # <id>: where the run adopted <id> from ("" when it did not)
   printf '%s\n' "$WT_ADOPTED" | LC_ALL=C awk -F '\t' -v id="$1" '$1 == id { print $2; exit }'
@@ -1306,9 +1384,9 @@ _wt_candidates() {
     BEGIN { me = ENVIRON["WIKI_ME"] }
     $1 == "" { next }
     { tr = ($1 ~ /^tracked:/); live = ($3 == "active" || $3 == "paused")
-      if ($7 == 1 || (!tr && live) || (live && me != "" && $4 == me)) print $6 "\t" substr($1, index($1, ":") + 1) "\t" $3 "\t" $5 }' |
+      if ($7 == 1 || (!tr && live) || (live && me != "" && $4 == me)) print $11 "\t" substr($1, index($1, ":") + 1) "\t" $3 "\t" $5 "\t" $6 }' |
     LC_ALL=C sort -t "$WIKI_TAB" -k1,1r -k2,2 | LC_ALL=C awk -F '\t' -v dot="$_WT_DOT" -v dash="$_WT_MDASH" "$_WT_AWK_U8$_WT_AWK_SAN"'
-      NR <= 20 { print "  " san(u8fix($2 " " dot " " $3 " " dot " " $4 " " dot " " $1)) }
+      NR <= 20 { print "  " san(u8fix($2 " " dot " " $3 " " dot " " $4 " " dot " " $5)) }
       END { if (NR > 20) printf "  +%d more %s task list --mine\n", NR - 20, dash; if (NR == 0) print "  (none)" }' >&2
 }
 
@@ -2124,6 +2202,7 @@ _wt_confirm_line() {
   _wt_finish
   if [ -n "$from" ]; then echo "$id: adopted from $(wiki_safe "$from") and confirmed in $(_wt_rel "$WT_KEY")"; else echo "$id: confirmed"; fi
   _wt_report
+  [ -n "$from" ] || _wt_state_notice "$id"
 }
 
 _wt_cmd_strike() {  # <letter> <command> <verb>: lift, supersede, resolve, prune
@@ -2275,6 +2354,7 @@ _wt_inplace_locked() {
   _wt_finish
   echo "$id: ${from:+adopted from $(wiki_safe "$from") and given }home $home in $rel"
   _wt_report
+  [ -n "$from" ] || _wt_state_notice "$id"
   return 0
 }
 
@@ -2642,14 +2722,14 @@ _wt_view_how() {
     *) echo "this checkout has no copy; an unmerged branch outside this branch's line" ;;
   esac
 }
-# _wt_t4_check <command> <key> <the command again, with --copy>: attach and new --from take a copy on
-# an unmerged branch outside this branch's line only when no other copy differs (then the read view's
-# notice says where it comes from); else exit 3, naming the copies [R1-19 review 3]
-_wt_t4_check() {
-  local labels
-  [ "$WT_VIEW_TIER" = 4 ] && [ "$WT_VIEW_DIFFERS" = 1 ] || return 0
-  labels="$(LC_ALL=C awk -F '\t' '$1 == "label" { o = o (o == "" ? "" : ", ") substr($0, 7) } END { print o }' "$RT/v.meta")"
-  refuse "task $1: this checkout has no copy of $2, and the one that would be used, on $(wiki_safe "$WT_VIEW_LABEL"), is on an unmerged branch outside this branch's line, while the copies differ ($(wiki_safe "$labels")). Choose one with --copy <where>, as task show --task $2 --copies names it: $3. Nothing was written."
+# _wt_choice_check <command> <key> <the command again, with --copy>: a write never picks silently
+# between copies that differ [R1-19 review 4]: when this checkout has no copy and none was named with
+# --copy, the copies of R-2's scope must agree in their entries (and none be another task's), else
+# exit 3 naming them and asking for --copy, on any tier. A tier-4 copy used alone says so in the
+# read view's notice. attach does not call it for the move source.
+_wt_choice_check() {
+  [ "$WT_VIEW_LOCAL" != true ] && [ "$WT_VIEW_TIER" != 5 ] && [ "$WT_VIEW_DIFFERS" = 1 ] || return 0
+  refuse "task $1: this checkout has no copy of $2, and the copies differ ($(wiki_safe "$(_wt_view_labels)")); the one that would be used is on $(wiki_safe "$WT_VIEW_LABEL") ($(_wt_view_how | sed 's/^this checkout has no copy; //')). Choose one with --copy <where>, as task show --task $2 --copies names it: $3. Nothing was written."
 }
 
 # _wt_carry <key> <except> [<--copy where>]: appends to the record being built every in-force rule
@@ -2665,8 +2745,8 @@ _wt_carry() {
   _wt_view "$src" "$here"
   WT_VIEW_PICK=""
   [ "$WT_VIEW_N" -gt 0 ] || refuse "task new: --from $src: no record $src (looked in this checkout, its worktrees, the bases and every unmerged ref). Nothing was written."
-  _wt_t4_check "new --from $src" "$src" "task new \"<title>\" --from $src --copy <where>"
-  WT_CARRIED="carried from $src's copy in $WT_VIEW_KIND $(wiki_safe "$WT_VIEW_WHERE") ($(_wt_view_how)):"
+  _wt_choice_check "new --from $src" "$src" "task new \"<title>\" --from $src --copy <where>"
+  WT_CARRIED="carried from $src's copy in $(_wt_view_place) ($(_wt_view_how)):"
   out="$(WIKI_X=" $(printf '%s' "$except" | tr -d ',') " WIKI_K="$src" LC_ALL=C awk '
     BEGIN { x = ENVIRON["WIKI_X"]; key = ENVIRON["WIKI_K"]; arw = " \342\206\222 "
       re = "^(task|session|AD-[0-9]+|AD candidate \\(deferred\\)|AD declined \\([0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\\)|wiki candidate \\(deferred\\)|IMP-[A-Za-z0-9._-]+)$" }
@@ -2690,6 +2770,13 @@ _wt_carry() {
 $out
 EOF
   _wt_copy_text_ok "new --from $src" "$WT_VIEW_LABEL" "$WT_VIEW_FILE" "$ids"
+  # an entry carried in force that another copy of the source holds struck: refused [R1-19 review 4]
+  l="$(WIKI_IDS="$ids" LC_ALL=C awk -F '\t' 'BEGIN { n = split(ENVIRON["WIKI_IDS"], a, " "); for (i = 1; i <= n; i++) w[a[i]] = 1 }
+    $1 == "struckelse" && ($2 in w) { print $2 "\t" $3 "\t" $4; exit }' "$RT/v.meta")"
+  if [ -n "$l" ]; then
+    id="${l%%"$WIKI_TAB"*}"; l="${l#*"$WIKI_TAB"}"
+    refuse "task new: --from $src: $id would be carried in force, but on $(wiki_safe "${l%%"$WIKI_TAB"*}") it is struck ($(wiki_safe "${l#*"$WIKI_TAB"}")). Leave it out with --except $id, or carry it and restate it later with --reinstate (add --by user when the user said it). Nothing was written."
+  fi
   while IFS= read -r l; do
     [ -n "$l" ] || continue
     L="${l%%"$WIKI_TAB"*}"; l="${l#*"$WIKI_TAB"}"; line="${l#*"$WIKI_TAB"}"
@@ -2798,16 +2885,23 @@ _wt_cmd_attach() {
     _wt_view "$key" "$here"
     WT_VIEW_PICK=""
     [ "$WT_VIEW_N" -gt 0 ] || refuse "task attach: no record $key (looked in this checkout, its worktrees, the bases and every unmerged ref). Nothing was written."
-    _wt_t4_check attach "$key" "task attach --task $key --copy <where> (and --worktree or --branch as before)"
-    how="copied from $WT_VIEW_KIND $WT_VIEW_WHERE ($(_wt_view_how))"
+    how="copied from $(_wt_view_place) ($(_wt_view_how))"
     WT_STEP=0 WT_CHECKS="" WT_ALLOWS=""
     rm -f -- "$RT/w.raw"
     cp -- "$WT_VIEW_FILE" "$RT/w.0" || internal_error "cannot stage the copy"
+    # the move source (an untracked record with no block in another worktree) is never ambiguous;
+    # any other copy is taken without --copy only when the copies agree [R1-19 review 4]
+    tracked=x
     if [ "$WT_VIEW_KIND" = worktree ]; then
       swt="${WT_VIEW_WHERE%/"$rel"}"
       if [ "$swt" != "$WT_VIEW_WHERE" ] && [ "$swt" != "$tdir" ] && WT_CUR="" _wt_blocks0 "$WT_VIEW_WHERE"; then
         tracked="$(_wt_git_in "$swt" ls-files -- "$rel")" || internal_error "git ls-files failed in $(wiki_safe "$swt") (is the record tracked there?)"
-        if [ -z "$tracked" ]; then
+      fi
+    fi
+    [ -z "$tracked" ] || _wt_choice_check attach "$key" "task attach --task $key --copy <where> (and --worktree or --branch as before)"
+    if [ "$WT_VIEW_KIND" = worktree ]; then
+      if [ -z "$tracked" ]; then
+        if :; then
           # move: the source as it is now, read under the lock, is what is written
           src="$WT_VIEW_WHERE"
           _wt_no_links "$swt" "$rel"
@@ -2863,7 +2957,8 @@ BEGIN { D = "\302\267"; mode = ENVIRON["WT_MODE"]; key = ENVIRON["WT_KEY"]; rel 
   for (i = 1; i < 32; i++) ctl = ctl sprintf("%c", i)
   src = ENVIRON["WT_SRC"]; t4 = (ENVIRON["WT_SRCT4"] != ""); dn = ENVIRON["WT_DIFFN"] + 0; don = ENVIRON["WT_DIFFON"]
   ndat = (ENVIRON["WT_DIFFAT"] == "") ? 0 : split(ENVIRON["WT_DIFFAT"], dat, "\t")
-  srcv = (src == "") ? "this checkout" : src " (this checkout has no copy" (t4 ? "; an unmerged branch outside this branch'"'"'s line" : "") ")"
+  pk = (ENVIRON["WT_SRCPICK"] != ""); df = (ENVIRON["WT_SRCDIFF"] != "")
+  srcv = (src == "") ? "this checkout" : pk ? src " (chosen with --copy)" : src " (this checkout has no copy" (t4 ? "; an unmerged branch outside this branch'"'"'s line" : "") (df ? "; copies differ \342\200\224 choose with --copy" : "") ")"
   copv = (dn == 0) ? "None" : dn " difference" (dn == 1 ? "" : "s") " on " don " \342\200\224 task show --task " key " --copies"
   tl = (src == "") ? "" : "source " srcv
   if (dn > 0) tl = tl (tl == "" ? "" : "; ") copv
@@ -2908,7 +3003,9 @@ END {
     print "Task Ground Rules (in force):"; mlines(ri, nri, "None.")
     print "Task Decisions (in force):"; lines(di, ndi, "None.")
     print "Open Questions:"; lines(qi, nqi, "None.")
-    print "Agent Notes:"; lines(ni, nni, "None."); exit }
+    print "Agent Notes:"; lines(ni, nni, "None.")
+    if (tl != "") print tl
+    exit }
   if (mode == "json") {
     print "{"
     print "  \"key\": " jstr(key) ","; print "  \"record\": " jstr(abs) ","
@@ -2934,12 +3031,15 @@ END {
 }'
 
 # _wt_view_src: after _wt_view, sets WT_SRC (the copy read, "" when it is this checkout's), WT_SRCT4
-# (1 when it is on an unmerged branch outside this branch's line), WT_DIFFON (the copies with a
+# (1 when it is on an unmerged branch outside this branch's line), WT_SRCPICK (1: chosen with
+# --copy), WT_SRCDIFF (1: the copies differ in their entries), WT_DIFFON (the copies with a
 # difference, two named, then "and <n> more") and WT_DIFFAT (each, tab-separated), from $RT/v.meta
 _wt_view_src() {
-  WT_SRC="" WT_SRCT4=""
+  WT_SRC="" WT_SRCT4="" WT_SRCPICK="" WT_SRCDIFF=""
   [ "$WT_VIEW_LOCAL" = true ] || WT_SRC="$WT_VIEW_LABEL"
   [ "$WT_VIEW_TIER" = 4 ] && WT_SRCT4=1
+  [ "$WT_VIEW_TIER" = 5 ] && WT_SRCPICK=1
+  [ "$WT_VIEW_DIFFERS" = 1 ] && WT_SRCDIFF=1
   WT_DIFFAT="$(LC_ALL=C awk -F '\t' '$1 == "diffat" { o = o (o == "" ? "" : "\t") substr($0, 8) } END { printf "%s", o }' "$RT/v.meta")"
   WT_DIFFON="$(LC_ALL=C awk -F '\t' '$1 == "diffat" { n++; if (n <= 2) o = o (o == "" ? "" : ", ") substr($0, 8) } END { if (n > 2) o = o " and " (n - 2) " more"; printf "%s", o }' "$RT/v.meta")"
 }
@@ -2952,7 +3052,7 @@ _wt_tool_path() {  # the main checkout's sumela-wiki.sh, else this one's
 }
 
 _wt_cmd_show() {
-  local mode=default a i file abs rec cap rel
+  local mode=default a i file abs rec cap rel copy=""
   i=0
   while [ $i -lt ${#WT_ARGS[@]} ]; do
     a="${WT_ARGS[$i]}"
@@ -2961,7 +3061,11 @@ _wt_cmd_show() {
       --rules|--decisions|--open-items|--handoff-block|--payload|--json|--copies)
         [ "$mode" = default ] || usage_error "task show: one of --rules, --decisions, --open-items, --handoff-block, --payload, --json, --copies"
         mode="${a#--}"; case "$mode" in open-items) mode=open ;; handoff-block) mode=handoff ;; esac ;;
-      *) usage_error "task show: an unknown argument (--rules, --decisions, --open-items, --handoff-block, --payload, --json, --copies, --task <key>)" ;;
+      --copy)
+        i=$((i + 1)); [ $i -lt ${#WT_ARGS[@]} ] && [ -n "${WT_ARGS[$i]}" ] || usage_error "task show: --copy needs a where"
+        [ -z "$copy" ] || usage_error "task show: --copy is given twice"
+        copy="${WT_ARGS[$i]}" ;;
+      *) usage_error "task show: an unknown argument (--rules, --decisions, --open-items, --handoff-block, --payload, --json, --copies, --copy <where>, --task <key>)" ;;
     esac
     i=$((i + 1))
   done
@@ -2973,18 +3077,20 @@ _wt_cmd_show() {
     _wt_resolve no; file="$WT_FILE"
   fi
   WT_VIEW_COPIES=""; [ "$mode" = copies ] && WT_VIEW_COPIES=1
+  WT_VIEW_PICK="$copy" WT_VIEW_TARGET=HEAD
   _wt_view "$WT_KEY" "$file"
   [ "$WT_VIEW_N" -gt 0 ] || refuse "task show: no record $WT_KEY (looked in this checkout, its worktrees, the bases and every unmerged ref)"
   rel="$(_wt_rel "$WT_KEY")"
   wiki_budget rec wiki-record task
   cap=$((rec + 4000))
   if [ "$mode" = copies ]; then cap_section "$RT/view.copies" "$cap" "read $rel"; return 0; fi
-  if [ -n "$file" ]; then abs="$(_wt_abs "$WT_KEY")"
+  if [ "$WT_VIEW_LOCAL" = true ]; then abs="$(_wt_abs "$WT_KEY")"
   elif [ "$WT_VIEW_KIND" = worktree ]; then abs="$WT_VIEW_WHERE"
   else abs="$WT_VIEW_WHERE:$rel"; fi
   _wt_view_src
   WT_MODE="$mode" WT_KEY="$WT_KEY" WT_RELP="$rel" WT_ABS="$abs" WT_TOOLP="$(_wt_tool_path)" \
     WT_CUTOFF="$(_wt_days_ago 7)" WT_UPD="$WT_VIEW_UPD" WT_SRC="$WT_SRC" WT_SRCT4="$WT_SRCT4" WT_DIFFN="$WT_VIEW_DIFFN" \
+    WT_SRCPICK="$WT_SRCPICK" WT_SRCDIFF="$WT_SRCDIFF" \
     WT_DIFFON="$WT_DIFFON" WT_DIFFAT="$WT_DIFFAT" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WT_AWK_SHOW" < "$RT/view.md" > "$RT/show.out" ||
     internal_error "rendering $(wiki_safe "$rel") failed"
   cap_section "$RT/show.out" "$cap" "read $rel"
@@ -3164,10 +3270,10 @@ _wt_visible() {
   LC_ALL=C awk -F '\t' -v OFS='\t' "$_WIKI_AWK_CUT"'
     FILENAME == ARGV[1] { w[$1] = $2; key[$1] = $3; next }
     { n = $1; k = key[n]
-      if (!(k in best) || $6 > up[k]) { best[k] = n; up[k] = $6; row[k] = $0; wh[k] = w[n] } }
+      if (!(k in best) || $11 > up[k]) { best[k] = n; up[k] = $11; row[k] = $0; wh[k] = w[n] } }
     END { for (k in best) { split(row[k], c, "\t")
-            print best[k], k, c[3], c[4], c[5], c[6], c[7], c[8], wiki_cut(c[9], 80), wh[k] } }' \
-    "$RT/vis.where" "$RT/vis.fields" | LC_ALL=C sort -t "$WIKI_TAB" -k6,6r -k2,2
+            print best[k], k, c[3], c[4], c[5], c[6], c[7], c[8], wiki_cut(c[9], 80), wh[k], c[11] } }' \
+    "$RT/vis.where" "$RT/vis.fields" | LC_ALL=C sort -t "$WIKI_TAB" -k11,11r -k2,2
 }
 
 # --- R1-19b modules ------------------------------------------------------------------------------
