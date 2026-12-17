@@ -1,0 +1,188 @@
+# shellcheck shell=bash
+# -----------------------------------------------------------------------------
+# tests/lib/wiki-lookup-fixture.sh - pages for the sumela-wiki lookup suites (R1-18): catalog,
+# search and entry. Sourced, never run. Synthetic throughout: generic titles, example.com
+# identities, Latin text with o-umlaut, s-cedilla, g-breve, dotless i and dotted capital I.
+# Sources tests/lib/wiki-fixture.sh (wf_write, wf_commit).
+#
+#   wlf_extend <install>
+#       Adds to a wf_build install (its main checkout) and commits on its current branch:
+#         wiki/_tasks/2026-01-07-export-queue.md   an active task record (R1-19's format) whose
+#               Task Decisions hold a struck D1 and a D2 about acking "idempotently", and whose
+#               Agent Notes name a "kuyruk" label (found by search --deep only)
+#         wiki/_tasks/2026-01-03-cache-warmup.md   a done record, one decision
+#         wiki/archive/2025-sprint-history.md      the only page that names "zeppelin"
+#         wiki/risk-register.md                    a table register: RISK-01 open, RISK-02
+#               mitigated, **RISK-03** closed, under a | ID | Risk | Status | Owner | header
+#         wiki/tech-debt-and-known-issues.md       gains a second TD-02 (a duplicate ID), TD-03
+#               without a Status line and TD-04 resolved
+#         wiki/insights/2026-01-0N-*.md            IDF pages: "ledger" in four headings,
+#               "quasar" in two (and in the body of 2026-01-05-ledger-sync), both in the
+#               heading of 2026-01-04-ledger-quasar
+#         wiki/session-summaries/beta-kickoff.md   dated by its session_date only (2026-01-08)
+#       Then, untracked: .sumela/reviews/2026-01-09T10-00-00Z-feature-beta-export.md (a review
+#       report, dated by its name).
+#   wlf_many_specs <install> <count> [<group>]
+#       Writes <count> specs into docs/second-brain/artifacts/specs/ (no commit), each with an H1
+#       of about 110 bytes; dates descend one day every 3 specs from 2026-12-31. With <group>, the
+#       newest <group> specs share the date 2027-01-01 (one date larger than a page).
+#   wlf_big_register <file> <min-bytes>
+#       Writes a TD register of at least <min-bytes> bytes to <file>: frontmatter, an H1, then
+#       "## TD-NNNN: <title>" entries (four digits) with a Status line (every 7th entry has none,
+#       every 5th is resolved) and a body paragraph. Entry TD-1500 alone names "needlework".
+#       Prints the number of entries.
+# -----------------------------------------------------------------------------
+
+# shellcheck source=wiki-fixture.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/wiki-fixture.sh"
+
+wlf_extend() {  # <install>
+  local m="$1" w="$1/docs/second-brain/wiki"
+  wf_write "$w/_tasks/2026-01-07-export-queue.md" '---
+type: task
+task: 2026-01-07-export-queue
+title: Export queue for the beta flow
+owner: Fixture Dev
+owner_key: dev-one
+status: active
+created: 2026-01-07T09:00:00Z
+spec: -
+plan: -
+---
+
+# Task — Export queue for the beta flow
+
+## Task Ground Rules
+
+- R1 · 2026-01-07 · user · never write to the shared bucket — use the staging prefix instead
+
+## Task Decisions
+
+- ~~D1 · 2026-01-07 · agent · poll the queue every second — simple → task~~ — superseded by D2 (2026-01-08): too chatty
+- D2 · 2026-01-08 · user · the exporter acks each message idempotently — retries stay safe → AD candidate (deferred)
+
+## Open Questions
+
+## Agent Notes
+
+- N1 · 2026-01-08 · agent · the kuyruk (queue) label is shown in Turkish in the UI
+
+## Continue Point
+
+### feature/beta-export
+- 2026-01-08T10:00:00Z · wire the ack path · checkpoint: -
+
+## Sessions
+
+## Close-out' &&
+  wf_write "$w/_tasks/2026-01-03-cache-warmup.md" '---
+type: task
+task: 2026-01-03-cache-warmup
+title: Cache warmup at deploy time
+owner: Fixture Dev
+owner_key: dev-two
+status: done
+created: 2026-01-03T09:00:00Z
+spec: -
+plan: -
+---
+
+# Task — Cache warmup at deploy time
+
+## Task Ground Rules
+
+## Task Decisions
+
+- D1 · 2026-01-03 · user · warm the cache at deploy time — cold starts hurt → task
+
+## Open Questions
+
+## Agent Notes
+
+## Continue Point
+
+## Sessions
+
+## Close-out
+
+- 2026-01-04T12:00:00Z · done · promoted: - · retired: - · carried: -' &&
+  wf_write "$w/archive/2025-sprint-history.md" '---
+type: archive
+tags: [archive]
+---
+
+# Sprint history (archived)
+
+The legacy zeppelin importer was retired in sprint 1.' &&
+  wf_write "$w/risk-register.md" '---
+type: concept
+tags: [risk]
+date_created: 2026-01-02
+date_updated: 2026-01-05
+---
+
+# Risk register — fixture
+
+| ID | Risk | Status | Owner |
+|---|---|---|---|
+| RISK-01 | Exports stall on a full disk | open | dev-one |
+| RISK-02 | Önbellek warms too slowly | mitigated | dev-two |
+| **RISK-03** | Gateway retries hide outages | closed | dev-three |' &&
+  printf '%s\n' '' '## TD-02: Duplicate number given on another branch' '' '**Status:** open' '' 'Two branches allocated TD-02 in the same week.' \
+    '' '## TD-03: Şema checks run twice' '' 'No status line: written before v0.18.' \
+    '' '## TD-04: The İçerik export lost ğ' '' '- **Status:** resolved (2026-01-06)' >> "$w/tech-debt-and-known-issues.md" &&
+  wf_write "$w/insights/2026-01-04-ledger-quasar.md" '# Ledger and quasar together' &&
+  wf_write "$w/insights/2026-01-05-ledger-sync.md" '# Ledger sync notes
+
+A quasar note in the body only.' &&
+  wf_write "$w/insights/2026-01-06-ledger-audit.md" '# Ledger audit' &&
+  wf_write "$w/insights/2026-01-07-ledger-export.md" '# Ledger export' &&
+  wf_write "$w/insights/2026-01-08-quasar-probe.md" '# Quasar probe' &&
+  wf_write "$w/session-summaries/beta-kickoff.md" '---
+type: session-summary
+session_date: 2026-01-08
+developer: Fixture Dev
+---
+
+# Session summary — beta kickoff' &&
+  wf_commit "$m" "docs: lookup fixture pages" &&
+  wf_write "$m/.sumela/reviews/2026-01-09T10-00-00Z-feature-beta-export.md" '---
+reviewed_at: 2026-01-09T10:00:00Z
+branch: feature/beta-export
+verdict: With fixes
+---
+
+# Review — feature/beta-export' ||
+  { echo "wlf_extend: writing the lookup pages into $m failed" >&2; return 1; }
+}
+
+wlf_many_specs() {  # <install> <count> [<group>]
+  local d="$1/docs/second-brain/artifacts/specs"
+  mkdir -p "$d" || return 1
+  LC_ALL=C awk -v d="$d" -v n="$2" -v g="${3:-0}" 'BEGIN {
+    t = 0
+    for (i = 1; i <= n; i++) {
+      if (i <= g) date = "2027-01-01"
+      else { k = int((i - g - 1) / 3); m = 12 - int(k / 28); day = 28 - (k % 28); if (m < 1) m = 1; date = sprintf("2026-%02d-%02d", m, day) }
+      f = sprintf("%s/%s-generic-spec-%04d-design.md", d, date, i)
+      printf "# Generic spec %04d: a design title long enough to fill one hundred and ten bytes of the H1 line\n\nBody %04d.\n", i, i > f
+      close(f)
+    }
+  }'
+}
+
+wlf_big_register() {  # <file> <min-bytes>
+  mkdir -p "$(dirname "$1")" || return 1
+  LC_ALL=C awk -v f="$1" -v min="$2" 'BEGIN {
+    s = "---\ntype: concept\ntags: [tech-debt]\ndate_created: 2026-01-01\ndate_updated: 2026-01-09\n---\n\n# Tech Debt and Known Issues — synthetic register\n\n"
+    printf "%s", s > f; size = length(s); i = 0
+    while (size < min) {
+      i++
+      e = sprintf("## TD-%04d: Generic issue %04d in module m-%02d\n\n", i, i, i % 40)
+      if (i % 7 != 0) e = e ((i % 5 == 0) ? "**Status:** resolved\n" : "**Status:** open\n") "**Date:** 2026-01-01\n\n"
+      e = e sprintf("Issue %04d: a synthetic paragraph about the module m-%02d, its retry budget and its export path, kept long enough to make the register large.%s\n\n", i, i % 40, (i == 1500) ? " The needlework fix lands here." : "")
+      printf "%s", e > f; size += length(e)
+    }
+    close(f); print i
+  }'
+}
