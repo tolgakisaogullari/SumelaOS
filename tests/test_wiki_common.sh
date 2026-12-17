@@ -13,8 +13,13 @@
 #   t_dispatch_contract                       module per subcommand, arguments, exit code, anchoring;
 #                                             a subcommand not built yet exits 3, a missing one 1
 #   t_anchor_and_paths                        -C, the nearest .sumela/, WIKI_PATH, SUMELA_SUMMARIES_DIR
+#   t_anchor_work_tree_links_and_paths        the walk stays in its work tree; WIKI_TOP, WIKI_TOP_REL;
+#                                             links, backslashes, CDPATH [R1-16 review]
+#   t_write_temp_files                        exclusive temporary files, links never followed, TERM
+#   t_reader_edge_inputs                      k=v.md operands, BOMs, UTF-16, 0x01, devices, cap_section speed
+#   t_dispatcher_argv_file_and_unexpected_exit  --argv-file; bash stopping still ends with one line
 #   t_crlf_input_lf_output                    strip_cr, write_lf [RU-C3]
-#   t_write_verified_fails_on_missing_heading the re-read check [RU-C3]
+#   t_write_verified_fails_on_missing_heading wiki_write_checked, the re-read check [RU-C3]
 #   t_eol_check_and_recheckout_refuses_dirty_wiki
 #   t_fold_table_well_formed                  fold-latin.tsv
 #   t_wiki_fixture_shape                      tests/lib/wiki-fixture.sh
@@ -77,6 +82,7 @@ lib() {
     # shellcheck source=../.sumela/skills/using-second-brain/scripts/lib/wiki-common.sh
     . "$TOOL_DIR/lib/wiki-common.sh"
     wiki_anchor ""
+    wiki_rt
     "$@" )
 }
 pb() { local v; wiki_budget v "$1" "$2" "${3:-bytes}"; printf '%s\n' "$v"; }   # print one budget
@@ -400,6 +406,47 @@ has "…saying why" "$(cat "$WORK/a.err")" "sumela-wiki: WIKI_PATH must name the
 same "SUMELA_SUMMARIES_DIR='..' is refused (exit 3)" 3 "$(SUMELA_SUMMARIES_DIR=.. lib "$B" anchor > /dev/null 2>&1; echo $?)"
 
 # ---------------------------------------------------------------------------------------------
+echo "== t_anchor_work_tree_links_and_paths"
+# A linked worktree nested in the main checkout, on a commit without .sumela/, never reads the
+# main checkout's install [R1-16 review].
+blob="$(printf 'readme\n' | git -C "$B" hash-object -w --stdin)"
+tree="$(printf '100644 blob %s\tREADME\n' "$blob" | git -C "$B" mktree)"
+bare_commit="$(GIT_AUTHOR_NAME=F GIT_AUTHOR_EMAIL=f@example.com GIT_COMMITTER_NAME=F GIT_COMMITTER_EMAIL=f@example.com git -C "$B" commit-tree -m "no install" "$tree")"
+git -C "$B" worktree add -q --detach "$B/.claude/worktrees/wt" "$bare_commit" > /dev/null 2>&1
+same "a nested linked worktree without .sumela/: exit 3, not the main checkout's install" 3 "$(cd "$WORK" && bash "$TOOL" -C "$B/.claude/worktrees/wt" eol --check > "$WORK/a.out" 2> "$WORK/a.err"; echo $?)"
+has "…saying so, and how to name a checkout" "$(cat "$WORK/a.err")" "sumela-wiki: no SumelaOS install (.sumela/) in this work tree ($B/.claude/worktrees/wt), at or above $B/.claude/worktrees/wt; a worktree of a branch without one is not the main checkout's: run with -C <checkout>"
+same "…and prints nothing on stdout" "" "$(cat "$WORK/a.out")"
+git -C "$B" worktree remove --force "$B/.claude/worktrees/wt"
+# The work tree and the wiki's path in it, for an install in a subdirectory of the repository.
+MONO="$WORK/mono"; mkdir -p "$MONO/svc/a/.sumela" "$MONO/svc/a/docs/second-brain/wiki" "$MONO/svc/a/src"
+git init -q -b main "$MONO" && git -C "$MONO" config core.autocrlf true
+printf 'x\r\n' > "$MONO/svc/a/docs/second-brain/wiki/page.md"; printf 'y\r\n' > "$MONO/docs-outside.md"
+git -C "$MONO" add -A && GIT_AUTHOR_NAME=F GIT_AUTHOR_EMAIL=f@example.com GIT_COMMITTER_NAME=F GIT_COMMITTER_EMAIL=f@example.com git -C "$MONO" commit -qm mono
+topinfo() { printf '%s|%s|%s|%s' "$WIKI_TOP" "$WIKI_PREFIX" "$WIKI_TOP_REL" "$(wiki_git ls-files -- "$WIKI_TOP_REL" | tr '\n' ' ')"; }
+same "an install in a subdirectory: WIKI_TOP, WIKI_PREFIX and WIKI_TOP_REL, and wiki_git lists its wiki" \
+  "$MONO|svc/a/|svc/a/docs/second-brain/wiki|svc/a/docs/second-brain/wiki/page.md " "$(lib "$MONO/svc/a/src" topinfo)"
+same "…eol --check counts its wiki only" "crlf=1" "$(bash "$TOOL" -C "$MONO/svc/a/src" eol --check 2>&1)"
+topvars() { printf '%s|%s|%s' "$WIKI_ROOT" "$WIKI_TOP" "$WIKI_TOP_REL"; }
+same "outside any work tree: WIKI_TOP and WIKI_TOP_REL are empty" "$P||" "$(GIT_CEILING_DIRECTORIES="$WORK" lib "$P" topvars)"
+# Links: both twins resolve them (physical paths); bash already did, this pins it.
+cat > "$TC/.sumela/skills/using-second-brain/scripts/lib/wiki-legacy.sh" <<'MOD'
+wiki_legacy_main() { printf 'root=%s\n' "$WIKI_ROOT"; return 0; }
+MOD
+if ln -s "$B" "$WORK/link-to-install" 2>/dev/null && [ -L "$WORK/link-to-install" ]; then
+  same "-C through a symbolic link anchors at the physical install" "root=$B" "$(cd "$WORK" && bash "$TCT" -C "$WORK/link-to-install/sub" resolve-legacy 2>&1)"
+  same "…and so does a working directory reached through it" "$B" "$(lib "$WORK/link-to-install/sub" topvars | cut -d'|' -f1)"
+else skip "-C through a symbolic link (no symlinks here)"; fi
+# A backslash reads as a slash, so it cannot hide a .. part; C:\x is absolute in both twins.
+same "WIKI_PATH='docs\\..\\..\\x' is refused (exit 3)" 3 "$(WIKI_PATH='docs\..\..\x' lib "$B" anchor > /dev/null 2>&1; echo $?)"
+same "WIKI_PATH='docs\\kb\\' reads as docs/kb" "docs/kb" "$(WIKI_PATH='docs\kb\' lib "$B" anchor | cut -d'|' -f2)"
+same "WIKI_PATH='C:\\wiki' is absolute" "C:/wiki|C:/wiki" "$(WIKI_PATH='C:\wiki' lib "$B" anchor | cut -d'|' -f2,3)"
+same "SUMELA_SUMMARIES_DIR='notes\\..\\..' is refused (exit 3)" 3 "$(SUMELA_SUMMARIES_DIR='notes\..\..' lib "$B" anchor > /dev/null 2>&1; echo $?)"
+# CDPATH never redirects a relative -C [R1-16 review].
+mkdir -p "$WORK/cdp/sub/.sumela" "$B/sub"
+same "a relative -C with CDPATH set reads ./sub, not a CDPATH entry" "root=$B" \
+  "$(cd "$B" && CDPATH="$WORK/cdp" bash "$TCT" -C sub resolve-legacy 2>&1 | grep '^root=')"
+
+# ---------------------------------------------------------------------------------------------
 echo "== t_crlf_input_lf_output"
 same "strip_cr drops each trailing CR" "$(printf 'a\nb\n' | od -An -tx1)" "$(printf 'a\r\nb\r\n' | lib "$P" strip_cr | od -An -tx1)"
 same "…ends an unterminated last line with LF" "$(printf 'a\nb\n' | od -An -tx1)" "$(printf 'a\r\nb' | lib "$P" strip_cr | od -An -tx1)"
@@ -424,13 +471,13 @@ has "…saying why" "$(cat "$WORK/w.err")" "sumela-wiki: cannot write $WORK/crlf
 echo "== t_write_verified_fails_on_missing_heading"
 V="$WORK/crlf/task.md"
 printf '# Task\n\n## Task Ground Rules\n\n- R1 · first\n' > "$V"; cp "$V" "$WORK/v.before"
-printf '# Task\n\n## Task Decisions\n\n- R1 · first\n- R2 · second\n' | lib "$WORK/crlf" write_verified "$V" '## Task Ground Rules' '- R2 · second' 2> "$WORK/v.err"; rc=$?
+printf '# Task\n\n## Task Decisions\n\n- R1 · first\n- R2 · second\n' | lib "$WORK/crlf" wiki_write_checked "$V" '## Task Ground Rules' '- R2 · second' 2> "$WORK/v.err"; rc=$?
 same "the new text lacks a heading it must have: exit 1" 1 "$rc"
 if cmp -s "$V" "$WORK/v.before"; then ok "…the file is left as it was"; else bad "…the file is left as it was"; fi
 same "…stderr names only the missing line, and that nothing was written" \
   "sumela-wiki: $V: the new text is missing a line: ## Task Ground Rules|sumela-wiki: $V was not written" "$(tr '\n' '|' < "$WORK/v.err" | sed 's/|$//')"
 same "…no temporary file is left" "record.md task.md" "$(cd "$WORK/crlf" && ls -A | grep -v '^\.sumela$' | tr '\n' ' ' | sed 's/ $//')"
-printf '# Task\r\n\r\n## Task Ground Rules\r\n\r\n- R1 · first\r\n- R2 · second\r\n' | lib "$WORK/crlf" write_verified "$V" '## Task Ground Rules' '- R2 · second' 2> "$WORK/v.err"; rc=$?
+printf '# Task\r\n\r\n## Task Ground Rules\r\n\r\n- R1 · first\r\n- R2 · second\r\n' | lib "$WORK/crlf" wiki_write_checked "$V" '## Task Ground Rules' '- R2 · second' 2> "$WORK/v.err"; rc=$?
 same "CRLF text with every line it must have: exit 0" 0 "$rc"
 same "…written with LF line ends" 0 "$(crs "$V")"
 same "…the new line is there" 1 "$(LC_ALL=C grep -cx -- '- R2 · second' "$V")"
@@ -440,6 +487,81 @@ lib "$WORK/crlf" wiki_reread_check "$WORK/crlf/check.md" 'only this' 'and this' 
 same "wiki_reread_check: a missing line returns 1" 1 "$rc"
 same "…and is named" "sumela-wiki: $WORK/crlf/check.md: a line is missing: and this" "$(cat "$WORK/v.err")"
 same "wiki_reread_check: every line present returns 0" 0 "$(lib "$WORK/crlf" wiki_reread_check "$WORK/crlf/check.md" 'only this'; echo $?)"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_write_temp_files"
+D="$WORK/tmpfiles"; mkdir -p "$D/.sumela"
+printf 'outside\n' > "$WORK/outside-target"
+# The old temporary name was <dir>/.<name>.sumela-tmp.<pid>, and $$ is the same in a subshell:
+# a link planted there was followed.
+ln -s "$WORK/outside-target" "$D/.page.md.sumela-tmp.$$" 2>/dev/null || true
+printf 'new text\r\n' | lib "$D" write_lf "$D/page.md"; rc=$?
+same "write_lf with a link planted at the old temporary name: exit 0" 0 "$rc"
+same "…the file outside is untouched" "outside" "$(cat "$WORK/outside-target")"
+same "…the page is a regular file with the new text, LF" "regular|new text" "$( [ -f "$D/page.md" ] && [ ! -L "$D/page.md" ] && echo regular)|$(cat "$D/page.md")"
+same "…no temporary file is left (the planted link aside)" "" "$(cd "$D" && ls -A | grep 'sumela-tmp' | grep -v "^.page.md.sumela-tmp.$$\$")"
+rm -f "$D/.page.md.sumela-tmp.$$"
+ln -s "$WORK/outside-target" "$D/linked.md"
+printf 'replaced\n' | lib "$D" write_lf "$D/linked.md"
+same "a link at the target itself is replaced, never followed" "outside|regular" "$(cat "$WORK/outside-target")|$( [ ! -L "$D/linked.md" ] && echo regular)"
+# Cut short by TERM while it writes: the temporary file goes.
+cat > "$TC/.sumela/skills/using-second-brain/scripts/lib/wiki-legacy.sh" <<'MOD'
+wiki_legacy_main() { wiki_write_checked "$WIKI_ROOT/slow.md" "x" < <(sleep 2; printf 'x\n'); }
+MOD
+( cd "$D" && exec bash "$TCT" resolve-legacy ) > /dev/null 2>&1 &
+pid=$!
+sleep 1; kill -TERM "$pid" 2>/dev/null; wait "$pid"; rc=$?
+same "TERM while it writes: exit 143" 143 "$rc"
+same "…no temporary file and no half-written page are left" "" "$(cd "$D" && ls -A | grep 'slow')"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_reader_edge_inputs"
+R2="$WORK/readers"; mkdir -p "$R2/.sumela"
+printf 'line one\r\nline two\r\n' > "$R2/k=v.md"
+same "strip_cr reads a file named like an awk assignment (k=v.md)" "line one|line two|" "$(lib "$R2" strip_cr 'k=v.md' < /dev/null | tr '\n' '|')"
+same "cap_section reads it too, and drops its CRs" "line one|line two|" "$(lib "$R2" cap_section 'k=v.md' 100 h < /dev/null | tr '\n' '|')"
+printf '\357\273\277first\r\nsecond\r\n' > "$R2/bom.md"
+same "strip_cr drops a leading UTF-8 BOM" "first|second|" "$(lib "$R2" strip_cr "$R2/bom.md" | tr '\n' '|')"
+same "…so does cap_section" "first|second|" "$(lib "$R2" cap_section "$R2/bom.md" 100 h | tr '\n' '|')"
+same "utf8_cut keeps 0x01 bytes" "$(printf 'a\001b\001' | od -An -tx1)" "$(printf 'a\001b\001' | lib "$R2" utf8_cut 10 | od -An -tx1)"
+awk 'BEGIN { for (i = 1; i <= 300; i++) printf "- line %03d of a long section, with some text to make it longer\n", i }' > "$R2/long.md"
+start=$SECONDS; k=0
+while [ "$k" -lt 20 ]; do lib "$R2" cap_section "$R2/long.md" 3040 "task show" > /dev/null; k=$((k + 1)); done
+el=$((SECONDS - start))
+if [ "$el" -le 4 ]; then ok "cap_section on a 300-line section, 20 times: ${el} s (one awk pass each)"; else bad "cap_section on a 300-line section, 20 times: ${el} s (one awk pass each)"; fi
+mkinstall "$WORK/bom-install" > /dev/null 2>&1
+printf '\357\273\277wiki-output\tcatalog\t12000\t-\t-\tyes\tafter a BOM\n' > "$WORK/bom-install/.sumela/context-budgets.local.tsv"
+same "a local table that starts with a UTF-8 BOM is read" 12000 "$(lib "$WORK/bom-install" pb wiki-output catalog 2>/dev/null)"
+printf '\377\376w\000i\000' > "$WORK/bom-install/.sumela/context-budgets.local.tsv"
+same "a UTF-16 local table is ignored" 16000 "$(lib "$WORK/bom-install" pb wiki-output catalog 2> "$WORK/r.err")"
+has "…with a notice" "$(cat "$WORK/r.err")" "sumela-wiki: notice: .sumela/context-budgets.local.tsv is UTF-16 and was ignored (save it as UTF-8)"
+if [ -c /dev/zero ] && [ "$ON_WINDOWS" != true ]; then
+  rm -f "$WORK/bom-install/.sumela/context-budgets.local.tsv"; ln -s /dev/zero "$WORK/bom-install/.sumela/context-budgets.local.tsv"
+  same "a local table that is a link to a device is ignored, never read" 16000 "$(lib "$WORK/bom-install" pb wiki-output catalog 2> "$WORK/r.err")"
+  has "…with a notice" "$(cat "$WORK/r.err")" "sumela-wiki: notice: .sumela/context-budgets.local.tsv is not a regular file (a link or a device) and was ignored"
+else skip "a local table linked to /dev/zero (no device here)"; fi
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_dispatcher_argv_file_and_unexpected_exit"
+cat > "$TC/.sumela/skills/using-second-brain/scripts/lib/wiki-legacy.sh" <<'MOD'
+wiki_legacy_main() { printf 'root=%s\n' "$WIKI_ROOT"; printf 'arg=[%s]\n' "$@"; return 0; }
+MOD
+printf '%s\0' -C "$B" resolve-legacy 'Use "pnpm"' 'C:\build\out' 'two  spaces' 'ş İ ı' '' > "$WORK/argv"
+same "--argv-file: every argument arrives as written (quotes, backslashes, spaces, non-ASCII, an empty one)" \
+  "root=$B|arg=[Use \"pnpm\"]|arg=[C:\\build\\out]|arg=[two  spaces]|arg=[ş İ ı]|arg=[]|" "$(bash "$TCT" --argv-file "$WORK/argv" 2>&1 | tr '\n' '|')"
+same "--argv-file with no file: usage (exit 2)" 2 "$(bash "$TCT" --argv-file "$WORK/none" > /dev/null 2>&1; echo $?)"
+cat > "$TC/.sumela/skills/using-second-brain/scripts/lib/wiki-legacy.sh" <<'MOD'
+wiki_legacy_main() { printf '%s\n' "$UNSET_IN_THIS_MODULE"; return 0; }
+MOD
+( cd "$B" && bash "$TCT" resolve-legacy ) > /dev/null 2> "$WORK/x.err"; rc=$?
+same "bash stopping on its own (an unset variable): a non-zero exit" 1 "$( [ "$rc" -ne 0 ] && echo 1 || echo 0)"
+same "…ends with the one-line form" "sumela-wiki: resolve-legacy failed to run (bash stopped with exit $rc; its message, if any, is above)" "$(tail -1 "$WORK/x.err")"
+has "…after bash's own message" "$(cat "$WORK/x.err")" "UNSET_IN_THIS_MODULE: unbound variable"
+cat > "$TC/.sumela/skills/using-second-brain/scripts/lib/wiki-legacy.sh" <<'MOD'
+wiki_legacy_main() { return 5; }
+MOD
+( cd "$B" && bash "$TCT" resolve-legacy ) > /dev/null 2> "$WORK/x.err"; rc=$?
+same "a module's own non-zero return gets no extra line" "5|" "$rc|$(cat "$WORK/x.err")"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_eol_check_and_recheckout_refuses_dirty_wiki"
@@ -462,51 +584,112 @@ same "eol --check: exit 0" 0 "$rc"
 same "…prints exactly crlf=<n>: the three tracked wiki files, not the one outside, not the ignored one" "crlf=3" "$(cat "$WORK/e.out")"
 same "…and nothing on stderr" "" "$(cat "$WORK/e.err")"
 same "…from anywhere, with -C" "crlf=3" "$(cd "$WORK" && bash "$TOOL" -C "$E/docs" eol --check 2>&1)"
-same "…a git status shows the wiki clean (the rule normalizes on read)" "" "$(git -C "$E" status --porcelain)"
 before="$(snap "$E")"
+# A real change in a file it would rewrite: refused, nothing touched.
 printf 'new line\r\n' >> "$W/_LOG.md"
 ( cd "$E" && bash "$TOOL" eol --recheckout ) > "$WORK/e.out" 2> "$WORK/e.err"; rc=$?
-same "a modified wiki file: --recheckout refuses (exit 3)" 3 "$rc"
-has "…saying nothing was changed" "$(cat "$WORK/e.err")" "eol --recheckout refused: the wiki has changes git status shows; nothing was changed"
-has "…naming the file" "$(cat "$WORK/e.err")" " M docs/second-brain/wiki/_LOG.md"
+same "a wiki file with a real change: --recheckout refuses (exit 3)" 3 "$rc"
+has "…saying a checkout would overwrite it and nothing was changed" "$(cat "$WORK/e.err")" "eol --recheckout refused: these wiki files have changes beyond their line ends, which a checkout would overwrite; nothing was changed"
+has "…naming the file" "$(cat "$WORK/e.err")" "  docs/second-brain/wiki/_LOG.md"
 same "…stdout stays empty" "" "$(cat "$WORK/e.out")"
 printf '# Log\r\n\r\n## [2026-01-01] note | one\r\n' > "$W/_LOG.md"
 same "…every file is byte for byte as it was" "$before" "$(snap "$E")"
-printf 'draft\r\n' > "$W/untracked-draft.md"
-( cd "$E" && bash "$TOOL" eol --recheckout ) > /dev/null 2> "$WORK/e.err"; rc=$?
-same "an untracked wiki file: refused too (exit 3)" 3 "$rc"
-has "…naming it" "$(cat "$WORK/e.err")" "?? docs/second-brain/wiki/untracked-draft.md"
-rm -f "$W/untracked-draft.md"
-git -C "$E" update-index --assume-unchanged docs/second-brain/wiki/_LOG.md
-( cd "$E" && bash "$TOOL" eol --recheckout ) > /dev/null 2> "$WORK/e.err"; rc=$?
-same "an assume-unchanged wiki file: refused (exit 3)" 3 "$rc"
-has "…naming it" "$(cat "$WORK/e.err")" "h docs/second-brain/wiki/_LOG.md"
-git -C "$E" update-index --no-assume-unchanged docs/second-brain/wiki/_LOG.md
-same "…and still nothing changed" "$before" "$(snap "$E")"
-cp "$E/docs/other/outside.md" "$WORK/outside.before"; cp "$W/scratch.local" "$WORK/scratch.before"
+# A staged change in the wiki: refused.
+printf 'staged\n' > "$W/staged.md"; git -C "$E" add docs/second-brain/wiki/staged.md
 ( cd "$E" && bash "$TOOL" eol --recheckout ) > "$WORK/e.out" 2> "$WORK/e.err"; rc=$?
-same "a clean wiki: --recheckout exit 0" 0 "$rc"
-same "…says what it did, then crlf=0" "checked out again: 3 files under docs/second-brain/wiki|crlf=0" "$(tr '\n' '|' < "$WORK/e.out" | sed 's/|$//')"
-same "…nothing on stderr" "" "$(cat "$WORK/e.err")"
-same "…the wiki files hold no CR" "0 0 0" "$(crs "$W/_LOG.md") $(crs "$W/_tasks/2026-01-01-task-one.md") $(crs "$W/notes-öğrenim.md")"
+same "a staged change in the wiki: refused (exit 3)" 3 "$rc"
+has "…naming it" "$(cat "$WORK/e.err")" "  docs/second-brain/wiki/staged.md"
+git -C "$E" rm -q --cached docs/second-brain/wiki/staged.md; rm -f "$W/staged.md"
+same "…and nothing changed" "$before" "$(snap "$E")"
+# A run with an untracked file, a skip-worktree entry, an ignored file, a file outside the wiki
+# and a hook that would record its own run.
+printf 'draft\r\n' > "$W/untracked-draft.md"; cp "$W/untracked-draft.md" "$WORK/draft.before"
+git -C "$E" update-index --skip-worktree docs/second-brain/wiki/_tasks/2026-01-01-task-one.md
+cp "$E/docs/other/outside.md" "$WORK/outside.before"; cp "$W/scratch.local" "$WORK/scratch.before"
+printf '#!/bin/sh\necho "$0" >> "%s/hooks-ran"\n' "$WORK" > "$E/.git/fx-no-hooks/post-index-change"; chmod 755 "$E/.git/fx-no-hooks/post-index-change"
+( cd "$E" && bash "$TOOL" eol --recheckout ) > "$WORK/e.out" 2> "$WORK/e.err"; rc=$?
+same "an untracked file and a skip-worktree entry do not block: it rewrites the rest, then exits 1 for the one left" 1 "$rc"
+same "…stdout: what it did, then crlf=1" "checked out again: 2 files under docs/second-brain/wiki|crlf=1" "$(tr '\n' '|' < "$WORK/e.out" | sed 's/|$//')"
+has "…the skip-worktree file is named as left" "$(cat "$WORK/e.err")" "  S docs/second-brain/wiki/_tasks/2026-01-01-task-one.md"
+same "…stderr ends with the one-line internal-error form" \
+  "sumela-wiki: eol failed to run (1 files under docs/second-brain/wiki are still checked out with CRLF line ends (named above))" "$(tail -1 "$WORK/e.err")"
+same "…the rewritten files hold no CR" "0 0" "$(crs "$W/_LOG.md") $(crs "$W/notes-öğrenim.md")"
 same "…their text is the committed text" "$(git -C "$E" show HEAD:docs/second-brain/wiki/notes-öğrenim.md | od -An -tx1)" "$(od -An -tx1 < "$W/notes-öğrenim.md")"
+same "…the skip-worktree file is untouched (still CRLF)" 4 "$(crs "$W/_tasks/2026-01-01-task-one.md")"
+if cmp -s "$W/untracked-draft.md" "$WORK/draft.before"; then ok "…the untracked file is untouched"; else bad "…the untracked file is untouched"; fi
 if cmp -s "$E/docs/other/outside.md" "$WORK/outside.before"; then ok "…the file outside the wiki is untouched (still CRLF)"; else bad "…the file outside the wiki is untouched"; fi
 if cmp -s "$W/scratch.local" "$WORK/scratch.before"; then ok "…the ignored file inside the wiki is untouched"; else bad "…the ignored file inside the wiki is untouched"; fi
+same "…and no hook ran (the tool's git calls run with hooks off)" no "$( [ -e "$WORK/hooks-ran" ] && echo yes || echo no)"
+rm -f "$E/.git/fx-no-hooks/post-index-change" "$W/untracked-draft.md"
+git -C "$E" update-index --no-skip-worktree docs/second-brain/wiki/_tasks/2026-01-01-task-one.md
+( cd "$E" && bash "$TOOL" eol --recheckout ) > "$WORK/e.out" 2> "$WORK/e.err"; rc=$?
+same "the flag cleared: the last file too, exit 0" "0|checked out again: 1 files under docs/second-brain/wiki|crlf=0|" "$rc|$(tr '\n' '|' < "$WORK/e.out")$(cat "$WORK/e.err")"
 same "…git status stays clean" "" "$(git -C "$E" status --porcelain)"
-same "…and --check now prints crlf=0" "crlf=0" "$( cd "$E" && bash "$TOOL" eol --check 2>&1)"
+# A file saved again with CRLF after the LF pin: only its line ends differ, which is what the
+# command is for (git status may show it modified; git diff shows nothing).
+printf '# Öğrenim notları\r\n' > "$W/notes-öğrenim.md"
+same "…a CRLF re-save after the pin: git diff shows nothing" 0 "$(git -C "$E" diff --quiet; echo $?)"
+( cd "$E" && bash "$TOOL" eol --recheckout ) > "$WORK/e.out" 2> "$WORK/e.err"; rc=$?
+same "…and --recheckout fixes it, exit 0" "0|checked out again: 1 files under docs/second-brain/wiki|crlf=0|" "$rc|$(tr '\n' '|' < "$WORK/e.out")$(cat "$WORK/e.err")"
 ( cd "$E" && bash "$TOOL" eol --recheckout ) > "$WORK/e.out" 2>&1; rc=$?
 same "a second run: nothing to do, exit 0" "0|nothing to check out again under docs/second-brain/wiki|crlf=0" "$rc|$(tr '\n' '|' < "$WORK/e.out" | sed 's/|$//')"
-# Without the LF rule, core.autocrlf=true writes CRLF again: said, exit 3.
+# Unmerged entries: refused.
+E4="$WORK/eol-merge"; mkinstall "$E4" || bad "the merge install could not be built"
+printf 'one\n' > "$E4/docs/second-brain/wiki/page.md"; git -C "$E4" add -A && git -C "$E4" commit -qm page
+git -C "$E4" checkout -q -b side && printf 'side\n' > "$E4/docs/second-brain/wiki/page.md" && git -C "$E4" commit -qam side
+git -C "$E4" checkout -q main && printf 'main\n' > "$E4/docs/second-brain/wiki/page.md" && git -C "$E4" commit -qam main
+git -C "$E4" merge -q side > /dev/null 2>&1
+( cd "$E4" && bash "$TOOL" eol --recheckout ) > "$WORK/e.out" 2> "$WORK/e.err"; rc=$?
+same "an unmerged wiki file: refused (exit 3)" 3 "$rc"
+has "…named once" "$(cat "$WORK/e.err")" "unmerged entries; nothing was changed. Finish or abort the merge first:
+  docs/second-brain/wiki/page.md"
+git -C "$E4" merge --abort
+# Without the LF rule, core.autocrlf=true writes CRLF again: said, exit 1.
 E2="$WORK/eol2"
 mkinstall "$E2" || bad "the second eol install could not be built"
 git -C "$E2" config core.autocrlf true
 printf '# Log, with CRLF\r\n' > "$E2/docs/second-brain/wiki/_LOG.md"
 git -C "$E2" add -A && git -C "$E2" commit -qm crlf
 ( cd "$E2" && bash "$TOOL" eol --recheckout ) > "$WORK/e.out" 2> "$WORK/e.err"; rc=$?
-same "no 'text eol=lf' rule under core.autocrlf=true: exit 3" 3 "$rc"
+same "no 'text eol=lf' rule under core.autocrlf=true: exit 1 (files were rewritten, so not 3)" 1 "$rc"
 same "…stdout says what it did and what is left" "checked out again: 1 files under docs/second-brain/wiki|crlf=1" "$(tr '\n' '|' < "$WORK/e.out" | sed 's/|$//')"
 has "…stderr names the cause and the fix" "$(cat "$WORK/e.err")" "Add 'docs/second-brain/wiki/** text eol=lf' (migration step 0.20.1-02)"
+has "…and the file" "$(cat "$WORK/e.err")" "  docs/second-brain/wiki/_LOG.md"
 same "…git status stays clean" "" "$(git -C "$E2" status --porcelain)"
+if [ "$ON_WINDOWS" = true ]; then skip "a committed file name with control bytes (Windows names cannot hold them)"
+else
+  esc="$(printf '\033')"; bel="$(printf '\007')"
+  printf 'x\r\n' > "$E2/docs/second-brain/wiki/bad${esc}[31m${bel}.md"
+  git -C "$E2" add -A && git -C "$E2" commit -qm "a name with control bytes"
+  ( cd "$E2" && bash "$TOOL" eol --recheckout ) > "$WORK/e.out" 2> "$WORK/e.err"
+  has "a name with control bytes is printed with '?' for them" "$(cat "$WORK/e.err")" "  docs/second-brain/wiki/bad?[31m?.md"
+  same "…and no control byte reaches the terminal" 0 "$(LC_ALL=C tr -cd '\001-\010\013-\037\177' < "$WORK/e.err" | wc -c | tr -d ' ')"
+fi
+# The wiki must be in the install's own work tree [R1-16 review].
+OTHER="$WORK/eol-other"; mkinstall "$OTHER" || bad "the other checkout could not be built"
+git -C "$OTHER" config core.autocrlf true
+printf 'theirs\r\n' > "$OTHER/docs/second-brain/wiki/_LOG.md"; git -C "$OTHER" add -A && git -C "$OTHER" commit -qm crlf
+E3="$WORK/eol3"; mkinstall "$E3" || bad "the third eol install could not be built"
+git -C "$E3" config core.autocrlf true
+printf 'ours\r\n' > "$E3/docs/second-brain/wiki/_LOG.md"; git -C "$E3" add -A && git -C "$E3" commit -qm crlf
+printf 'docs/second-brain/wiki/** text eol=lf\n' > "$E3/.gitattributes"; git -C "$E3" add -A && git -C "$E3" commit -qm pin
+before3="$(snap "$E3")"; beforeO="$(snap "$OTHER")"
+( cd "$E3" && WIKI_PATH="$OTHER/docs/second-brain/wiki" bash "$TOOL" eol --recheckout ) > "$WORK/e.out" 2> "$WORK/e.err"; rc=$?
+same "WIKI_PATH naming another checkout's wiki: refused (exit 3)" 3 "$rc"
+has "…saying the wiki is not in this install's work tree" "$(cat "$WORK/e.err")" "is not in this install's work tree ($E3) but in $OTHER"
+same "…--check refuses the same way" 3 "$(cd "$E3" && WIKI_PATH="$OTHER/docs/second-brain/wiki" bash "$TOOL" eol --check > /dev/null 2>&1; echo $?)"
+same "…neither checkout changed" "$before3|$beforeO" "$(snap "$E3")|$(snap "$OTHER")"
+if [ "$ON_WINDOWS" = true ]; then skip "a wiki reached through a link into another checkout (links need privileges on Windows)"
+else
+  ln -s "$OTHER/docs/second-brain/wiki" "$E3/docs/linked-wiki"
+  same "a wiki reached through a link into another checkout: refused (exit 3)" 3 "$(cd "$E3" && WIKI_PATH=docs/linked-wiki bash "$TOOL" eol --recheckout > /dev/null 2>&1; echo $?)"
+  rm -f "$E3/docs/linked-wiki"
+  same "…neither checkout changed" "$before3|$beforeO" "$(snap "$E3")|$(snap "$OTHER")"
+fi
+NEST="$WORK/eol-nested"; mkinstall "$NEST" || bad "the nested install could not be built"
+git init -q -b main "$NEST/docs/second-brain/wiki" 2>/dev/null
+same "a wiki directory that is a repository of its own: refused (exit 3)" 3 "$(cd "$NEST" && bash "$TOOL" eol --check > /dev/null 2> "$WORK/e.err"; echo $?)"
+has "…naming it" "$(cat "$WORK/e.err")" "but in $NEST/docs/second-brain/wiki"
 NGE="$WORK/nogit-eol"; mkdir -p "$NGE/.sumela" "$NGE/docs/second-brain/wiki"
 same "not a git work tree: exit 3" 3 "$( (cd "$NGE" && GIT_CEILING_DIRECTORIES="$WORK" bash "$TOOL" eol --check) > /dev/null 2> "$WORK/e.err"; echo $?)"
 has "…said" "$(cat "$WORK/e.err")" "sumela-wiki: eol: $NGE is not in a git work tree"

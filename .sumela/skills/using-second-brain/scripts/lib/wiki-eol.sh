@@ -8,51 +8,55 @@
 # subcommand reports it and, once .gitattributes pins the wiki to LF (migration step 0.20.1-02:
 # "<wiki path>/** text eol=lf"), checks the wiki out again so the files on disk are LF too.
 #
+# The wiki must lie in the install's own work tree (WIKI_TOP): a wiki directory in a nested
+# repository or a submodule, or one reached through a link into another checkout, is refused
+# (exit 3) by both modes, so --recheckout never rewrites a file of another repository
+# [R1-16 review]. Its tracked files are read at the wiki's physical path.
+#
 #   eol --check        prints one line, crlf=<n>: the tracked files under the wiki whose
 #                      working-tree copy has a CRLF line end (git ls-files --eol: w/crlf or
 #                      w/mixed). Nothing else is printed when it succeeds, so a migration step can
 #                      expect "equals:crlf=0". Changes nothing.
-#   eol --recheckout   refuses, changing nothing, unless `git status --porcelain -- <wiki>` is
-#                      empty, and while a tracked file under the wiki is flagged assume-unchanged
-#                      or skip-worktree (git status does not show changes in it). Then checks out
-#                      again, from the index, each tracked file under the wiki that has a CRLF
-#                      line end in the working tree and whose index blob has none: first its index
-#                      entry's cached file data is cleared (same mode and blob: the index content
-#                      does not change), then it is checked out (git checkout-index -f -u), which
-#                      writes it through the eol rules in force and refreshes its entry. Right
-#                      before that, each file's content is hashed through the same rules and must
-#                      still equal its index entry, else nothing is checked out. It touches no
-#                      other file: not an untracked or ignored one, not one outside the wiki, not
-#                      a symlink. git runs no hook. It prints what it did and then crlf=<n>.
+#   eol --recheckout   checks out again, from the index, each tracked file under the wiki that has
+#                      a CRLF line end in the working tree while its index blob has none, through
+#                      the eol rules in force. [R1-16 review] It refuses, changing nothing:
+#                        - while the wiki has staged changes (git diff --cached) or unmerged entries;
+#                        - while a file it would rewrite differs from its index entry once its
+#                          line ends are normalized (git hash-object, through the eol rules): a
+#                          real local change, which a checkout would overwrite.
+#                      It does not refuse for untracked files (it never touches them), nor for a
+#                      file that only changed its line ends (that is what it is for). A file
+#                      flagged assume-unchanged or skip-worktree is left as it is and named.
+#                      For each file it rewrites, it first clears the index entry's cached file
+#                      data (same mode and blob: the index content does not change), then checks
+#                      the file out (git checkout-index -f -u), which writes it through the eol
+#                      rules in force and refreshes its entry. It touches no other file: not an
+#                      untracked or ignored one, not one outside the wiki, not a symlink. The tool's
+#                      git calls run no hook. It prints what it did and then crlf=<n>.
+#                      One narrow race remains: a write to such a file between the content check
+#                      and the checkout, a moment later, is overwritten.
 #                      Files still CRLF afterwards are named with the reason: committed with CRLF
-#                      line ends (a commit that renormalizes them fixes it), or git still writes
-#                      CRLF there (core.autocrlf=true and no "text eol=lf" rule covers them).
-# Exit: 0 done (--check: always, once it could count); 2 usage; 3 refused, or files still CRLF
-# after --recheckout, or not a git checkout, or no wiki directory; 1 internal error.
+#                      line ends (a commit that renormalizes them fixes it); git writes CRLF there
+#                      (core.autocrlf=true and no "text eol=lf" rule covers them); or flagged.
+# Exit: 0 done (--check: always, once it could count; --recheckout: crlf=0 at the end);
+# 1 --recheckout ended with files still CRLF (named, then the one-line internal-error form; it may
+# have rewritten others), or an internal error; 2 usage; 3 refused, nothing changed (not a git
+# work tree, no wiki directory, the wiki in another work tree, staged or unmerged changes, a
+# local change in a file it would rewrite).
 # -----------------------------------------------------------------------------
 
-# _wiki_eol_git <args>...: git at the top of WIKI_ROOT's work tree; pathspecs literal; a hook's
-# GIT_* variables do not redirect it to another repository.
-_wiki_eol_git() {
-  ( unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_PREFIX
-    GIT_LITERAL_PATHSPECS=1 git -C "$EOL_TOP" -c core.quotepath=off "$@" )
-}
-
 # _wiki_eol_scan: reads every tracked file under the wiki once. Sets EOL_CRLF (the count
-# --check prints) and writes, NUL-separated:
-#   $RT/eol.fix      "<mode> <sha><TAB><path>" for the files a checkout can turn LF
-#   $RT/eol.paths    "<path>" of the same files
-#   $RT/eol.blob     "<path>" of CRLF files whose index blob holds CRLF (committed that way)
-#   $RT/eol.flagged  "<tag> <path>" of entries git status does not watch (assume-unchanged,
-#                    skip-worktree) or that are unmerged
-# Paths are relative to the top of the work tree.
+# --check prints) and writes, NUL-separated, paths relative to the top of the work tree:
+#   $RT/eol.fix       "<mode> <sha><TAB><path>" for the files a checkout can turn LF
+#   $RT/eol.paths     "<path>" of the same files;  $RT/eol.want  their blob ids, one per line
+#   $RT/eol.blob      CRLF files whose index blob holds CRLF (committed that way)
+#   $RT/eol.skipped   "<tag> <path>" of CRLF files flagged assume-unchanged or skip-worktree
+#   $RT/eol.unmerged  "<path>" of unmerged entries
 _wiki_eol_scan() {
-  local r head info path tag mode sha stage i w
+  local r head info path tag mode sha stage i w last=""
   EOL_CRLF=0
-  : > "$RT/eol.fix" && : > "$RT/eol.paths" && : > "$RT/eol.blob" && : > "$RT/eol.flagged" ||
-    internal_error "cannot write under $RT"
-  _wiki_eol_git ls-files -z -v -s --eol -- "$EOL_SPEC" > "$RT/eol.ls" ||
-    internal_error "git ls-files failed under $WIKI_REL"
+  for r in fix paths want blob skipped unmerged; do : > "$RT/eol.$r" || internal_error "cannot write under $RT"; done
+  wiki_git ls-files -z -v -s --eol -- "$EOL_SPEC" > "$RT/eol.ls" || internal_error "git ls-files failed under $(wiki_safe "$WIKI_REL")"
   while IFS= read -r -d '' r; do
     # "<tag> <mode> <sha> <stage><TAB><i/..> <w/..> <attr/..><TAB><path>"; the eol fields are
     # padded with spaces.
@@ -63,41 +67,50 @@ _wiki_eol_scan() {
     sha="${head%% *}"; stage="${head#* }"
     i="${info%% *}"; info="${info#"$i"}"; info="${info#"${info%%[! ]*}"}"
     w="${info%% *}"
-    case "$tag" in
-      H) [ "$stage" = 0 ] || printf '%s %s\0' "$tag" "$path" >> "$RT/eol.flagged" ;;
-      *) printf '%s %s\0' "$tag" "$path" >> "$RT/eol.flagged" ;;
-    esac
+    if [ "$stage" != 0 ]; then    # once per path, not once per stage
+      [ "$path" = "$last" ] || printf '%s\0' "$path" >> "$RT/eol.unmerged"; last="$path"; continue
+    fi
     case "$w" in w/crlf|w/mixed) ;; *) continue ;; esac
     EOL_CRLF=$((EOL_CRLF + 1))
     case "$mode" in 100644|100755) ;; *) continue ;; esac
+    case "$tag" in
+      H) ;;
+      *) printf '%s %s\0' "$tag" "$path" >> "$RT/eol.skipped"; continue ;;     # h, s, S: hidden from git status
+    esac
+    case "$path" in *"
+"*) printf '%s %s\0' "$tag" "$path" >> "$RT/eol.skipped"; continue ;; esac     # a newline: no --stdin-paths
     case "$i" in
       i/crlf|i/mixed) printf '%s\0' "$path" >> "$RT/eol.blob" ;;
       i/lf|i/none|i/) printf '%s %s\t%s\0' "$mode" "$sha" "$path" >> "$RT/eol.fix"
-                      printf '%s\0' "$path" >> "$RT/eol.paths" ;;
+                      printf '%s\0' "$path" >> "$RT/eol.paths"; printf '%s\n' "$sha" >> "$RT/eol.want" ;;
     esac
   done < "$RT/eol.ls"
 }
 
-# _wiki_eol_list <file> <max>: the NUL-separated entries of <file>, one per line, indented; the
-# first <max>, then "+N more"
+# _wiki_eol_list <file> <max>: the NUL-separated entries of <file>, one per line, indented, their
+# control bytes as '?'; the first <max>, then "+N more"
 _wiki_eol_list() {
-  LC_ALL=C tr '\0' '\n' < "$1" | LC_ALL=C awk -v max="$2" 'NR <= max { print "  " $0 } END { if (NR > max) print "  +" (NR - max) " more" }'
+  LC_ALL=C tr '\001-\037\177' '?' < "$1" | LC_ALL=C tr '\0' '\n' |
+    LC_ALL=C awk -v max="$2" 'NR <= max { print "  " $0 } END { if (NR > max) print "  +" (NR - max) " more" }'
 }
+_wiki_eol_count() { LC_ALL=C tr -cd '\0' < "$1" | wc -c | tr -d ' '; }
 
 wiki_eol_main() {
-  local mode="" status n left
+  local mode="" n rc wphys wtop
   [ $# -eq 1 ] || usage_error "eol takes one of --check or --recheckout"
-  case "$1" in --check|--recheckout) mode="$1" ;; *) usage_error "eol: unknown argument '$1' (--check or --recheckout)" ;; esac
-  # git's own message, when it has one, is printed above ours.
-  EOL_TOP="$(cd "$WIKI_ROOT" && unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_PREFIX &&
-    git rev-parse --show-toplevel)" && [ -n "$EOL_TOP" ] || refuse "eol: $WIKI_ROOT is not in a git work tree"
-  [ -d "$WIKI_DIR" ] || refuse "eol: no wiki directory at $WIKI_REL (WIKI_PATH)"
-  # The wiki as a pathspec from the top of the work tree (an absolute WIKI_PATH is taken as is).
-  EOL_SPEC="$(cd "$WIKI_DIR" && unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_PREFIX &&
-    git rev-parse --show-prefix)" || refuse "eol: the wiki directory $WIKI_REL is not in the work tree of $WIKI_ROOT"
-  EOL_SPEC="${EOL_SPEC%/}"
-  [ -n "$EOL_SPEC" ] || refuse "eol: the wiki directory $WIKI_REL is the top of the work tree; it must be a directory of its own"
-  wiki_rt
+  case "$1" in --check|--recheckout) mode="$1" ;; *) usage_error "eol: unknown argument '$(wiki_safe "$1")' (--check or --recheckout)" ;; esac
+  if [ -z "$WIKI_TOP" ]; then
+    ( cd -- "$WIKI_ROOT" && _wiki_plain_git rev-parse --show-toplevel > /dev/null )     # git's own reason, on stderr
+    refuse "eol: $(wiki_safe "$WIKI_ROOT") is not in a git work tree"
+  fi
+  [ -d "$WIKI_DIR" ] || refuse "eol: no wiki directory at $(wiki_safe "$WIKI_REL") (WIKI_PATH)"
+  wphys="$(cd -- "$WIKI_DIR" && pwd -P)" && [ -n "$wphys" ] || refuse "eol: cannot enter the wiki directory $(wiki_safe "$WIKI_REL")"
+  [ "$wphys" != "$WIKI_TOP" ] || refuse "eol: the wiki directory $(wiki_safe "$WIKI_REL") is the top of the work tree; it must be a directory of its own"
+  wtop="$(cd -- "$wphys" && _wiki_plain_git rev-parse --show-toplevel 2>/dev/null)" && wtop="$(cd -- "$wtop" && pwd -P)" || wtop=""
+  if [ "$wtop" != "$WIKI_TOP" ] || [ -z "$WIKI_TOP_REL" ]; then
+    refuse "eol: the wiki directory $(wiki_safe "$WIKI_REL") is not in this install's work tree ($(wiki_safe "$WIKI_TOP")) but in $(wiki_safe "${wtop:-no work tree}"): a nested repository, a submodule or a link out of the checkout. Nothing was changed."
+  fi
+  EOL_SPEC="$WIKI_TOP_REL"
   _wiki_eol_scan
   if [ "$mode" = --check ]; then
     printf 'crlf=%s\n' "$EOL_CRLF"
@@ -105,49 +118,56 @@ wiki_eol_main() {
   fi
 
   # --recheckout: the preconditions, all checked before anything changes.
-  status="$(_wiki_eol_git status --porcelain -- "$EOL_SPEC")" || internal_error "git status failed"
-  if [ -n "$status" ]; then
-    wiki_err "eol --recheckout refused: the wiki has changes git status shows; nothing was changed. Commit or stash them, then run it again:"
-    printf '%s\n' "$status" | LC_ALL=C awk 'NR <= 20 { print "  " $0 } END { if (NR > 20) print "  +" (NR - 20) " more" }' >&2
-    exit 3
+  if [ -s "$RT/eol.unmerged" ]; then
+    wiki_err "eol --recheckout refused: the wiki has unmerged entries; nothing was changed. Finish or abort the merge first:"
+    _wiki_eol_list "$RT/eol.unmerged" 20 >&2
+    WIKI_EXITING=true; exit 3
   fi
-  if [ -s "$RT/eol.flagged" ]; then
-    wiki_err "eol --recheckout refused: these files are flagged assume-unchanged or skip-worktree (h, S or s), or unmerged, so git status does not show a change in them and a checkout could overwrite it; nothing was changed. Clear the flag (git update-index --no-assume-unchanged --no-skip-worktree -- <path>) and check them:"
-    _wiki_eol_list "$RT/eol.flagged" 20 >&2
-    exit 3
+  wiki_git diff --cached --quiet -- "$EOL_SPEC"; rc=$?
+  if [ "$rc" -eq 1 ]; then
+    wiki_err "eol --recheckout refused: the wiki has staged changes; nothing was changed. Commit them, or unstage them (git restore --staged -- <path>), then run it again:"
+    wiki_git diff --cached --name-only -z -- "$EOL_SPEC" > "$RT/eol.staged" || internal_error "git diff --cached failed"
+    _wiki_eol_list "$RT/eol.staged" 20 >&2
+    WIKI_EXITING=true; exit 3
   fi
-  n="$(LC_ALL=C tr -cd '\0' < "$RT/eol.paths" | wc -c | tr -d ' ')"
+  [ "$rc" -eq 0 ] || internal_error "git diff --cached failed under $(wiki_safe "$WIKI_REL")"
+  n="$(_wiki_eol_count "$RT/eol.paths")"
   if [ "$n" -gt 0 ]; then
-    # Each file must still hash to its index entry through the eol rules (a change made since
-    # git status ran would otherwise be overwritten).
-    LC_ALL=C tr '\0' '\n' < "$RT/eol.fix" | LC_ALL=C awk -F '\t' '{ split($1, a, " "); print a[2] }' > "$RT/eol.want" &&
-      LC_ALL=C tr '\0' '\n' < "$RT/eol.paths" | _wiki_eol_git hash-object --stdin-paths > "$RT/eol.have" ||
-      internal_error "git hash-object failed under $WIKI_REL"
-    if ! cmp -s "$RT/eol.want" "$RT/eol.have"; then
-      refuse "eol --recheckout refused: a file under $WIKI_REL changed while it ran; nothing was changed. Run it again."
+    # Each file must hash, through the eol rules, to its index entry: anything else is a local
+    # change that the checkout would overwrite.
+    LC_ALL=C tr '\0' '\n' < "$RT/eol.paths" | wiki_git hash-object --stdin-paths > "$RT/eol.have" ||
+      internal_error "git hash-object failed under $(wiki_safe "$WIKI_REL")"
+    LC_ALL=C tr '\0' '\n' < "$RT/eol.paths" > "$RT/eol.names"
+    LC_ALL=C awk 'FILENAME == ARGV[1] { want[FNR] = $0; next } FILENAME == ARGV[2] { have[FNR] = $0; next }
+      have[FNR] != want[FNR] { printf "%s%c", $0, 0 }' "$RT/eol.want" "$RT/eol.have" "$RT/eol.names" > "$RT/eol.changed" ||
+      internal_error "comparing the wiki files with the index failed"
+    if [ -s "$RT/eol.changed" ]; then
+      wiki_err "eol --recheckout refused: these wiki files have changes beyond their line ends, which a checkout would overwrite; nothing was changed. Commit or stash them, then run it again:"
+      _wiki_eol_list "$RT/eol.changed" 20 >&2
+      WIKI_EXITING=true; exit 3
     fi
-    _wiki_eol_git update-index -z --index-info < "$RT/eol.fix" ||
+    wiki_git update-index -z --index-info < "$RT/eol.fix" ||
       internal_error "git update-index failed; the index's cached file data may be stale (git status refreshes it)"
-    _wiki_eol_git checkout-index -f -u -z --stdin < "$RT/eol.paths" ||
-      internal_error "git checkout-index failed under $WIKI_REL (git's message is above); git status shows what is left"
-    echo "checked out again: $n files under $WIKI_REL"
+    wiki_git checkout-index -f -u -z --stdin < "$RT/eol.paths" ||
+      internal_error "git checkout-index failed under $(wiki_safe "$WIKI_REL") (git's message is above); git status shows what is left"
+    echo "checked out again: $n files under $(wiki_safe "$WIKI_REL")"
   else
-    echo "nothing to check out again under $WIKI_REL"
+    echo "nothing to check out again under $(wiki_safe "$WIKI_REL")"
   fi
   _wiki_eol_scan
   echo "crlf=$EOL_CRLF"
   [ "$EOL_CRLF" -eq 0 ] && return 0
-  left=0
+  if [ -s "$RT/eol.paths" ]; then
+    wiki_err "still CRLF: git writes these with CRLF line ends here (core.autocrlf=true, or core.eol=crlf), and no 'text eol=lf' rule in .gitattributes covers them. Add '$(wiki_safe "$EOL_SPEC")/** text eol=lf' (migration step 0.20.1-02), then run this again:"
+    _wiki_eol_list "$RT/eol.paths" 20 >&2
+  fi
   if [ -s "$RT/eol.blob" ]; then
     wiki_err "still CRLF: committed with CRLF line ends, so a checkout writes them so. A commit that renormalizes them fixes it (git add --renormalize -- <path>, then commit):"
     _wiki_eol_list "$RT/eol.blob" 20 >&2
-    left=1
   fi
-  if [ -s "$RT/eol.paths" ]; then
-    wiki_err "still CRLF: git writes these with CRLF line ends here (core.autocrlf=true, or core.eol=crlf), and no 'text eol=lf' rule in .gitattributes covers them. Add '$EOL_SPEC/** text eol=lf' (migration step 0.20.1-02), then run this again:"
-    _wiki_eol_list "$RT/eol.paths" 20 >&2
-    left=1
+  if [ -s "$RT/eol.skipped" ]; then
+    wiki_err "still CRLF, left as they are: flagged assume-unchanged or skip-worktree (h, s or S), so git status would not show a change in them (git update-index --no-assume-unchanged --no-skip-worktree -- <path> clears it), or a name that holds a newline:"
+    _wiki_eol_list "$RT/eol.skipped" 20 >&2
   fi
-  [ "$left" = 1 ] || wiki_err "still CRLF: $EOL_CRLF files that are not regular files in the index (symlinks or submodules); they were left as they are"
-  exit 3
+  internal_error "$EOL_CRLF files under $(wiki_safe "$WIKI_REL") are still checked out with CRLF line ends (named above)"
 }

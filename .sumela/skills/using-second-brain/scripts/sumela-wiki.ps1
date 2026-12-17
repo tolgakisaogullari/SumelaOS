@@ -23,10 +23,14 @@
       - only lib/wiki-<module>.sh exists: the whole subcommand runs through Invoke-WikiBash.
       - neither: exit 3, naming the release that ships it, or exit 1 when this install's
         .sumela/VERSION is that release or later (the module is missing from it).
-    Invoke-WikiBash runs sumela-wiki.sh -C <install read> with Git Bash on Windows, found at
+    Invoke-WikiBash runs sumela-wiki.sh with Git Bash on Windows, found at
     <git --exec-path>/../../../bin/bash.exe or .../usr/bin/bash.exe, never bash from PATH,
-    which may be WSL [RU-I9]; elsewhere with bash from PATH. It holds this process's standard
-    handles, so its output reaches the caller byte for byte.
+    which may be WSL [RU-I9]; elsewhere with bash from PATH. It starts in the current location
+    and gets the -C given here, unchanged, and every argument through a file of NUL-terminated
+    UTF-8 strings (sumela-wiki.sh --argv-file), so both twins resolve the same install and an
+    argument with quotes or backslashes arrives as written [R1-16 review]. It holds this
+    process's standard handles, so its output reaches the caller byte for byte. Paths are
+    physical (links resolved) in both twins.
 
     The invariant culture is set first [RU-M2] (under tr-TR, "I".ToLower() is a dotless i), and
     standard output is UTF-8 without BOM; both are restored on the way out.
@@ -108,7 +112,9 @@ function Write-SumelaWikiStart([string]$Text, [switch]$Err) {
     $s.Write($b, 0, $b.Length); $s.Flush()
 }
 function Stop-SumelaWikiUsage([string]$Text) {
-    Write-SumelaWikiStart ('sumela-wiki: ' + $Text + "`n" + $sumelaWikiUsage) -Err
+    $safe = New-Object System.Text.StringBuilder
+    foreach ($ch in $Text.ToCharArray()) { if (([int]$ch -lt 32) -or ([int]$ch -eq 127)) { [void]$safe.Append('?') } else { [void]$safe.Append($ch) } }
+    Write-SumelaWikiStart ('sumela-wiki: ' + $safe.ToString() + "`n" + $sumelaWikiUsage) -Err
     exit 2
 }
 
@@ -150,15 +156,17 @@ try {
     $sumelaWikiModule = $sumelaWikiSpec.Split(':')[1]
     $sumelaWikiShips = $sumelaWikiSpec.Split(':')[2]
 
-    $script:WikiTool = $PSCommandPath
-    $script:WikiToolDir = $PSScriptRoot
-    $script:WikiToolRoot = [IO.Path]::GetFullPath([IO.Path]::Combine($PSScriptRoot, '../../../..')).TrimEnd('\', '/')
+    $script:WikiC = $sumelaWikiC
     $sumelaWikiCommon = [IO.Path]::Combine($PSScriptRoot, 'lib/wiki-common.ps1')
     if (-not [IO.File]::Exists($sumelaWikiCommon)) {
         Write-SumelaWikiStart ('sumela-wiki: ' + $script:WikiSub + ' failed to run (lib/wiki-common.ps1 is missing beside ' + $PSCommandPath + ")`n") -Err
         exit 1
     }
     . $sumelaWikiCommon
+    # Physical, as bash's `pwd -P`: both twins name the same files [R1-16 review].
+    $script:WikiToolDir = Resolve-WikiPhysical $PSScriptRoot
+    $script:WikiTool = [IO.Path]::Combine($script:WikiToolDir, [IO.Path]::GetFileName($PSCommandPath))
+    $script:WikiToolRoot = (Resolve-WikiPhysical ([IO.Path]::Combine($script:WikiToolDir, '../../../..'))).TrimEnd('\', '/')
 
     $sumelaWikiPs = [IO.Path]::Combine($PSScriptRoot, 'lib/wiki-' + $sumelaWikiModule + '.ps1')
     $sumelaWikiSh = [IO.Path]::Combine($PSScriptRoot, 'lib/wiki-' + $sumelaWikiModule + '.sh')
@@ -182,7 +190,7 @@ try {
         # Not built yet in this version, or missing from an install whose version has it.
         $have = ''
         $versionFile = [IO.Path]::Combine($script:WikiToolRoot, '.sumela/VERSION')
-        if ([IO.File]::Exists($versionFile)) { $have = [IO.File]::ReadAllText($versionFile, $sumelaWikiUtf8).Replace([string][char]13, '').Replace([string][char]10, '') }
+        if (Test-WikiRegularFile $versionFile) { $have = [string](Read-WikiTextFile $versionFile); $have = $have.Replace([string][char]13, '').Replace([string][char]10, '') }
         $m = [regex]::Match($have, '^([0-9]+)\.([0-9]+)\.([0-9]+)')
         if ($m.Success) {
             $x = @([long]$m.Groups[1].Value, [long]$m.Groups[2].Value, [long]$m.Groups[3].Value)
@@ -192,9 +200,9 @@ try {
                 if ($x[$j] -gt $y[$j]) { break }
                 if ($x[$j] -lt $y[$j]) { $ge = $false; break }
             }
-            if ($ge) { Exit-WikiInternal ('lib/wiki-' + $sumelaWikiModule + '.sh is missing from this install of SumelaOS ' + $have) }
+            if ($ge) { Exit-WikiInternal ('lib/wiki-' + $sumelaWikiModule + '.sh is missing from this install of SumelaOS ' + (ConvertTo-WikiSafe $have)) }
         }
-        $shown = $have
+        $shown = ConvertTo-WikiSafe $have
         if (-not $shown) { $shown = 'of unknown version' }
         Exit-WikiRefuse ($script:WikiSub + ' is not in this version of the tool (SumelaOS ' + $shown + '); it ships with SumelaOS ' + $sumelaWikiShips + '. Nothing was done.')
     }
@@ -205,6 +213,11 @@ try {
     Write-SumelaWikiStart ('sumela-wiki: ' + $sub + ' failed to run (' + $why + ")`n") -Err
     $sumelaWikiRc = 1
 } finally {
+    # Also when the run is cut short (Ctrl+C runs this block): the write primitives' temporary file
+    # and the run's directory go.
+    if ((Get-Variable -Name WikiTmp -Scope Script -ErrorAction SilentlyContinue) -and $script:WikiTmp -and [IO.File]::Exists($script:WikiTmp)) {
+        try { [IO.File]::Delete($script:WikiTmp) } catch { }
+    }
     if ((Get-Variable -Name WikiRT -Scope Script -ErrorAction SilentlyContinue) -and $script:WikiRT -and [IO.Directory]::Exists($script:WikiRT)) {
         try { [IO.Directory]::Delete($script:WikiRT, $true) } catch { }
     }

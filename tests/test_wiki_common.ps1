@@ -7,13 +7,16 @@
 #                                             on a standard, a PortableGit and a clangarm64 layout [RU-I9]
 #   t_git_bash_locator_never_uses_wsl         no bash in the layout: none, never bash from PATH, and the refusal
 #   t_crlf_input_lf_output                    ConvertTo-WikiLf, Read-WikiLines, Write-WikiLf [RU-C3]
-#   t_write_verified_fails_on_missing_heading Write-WikiVerified [RU-C3]
+#   t_write_verified_fails_on_missing_heading Write-WikiChecked [RU-C3]
 #   t_unknown_subcommand_exit2                the dispatcher's usage errors, as bash prints them
 #   t_dispatch_contract                       twin modules, delegation to bash, not built yet, missing
 #   t_budgets_from_tsv_and_local_override     the twin reads what bash reads
 #   t_non_overridable_rows_refuse_override    the same notice, recorded once for both twins
 #   t_eol_check_and_recheckout_refuses_dirty_wiki
 #                                             --check is a twin; --recheckout runs through bash
+#   t_twin_review_fixes                       [R1-16 review]: work-tree anchoring, links, backslashes,
+#                                             another checkout's wiki, --argv-file, control characters,
+#                                             BOM/UTF-16/device local tables, $null lines, links at a target
 #   t_ps_invariant_culture_under_tr_TR        a module runs under the invariant culture [RU-M2]
 # The parts that need Windows (the real Git for Windows layout) self-skip elsewhere; the layout
 # cases are plain path logic and run everywhere. bash is Git Bash on Windows (Get-GitBash), bash
@@ -164,7 +167,7 @@ function New-Install([string]$dir) {
 
 $work = Join-Path ([IO.Path]::GetTempPath()) ('wiki-common-ps-' + [guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($work)
-$work = (Resolve-Path -LiteralPath $work).ProviderPath
+$work = Resolve-WikiPhysical ((Resolve-Path -LiteralPath $work).ProviderPath)   # physical, as the tool reports paths
 $savedEnv = @{}
 foreach ($n in @('XDG_STATE_HOME', 'LOCALAPPDATA', 'GIT_DIR', 'GIT_WORK_TREE', 'WIKI_PATH', 'SUMELA_SUMMARIES_DIR', 'GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_GLOBAL')) { $savedEnv[$n] = [Environment]::GetEnvironmentVariable($n) }
 try {
@@ -193,7 +196,8 @@ try {
         @{ Name = 'cap1h'; Text = ('## State' + $LF + '- ' + $OUml + 'deme ' + $emDash + ' ' + $sCed + 'ema' + $LF + '- ' + $IDot + (U 0xE7) + 'erik ' + $emoji + $LF + '- last' + $LF); Hint = ('g' + $oUml + 'rev ' + $emDash + ' ayr' + $iDotless + 'nt' + $iDotless) },
         @{ Name = 'cap2'; Text = (('a' * 40) + $LF + ('b' * 50)); Hint = 'h'; Caps = @(0, 21, 22, 62, 63, 64, 91, 92, 93) },
         @{ Name = 'cap3'; Text = ('x' + $CR + $LF + 'y' + $CR + $LF + $LF + 'z'); Hint = 'crlf lines' },
-        @{ Name = 'cap4'; Text = ''; Hint = 'empty' }
+        @{ Name = 'cap4'; Text = ''; Hint = 'empty' },
+        @{ Name = 'cap5'; Text = ([string][char]0xFEFF + 'bom' + $CR + $LF + 'two' + $CR + $LF); Hint = 'bom and crlf' }
     )
     foreach ($c in $cases) {
         $b = $utf8.GetBytes($c.Text)
@@ -208,7 +212,7 @@ try {
     else {
         $r = Invoke-ShScript ('in=''' + $in.Replace('\', '/') + '''; out=''' + $outSh.Replace('\', '/') + '''' + $LF +
             'i=0; while [ $i -le 20 ]; do utf8_cut $i < "$in/u.txt" > "$out/u.$i"; i=$((i + 1)); done' + $LF +
-            'for n in cap1 cap1h cap2 cap3 cap4; do h="$(cat "$in/$n.hint")"; for c in $(cat "$in/$n.caps"); do cap_section "$in/$n.txt" "$c" "$h" > "$out/$n.$c"; done; done') $work
+            'for n in cap1 cap1h cap2 cap3 cap4 cap5; do h="$(cat "$in/$n.hint")"; for c in $(cat "$in/$n.caps"); do cap_section "$in/$n.txt" "$c" "$h" > "$out/$n.$c"; done; done') $work
         Same 'bash ran utf8_cut and cap_section' '0' ([string]$r.Code + $r.Err)
         $u = [IO.File]::ReadAllBytes((Join-Path $in 'u.txt'))
         $bad = @()
@@ -309,12 +313,12 @@ try {
     $v = Join-Path $d 'task.md'
     $orig = '# Task' + $LF + $LF + '## Task Ground Rules' + $LF + $LF + '- R1 first' + $LF
     Write-Text $v $orig
-    $r = Invoke-PsScript ('if (Write-WikiVerified ''' + $v + ''' (''# Task'' + [char]10 + ''## Task Decisions'' + [char]10 + ''- R2 second'' + [char]10) @(''## Task Ground Rules'', ''- R2 second'')) { exit 0 } else { exit 1 }') $work
+    $r = Invoke-PsScript ('if (Write-WikiChecked ''' + $v + ''' (''# Task'' + [char]10 + ''## Task Decisions'' + [char]10 + ''- R2 second'' + [char]10) @(''## Task Ground Rules'', ''- R2 second'')) { exit 0 } else { exit 1 }') $work
     Same 'the new text lacks a heading it must have: not written (exit 1)' 1 $r.Code
     Same '...the file is left as it was' $orig ([IO.File]::ReadAllText($v, $utf8))
     Same '...stderr names only the missing line, and that nothing was written' ('sumela-wiki: ' + $v + ': the new text is missing a line: ## Task Ground Rules' + $LF + 'sumela-wiki: ' + $v + ' was not written' + $LF) $r.Err
     Same '...no temporary file is left' 'ps.md record.md sh.md task.md' ([string]::Join(' ', @([IO.Directory]::GetFiles($d) | ForEach-Object { [IO.Path]::GetFileName($_) } | Sort-Object)))
-    $ok = Write-WikiVerified $v ('# Task' + $CR + $LF + '## Task Ground Rules' + $CR + $LF + '- R2 second' + $CR + $LF) @('## Task Ground Rules', '- R2 second')
+    $ok = Write-WikiChecked $v ('# Task' + $CR + $LF + '## Task Ground Rules' + $CR + $LF + '- R2 second' + $CR + $LF) @('## Task Ground Rules', '- R2 second')
     Same 'CRLF text with every line it must have: written' $true $ok
     Same '...with LF line ends' ('# Task' + $LF + '## Task Ground Rules' + $LF + '- R2 second' + $LF) ([IO.File]::ReadAllText($v, $utf8))
     Same 'Get-WikiMissingLines names the missing ones' 'and this' ([string]::Join('|', (Get-WikiMissingLines $v @('# Task', 'and this'))))
@@ -396,7 +400,7 @@ try {
     Write-Text (Join-Path $B '.sumela/context-budgets.local.tsv') ("wiki-output`tcatalog`t12000`t-`t-`tyes`tsmaller" + $CR + $LF + "wiki-output`tsearch`t12k`t-`t-`tyes`tbad" + $CR + $LF + "eager-member`tCLAUDE.md.template`t1`t-`t-`tyes`tnot the tool's" + $LF)
     $p = Invoke-PsScript $psRead $B
     Has 'a local row replaces an overridable row (CRLF local file)' $p.Out ('wiki-output catalog 12000/-/-' + $LF)
-    Has 'a malformed local row is ignored' $p.Out ('wiki-output search 4000/-/-' + $LF)
+    Has 'a malformed local row is ignored' $p.Out ('wiki-output search 4000/20/-' + $LF)
     Has '...with a notice' $p.Err 'sumela-wiki: notice: .sumela/context-budgets.local.tsv line 2 is malformed and was ignored'
     if ($bash) { $s = Invoke-ShScript $shRead $B; Same '...values as bash reads them' $s.Out $p.Out; Same '...the same notice text' $s.Err $p.Err } else { Skip '...as bash reads them (no bash)' }
 
@@ -444,7 +448,7 @@ try {
         Write-Text (Join-Path $W '_LOG.md') ('# Log' + $CR + $LF + '## [2026-01-01] note | one' + $CR + $LF + 'more' + $CR + $LF)
         $p = Invoke-Ps @('eol', '--recheckout') $E $null
         Same 'a modified wiki file: --recheckout (through bash) refuses, exit 3' 3 $p.Code
-        Has '...saying nothing was changed' $p.Err 'eol --recheckout refused: the wiki has changes git status shows; nothing was changed'
+        Has '...saying a checkout would overwrite it and nothing was changed' $p.Err 'eol --recheckout refused: these wiki files have changes beyond their line ends, which a checkout would overwrite; nothing was changed'
         Write-Text (Join-Path $W '_LOG.md') ('# Log' + $CR + $LF + '## [2026-01-01] note | one' + $CR + $LF)
         $p = Invoke-Ps @('eol', '--recheckout') $E $null
         Same 'a clean wiki: exit 0, says what it did, crlf=0' ('0|checked out again: 3 files under docs/second-brain/wiki' + $LF + 'crlf=0' + $LF + '|') ([string]$p.Code + '|' + $p.Out + '|' + $p.Err)
@@ -452,6 +456,94 @@ try {
         SameBytes '...the file outside the wiki is untouched' $outside ([IO.File]::ReadAllBytes((Join-Path $E 'docs/other/outside.md')))
         Same '...and the twin now counts crlf=0' ('crlf=0' + $LF) (Invoke-Ps @('eol', '--check') $E $null).Out
     } else { Skip 'eol --recheckout through bash (no bash)' }
+
+    # ------------------------------------------------------------------------------------------
+    Write-Host '== t_twin_review_fixes'
+    # [R1-16 review] The fixes of the review, in the PowerShell twin and against bash where both run.
+    $notWin = -not $onWindows
+    # A nested linked worktree without .sumela/ (item 3).
+    $treeId = ((Invoke-Child 'git' @('-C', $B, 'mktree') $work $null).Out).Trim()     # stdin closed: the empty tree
+    $env:GIT_AUTHOR_NAME = 'F'; $env:GIT_AUTHOR_EMAIL = 'f@example.com'; $env:GIT_COMMITTER_NAME = 'F'; $env:GIT_COMMITTER_EMAIL = 'f@example.com'
+    $bareC = ((Invoke-Child 'git' @('-C', $B, 'commit-tree', '-m', 'no install', $treeId) $work $null).Out).Trim()
+    foreach ($n in @('GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL')) { [Environment]::SetEnvironmentVariable($n, [NullString]::Value) }
+    $nested = Join-Path $B '.claude/worktrees/wt'
+    tgit -C $B worktree add -q --detach $nested $bareC
+    $p = Invoke-Ps @('-C', $nested, 'eol', '--check') $work $null
+    Same 'a nested linked worktree without .sumela/: exit 3' 3 $p.Code
+    Has '...not the main checkout''s install' $p.Err ('no SumelaOS install (.sumela/) in this work tree (' + $nested + ')')
+    if ($bash) { $s = Invoke-Sh @('-C', $nested, 'eol', '--check') $work $null; Same '...bash says the same' $s.Err $p.Err }
+    tgit -C $B worktree remove --force $nested
+    # Backslashes (item 9).
+    $p = Invoke-Ps @('eol', '--check') $B @{ 'WIKI_PATH' = 'docs\..\..\x' }
+    Same 'WIKI_PATH=docs\..\..\x is refused (exit 3)' 3 $p.Code
+    if ($bash) { $s = Invoke-Sh @('eol', '--check') $B @{ 'WIKI_PATH' = 'docs\..\..\x' }; Same '...as in bash' $s.Err $p.Err }
+    $r = Invoke-PsScript ('$env:WIKI_PATH = ''C:\wiki''; Initialize-WikiAnchor ''' + $B + '''; Write-WikiOut ($script:WikiRel + ''|'' + $script:WikiDir)') $work
+    Same 'WIKI_PATH=C:\wiki is absolute' 'C:/wiki|C:/wiki' $r.Out
+    # The wiki in another checkout (item 2).
+    $other = Join-Path $work 'other'; New-Install $other
+    $p = Invoke-Ps @('eol', '--check') $B @{ 'WIKI_PATH' = (Join-Path $other 'docs/second-brain/wiki') }
+    Same 'WIKI_PATH naming another checkout''s wiki: --check refuses (exit 3)' 3 $p.Code
+    Has '...naming both work trees' $p.Err ('is not in this install''s work tree (' + $B + ') but in ' + $other)
+    if ($bash) { $s = Invoke-Sh @('eol', '--check') $B @{ 'WIKI_PATH' = (Join-Path $other 'docs/second-brain/wiki') }; Same '...as in bash' $s.Err $p.Err }
+    # Links: both twins anchor at the physical install, also when PowerShell hands the run to bash (item 8).
+    if ($notWin) {
+        $link = Join-Path $work 'link-to-budgets'
+        [void](New-Item -ItemType SymbolicLink -Path $link -Target $B)
+        Write-Text (Join-Path $tcDir 'lib/wiki-legacy.ps1') ('function Invoke-WikiLegacy([string[]]$Arguments) { Write-WikiOut (''root='' + $script:WikiRoot + [char]10); return 0 }' + $LF)
+        $p = Invoke-PsTool $tcPs @('-C', (Join-Path $link 'sub'), 'resolve-legacy') $work
+        Same '-C through a link: the twin anchors at the physical install' ('root=' + $B + $LF) $p.Out
+        [IO.File]::Delete((Join-Path $tcDir 'lib/wiki-legacy.ps1'))
+        if ($bash) {
+            Write-Text (Join-Path $tcDir 'lib/wiki-legacy.sh') ('wiki_legacy_main() { printf ''root=%s\n'' "$WIKI_ROOT"; printf ''arg=[%s]\n'' "$@"; return 0; }' + $LF)
+            $p = Invoke-PsTool $tcPs @('-C', (Join-Path $link 'sub'), 'resolve-legacy', 'x') $work
+            Same '...and so does bash, given the same -C' ('root=' + $B + $LF + 'arg=[x]' + $LF) $p.Out
+        }
+    } else { Skip 'links (they need privileges on Windows)' }
+    # Arguments that a command line would mangle reach bash intact (item 16).
+    if ($bash) {
+        Write-Text (Join-Path $tcDir 'lib/wiki-legacy.sh') ('wiki_legacy_main() { printf ''arg=[%s]\n'' "$@"; return 0; }' + $LF)
+        $tricky = @('Use "pnpm"', 'C:\build\out', 'two  spaces', ($sCed + ' ' + $IDot + ' ' + $iDotless), '', 'it''s')
+        $p = Invoke-PsTool $tcPs (@('-C', $B, 'resolve-legacy') + $tricky) $work
+        $want = ''
+        foreach ($t in $tricky) { $want += 'arg=[' + $t + ']' + $LF }
+        Same 'quotes, backslashes, spaces, non-ASCII, an empty argument: all arrive as written' ($want + '|0') ($p.Out + '|' + $p.Code)
+        Same '...and the argument file is gone' 0 @([IO.Directory]::GetFiles([IO.Path]::GetTempPath(), 'argv.*', [IO.SearchOption]::AllDirectories) | Where-Object { $_.IndexOf('sumela-wiki.', [StringComparison]::Ordinal) -ge 0 }).Count
+        [IO.File]::Delete((Join-Path $tcDir 'lib/wiki-legacy.sh'))
+    } else { Skip 'arguments through Git Bash (no bash)' }
+    # Control characters in what is printed (item 11).
+    $p = Invoke-Ps @(('fr' + [char]27 + '[31m' + [char]7 + 'ob')) $B $null
+    Has 'an unknown subcommand with control characters is printed with ''?''' $p.Err "unknown subcommand 'fr?[31m?ob'"
+    if ($bash) { $s = Invoke-Sh @(('fr' + [char]27 + '[31m' + [char]7 + 'ob')) $B $null; Same '...as bash prints it' $s.Err $p.Err }
+    # Local tables: a BOM, UTF-16, a device (items 12, 19).
+    $bi = Join-Path $work 'bom-install'; New-Install $bi
+    $lt = Join-Path $bi '.sumela/context-budgets.local.tsv'
+    Write-Bytes $lt ([byte[]]@(0xEF, 0xBB, 0xBF) + $utf8.GetBytes("wiki-output`tcatalog`t12000`t-`t-`tyes`tafter a BOM" + $LF))
+    $one = 'Initialize-WikiAnchor ''''' + $LF + 'Write-WikiOut (Get-WikiBudget wiki-output catalog)'
+    Same 'a local table after a UTF-8 BOM is read' '12000' (Invoke-PsScript $one $bi).Out
+    if ($bash) { Same '...as bash reads it' '12000' (Invoke-ShScript ('wiki_anchor ""; wiki_budget v wiki-output catalog; printf %s "$v"') $bi).Out }
+    Write-Bytes $lt ([byte[]]@(0xFF, 0xFE, 0x77, 0x00, 0x69, 0x00))
+    $r = Invoke-PsScript $one $bi
+    Same 'a UTF-16 local table is ignored' '16000' $r.Out
+    Has '...with a notice' $r.Err 'sumela-wiki: notice: .sumela/context-budgets.local.tsv is UTF-16 and was ignored (save it as UTF-8)'
+    if ($bash) { $s = Invoke-ShScript ('wiki_anchor ""; wiki_budget v wiki-output catalog; printf %s "$v"') $bi; Same '...bash prints the same notice' $s.Err $r.Err }
+    if ($notWin -and [IO.File]::Exists('/dev/zero')) {
+        [IO.File]::Delete($lt)
+        [void](New-Item -ItemType SymbolicLink -Path $lt -Target '/dev/zero')
+        $r = Invoke-PsScript $one $bi
+        Same 'a local table that is a link to /dev/zero is never read (no hang)' '16000' $r.Out
+        Has '...with a notice' $r.Err 'is not a regular file (a link or a device) and was ignored'
+    } else { Skip 'a local table linked to /dev/zero (no device here)' }
+    # Write-WikiChecked with no line to require writes (item 21); a link at the target is replaced (item 5).
+    $wc = Join-Path $work 'checked.md'
+    Same 'Write-WikiChecked with $null lines: written' $true (Write-WikiChecked $wc ('x' + $LF) $null)
+    if ($notWin) {
+        $outside = Join-Path $work 'outside-target'; Write-Text $outside ('outside' + $LF)
+        $lk = Join-Path $work 'linked.md'
+        [void](New-Item -ItemType SymbolicLink -Path $lk -Target $outside)
+        [void](Write-WikiLf $lk ('replaced' + $LF))
+        Same 'a link at the target is replaced, never followed' ('outside' + $LF + '|regular') ([IO.File]::ReadAllText($outside) + '|' + $(if (Test-WikiRegularFile $lk) { 'regular' } else { 'link' }))
+    } else { Skip 'a link at the target (Windows)' }
+    Same '...no temporary file is left' 0 @([IO.Directory]::GetFiles($work) | Where-Object { $_.IndexOf('.sumela-tmp.', [StringComparison]::Ordinal) -ge 0 }).Count
 
     # ------------------------------------------------------------------------------------------
     Write-Host '== t_ps_invariant_culture_under_tr_TR'
