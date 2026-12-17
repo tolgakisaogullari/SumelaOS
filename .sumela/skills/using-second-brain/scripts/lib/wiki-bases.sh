@@ -49,9 +49,18 @@
 #           merges, and they count for the base. A merge that brings in a line already chosen
 #           (main merged into a feature to keep it current) does not count for a line that holds
 #           commits of its own; a line of merges only (a release base taking develop) keeps it
-#           [R1-17 review]. A line cut from another and busier since (a long release branch) takes
-#           the shared history first; the older line is then proposed only with 10 merges of its
-#           own since the cut. The user confirms the list, and --write takes any order.
+#           [R1-17 review]. Passes [R1-17 review 2]: the choice runs again, leaving out the merges
+#           that bring in any line an earlier pass chose, until a pass chooses what the one before
+#           chose (five at most): a branch kept current by merging main, which out-counts main in
+#           the first pass, falls out in the second. A line cut from another and busier since (a
+#           long release branch) takes the shared history first; the older line is then proposed
+#           only with 10 merges of its own since the cut. The user confirms the list, and --write
+#           takes any order.
+#           Known limit: a stale branch whose own commits are all older than 90 days and that took
+#           10 or more merges of a base in those 90 days is a line of merges only, like a release base
+#           taking develop, and nothing in the history tells the two apart: it is proposed, and as
+#           it holds the base's tip it comes first. Refusing such merges whenever they bring in
+#           the remote HEAD's line would drop main in git-flow where origin/HEAD names develop.
 #         - order: by containment. First the ref whose history holds the most of the other
 #           proposed tips, then the ref a refs/remotes/<remote>/HEAD names, then the most merges
 #           counted for it (the order chosen) [R1-17 review].
@@ -116,20 +125,30 @@
 #                          --left-right --count per base (with one base, on a base checkout or a
 #                          detached HEAD, nothing is counted).
 #   wiki_head_base         prints HEAD_BASE (a full refname) and a newline; 1 when there is none
-#   wiki_candidate_refs_load
+#   wiki_candidate_refs_load [--all]
 #                          sets WIKI_CANDIDATES: the bases (BASE_REFS order), then the refs under
 #                          refs/heads and refs/remotes merged into no base and committed within
 #                          30 days, newest first, at most 40, symbolic refs left out, each ref once
 #                          (keeping the first): one for-each-ref with one --no-merged per base
 #                          [RU-I12]. Newline-separated full refnames.
-#   wiki_candidate_refs    prints WIKI_CANDIDATES, one per line
-#   wiki_bases_reset       forgets everything the helpers above loaded in this run, so the next
-#                          call reads git again: for a caller that creates refs or commits and
-#                          then reads them back
+#                          --all [R1-17 review 2]: sets WIKI_CANDIDATES_ALL instead, cached apart:
+#                          the bases, then EVERY ref merged into no base (no date cut, no cap),
+#                          newest first, from the same one for-each-ref
+#   wiki_candidate_refs [--all]
+#                          prints WIKI_CANDIDATES (--all: WIKI_CANDIDATES_ALL), one per line
+#   wiki_bases_reset       forgets everything the helpers above loaded in this run (both candidate
+#                          lists too), so the next call reads git again: for a caller that creates
+#                          refs or commits and then reads them back
 #   <wiki-relative path>   for the three helpers below: a path under the wiki directory with no
 #                          leading /, no drive, no empty, . or .. part, no trailing /, no control
 #                          character and neither " nor \ (else 1, said why)
-#   wiki_copy_sources <wiki-relative path>
+#   --all                  for the three helpers below, as their first argument [R1-17 review 2]:
+#                          read the refs of wiki_candidate_refs --all instead of the 40 newest of
+#                          30 days. For ID allocation and taken-key checks, where a record on the
+#                          41st newest unmerged ref, or on one older than 30 days, must count. The
+#                          reads stay one diff-tree and one cat-file however many refs, with the
+#                          same failure contract; without --all nothing changes.
+#   wiki_copy_sources [--all] <wiki-relative path>
 #                          one line per visible copy of that wiki file, in this order:
 #                            worktree<TAB><absolute path>   each worktree (git worktree list order)
 #                                                           holding it at
@@ -141,9 +160,9 @@
 #                                                           100755; a symbolic link is no copy),
 #                                                           in WIKI_CANDIDATES order
 #                          One git worktree list and one diff-tree --stdin over the candidates'
-#                          trees; no blob is read. A wiki outside the install's work tree
+#                          trees; no blob is read. A tree this clone cannot read is an error (1). A wiki outside the install's work tree
 #                          (WIKI_TOP_REL empty) has one copy at most: worktree<TAB>$WIKI_DIR/<path>.
-#   wiki_copies_framed <wiki-relative path>
+#   wiki_copies_framed [--all] <wiki-relative path>
 #                          every copy wiki_copy_sources lists, in the same order, each as a frame
 #                          line then its text lines:
 #                            @<TAB>worktree<TAB><absolute path>  or  @<TAB>ref<TAB><full refname>
@@ -153,30 +172,39 @@
 #                          UTF-8 BOM dropped (strip_cr's rule), a NUL byte read as \001, a last
 #                          line without LF kept. An empty copy is a frame alone. One git cat-file
 #                          --batch reads every ref's blob once (a blob that several refs hold, once).
-#                          In a partial clone a blob that was never fetched is not fetched (the
-#                          tool never touches the network): it is an error (1, with a notice).
-#   wiki_all_copies <wiki-relative path>
+#                          A tree or blob this clone cannot read is an error (1), never "no copy"
+#                          [R1-17 review 2]: in a partial clone one that was never fetched is not
+#                          fetched (the tool never touches the network) and a notice says so; in
+#                          another clone it is a missing or damaged object. A worktree copy that
+#                          cannot be read, or that changes size while it is read, is an error too.
+#   wiki_all_copies [--distinct] [--all] <wiki-relative path>
 #                          wiki_copies_framed's text lines, frames dropped and the | removed: every
 #                          line of every copy, in the same order, each copy ending in LF.
+#                          --distinct [R1-17 review 2]: a ref's copy whose blob was printed already
+#                          (an earlier ref holds the same one) is left out; worktree copies always
+#                          print. For a caller that needs only, say, the highest ID over the
+#                          copies: identical copies of a large page are read and printed once.
 # -----------------------------------------------------------------------------
 
 if [ -z "${WIKI_BASES_LIB:-}" ]; then
   WIKI_BASES_LIB=1
   WIKI_NL='
 '
-  WIKI_BASES_LOADED=false BASE_REFS="" BASE_NAMES="" FIRST_BASE="" BASE_SOURCE="" WIKI_REMOTES=""
+  WIKI_BASES_LOADED=false BASE_REFS="" BASE_NAMES="" FIRST_BASE="" BASE_SOURCE="" WIKI_REMOTES="" WIKI_PARTIAL=false
   WIKI_BASES_CONFIGURED="" WIKI_BASES_HAVE_CONFIG=false WIKI_BASES_FALLBACK="" WIKI_BASES_SKIPPED="" WIKI_BASES_TREES=""
   WIKI_HEAD_DONE=false HEAD_REF="" HEAD_ON_BASE=false HEAD_SELF_BASE="" HEAD_BASE="" HEAD_BASE_NAME="" HEAD_BASE_HOW="" HEAD_BASE_COUNTS=""
   WIKI_CANDIDATES_DONE=false WIKI_CANDIDATES="" _WIKI_CAND_ROWS=""
+  WIKI_CANDIDATES_ALL_DONE=false WIKI_CANDIDATES_ALL="" _WIKI_CAND_ALL_ROWS=""
   WIKI_AB=""
   _WB_REFS="" _WB_SYM="" _WB_TREE="" _WB_HIT="" _WB_HIT_TREE="" _WB_FIRST="" _WB_AMBIG="" _WB_DEF=""
 fi
 
 wiki_bases_reset() {  # forget what this run loaded: the next helper call reads git again
-  WIKI_BASES_LOADED=false BASE_REFS="" BASE_NAMES="" FIRST_BASE="" BASE_SOURCE="" WIKI_REMOTES=""
+  WIKI_BASES_LOADED=false BASE_REFS="" BASE_NAMES="" FIRST_BASE="" BASE_SOURCE="" WIKI_REMOTES="" WIKI_PARTIAL=false
   WIKI_BASES_CONFIGURED="" WIKI_BASES_HAVE_CONFIG=false WIKI_BASES_FALLBACK="" WIKI_BASES_SKIPPED="" WIKI_BASES_TREES=""
   WIKI_HEAD_DONE=false HEAD_REF="" HEAD_ON_BASE=false HEAD_SELF_BASE="" HEAD_BASE="" HEAD_BASE_NAME="" HEAD_BASE_HOW="" HEAD_BASE_COUNTS=""
   WIKI_CANDIDATES_DONE=false WIKI_CANDIDATES="" _WIKI_CAND_ROWS=""
+  WIKI_CANDIDATES_ALL_DONE=false WIKI_CANDIDATES_ALL="" _WIKI_CAND_ALL_ROWS=""
   WIKI_AB=""
   return 0
 }
@@ -267,11 +295,11 @@ wiki_bases_load() {
   local out rc line scope key val def="" n names="" count=0 seen=" " c found="" fb="" fbt="" tgt noglob=""
   [ "$WIKI_BASES_LOADED" = true ] && return 0
   wiki_work_tree || { wiki_err "bases: $(wiki_safe "$WIKI_ROOT") is not in a git work tree"; return 1; }
-  # sumela.baseRefs from the local scope only (what --write writes); init.defaultBranch and the
-  # remotes from any.
-  out="$(wiki_git config --show-scope --get-regexp '^(sumela\.baserefs|init\.defaultbranch|remote\..+\.url)$')"; rc=$?
+  # sumela.baseRefs from the local scope only (what --write writes); init.defaultBranch, the
+  # remotes and whether this is a partial clone (a promisor remote) from any.
+  out="$(wiki_git config --show-scope --get-regexp '^(sumela\.baserefs|init\.defaultbranch|remote\..+\.url|remote\..+\.promisor|extensions\.partialclone)$')"; rc=$?
   [ "$rc" -le 1 ] || { wiki_err "git config failed (exit $rc) reading sumela.baseRefs"; return 1; }
-  WIKI_BASES_CONFIGURED="" WIKI_BASES_HAVE_CONFIG=false WIKI_REMOTES=""
+  WIKI_BASES_CONFIGURED="" WIKI_BASES_HAVE_CONFIG=false WIKI_REMOTES="" WIKI_PARTIAL=false
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     scope="${line%%"$WIKI_TAB"*}"; line="${line#*"$WIKI_TAB"}"
@@ -282,6 +310,8 @@ wiki_bases_load() {
       remote.?*.url)
         c="${key#remote.}"; c="${c%.url}"
         case "$WIKI_NL$WIKI_REMOTES" in *"$WIKI_NL$c$WIKI_NL"*) ;; *) WIKI_REMOTES="$WIKI_REMOTES$c$WIKI_NL" ;; esac ;;
+      remote.?*.promisor) case "$val" in true|yes|on|1|"") WIKI_PARTIAL=true ;; esac ;;
+      extensions.partialclone) [ -n "$val" ] && WIKI_PARTIAL=true ;;
     esac
   done <<EOF
 $out
@@ -460,39 +490,50 @@ wiki_head_base() {
 
 # --- Candidate refs and the copies of a wiki file ------------------------------------------------------
 
-wiki_candidate_refs_load() {
+wiki_candidate_refs_load() {  # [--all]
   local IFS=$' \t\n'
-  local nm="" b cut out rows ref tree
-  [ "$WIKI_CANDIDATES_DONE" = true ] && return 0
+  local nm="" b cut out rows ref tree all=0 list=""
+  if [ "${1:-}" = --all ]; then
+    all=1; [ "$WIKI_CANDIDATES_ALL_DONE" = true ] && return 0
+  else
+    [ "$WIKI_CANDIDATES_DONE" = true ] && return 0
+  fi
   wiki_bases_load || return 1
   for b in $BASE_REFS; do nm="$nm --no-merged=$b"; done
   cut=$(( $(date +%s) - 30 * 86400 ))
   # shellcheck disable=SC2086
   out="$(wiki_git for-each-ref --sort=-committerdate --format='%(refname)%09%(committerdate:unix)%09%(symref)%09%(tree)' $nm refs/heads refs/remotes)" ||
     { wiki_err "git for-each-ref failed (listing the refs merged into no base)"; return 1; }
-  # "<ref>\t<tree>" rows: the bases first, then the refs.
-  rows="$(WIKI_CB="$BASE_REFS" WIKI_CT="$WIKI_BASES_TREES" LC_ALL=C awk -F '\t' -v cut="$cut" '
+  # "<ref>\t<tree>" rows: the bases first, then the refs (with --all: every one, no date cut, no cap).
+  rows="$(WIKI_CB="$BASE_REFS" WIKI_CT="$WIKI_BASES_TREES" LC_ALL=C awk -F '\t' -v cut="$cut" -v all="$all" '
     BEGIN { n = split(ENVIRON["WIKI_CB"], b, " "); split(ENVIRON["WIKI_CT"], t, " ")
             for (i = 1; i <= n; i++) if (!(b[i] in seen)) { seen[b[i]] = 1; print b[i] "\t" t[i] } }
     $1 == "" || $3 != "" || ($1 in seen) { next }
-    $2 + 0 < cut { exit }                        # newest first: every later ref is older
-    { seen[$1] = 1; print $1 "\t" $4; if (++k == 40) exit }' <<EOF
+    !all && $2 + 0 < cut { exit }                # newest first: every later ref is older
+    { seen[$1] = 1; print $1 "\t" $4; if (!all && ++k == 40) exit }' <<EOF
 $out
 EOF
 )" || { wiki_err "listing the candidate refs failed"; return 1; }
-  _WIKI_CAND_ROWS="$rows" WIKI_CANDIDATES=""
   while IFS="$WIKI_TAB" read -r ref tree; do
-    [ -n "$ref" ] && WIKI_CANDIDATES="$WIKI_CANDIDATES$ref$WIKI_NL"
+    [ -n "$ref" ] && list="$list$ref$WIKI_NL"
   done <<EOF
 $rows
 EOF
-  WIKI_CANDIDATES="${WIKI_CANDIDATES%"$WIKI_NL"}"
-  WIKI_CANDIDATES_DONE=true
+  list="${list%"$WIKI_NL"}"
+  if [ "$all" = 1 ]; then
+    _WIKI_CAND_ALL_ROWS="$rows" WIKI_CANDIDATES_ALL="$list" WIKI_CANDIDATES_ALL_DONE=true
+  else
+    _WIKI_CAND_ROWS="$rows" WIKI_CANDIDATES="$list" WIKI_CANDIDATES_DONE=true
+  fi
 }
 
-wiki_candidate_refs() {
-  wiki_candidate_refs_load || return 1
-  [ -z "$WIKI_CANDIDATES" ] || printf '%s\n' "$WIKI_CANDIDATES"
+wiki_candidate_refs() {  # [--all]
+  wiki_candidate_refs_load ${1:+"$1"} || return 1
+  if [ "${1:-}" = --all ]; then
+    [ -z "$WIKI_CANDIDATES_ALL" ] || printf '%s\n' "$WIKI_CANDIDATES_ALL"
+  else
+    [ -z "$WIKI_CANDIDATES" ] || printf '%s\n' "$WIKI_CANDIDATES"
+  fi
 }
 
 # _wiki_copy_path_ok <path>: a path relative to the wiki directory
@@ -533,36 +574,62 @@ EOF
 
 # _wiki_ref_copies <path>: "<ref>\t<blob>" for each candidate ref whose tree holds <path> as a
 # regular file, in candidate order. One diff-tree --stdin against the empty tree over the
-# candidates' distinct trees: it reads trees only (a partial clone has them), and its raw lines
-# give each entry's mode and blob.
-_wiki_ref_copies() {
-  local want="$WIKI_TOP_REL/$1" e first out
-  [ -n "$_WIKI_CAND_ROWS" ] || return 0
-  first="${_WIKI_CAND_ROWS#*"$WIKI_TAB"}"; first="${first%%"$WIKI_NL"*}"
+# candidates' distinct trees: it reads trees only, and its raw lines give each entry's mode and
+# blob. [R1-17 review 2] git echoes "<empty> <tree>" for every pair it could read, matching or not,
+# and none for a tree it cannot read (it says "Could not read" and still exits 0; a subtree it
+# cannot read makes it die): a tree without its echo is an error, never "no copy". 1 then, with
+# the partial-clone notice in a partial clone.
+_wiki_ref_copies() {  # <path> <"<ref>\t<tree>" rows>
+  local want="$WIKI_TOP_REL/$1" rows="$2" e first res st bad
+  [ -n "$rows" ] || return 0
+  first="${rows#*"$WIKI_TAB"}"; first="${first%%"$WIKI_NL"*}"
   case "${#first}" in
     64) e=6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321 ;;
     *) e=4b825dc642cb6eb9a060e54bf8d69288fbee4904 ;;
   esac
-  out="$(printf '%s\n' "$_WIKI_CAND_ROWS" | LC_ALL=C awk -F '\t' -v e="$e" '$2 != "" && !seen[$2]++ { print e " " $2 }' |
-    wiki_git diff-tree --stdin -r --raw --no-relative -- "$want")" ||
-    { wiki_err "git diff-tree failed (reading the candidate refs' trees for $(wiki_safe "$1"))"; return 1; }
-  printf '%s\n' "$_WIKI_CAND_ROWS" | WIKI_D="$out" WIKI_W="$want" LC_ALL=C awk -F '\t' '
-    BEGIN { n = split(ENVIRON["WIKI_D"], d, "\n"); w = ENVIRON["WIKI_W"]
-      for (i = 1; i <= n; i++) {
-        if (d[i] ~ /^[0-9a-f]+ [0-9a-f]+$/) { split(d[i], h, " "); t = h[2]; continue }
-        if (substr(d[i], 1, 1) != ":") continue
-        tab = index(d[i], "\t")
-        if (!tab || substr(d[i], tab + 1) != w) continue      # a quoted path is never ours: ours holds no " \ or control
-        split(substr(d[i], 1, tab - 1), m, " ")                # :000000 <mode> <zeros> <blob> A
+  # The rows, a "--" line, then git's output: one stream (a long row list never travels in the
+  # environment, where one value is limited).
+  res="$( { printf '%s\n--\n' "$rows"
+            printf '%s\n' "$rows" | LC_ALL=C awk -F '\t' -v e="$e" '$2 != "" && !seen[$2]++ { print e " " $2 }' |
+              wiki_git diff-tree --stdin -r --raw --no-relative -- "$want"; } |
+    WIKI_W="$want" LC_ALL=C awk '
+      BEGIN { w = ENVIRON["WIKI_W"]; rows = 1 }
+      rows { if ($0 == "--") rows = 0; else r[++n] = $0; next }
+      /^[0-9a-f]+ [0-9a-f]+$/ { t = $2; hdr[t] = 1; next }
+      substr($0, 1, 1) != ":" { next }
+      {
+        tab = index($0, "\t")
+        if (!tab || substr($0, tab + 1) != w) next             # a quoted path is never ours: ours holds no " \ or control
+        split(substr($0, 1, tab - 1), m, " ")                  # :000000 <mode> <zeros> <blob> A
         if (m[2] == "100644" || m[2] == "100755") blob[t] = m[4]
-      } }
-    ($2 in blob) { print $1 "\t" blob[$2] }'
+      }
+      END {
+        for (i = 1; i <= n; i++) { split(r[i], f, "\t"); if (f[2] != "" && !(f[2] in hdr)) { print "!" f[1]; bad = 1 } }
+        if (bad) exit 3
+        for (i = 1; i <= n; i++) { split(r[i], f, "\t"); if (f[2] in blob) print f[1] "\t" blob[f[2]] }
+      }'; st="${PIPESTATUS[*]}"; printf '\n%s' "$st")"
+  st="${res##*"$WIKI_NL"}"; res="${res%"$WIKI_NL"*}"
+  case "$st" in
+    "0 0") ;;
+    "0 3")
+      bad="$(printf '%s\n' "$res" | LC_ALL=C sed -n 's/^!//p' | tr '\n' ' ')"; bad="${bad% }"
+      if [ "$WIKI_PARTIAL" = true ]; then
+        wiki_notice partial-clone "this clone is partial (git clone --filter): the tree of $(wiki_safe "$bad") was never fetched, and the tool never fetches; git fetch brings it"
+        wiki_err "cannot read every copy: a tree was never fetched into this partial clone"
+      else
+        wiki_err "cannot read the tree of $(wiki_safe "$bad") (git's message is above): a missing or damaged object (git fsck names it)"
+      fi
+      return 1 ;;
+    *) wiki_err "git diff-tree failed (reading the candidate refs' trees for $(wiki_safe "$1"))"; return 1 ;;
+  esac
+  [ -z "$res" ] || printf '%s\n' "$res"
 }
 
 # _wiki_frame_files <files, one per line>: each file framed (@<TAB>worktree<TAB><file>, then
 # |<line>s). One wc -c, one cat, one tr and one awk for every file: the bytes are split by the
-# sizes wc gave, so a file's text never ends another's. 1 when a file cannot be read or changed
-# size while it was read.
+# sizes wc gave, so a file's text never ends another's, and a sentinel byte after the last file
+# must come exactly where the sizes end: a copy that grew or shrank between wc and cat is an
+# error [R1-17 review 2]. 1 when a file cannot be read or changed size while it was read.
 _WIKI_AWK_COPY_LINE='function emit(s) {
   if (first) { first = 0; if (sub(/^\357\273\277/, "", s) && s ~ /^\r?$/) return }
   sub(/\r$/, "", s); print "|" s }'
@@ -574,51 +641,64 @@ _wiki_frame_files() {
 $list
 EOF
   [ $# -gt 0 ] || return 0
-  w="$(wc -c -- "$@")" || { wiki_err "cannot read a worktree copy (wc -c failed)"; return 1; }
+  w="$(wc -c -- "$@")" || { wiki_err "cannot read a worktree copy (the message above names it)"; return 1; }
   while read -r s rest; do
     [ "$n" -lt $# ] || break
     sizes="$sizes $s" n=$((n + 1))
   done <<EOF
 $w
 EOF
-  out="$(cat -- "$@" | LC_ALL=C tr '\000' '\001' | WIKI_SZ="$sizes" WIKI_FN="$list" LC_ALL=C awk "$_WIKI_AWK_COPY_LINE"'
+  out="$( { cat -- "$@" || exit 1; printf x; } | LC_ALL=C tr '\000' '\001' | WIKI_SZ="$sizes" WIKI_FN="$list" LC_ALL=C awk "$_WIKI_AWK_COPY_LINE"'
     function adv() {                     # the current copy ends: its last line without LF, then the next frame
       if (cur != "") emit(cur)
       cur = ""
       while (++k <= n) { print "@\tworktree\t" fn[k]; rem = sz[k] + 0; first = 1; if (rem > 0) return 1 }
       return 0
     }
-    BEGIN { n = split(ENVIRON["WIKI_SZ"], sz, " "); split(ENVIRON["WIKI_FN"], fn, "\n"); k = 0; live = adv() }
-    {
-      s = $0
+    function text(s,   L) {              # a record'"'"'s bytes: to the copy they belong to, past the last into tail
       while (length(s) > 0) {
-        if (!live) { bad = 1; exit }
+        if (!live) { tail = tail s; return }
         if (rem == 0) { live = adv(); continue }
         L = length(s)
         if (L <= rem) { cur = cur s; rem -= L; s = "" } else { cur = cur substr(s, 1, rem); s = substr(s, rem + 1); rem = 0 }
       }
-      while (live && rem == 0) live = adv()  # the LF that ends this record belongs to the next copy with bytes
-      if (!live) next                      # the stream ended without one
+    }
+    function lf() {                      # the LF that ended the previous record (the last one has none: the sentinel)
+      if (live && rem == 0) live = adv()
+      if (!live) { tail = tail "\n"; return }
       emit(cur); cur = ""; rem -= 1
     }
-    END {
-      if (bad) exit 2
-      if (live) { if (rem != 0) exit 2; if (cur != "") emit(cur) }
-      while (++k <= n) { if (sz[k] + 0 > 0) exit 2; print "@\tworktree\t" fn[k] }
-    }'; st="${PIPESTATUS[*]}"; [ "$st" = "0 0 0" ])" ||
-    { wiki_err "cannot read the worktree copies (one changed or vanished while it was read)"; return 1; }
+    BEGIN { n = split(ENVIRON["WIKI_SZ"], sz, " "); split(ENVIRON["WIKI_FN"], fn, "\n"); k = 0; tail = ""; live = adv() }
+    NR > 1 { lf() }
+    { text($0) }
+    END { if (live || tail != "x") exit 2 }'; st="${PIPESTATUS[*]}"; printf '\n%s' "$st")"
+  st="${out##*"$WIKI_NL"}"; out="${out%"$WIKI_NL"*}"
+  case "$st" in
+    "0 0 0") ;;
+    "0 0 2") wiki_err "cannot read the worktree copies: one changed size while it was read (read them again)"; return 1 ;;
+    *) wiki_err "cannot read a worktree copy (the message above names it)"; return 1 ;;
+  esac
   [ -z "$out" ] || printf '%s\n' "$out"
 }
 
-# _wiki_frame_blobs <"<ref>\t<blob>" lines>: each ref's copy framed (@<TAB>ref<TAB><ref>, then
-# |<line>s), from one cat-file --batch over the distinct blobs. 1 when git fails or a blob is not
-# in this clone (a partial clone: never fetched here).
+# _wiki_frame_blobs <"<ref>\t<blob>" lines> [distinct]: each ref's copy framed (@<TAB>ref<TAB><ref>,
+# then |<line>s), from one cat-file --batch over the distinct blobs; with "distinct", a ref whose
+# blob was framed already is left out. 1 when git fails or a blob is not in this clone (a partial
+# clone: never fetched here; else missing or damaged).
 _wiki_frame_blobs() {
-  local blobs out st miss
-  blobs="$(printf '%s\n' "$1" | LC_ALL=C awk -F '\t' '$2 != "" && !s[$2]++ { print $2 }')"
-  out="$(printf '%s\n' "$blobs" | wiki_git cat-file --batch='%(objecttype) %(objectsize)' | LC_ALL=C tr '\000' '\001' |
-    WIKI_PLAN="$1" WIKI_BL="$blobs" LC_ALL=C awk "$_WIKI_AWK_COPY_LINE"'
-    BEGIN { nb = split(ENVIRON["WIKI_BL"], bl, "\n"); np = split(ENVIRON["WIKI_PLAN"], pl, "\n"); need = -1; k = 0 }
+  local out st miss
+  # The plan ("<ref>\t<blob>" lines), a "--" line, then cat-file's output over the distinct blobs
+  # in the plan's order: one stream, never the environment.
+  out="$( { printf '%s\n--\n' "$1"
+            printf '%s\n' "$1" | LC_ALL=C awk -F '\t' '$2 != "" && !s[$2]++ { print $2 }' |
+              wiki_git cat-file --batch='%(objecttype) %(objectsize)'; } | LC_ALL=C tr '\000' '\001' |
+    LC_ALL=C awk -v distinct="${2:+1}" "$_WIKI_AWK_COPY_LINE"'
+    BEGIN { need = -1; k = 0; plan = 1 }
+    plan {
+      if ($0 == "--") { plan = 0; next }
+      pl[++np] = $0; split($0, f, "\t"); if (f[2] != "" && !(f[2] in seenb)) { seenb[f[2]] = 1; bl[++nb] = f[2] }
+      next
+    }
     function keep(s,   b) {             # one line of blob bl[k], CR and BOM rules applied
       if (first) { first = 0; if (sub(/^\357\273\277/, "", s) && s ~ /^\r?$/) return }
       sub(/\r$/, "", s); b = bl[k]; txt[b, ++cnt[b]] = s
@@ -638,33 +718,43 @@ _wiki_frame_blobs() {
       for (i = 1; i <= np; i++) { split(pl[i], f, "\t"); if (f[2] in miss) { print "!" f[1]; bad = 1 } }
       if (bad) exit 3
       for (i = 1; i <= np; i++) {
-        split(pl[i], f, "\t"); print "@\tref\t" f[1]
+        split(pl[i], f, "\t")
+        if (distinct && (f[2] in shown)) continue
+        shown[f[2]] = 1; print "@\tref\t" f[1]
         for (j = 1; j <= cnt[f[2]]; j++) print "|" txt[f[2], j]
       }
-    }'; st="${PIPESTATUS[*]}"; printf '\n%s' "$st"; [ "$st" = "0 0 0 0" ])"
+    }'; st="${PIPESTATUS[*]}"; printf '\n%s' "$st")"
   st="${out##*"$WIKI_NL"}"; out="${out%"$WIKI_NL"*}"
   case "$st" in
-    "0 0 0 0") ;;
-    "0 0 0 3")
-      miss="$(printf '%s\n' "$out" | LC_ALL=C sed -n 's/^!//p' | tr '\n' ' ')"
-      wiki_notice partial-clone "this clone is partial (git clone --filter): the copy on $(wiki_safe "${miss% }") was never fetched, and the tool never fetches; git fetch, or reading the file once (git show <ref>:<path>), brings it"
-      wiki_err "cannot read every copy: a blob was never fetched into this partial clone"; return 1 ;;
+    "0 0 0") ;;
+    "0 0 3")
+      miss="$(printf '%s\n' "$out" | LC_ALL=C sed -n 's/^!//p' | tr '\n' ' ')"; miss="${miss% }"
+      if [ "$WIKI_PARTIAL" = true ]; then
+        wiki_notice partial-clone "this clone is partial (git clone --filter): the copy on $(wiki_safe "$miss") was never fetched, and the tool never fetches; git fetch, or reading the file once (git show <ref>:<path>), brings it"
+        wiki_err "cannot read every copy: a blob was never fetched into this partial clone"
+      else
+        wiki_err "cannot read the copy on $(wiki_safe "$miss"): its blob is missing or damaged (git fsck names it)"
+      fi
+      return 1 ;;
     *) wiki_err "git cat-file --batch failed (reading the refs' copies)"; return 1 ;;
   esac
   [ -z "$out" ] || printf '%s\n' "$out"
 }
 
-wiki_copy_sources() {
+wiki_copy_sources() {  # [--all] <path>
   local IFS=$' \t\n'
-  local rel="$1" files refs ref blob f
+  local all="" rows
+  [ "${1:-}" = --all ] && { all=--all; shift; }
+  local rel="${1:-}" files refs ref blob f
   _wiki_copy_path_ok "$rel" || return 1
-  wiki_candidate_refs_load || return 1
+  wiki_candidate_refs_load $all || return 1
+  if [ -n "$all" ]; then rows="$_WIKI_CAND_ALL_ROWS"; else rows="$_WIKI_CAND_ROWS"; fi
   if [ -z "$WIKI_TOP_REL" ]; then
     _wiki_copy_file_ok "$WIKI_DIR" "$rel" && printf 'worktree\t%s\n' "$WIKI_DIR/$rel"
     return 0
   fi
   files="$(_wiki_worktree_copies "$rel")" || return 1
-  refs="$(_wiki_ref_copies "$rel")" || return 1
+  refs="$(_wiki_ref_copies "$rel" "$rows")" || return 1
   if [ -n "$files" ]; then
     while IFS= read -r f; do printf 'worktree\t%s\n' "$f"; done <<EOF
 $files
@@ -678,29 +768,44 @@ EOF
   return 0
 }
 
-wiki_copies_framed() {
+wiki_copies_framed() {  # [--all] <path>
+  local all=""
+  [ "${1:-}" = --all ] && { all=--all; shift; }
+  _wiki_copies_framed "$all" "" "${1:-}"
+}
+
+_wiki_copies_framed() {  # <--all or ""> <distinct or ""> <path>
   local IFS=$' \t\n'
-  local rel="$1" files="" refs="" wt_out="" ref_out=""
+  local all="$1" distinct="$2" rows
+  local rel="${3:-}" files="" refs="" wt_out="" ref_out=""
   _wiki_copy_path_ok "$rel" || return 1
-  wiki_candidate_refs_load || return 1
+  wiki_candidate_refs_load $all || return 1
+  if [ -n "$all" ]; then rows="$_WIKI_CAND_ALL_ROWS"; else rows="$_WIKI_CAND_ROWS"; fi
   if [ -z "$WIKI_TOP_REL" ]; then
     _wiki_copy_file_ok "$WIKI_DIR" "$rel" && files="$WIKI_DIR/$rel"
   else
     files="$(_wiki_worktree_copies "$rel")" || return 1
-    refs="$(_wiki_ref_copies "$rel")" || return 1
+    refs="$(_wiki_ref_copies "$rel" "$rows")" || return 1
   fi
   if [ -n "$files" ]; then wt_out="$(_wiki_frame_files "$files")" || return 1; fi
-  if [ -n "$refs" ]; then ref_out="$(_wiki_frame_blobs "$refs")" || return 1; fi
+  if [ -n "$refs" ]; then ref_out="$(_wiki_frame_blobs "$refs" $distinct)" || return 1; fi
   [ -z "$wt_out" ] || printf '%s\n' "$wt_out"
   [ -z "$ref_out" ] || printf '%s\n' "$ref_out"
   return 0
 }
 
-wiki_all_copies() {
+wiki_all_copies() {  # [--distinct] [--all] <path>
   local IFS=$' \t\n'
-  local out
-  wiki_candidate_refs_load || return 1
-  out="$(wiki_copies_framed "$1")" || return 1
+  local out all="" distinct=""
+  while :; do
+    case "${1:-}" in
+      --all) all=--all; shift ;;
+      --distinct) distinct=distinct; shift ;;
+      *) break ;;
+    esac
+  done
+  wiki_candidate_refs_load $all || return 1
+  out="$(_wiki_copies_framed "$all" "$distinct" "${1:-}")" || return 1
   [ -n "$out" ] || return 0
   printf '%s\n' "$out" | LC_ALL=C awk 'substr($0, 1, 1) == "|" { print substr($0, 2) }'
 }
@@ -724,7 +829,7 @@ _wiki_bases_shallow_note() {
 }
 
 _wiki_bases_show() {
-  local why br
+  local why br n
   _wiki_bases_shallow_note
   wiki_bases_load || internal_error "cannot read the bases (git's message is above)"
   wiki_head_base_find || internal_error "cannot choose the base for HEAD (git's message is above)"
@@ -751,7 +856,10 @@ _wiki_bases_show() {
   case "$HEAD_BASE_HOW" in
     none) why="no base" ;;
     detached) why="a detached HEAD: the first base" ;;
-    base-checkout) why="a base checkout of $(_wiki_bases_name_of "$HEAD_SELF_BASE"): the first base" ;;
+    base-checkout)
+      n="$(_wiki_bases_name_of "$HEAD_SELF_BASE")"
+      case "$n" in */HEAD) n="$n (= $(_wiki_bases_short "$HEAD_SELF_BASE"))" ;; esac     # origin/HEAD (= origin/main)
+      why="a base checkout of $n: the first base" ;;
     only) why="the only base" ;;
     unborn) why="HEAD has no commit yet: the first base" ;;
     nearest) why="the nearest base; <base>..HEAD/HEAD..<base>: $HEAD_BASE_COUNTS" ;;
@@ -793,8 +901,8 @@ _wiki_bases_detect() {
       for (i = 3; i <= n; i++) par[c, i - 2] = f[i]
     }
     # seg(t): for every untaken commit on the first-parent line from t, memoized for this round:
-    # all[] merges, own[] merges that bring in no chosen line, nm[] commits that are no merge,
-    # ab[] commits above the first merge
+    # all[] merges, own[] merges that bring in no chosen line (of this pass, or ex[]: of an earlier
+    # pass), nm[] commits that are no merge, ab[] commits above the first merge
     function seg(t,   c, k, x, j, o1, o2, m1, a1, sy) {
       k = 0; c = t
       while (c != "" && (c in inw) && !(c in taken) && !(c in done)) { stk[++k] = c; c = (c in fp) ? fp[c] : "" }
@@ -802,7 +910,7 @@ _wiki_bases_detect() {
       for (; k >= 1; k--) {
         x = stk[k]
         if (np[x] > 1) {
-          sy = 0; for (j = 2; j <= np[x]; j++) if (par[x, j] in taken) sy = 1
+          sy = 0; for (j = 2; j <= np[x]; j++) if ((par[x, j] in taken) || (par[x, j] in ex)) sy = 1
           o1++; if (!sy) o2++; a1 = 0
         } else { m1++; a1++ }
         all[x] = o1; own[x] = o2; nm[x] = m1; ab[x] = a1; done[x] = 1
@@ -815,21 +923,34 @@ _wiki_bases_detect() {
       return cref[k] < cref[b]
     }
     END {
-      chosen = 0
-      while (chosen < 10) {
-        split("", all); split("", own); split("", nm); split("", ab); split("", done)
-        best = 0
-        for (k = 1; k <= nc; k++) {
-          if (k in picked) continue
-          t = ctip[k]
-          if (!(t in inw) || (t in taken)) continue
-          seg(t); o = count(t); a = ab[t]
-          if (best == 0 || o > bo || (o == bo && (a < ba || (a == ba && better(k, best))))) { best = k; bo = o; ba = a }
+      # Passes [R1-17 review 2]: within a pass a merge that brings in a line chosen earlier in it
+      # does not count for a line with commits of its own, so which line comes first matters: a
+      # branch kept current by merging the base can out-count the base in its first round. Each
+      # pass after the first also leaves out merges that bring in any line chosen in an earlier
+      # pass (ex[], which only grows, so counts only fall and the passes end); they stop when a
+      # pass chooses what the one before chose (two passes for the cases known), at five at most.
+      split("", ex); prev = ""
+      for (pass = 1; pass <= 5; pass++) {
+        split("", taken); split("", picked); chosen = 0
+        while (chosen < 10) {
+          split("", all); split("", own); split("", nm); split("", ab); split("", done)
+          best = 0
+          for (k = 1; k <= nc; k++) {
+            if (k in picked) continue
+            t = ctip[k]
+            if (!(t in inw) || (t in taken)) continue
+            seg(t); o = count(t); a = ab[t]
+            if (best == 0 || o > bo || (o == bo && (a < ba || (a == ba && better(k, best))))) { best = k; bo = o; ba = a }
+          }
+          if (best == 0 || bo < 10) break
+          picked[best] = 1; order[++chosen] = best
+          c = ctip[best]
+          while (c != "" && (c in inw) && !(c in taken)) { taken[c] = best; c = (c in fp) ? fp[c] : "" }
         }
-        if (best == 0 || bo < 10) break
-        picked[best] = 1; order[++chosen] = best
-        c = ctip[best]
-        while (c != "" && (c in inw) && !(c in taken)) { taken[c] = best; c = (c in fp) ? fp[c] : "" }
+        sig = ""; for (i = 1; i <= chosen; i++) sig = sig " " order[i]
+        if (sig == prev) break
+        prev = sig
+        for (c in taken) ex[c] = 1
       }
       if (chosen == 0) exit
       # Containment: one walk over the window (every parent) from each chosen tip.
