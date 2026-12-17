@@ -38,6 +38,35 @@
 #   t_usage_and_refusals                      exit 2 and 3 cases; a page that leaves the wiki (.., an
 #                                             absolute path, a link) is refused
 #   t_crlf_pages_read_as_lf                   a CRLF register and index print as the LF ones [RU-C3]
+#   The R1-18 review, round 1 (pages from tests/lib/wiki-lookup-fixture.sh wlf_review_pages):
+#   t_comment_marker_hides_nothing            a "<!--" mid-line opens nothing; an unclosed comment
+#                                             is read as text (C1)
+#   t_entry_markup_indent_setext              **ID**, ~~ID~~, an indented and a setext heading, a
+#                                             bullet register (C2, M12)
+#   t_status_anywhere_in_entry                Status after **Date:**, a paragraph, a sub-heading;
+#                                             CRLF and a BOM (I1)
+#   t_open_keeps_partly_in_force              "Superseded in part", "Done: partially" kept (I2)
+#   t_unicode_punctuation_separates_words     curly quotes, an em dash, NBSP, guillemets (I3)
+#   t_summary_table_is_no_duplicate           a summary row above its heading entry (I4)
+#   t_escaped_pipes_and_id_column             \| inside a cell; the ID under an "ID" header (I5)
+#   t_unclosed_frontmatter_recall             frontmatter never closed (I6)
+#   t_sub_entry_is_no_duplicate               AD-12.1 inside AD-12 (M6)
+#   t_nfd_folds                               a decomposed u-umlaut (M2)
+#   t_next_id_counts_every_token              markup, bullets, a lowercase ID on a ref, a ref older
+#                                             than 30 days (--all) (C2)
+#   t_next_id_git_unreadable                  git refused inside a repository: exit 1 (C3)
+#   t_links_out_of_the_wiki                   a linked _tasks or specs is not read; a linked
+#                                             WIKI_PATH is (C4)
+#   t_fifo_never_read                         a FIFO named *.md, behind a timeout guard (I7)
+#   t_template_index_is_not_legacy            the shipped _INDEX.md.template prints whole (M1)
+#   t_struck_ranks_below_live                 "(struck)", half the score (M3)
+#   t_echo_bounded                            a 3,000 B term, a 17 KB --match (M5)
+#   t_control_bytes                           C0, C1, a TAB in a file name, NUL (M7)
+#   t_long_non_ascii_line_linear              a 500 KB non-ASCII line within 2 s (M8)
+#   t_absolute_page_path                      an absolute page path inside the wiki (M10)
+#   t_prefix_validation_whole_string          "AD\nX" is no prefix, "AD-1\nX" no ID (M11)
+#   (M4, at most 20 search lines with the marker, and I8, git cat-file failing, are asserted in
+#   t_outputs_within_caps and t_next_id_across_refs.)
 #
 # Every case runs against throwaway repositories under one temporary directory; the state base is
 # redirected into it. The CI "windows" job also runs this suite under Git Bash.
@@ -293,13 +322,13 @@ for c in "catalog tasks:16000" "catalog summaries:16000" "catalog index:16000" "
   le "$cmd: within $cap B" "$(bytes "$OUT")" "$cap"
 done
 runrc -C "$SC" search "generic task fold" --deep
-le "search: at most 20 result lines and a marker" "$(nlines "$OUT")" 21
+le "search: at most 20 lines, the marker included [R1-18 review]" "$(nlines "$OUT")" 20
 printf 'wiki-output\tcatalog\t3000\t-\t-\tyes\tsmaller here\nwiki-output\tsearch\t1000\t5\t-\tyes\tsmaller here\nwiki-output\tentry-list\t2000\t-\t-\tyes\tsmaller\nwiki-output\tentry-id\t150\t-\t-\tyes\tsmaller\n' > "$SC/.sumela/context-budgets.local.tsv"
 twin "catalog tasks, local budget 3,000 B" -C "$SC" catalog tasks
 le "a smaller local catalog budget holds" "$(bytes "$OUT")" 3000
 twin "search, local budget 1,000 B and 5 lines" -C "$SC" search "generic task" --deep
 le "…the search bytes" "$(bytes "$OUT")" 1000
-le "…and lines (5 and the marker)" "$(nlines "$OUT")" 6
+le "…and lines (5, the marker included)" "$(nlines "$OUT")" 5
 twin "entry --list, local budget 2,000 B" -C "$SC" entry tech-debt-big --list
 le "…the entry-list budget" "$(bytes "$OUT")" 2000
 twin "entry <ID>, local budget 150 B" -C "$SC" entry tech-debt-big TD-0042
@@ -392,18 +421,9 @@ for a in "\$@"; do case "\$a" in "\$GITW_FAIL") echo "fatal: simulated failure (
 exec "$REAL_GIT" "\$@"
 EOF
 chmod +x "$GITW/git"
-# git cat-file failing: lib/wiki-bases.sh's wiki_all_copies must return non-zero (R1-17 review
-# fix); before that fix it read the refs' copies as missing and returned 0.
-probe="$(cd "$F" && GITW_FAIL=cat-file PATH="$GITW:$PATH" "$SH" -c '
-  WIKI_TOOL_DIR="$1" WIKI_TOOL_ROOT="$2" WIKI_SUB=probe; . "$1/lib/wiki-common.sh"; . "$1/lib/wiki-bases.sh"; wiki_anchor ""
-  wiki_all_copies architecture-decisions.md > /dev/null 2>&1; echo $?' probe "$TOOL_DIR" "$REPO_ROOT")"
-fails="for-each-ref worktree"
-if [ "$probe" = 0 ]; then
-  skip "git cat-file fails: wiki_all_copies still returns 0 here (the R1-17 helper fix is not in this tree yet)"
-else
-  fails="$fails cat-file"
-fi
-for g in $fails; do
+# git cat-file failing too: wiki_all_copies returns non-zero on any git failure (R1-17 review), so
+# --next-id never prints an ID from a partial read [R1-18 review: a hard assertion now].
+for g in for-each-ref worktree cat-file; do
   GITW_FAIL=$g PATH="$GITW:$PATH" twin "git $g fails" -C "$F" entry architecture-decisions --next-id
   same "git $g fails: exit 1" 1 "$RC"
   same "…no ID printed" "" "$OUT"
@@ -414,6 +434,7 @@ git -C "$WORK/fx/wt-beta" checkout -q -- docs/second-brain/wiki/architecture-dec
 NG="$WORK/nogit"; mkinstall "$NG"; cp "$W/architecture-decisions.md" "$NG/docs/second-brain/wiki/"
 twin "--next-id outside git" -C "$NG" entry architecture-decisions --next-id
 same "outside git: this checkout's file" "AD-05" "$OUT"
+same "…and a notice says only that file was read [R1-18 review]" "sumela-wiki: notice: $NG is in no git repository: only this checkout's architecture-decisions.md was read" "$ERR"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_search_finds_task_decision_line"
@@ -421,7 +442,7 @@ twin "search idempotently" -C "$F" search idempotently
 same "a Task Decisions line is found by default" "docs/second-brain/wiki/_tasks/2026-01-07-export-queue.md · idempotently · - D2 · 2026-01-08 · user · the exporter acks each message idempotently — retries stay safe → AD candidate (deferred)" \
   "$(line 1 "$OUT" | sed 's/^[0-9.]* · //')"
 twin "search chatty (a struck decision)" -C "$F" search chatty
-has "…a struck one too" "$OUT" "_tasks/2026-01-07-export-queue.md · chatty · - ~~D1 · 2026-01-07"
+has "…a struck one too, marked [R1-18 review]" "$OUT" "_tasks/2026-01-07-export-queue.md · chatty · (struck) - ~~D1 · 2026-01-07"
 twin "search kuyruk" -C "$F" search kuyruk
 has "an Agent Notes line is not in the default set" "$OUT" 'no match for "kuyruk" in frontmatter, headings, index lines and task decisions'
 twin "search kuyruk --deep" -C "$F" search kuyruk --deep
@@ -532,6 +553,217 @@ runrc -C "$CR" catalog index; lfi="$OUT"
 LC_ALL=C sed 's/$/\r/' "$CR/docs/second-brain/wiki/_INDEX.md" > "$WORK/x.crlf" && mv "$WORK/x.crlf" "$CR/docs/second-brain/wiki/_INDEX.md"
 twin "catalog index (CRLF)" -C "$CR" catalog index
 same "a CRLF legacy index prints as the LF one" "$lfi" "$OUT"
+
+# ---------------------------------------------------------------------------------------------
+# The R1-18 review, round 1: one case per finding (C1-C4, I1-I7, M1-M12).
+echo "== t_review_pages_built"
+RV="$WORK/rv"; mkinstall "$RV"; RW="$RV/docs/second-brain/wiki"
+if wlf_review_pages "$RW"; then ok "the review pages"; else bad "wlf_review_pages"; fi
+
+echo "== t_comment_marker_hides_nothing [C1]"
+twin "entry review-ad --list" -C "$RV" entry review-ad --list
+has "a line holding \"<!--\" mid-line opens no comment: AD-08 still listed" "$OUT" " · AD-08 · Done partially · "
+has "…AD-12 too" "$OUT" " · AD-12 · Parent · status: accepted"
+same "…every entry of the page (AD-01..AD-09, AD-12)" 10 "$(nlines "$OUT")"
+twin "entry review-uncom --list (a comment never closed)" -C "$RV" entry review-uncom --list
+same "a comment never closed is read as text: both entries" "L3 · AD-71 · Before the comment · status: (none — in force)
+L7 · AD-72 · After the comment · status: accepted" "$OUT"
+
+echo "== t_entry_markup_indent_setext [C2][M12]"
+twin "entry review-ad --list (markup)" -C "$RV" entry review-ad --list
+has "a bold ID: \"## **AD-02**: ...\"" "$OUT" "L9 · AD-02 · Bold ID in the heading · status: accepted"
+has "a struck heading, its title without the ~~" "$OUT" "L13 · AD-03 · Struck heading · status: superseded by AD-05"
+has "an indented heading (two spaces)" "$OUT" "L17 · AD-04 · Indented heading · status: superseded"
+has "a setext heading, its own title (the underline is no part of it)" "$OUT" "L22 · AD-05 · Setext heading · status: accepted"
+twin "entry review-ad AD-05 (setext)" -C "$RV" entry review-ad AD-05
+same "the setext entry runs from its text line" "AD-05: Setext heading
+---------------------
+
+A paragraph first.
+
+**Status:** accepted" "$OUT"
+twin "entry review-bullets --list" -C "$RV" entry review-bullets --list
+same "a bullet register: each ID bullet an entry, its indented Status read" "L3 · TD-01 · First bullet issue · status: resolved
+L5 · TD-02 · Second bullet issue · status: (none — in force)" "$OUT"
+twin "entry review-bullets TD-01" -C "$RV" entry review-bullets TD-01
+same "a bullet entry prints with its indented lines" "- **TD-01** — First bullet issue
+  - **Status:** resolved" "$OUT"
+
+echo "== t_status_anywhere_in_entry [I1]"
+runrc -C "$RV" entry review-ad --list
+has "Status after **Date:**" "$OUT" "AD-04 · Indented heading · status: superseded"
+has "Status after a paragraph" "$OUT" "AD-05 · Setext heading · status: accepted"
+has "Status after a sub-heading" "$OUT" "AD-06 · Status after a sub-heading · status: deprecated"
+printf '\357\273\277' > "$RW/review-crlf.md" && LC_ALL=C sed 's/$/\r/' "$RW/review-ad.md" >> "$RW/review-crlf.md"
+twin "entry review-crlf --list (CRLF and a BOM)" -C "$RV" entry review-crlf --list
+same "a CRLF page with a BOM lists as the LF one" "$(runrc -C "$RV" entry review-ad --list; printf '%s' "$OUT")" "$(runrc -C "$RV" entry review-crlf --list; printf '%s' "$OUT")"
+rm -f "$RW/review-crlf.md"
+
+echo "== t_open_keeps_partly_in_force [I2]"
+twin "entry review-ad --list --open" -C "$RV" entry review-ad --list --open
+same "--open keeps partly superseded or done entries, drops closed ones" "AD-01 AD-02 AD-05 AD-07 AD-08 AD-12" "$(printf '%s\n' "$OUT" | cut -d' ' -f3 | tr '\n' ' ' | sed 's/ $//')"
+
+echo "== t_unicode_punctuation_separates_words [I3]"
+for q in gateway queue cache ledger vault; do
+  twin "search $q" -C "$RV" search "$q"
+  has "\"$q\" next to non-ASCII punctuation is at a word start" "$OUT" "review-punct.md · $q · "
+done
+twin "search \"zebra — giraffe\"" -C "$RV" search "zebra — giraffe"
+has "an em dash in a query is no term" "$OUT" 'no match for "zebra giraffe"'
+
+echo "== t_summary_table_is_no_duplicate [I4]"
+twin "entry review-table AD-31" -C "$RV" entry review-table AD-31
+same "the heading entry only, no W10" "0|## AD-31: Summarised
+
+**Status:** accepted|" "$RC|$OUT|$ERR"
+
+echo "== t_escaped_pipes_and_id_column [I5]"
+twin "entry review-table --list" -C "$RV" entry review-table --list
+same "\\| stays in its cell; the ID under an \"ID\" header" "L9 · AD-31 · Summarised · status: accepted
+L17 · TD-41 · Remove the | flag · status: open
+L18 · TD-42 · Pipe a|b in code · status: resolved
+L24 · TD-51 · Under the ID header · status: open" "$OUT"
+
+echo "== t_unclosed_frontmatter_recall [I6]"
+twin "entry review-unfm --list" -C "$RV" entry review-unfm --list
+same "frontmatter never closed is read as text" "L7 · AD-61 · Still listed · status: accepted" "$OUT"
+
+echo "== t_sub_entry_is_no_duplicate [M6]"
+twin "entry review-ad AD-12" -C "$RV" entry review-ad AD-12
+same "AD-12.1 is part of AD-12: one entry, no W10" "0|1|" "$RC|$(printf '%s\n' "$OUT" | grep -c '^## AD-12:')|$ERR"
+has "…the part printed inside it" "$OUT" "### AD-12.1 A part of AD-12"
+
+echo "== t_nfd_folds [M2]"
+twin "search munchen (NFD page)" -C "$RV" search munchen
+has "a decomposed u-umlaut folds as the composed one" "$OUT" "review-nfd.md · munchen · "
+
+echo "== t_next_id_counts_every_token [C2]"
+twin "--next-id on review-ad" -C "$RV" entry review-ad --next-id
+same "AD-12.1 counts as 12: AD-13" "AD-13" "$OUT"
+twin "--next-id on review-bullets" -C "$RV" entry review-bullets --next-id
+same "a bullet register: TD-03" "TD-03" "$OUT"
+twin "--next-id on review-table" -C "$RV" entry review-table --next-id TD
+same "every TD token: TD-52" "TD-52" "$OUT"
+now="$(date +%s)"
+mkref() {  # <ref> <committer epoch> <text to append>
+  local blob tree commit
+  blob="$( { cat "$W/architecture-decisions.md"; printf '%s\n' "$3"; } | git -C "$F" hash-object -w --stdin)" &&
+    rm -f "$WORK/idx" && GIT_INDEX_FILE="$WORK/idx" git -C "$F" read-tree main &&
+    GIT_INDEX_FILE="$WORK/idx" git -C "$F" update-index --add --cacheinfo "100644,$blob,docs/second-brain/wiki/architecture-decisions.md" &&
+    tree="$(GIT_INDEX_FILE="$WORK/idx" git -C "$F" write-tree)" &&
+    commit="$(GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=fixture@example.com GIT_COMMITTER_NAME=Fixture GIT_COMMITTER_EMAIL=fixture@example.com \
+      GIT_AUTHOR_DATE="@$2 +0000" GIT_COMMITTER_DATE="@$2 +0000" git -C "$F" commit-tree "$tree" -p main -m "ref $1")" &&
+    git -C "$F" update-ref "$1" "$commit"
+}
+mkref refs/heads/feature/lower "$now" '## ad-14: lowercase on another branch' || bad "making feature/lower"
+twin "--next-id with a lowercase ad-14 on a ref" -C "$F" entry architecture-decisions --next-id
+same "a lowercase ID on another branch counts: AD-15" "AD-15" "$OUT"
+mkref refs/heads/feature/old "$((now - 60 * 86400))" '## AD-20: on a branch quiet for 60 days' || bad "making feature/old"
+twin "--next-id with AD-20 on a ref older than 30 days" -C "$F" entry architecture-decisions --next-id
+same "every ref merged into no base counts, however old (--all): AD-21" "AD-21" "$OUT"
+git -C "$F" update-ref -d refs/heads/feature/lower; git -C "$F" update-ref -d refs/heads/feature/old
+
+echo "== t_next_id_git_unreadable [C3]"
+GITW_FAIL=rev-parse PATH="$GITW:$PATH" twin "git rev-parse refused inside a repository" -C "$F" entry architecture-decisions --next-id
+same "exit 1, no ID" "1|" "$RC|$OUT"
+same "git's message, then the tool's line" "fatal: simulated failure (rev-parse)
+sumela-wiki: entry failed to run (git cannot read the repository of $F (its message is above): --next-id reads every copy of architecture-decisions.md)" "$ERR"
+
+echo "== t_links_out_of_the_wiki [C4]"
+LK="$WORK/lk"; mkinstall "$LK"; OUTS="$WORK/outside"
+mkdir -p "$OUTS/tasks" "$OUTS/specs" "$OUTS/wiki" "$LK/docs/second-brain/artifacts"
+printf -- '---\ntitle: Outside task\n---\n\n# Task — Outside secret\n' > "$OUTS/tasks/2026-01-01-out.md"
+printf '# Outside spec secret\n' > "$OUTS/specs/2026-01-01-out.md"
+printf '# Outside wiki secret\n' > "$OUTS/wiki/page.md"
+printf '# Inside page\n' > "$LK/docs/second-brain/wiki/inside.md"
+if ln -s "$OUTS/tasks" "$LK/docs/second-brain/wiki/_tasks" && ln -s "$OUTS/specs" "$LK/docs/second-brain/artifacts/specs" && ln -s "$OUTS/wiki" "$LK/docs/second-brain/wikilink" && [ -L "$LK/docs/second-brain/wikilink" ]; then
+  twin "catalog tasks (a linked _tasks)" -C "$LK" catalog tasks
+  same "a linked collection is not read" "tasks in docs/second-brain/wiki/_tasks/: 0 documents, newest first" "$OUT"
+  same "…one notice says so" "sumela-wiki: notice: the tasks directory docs/second-brain/wiki/_tasks/ is a symbolic link or lies under one; it is not read" "$ERR"
+  twin "catalog specs (a linked specs)" -C "$LK" catalog specs
+  same "…specs too" "specs in docs/second-brain/artifacts/specs/: 0 documents, newest first" "$OUT"
+  twin "search secret --deep" -C "$LK" search secret --deep
+  hasnt "search reads nothing through them" "$OUT" "secret ·"
+  WIKI_PATH=docs/second-brain/wikilink twin "search secret with WIKI_PATH naming a linked wiki" -C "$LK" search secret
+  has "the configured wiki is read wherever it points" "$OUT" "docs/second-brain/wikilink/page.md · secret · # Outside wiki secret"
+else
+  skip "no symbolic links here: the linked-collection cases are not tried"
+fi
+
+echo "== t_fifo_never_read [I7]"
+FI="$WORK/fifo"; mkinstall "$FI"; printf '# Page\n\n## AD-1: One\n' > "$FI/docs/second-brain/wiki/page.md"
+if [ "$ON_WINDOWS" != true ] && mkfifo "$FI/docs/second-brain/wiki/fifo.md" 2>/dev/null; then
+  for c in "entry fifo --list" "search one --deep" "catalog index"; do
+    # A timeout guard: a reader that opens the FIFO would block for ever.
+    # shellcheck disable=SC2086
+    perl -e 'alarm 60; exec @ARGV' "$SH" "$TOOL" -C "$FI" $c > "$WORK/f.out" 2> "$WORK/f.err"; brc=$?
+    [ "$c" != "entry fifo --list" ] || fifo_rc="$brc"
+    if [ -n "$PWSH" ]; then
+      # shellcheck disable=SC2086
+      perl -e 'alarm 120; exec @ARGV' "$PWSH" -NoProfile -File "$(gp "$TOOL_DIR/sumela-wiki.ps1")" -C "$FI" $c > "$WORK/fp.out" 2> "$WORK/fp.err"; prc=$?
+      if [ "$prc" -ge 128 ]; then bad "pwsh $c: blocked on the FIFO (killed, exit $prc)"; else ok "pwsh $c: did not block (exit $prc)"; fi
+      if cmp -s "$WORK/f.out" "$WORK/fp.out" && cmp -s "$WORK/f.err" "$WORK/fp.err" && [ "$brc" = "$prc" ]; then ok "$c: both twins print the same bytes"; else bad "$c: the twins differ"; fi
+    fi
+    [ "$brc" -lt 128 ] && ok "bash $c: did not block (exit $brc)" || bad "bash $c: blocked (exit $brc)"
+  done
+  same "entry on a FIFO: refused, exit 3" 3 "$fifo_rc"
+else
+  skip "no FIFO here (Windows): the FIFO cases are not tried"
+fi
+
+echo "== t_template_index_is_not_legacy [M1]"
+TI="$WORK/tindex"; mkinstall "$TI"
+sed 's/{{project_name}}/fixture/g' "$REPO_ROOT/docs/second-brain/template/wiki/_INDEX.md.template" > "$TI/docs/second-brain/wiki/_INDEX.md"
+twin "catalog index (the shipped template)" -C "$TI" catalog index
+same "the template's index prints whole: a link in a comment is no per-artifact line" "$(cat "$TI/docs/second-brain/wiki/_INDEX.md")" "$OUT"
+
+echo "== t_struck_ranks_below_live [M3]"
+twin "search poll" -C "$F" search poll
+has "a match in a struck decision only: marked (struck)" "$OUT" "_tasks/2026-01-07-export-queue.md · poll · (struck) - ~~D1 · 2026-01-07 · agent · poll the queue"
+printf -- '---\ntype: task\ntitle: Live poller\n---\n\n# Task — Live poller\n\n## Task Decisions\n\n- D1 · 2026-01-01 · user · poll the queue on start → task\n' > "$W/_tasks/2025-12-01-live-poller.md"
+twin "search poll (a live and a struck match)" -C "$F" search poll
+same "the live match ranks above the struck one, though older" "_tasks/2025-12-01-live-poller.md _tasks/2026-01-07-export-queue.md" \
+  "$(printf '%s\n' "$OUT" | sed -n 's|^[0-9.]* · docs/second-brain/wiki/\([^ ]*\) · .*|\1|p' | tr '\n' ' ' | sed 's/ $//')"
+rm -f "$W/_tasks/2025-12-01-live-poller.md"
+
+echo "== t_echo_bounded [M5]"
+long="$(LC_ALL=C awk 'BEGIN { while (n++ < 3000) printf "q" }')"
+twin "search a 3,000 B term" -C "$F" search "$long"
+le "the no-hit text stays within the search budget" "$(bytes "$OUT")" 4000
+has "…the term shown cut" "$OUT" '..." in '
+huge="$(LC_ALL=C awk 'BEGIN { while (n++ < 1700) printf "abcdefghi " }')"
+twin "catalog specs --match 17 KB" -C "$F" catalog specs --match "$huge"
+le "the catalog header stays within the catalog budget" "$(bytes "$OUT")" 16000
+
+echo "== t_control_bytes [M7]"
+CB="$WORK/ctl"; mkinstall "$CB"; mkdir -p "$CB/docs/second-brain/artifacts/specs"
+printf '# C1 \302\233 31m and \033[31m title\n' > "$CB/docs/second-brain/artifacts/specs/2026-01-02-ctl.md"
+printf '## AD-1: zeta\000junk\n\n**Status:** accepted\n' > "$CB/docs/second-brain/wiki/nul.md"
+if [ "$ON_WINDOWS" != true ]; then printf '# Tab name\n' > "$CB/docs/second-brain/artifacts/specs/2026-01-01-a	b.md"; fi
+twin "catalog specs (control bytes)" -C "$CB" catalog specs
+has "C0 and C1 controls print as ?" "$OUT" "2026-01-02 · ctl · C1 ? 31m and ?[31m title"
+if [ "$ON_WINDOWS" != true ]; then has "a TAB in a file name prints as a space, the row whole" "$OUT" "2026-01-01 · a b · Tab name"; fi
+twin "entry nul --list (a NUL byte)" -C "$CB" entry nul --list
+same "a line's text ends at its NUL" "L1 · AD-1 · zeta · status: accepted" "$OUT"
+
+echo "== t_long_non_ascii_line_linear [M8]"
+LL="$WORK/long"; mkinstall "$LL"
+LC_ALL=C awk 'BEGIN { printf "# Long line\n\n"; while (n++ < 100000) printf "\320\264\320\260 "; printf "\303\266needle\n" }' > "$LL/docs/second-brain/wiki/long.md"
+t0="$(ms)"; runrc -C "$LL" search oneedle --deep; t1="$(ms)"
+has "a 500 KB non-ASCII line is searched (o-umlaut folded)" "$OUT" "long.md · oneedle · "
+le "…within 2 s, folding linear (ms)" "$((t1 - t0))" 2000
+
+echo "== t_absolute_page_path [M10]"
+twin "entry <absolute path inside the wiki>" -C "$F" entry "$W/architecture-decisions.md" --list
+same "an absolute path inside the wiki is the page" "$(runrc -C "$F" entry architecture-decisions --list; printf '%s' "$OUT")" "$(runrc -C "$F" entry "$W/architecture-decisions.md" --list; printf '%s' "$OUT")"
+twin "entry <absolute path outside the wiki>" -C "$F" entry "$WORK/outside/specs/2026-01-01-out.md" --list
+same "…outside it: refused" 3 "$RC"
+
+echo "== t_prefix_validation_whole_string [M11]"
+twin "--next-id with a prefix holding a newline" -C "$F" entry architecture-decisions --next-id "$(printf 'AD\nX')"
+same "a prefix is checked as one string: exit 2" 2 "$RC"
+twin "an ID holding a newline" -C "$F" entry architecture-decisions "$(printf 'AD-1\nX')"
+same "…an ID too" 2 "$RC"
 
 echo ""
 echo "test_wiki_lookup.sh: $PASS passed, $FAIL failed"

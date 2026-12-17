@@ -31,6 +31,20 @@
 #       "## TD-NNNN: <title>" entries (four digits) with a Status line (every 7th entry has none,
 #       every 5th is resolved) and a body paragraph. Entry TD-1500 alone names "needlework".
 #       Prints the number of entries.
+#   wlf_review_pages <wiki directory>
+#       Writes the R1-18 review's shapes (no commit), each page named review-*.md:
+#         review-ad.md        entries after a line holding "<!--" mid-line (C1); headings with
+#               markup, struck, indented and setext (C2, M12); AD-12.1 under AD-12 (M6); Status
+#               after a paragraph, after **Date:**, after a sub-heading (I1); partly superseded
+#               or done statuses (I2)
+#         review-bullets.md   a bullet register: "- **TD-01** — <title>", an indented Status
+#         review-table.md     a summary table above heading entries (I4), escaped pipes (I5), a
+#               table whose ID sits under an "ID" header that is not the first column
+#         review-unfm.md      frontmatter never closed (I6)
+#         review-uncom.md     an HTML comment opened at a line start and never closed (C1)
+#         review-punct.md     words next to curly quotes, an em dash, a no-break space and
+#               guillemets (I3)
+#         review-nfd.md       "Mu" + U+0308 + "nchen", decomposed (M2)
 # -----------------------------------------------------------------------------
 
 # shellcheck source=wiki-fixture.sh
@@ -185,4 +199,111 @@ wlf_big_register() {  # <file> <min-bytes>
     }
     close(f); print i
   }'
+}
+
+wlf_review_pages() {  # <wiki directory>
+  local w="$1"
+  wf_write "$w/review-ad.md" '# Review decisions
+
+## AD-01: Comment markers
+
+**Decision:** generated blocks start with a line that holds `<!--` and a marker name.
+
+**Status:** accepted
+
+## **AD-02**: Bold ID in the heading
+
+**Status:** accepted
+
+## ~~AD-03: Struck heading~~
+
+**Status:** superseded by AD-05
+
+  ## AD-04: Indented heading
+
+**Date:** 2026-01-04
+**Status:** superseded
+
+AD-05: Setext heading
+---------------------
+
+A paragraph first.
+
+**Status:** accepted
+
+## AD-06: Status after a sub-heading
+
+### Context
+
+**Status:** deprecated
+
+## AD-07: Partly superseded
+
+**Status:** Superseded in part by AD-08 (the write path still applies)
+
+## AD-08: Done partially
+
+**Status:** Done: partially — only the read side shipped
+
+## AD-09: Done whole
+
+**Status:** done
+
+## AD-12: Parent
+
+**Status:** accepted
+
+### AD-12.1 A part of AD-12
+
+**Status:** superseded' &&
+  wf_write "$w/review-bullets.md" '# Bullet register
+
+- **TD-01** — First bullet issue
+  - **Status:** resolved
+- TD-02: Second bullet issue
+- Not an entry: the plain bullet' &&
+  wf_write "$w/review-table.md" '# Table register
+
+## Summary
+
+| ID | Title | Status |
+|---|---|---|
+| AD-31 | Summarised | accepted |
+
+## AD-31: Summarised
+
+**Status:** accepted
+
+## Escaped
+
+| ID | Title | Status |
+|----|-------|--------|
+| TD-41 | Remove the \| flag | open |
+| TD-42 | Pipe `a\|b` in code | resolved |
+
+## Second column
+
+| # | ID | Title | Status |
+|---|---|---|---|
+| 1 | TD-51 | Under the ID header | open |' &&
+  wf_write "$w/review-unfm.md" '---
+type: decision
+tags: [x]
+
+# Unclosed frontmatter
+
+## AD-61: Still listed
+
+**Status:** accepted' &&
+  wf_write "$w/review-uncom.md" '# Unclosed comment
+
+## AD-71: Before the comment
+
+<!-- a comment that never closes
+
+## AD-72: After the comment
+
+**Status:** accepted' &&
+  printf '%s\n' '# Punctuation page' '' '## AD-81: All calls go through the “gateway”' '' '## AD-82: Retries—queue' '' "$(printf '## AD-83: No-break\302\240cache')" '' '## AD-84: Notes on «ledger» and ‘vault’' > "$w/review-punct.md" &&
+  printf '# Decomposed Mu\314\210nchen\n' > "$w/review-nfd.md"
 }

@@ -7,10 +7,15 @@
 #   t_twins_read_only_subcommands   eol --check; bases --show and --detect; catalog index, specs,
 #                                   plans, summaries, reviews and tasks with and without --match,
 #                                   --since and --before; search with --deep, --type and --limit;
-#                                   entry --list (--grep, --open), <ID>, --next-id; the usage
-#                                   errors and refusals of each. From the main checkout, two linked
-#                                   worktrees, an install with WIKI_PATH and SUMELA_SUMMARIES_DIR
-#                                   set, and a directory outside git.
+#                                   entry --list (--grep, --open), <ID>, --next-id; task list
+#                                   (--mine) and task show with each flag, on records the bash twin
+#                                   wrote; the usage errors and refusals of each. From the main
+#                                   checkout, two linked worktrees, an install with WIKI_PATH and
+#                                   SUMELA_SUMMARIES_DIR set, a directory outside git, and the
+#                                   R1-18 review's page shapes (tests/lib/wiki-lookup-fixture.sh
+#                                   wlf_review_pages). The twins are compared with each other only,
+#                                   never with fixed text: a format change in one module changes
+#                                   both twins or fails here.
 #   t_twins_cover_every_subcommand  every subcommand the dispatcher's table lists whose module has
 #                                   a .ps1 twin is exercised above (a new twin must be added here)
 #
@@ -169,6 +174,19 @@ twin "$F" entry tech-debt-big TD-0100
 twin "$F" entry tech-debt-big "TD-$(printf '%04d' "$n_big")"
 twin "$F" entry tech-debt-big --next-id TD
 twin "$F" entry ./docs/second-brain/wiki/architecture-decisions.md --list
+twin "$F" entry "$W/architecture-decisions.md" --list
+# The R1-18 review's page shapes: every mode on each page.
+wlf_review_pages "$W" || bad "wlf_review_pages"
+for p in review-ad review-bullets review-table review-unfm review-uncom review-punct review-nfd; do
+  twin "$F" entry "$p" --list
+  twin "$F" entry "$p" --list --open
+  twin "$F" entry "$p" --next-id
+done
+for id in AD-02 AD-03 AD-05 AD-12 AD-31 TD-01 TD-41 TD-51 AD-61 AD-72; do
+  for p in review-ad review-bullets review-table review-unfm review-uncom; do twin "$F" entry "$p" "$id"; done
+done
+for q in gateway queue cache ledger vault munchen "zebra — giraffe" poll; do twin "$F" search "$q"; twin "$F" search "$q" --deep; done
+twin "$F" catalog index
 for a in "" "--list" "architecture-decisions" "architecture-decisions --list AD-01" "architecture-decisions --open" "architecture-decisions gateway" \
          "architecture-decisions --next-id ad" "architecture-decisions --list --grep" "../x --list" "/etc/hosts --list" "nope --list"; do
   # shellcheck disable=SC2086
@@ -185,6 +203,33 @@ for d in "$A"; do
   twin "$d" entry architecture-decisions --next-id
   unset WIKI_PATH SUMELA_SUMMARIES_DIR
 done
+
+# task: show and list (R1-19), on records the bash twin writes. The twins are compared with each
+# other only: the record format may change, both twins with it.
+git -C "$F" config user.name "Fixture Dev" && git -C "$F" config user.email fixture.dev@example.com &&
+  git -C "$F" config sumela.devKey dev-one || bad "configuring the task writer"
+if [ -f "$TOOL_DIR/lib/wiki-task.sh" ]; then
+  K=2026-01-20-twin-record
+  { "$SH" "$TOOL" -C "$F" task new "Twin record for the lookups" --key "$K" &&
+    "$SH" "$TOOL" -C "$F" task rule --task "$K" "never read through a link — the wiki stays inside" &&
+    "$SH" "$TOOL" -C "$F" task rule --task "$K" "agent-inferred rule" --by agent &&
+    "$SH" "$TOOL" -C "$F" task decide --task "$K" "fold Unicode punctuation to a space — recall" &&
+    "$SH" "$TOOL" -C "$F" task decide --task "$K" "treat bullets as entries — recall first" &&
+    "$SH" "$TOOL" -C "$F" task supersede --task "$K" D1 --by D2 "a narrower first try" &&
+    "$SH" "$TOOL" -C "$F" task question --task "$K" "should setext headings count?" &&
+    "$SH" "$TOOL" -C "$F" task note --task "$K" "İçerik and ğ survive the round trip"; } > "$WORK/task.log" 2>&1 ||
+    bad "writing the task record with the bash twin: $(tail -3 "$WORK/task.log")"
+  twin "$F" task list
+  twin "$F" task list --mine
+  for fl in "" --rules --decisions --open-items --handoff-block --payload --json; do
+    # shellcheck disable=SC2086
+    twin "$F" task show --task "$K" $fl
+  done
+  twin "$F" task show --task 2026-01-07-export-queue
+  twin "$F" task show --task 2026-01-07-export-queue --json
+  twin "$F" task show --task no-such-key
+  twin "$WORK/fx/wt-beta" task list
+fi
 
 echo "== t_twins_cover_every_subcommand"
 for spec in $(sed -n 's/^WIKI_SUBCOMMANDS="\(.*\)"$/\1/p' "$TOOL"); do

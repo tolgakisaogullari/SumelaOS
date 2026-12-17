@@ -24,6 +24,8 @@
 #                                             still fold to ASCII i [RU-M2]
 #   t_ps_timings                              pwsh on the scale fixture and the register, the process
 #                                             start (measured with --help) subtracted, within 2 s
+#   t_ps_review_round_1                       the R1-18 review's shapes (C1-C4, I1-I7, M1-M12; the
+#                                             FIFO behind a timeout guard), both twins byte for byte
 #   t_ps_usage_and_refusals                   exit 2 and 3, the same messages
 # The repositories come from the bash builders (tests/lib/*.sh), run with bash (Git Bash on
 # Windows, Get-GitBash). Without bash the suite SKIPs.
@@ -98,7 +100,7 @@ function ConvertTo-ArgumentText([string]$Value) {
     [void]$sb.Append([char]34)
     return $sb.ToString()
 }
-function Invoke-Child([string]$exe, [string[]]$argList, [string]$dir, [hashtable]$envs) {
+function Invoke-Child([string]$exe, [string[]]$argList, [string]$dir, [hashtable]$envs, [int]$TimeoutMs = -1) {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $exe
     $psi.WorkingDirectory = $dir
@@ -120,6 +122,12 @@ function Invoke-Child([string]$exe, [string[]]$argList, [string]$dir, [hashtable
     try {
         $p.StandardInput.Close()
         $o = $p.StandardOutput.ReadToEndAsync(); $e = $p.StandardError.ReadToEndAsync()
+        if (-not $p.WaitForExit($TimeoutMs)) {
+            # A guard: a reader that blocks (on a FIFO, say) must not hang the suite.
+            try { $p.Kill() } catch { }
+            $p.WaitForExit()
+            return [pscustomobject]@{ Out = ''; Err = 'TIMEOUT'; Code = 124; Ms = $TimeoutMs }
+        }
         $p.WaitForExit()
         $sw.Stop()
         return [pscustomobject]@{ Out = $o.Result; Err = $e.Result; Code = $p.ExitCode; Ms = $sw.ElapsedMilliseconds }
@@ -304,7 +312,7 @@ try {
     Le '...holds' (Bytes $p.Out) 3000
     $p = Compare-Twins 'search, local budget 1,000 B and 5 lines' ((C $SC) + @('search', 'generic task', '--deep')) $null
     Le '...holds' (Bytes $p.Out) 1000
-    Le '...5 lines and the marker' @(Lines $p.Out).Length 6
+    Le '...5 lines, the marker included [R1-18 review]' @(Lines $p.Out).Length 5
     [IO.File]::Delete((Join-Path $SC '.sumela/context-budgets.local.tsv'))
 
     # ------------------------------------------------------------------------------------------
@@ -335,16 +343,17 @@ try {
         $realGit = (Get-Command git -CommandType Application)[0].Path
         Write-Text (Join-Path $gw 'git') ('#!/bin/sh' + $LF + 'for a in "$@"; do case "$a" in "$GITW_FAIL") echo "fatal: simulated failure" >&2; exit 128 ;; esac; done' + $LF + 'exec "' + $realGit + '" "$@"' + $LF)
         & chmod +x (Join-Path $gw 'git')
-        $fails = @('for-each-ref', 'worktree')
-        # git cat-file failing: wiki_all_copies and Get-WikiAllCopies must both fail (the R1-17
-        # review fix; before it the bash helper read the refs' copies as missing and returned 0).
-        $s = Invoke-Sh ((C $F) + @('entry', 'architecture-decisions', '--next-id')) @{ PATH = ($gw + [IO.Path]::PathSeparator + $env:PATH); GITW_FAIL = 'cat-file' }
-        if ($s.Code -eq 0) { Skip 'git cat-file fails: the bash helper still returns 0 here (the R1-17 fix is not in this tree yet)' } else { $fails += 'cat-file' }
-        foreach ($g in $fails) {
+        # Any git failure: no ID from a partial read [R1-18 review: cat-file a hard assertion now].
+        foreach ($g in @('for-each-ref', 'worktree', 'cat-file')) {
             $p = Compare-Twins ('git ' + $g + ' fails') ((C $F) + @('entry', 'architecture-decisions', '--next-id')) @{ PATH = ($gw + [IO.Path]::PathSeparator + $env:PATH); GITW_FAIL = $g }
             Same '...exit 1, no ID' '1|' ([string]$p.Code + '|' + $p.Out)
             Has '...the one-line error' $p.Err 'sumela-wiki: entry failed to run (cannot read the copies of architecture-decisions.md on the visible refs)'
         }
+        # git refused inside a repository (dubious ownership, git missing): exit 1, never the local
+        # file alone [R1-18 review, C3].
+        $p = Compare-Twins 'git rev-parse refused' ((C $F) + @('entry', 'architecture-decisions', '--next-id')) @{ PATH = ($gw + [IO.Path]::PathSeparator + $env:PATH); GITW_FAIL = 'rev-parse' }
+        Same '...exit 1, no ID' '1|' ([string]$p.Code + '|' + $p.Out)
+        Has '...the tool''s line' $p.Err ('sumela-wiki: entry failed to run (git cannot read the repository of ' + (P $F) + ' (its message is above): --next-id reads every copy of architecture-decisions.md)')
     }
 
     # ------------------------------------------------------------------------------------------
@@ -402,6 +411,65 @@ try {
         Same ([string]::Join(' ', $a) + ' on the scale fixture: exit 0') 0 $p.Code
         Le ('...pwsh, the process start (' + $base + ' ms) aside, within 2 s (ms)') ([Math]::Max(0, $p.Ms - $base)) 2000
         Write-Host ('  note: pwsh, scale fixture: ' + [string]::Join(' ', $a) + ': ' + $p.Ms + ' ms in all')
+    }
+
+    # ------------------------------------------------------------------------------------------
+    Write-Host '== t_ps_review_round_1'
+    # The R1-18 review's shapes (C1-C4, I1-I7, M1-M12), both twins byte for byte.
+    $RV = Join-Path $work 'rv'
+    $r = Invoke-BashText ('. "' + $lib + '/wiki-lookup-fixture.sh"' + $LF + 'mkdir -p "' + $w + '/rv/.sumela" && wlf_review_pages "' + $w + '/rv/docs/second-brain/wiki"')
+    if ($r.Code -ne 0) { Bad ('wlf_review_pages: ' + $r.Err) }
+    $p = Compare-Twins 'entry review-ad --list (C1, C2, M12, I1)' ((C $RV) + @('entry', 'review-ad', '--list')) $null
+    Has '...an entry after a mid-line "<!--" (C1)' $p.Out ($MID + 'AD-12' + $MID + 'Parent' + $MID + 'status: accepted')
+    Has '...a bold ID (C2)' $p.Out ('L9' + $MID + 'AD-02' + $MID + 'Bold ID in the heading')
+    Has '...a setext heading (M12)' $p.Out ('L22' + $MID + 'AD-05' + $MID + 'Setext heading' + $MID + 'status: accepted')
+    Has '...Status after a sub-heading (I1)' $p.Out ('AD-06' + $MID + 'Status after a sub-heading' + $MID + 'status: deprecated')
+    $p = Compare-Twins 'entry review-ad --list --open (I1, I2)' ((C $RV) + @('entry', 'review-ad', '--list', '--open')) $null
+    Same '...partly superseded or done kept, closed ones dropped' 'AD-01 AD-02 AD-05 AD-07 AD-08 AD-12' ([string]::Join(' ', @(Lines $p.Out | ForEach-Object { ($_ -split ([regex]::Escape($MID)))[1] })))
+    $p = Compare-Twins 'entry review-uncom --list (C1 recall)' ((C $RV) + @('entry', 'review-uncom', '--list')) $null
+    Same '...both entries' 2 @(Lines $p.Out).Length
+    $p = Compare-Twins 'entry review-unfm --list (I6)' ((C $RV) + @('entry', 'review-unfm', '--list')) $null
+    Has '...AD-61' $p.Out ($MID + 'AD-61' + $MID)
+    $p = Compare-Twins 'entry review-bullets --list (C2 bullets)' ((C $RV) + @('entry', 'review-bullets', '--list')) $null
+    Has '...TD-01 with its nested Status' $p.Out ('L3' + $MID + 'TD-01' + $MID + 'First bullet issue' + $MID + 'status: resolved')
+    $p = Compare-Twins 'entry review-table --list (I4, I5)' ((C $RV) + @('entry', 'review-table', '--list')) $null
+    Has '...an escaped pipe in its cell' $p.Out ('TD-41' + $MID + 'Remove the | flag')
+    $p = Compare-Twins 'entry review-table AD-31 (I4)' ((C $RV) + @('entry', 'review-table', 'AD-31')) $null
+    Same '...no W10' '' $p.Err
+    $p = Compare-Twins 'entry review-ad AD-12 (M6)' ((C $RV) + @('entry', 'review-ad', 'AD-12')) $null
+    Same '...no W10' '' $p.Err
+    foreach ($q in @('gateway', 'queue', 'cache', 'ledger', 'vault')) {
+        $p = Compare-Twins ('search ' + $q + ' (I3)') ((C $RV) + @('search', $q)) $null
+        Has ('...' + $q + ' next to Unicode punctuation') $p.Out ('review-punct.md' + $MID + $q + $MID)
+    }
+    $p = Compare-Twins 'search munchen (M2, NFD)' ((C $RV) + @('search', 'munchen')) $null
+    Has '...the decomposed page' $p.Out ('review-nfd.md' + $MID + 'munchen' + $MID)
+    $p = Compare-Twins 'entry review-ad --next-id (C2)' ((C $RV) + @('entry', 'review-ad', '--next-id')) $null
+    Same '...AD-13' ('AD-13' + $LF) $p.Out
+    $p = Compare-Twins 'search poll (M3)' ((C $F) + @('search', 'poll')) $null
+    Has '...(struck)' $p.Out ($MID + 'poll' + $MID + '(struck) - ~~D1')
+    $p = Compare-Twins 'entry by an absolute path (M10)' ((C $F) + @('entry', (P (Join-Path $Wk 'architecture-decisions.md')), '--list')) $null
+    Same '...exit 0' 0 $p.Code
+    $p = Compare-Twins 'a prefix holding a newline (M11)' ((C $F) + @('entry', 'architecture-decisions', '--next-id', ('AD' + $LF + 'X'))) $null
+    Same '...exit 2' 2 $p.Code
+    $TI = Join-Path $work 'tindex'
+    [void][IO.Directory]::CreateDirectory((Join-Path $TI '.sumela')); [void][IO.Directory]::CreateDirectory((Join-Path $TI 'docs/second-brain/wiki'))
+    $tpl = [IO.File]::ReadAllText((Join-Path $repoRoot 'docs/second-brain/template/wiki/_INDEX.md.template'), $utf8).Replace('{{project_name}}', 'fixture')
+    Write-Text (Join-Path $TI 'docs/second-brain/wiki/_INDEX.md') $tpl
+    $p = Compare-Twins 'catalog index on the shipped template (M1)' ((C $TI) + @('catalog', 'index')) $null
+    Same '...whole, no legacy note' $tpl $p.Out
+    if ($onWindows) { Skip 'no FIFO on Windows (I7)' }
+    else {
+        $FI = Join-Path $work 'fifo'
+        [void][IO.Directory]::CreateDirectory((Join-Path $FI '.sumela')); [void][IO.Directory]::CreateDirectory((Join-Path $FI 'docs/second-brain/wiki'))
+        Write-Text (Join-Path $FI 'docs/second-brain/wiki/page.md') ('# Page' + $LF + $LF + '## AD-1: One' + $LF)
+        & mkfifo (Join-Path $FI 'docs/second-brain/wiki/fifo.md')
+        foreach ($a in @(@('entry', 'fifo', '--list'), @('search', 'one', '--deep'), @('catalog', 'index'))) {
+            $q = Invoke-Child $hostExe (@('-NoProfile', '-File', $toolPs) + (C $FI) + $a) $work $null 120000
+            if ($q.Code -eq 124) { Bad ('pwsh ' + [string]::Join(' ', $a) + ': blocked on the FIFO (I7)') } else { Ok ('pwsh ' + [string]::Join(' ', $a) + ': did not block on the FIFO (exit ' + $q.Code + ')') }
+            $s = Invoke-Child $bash (@((P $toolSh)) + (C $FI) + $a) $work $null 60000
+            Same ('...the same bytes as bash (' + [string]::Join(' ', $a) + ')') ([string]$s.Code + '|' + $s.Out + '|' + $s.Err) ([string]$q.Code + '|' + $q.Out + '|' + $q.Err)
+        }
     }
 
     # ------------------------------------------------------------------------------------------
