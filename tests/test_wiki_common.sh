@@ -28,6 +28,7 @@
 # Exit 0 = all assertions passed, 1 = a failure (printed above).
 # -----------------------------------------------------------------------------
 set -uo pipefail
+unset CDPATH    # a CDPATH match makes `cd` print the directory, which $(cd … && pwd) would capture
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -47,6 +48,10 @@ trap 'rm -rf "$WORK"' EXIT
 WORK="$(cd "$WORK" && pwd -P)" && [ -n "$WORK" ] || { echo "FAIL: cannot enter the temporary directory" >&2; exit 1; }
 mkdir -p "$WORK/tmp"
 export TMPDIR="$WORK/tmp"
+# Before the first git call: the repositories here see the caller's global core.autocrlf and
+# nothing else of the global config (tests/lib/wiki-fixture.sh).
+CALLER_GITCONFIG="${GIT_CONFIG_GLOBAL:-}"
+wf_hermetic_git "$WORK" || { echo "FAIL: wf_hermetic_git"; exit 1; }
 
 PASS=0 FAIL=0
 ok()   { echo "  PASS  $1"; PASS=$((PASS + 1)); }
@@ -544,6 +549,37 @@ has "non-ASCII Latin text in the wiki" "$(cat "$M/docs/second-brain/wiki/active-
 same "…and a page with a non-ASCII name" yes "$( [ -f "$M/docs/second-brain/wiki/notes-öğrenim.md" ] && echo yes)"
 same "an AD without a Status line (pre-v0.18)" 1 "$(LC_ALL=C awk '/^## AD-04/ { f = 1; next } /^## / { f = 0 } f && /Status/ { n++ } END { print (n ? 0 : 1) }' "$M/docs/second-brain/wiki/architecture-decisions.md")"
 same "eol --check runs in a worktree through -C" "crlf=" "$(bash "$TOOL" -C "$WF_WT_BETA" eol --check 2>&1 | cut -c1-5)"
+dates() { git -C "$1" log --all --format=%ct | LC_ALL=C sort -n | sed -n '1p;$p' | tr '\n' ' '; }
+now="$(date +%s)"
+read -r first last <<EOF
+$(dates "$M")
+EOF
+if [ "$first" -ge $((now - 31 * 86400)) ] && [ "$last" -le "$now" ] && [ "$first" -lt "$last" ]; then ok "the history lies in the last 30 days, oldest first"
+else bad "the history lies in the last 30 days (first $first, last $last, now $now)"; fi
+wf_build "$WORK/fx2" > /dev/null 2>&1 && wf_build "$WORK/fx3" > /dev/null 2>&1 && wf_build "$WORK/fx4" > /dev/null 2>&1 ||
+  bad "three more builds in the same shell"
+offsets() { git -C "$1" log --all --format='%ct %s' | LC_ALL=C sort -n | LC_ALL=C awk 'NR == 1 { f = $1 } { $1 = $1 - f; print }' | tr '\n' '|'; }
+same "the fourth build in one shell spaces its commits as the first did (the tick restarts)" "$(offsets "$M")" "$(offsets "$WF_MAIN")"
+read -r a4 b4 <<EOF
+$(dates "$WF_MAIN")
+EOF
+if [ $((a4 - first)) -ge 0 ] && [ $((a4 - first)) -le 120 ]; then ok "…and starts again at the build time minus 20 days"
+else bad "…and starts again at the build time minus 20 days (first build from $first, fourth from $a4)"; fi
+( WF_EPOCH=1767225600 wf_build "$WORK/fx5" > /dev/null 2>&1 ) || bad "a build with WF_EPOCH"
+same "WF_EPOCH pins the first commit's date" 1767312000 "$(git -C "$WORK/fx5/main" log --reverse --format=%ct main | head -1)"
+# A developer's global config: hooks, an excludes file that drops *.md, and core.autocrlf.
+HOSTILE="$WORK/hostile"; mkdir -p "$HOSTILE/hooks"
+for h in post-commit post-receive reference-transaction; do
+  printf '#!/bin/sh\necho %s >> "%s/hook-ran"\n' "$h" "$HOSTILE" > "$HOSTILE/hooks/$h"; chmod 755 "$HOSTILE/hooks/$h"
+done
+printf '*.md\n' > "$HOSTILE/excludes"
+printf '[core]\n\thooksPath = %s/hooks\n\texcludesFile = %s/excludes\n\tautocrlf = input\n[commit]\n\tgpgsign = true\n' "$HOSTILE" "$HOSTILE" > "$HOSTILE/gitconfig"
+( unset WF_GITCONFIG; GIT_CONFIG_GLOBAL="$HOSTILE/gitconfig" wf_build "$WORK/fx6" > "$WORK/fx6.log" 2>&1 ) || bad "a build under a developer's global config: $(tail -3 "$WORK/fx6.log")"
+same "a global core.hooksPath never runs in the fixtures" no "$( [ -e "$HOSTILE/hook-ran" ] && echo yes || echo no)"
+same "a global core.excludesFile never drops fixture files" yes "$(git -C "$WORK/fx6/main" ls-files --error-unmatch docs/second-brain/wiki/_INDEX.md > /dev/null 2>&1 && echo yes || echo no)"
+same "the fixture's global config holds the caller's core.autocrlf and nothing else" "core.autocrlf=input" "$(git config --file "$WORK/fx6/gitconfig" --list | tr '\n' ' ' | sed 's/ $//')"
+same "this suite's own global config holds only core.autocrlf, when the caller has one" \
+  "$(GIT_CONFIG_GLOBAL="$CALLER_GITCONFIG" git config --global --get core.autocrlf 2>/dev/null | sed 's/^/core.autocrlf=/')" "$(git config --file "$WF_GITCONFIG" --list | tr '\n' ' ' | sed 's/ $//')"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_scale_fixture_shape"

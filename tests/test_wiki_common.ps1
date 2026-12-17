@@ -166,10 +166,19 @@ $work = Join-Path ([IO.Path]::GetTempPath()) ('wiki-common-ps-' + [guid]::NewGui
 [void][IO.Directory]::CreateDirectory($work)
 $work = (Resolve-Path -LiteralPath $work).ProviderPath
 $savedEnv = @{}
-foreach ($n in @('XDG_STATE_HOME', 'LOCALAPPDATA', 'GIT_DIR', 'GIT_WORK_TREE', 'WIKI_PATH', 'SUMELA_SUMMARIES_DIR', 'GIT_CONFIG_NOSYSTEM')) { $savedEnv[$n] = [Environment]::GetEnvironmentVariable($n) }
+foreach ($n in @('XDG_STATE_HOME', 'LOCALAPPDATA', 'GIT_DIR', 'GIT_WORK_TREE', 'WIKI_PATH', 'SUMELA_SUMMARIES_DIR', 'GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_GLOBAL')) { $savedEnv[$n] = [Environment]::GetEnvironmentVariable($n) }
 try {
     foreach ($n in @('GIT_DIR', 'GIT_WORK_TREE', 'WIKI_PATH', 'SUMELA_SUMMARIES_DIR')) { [Environment]::SetEnvironmentVariable($n, [NullString]::Value) }
     $env:GIT_CONFIG_NOSYSTEM = '1'
+    # Only the caller's global core.autocrlf reaches the repositories here (the CI CRLF lane sets
+    # it); a global hooksPath, excludes file or signing setting does not (tests/lib/wiki-fixture.sh).
+    $ErrorActionPreference = 'Continue'
+    $callerAutocrlf = (@(& git config --global --get core.autocrlf 2>$null) -join '').Trim()   # nothing when unset
+    $ErrorActionPreference = 'Stop'
+    $gitconfig = Join-Path $work 'gitconfig'
+    Write-Text $gitconfig ''
+    if ($callerAutocrlf.Length -gt 0) { tgit config --file $gitconfig core.autocrlf $callerAutocrlf }
+    $env:GIT_CONFIG_GLOBAL = $gitconfig
     if ($onWindows) { $env:LOCALAPPDATA = Join-Path $work 'localappdata'; [void][IO.Directory]::CreateDirectory($env:LOCALAPPDATA) }
     else { $env:XDG_STATE_HOME = Join-Path $work 'state' }
     if (-not $bash) { Write-Host "  note: no bash ($($script:WikiGitBashWhy)); the parity checks SKIP" }

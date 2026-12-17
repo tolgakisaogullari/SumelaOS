@@ -29,6 +29,7 @@
 #   WSF_RECORDS=500, WSF_SUMMARIES=160. The flagship: about 1,330 remote-tracking refs, 120
 #   unmerged branches, 14 checkouts, 500 records, 160 summaries.
 #
+# Like wf_build, it calls wf_hermetic_git <dir> unless a suite already did.
 # Requires git 2.28+ and tests/lib/wiki-fixture.sh beside this file (sourced here).
 # -----------------------------------------------------------------------------
 
@@ -41,8 +42,9 @@ wsf_build() {  # <dir>
   local records="${WSF_RECORDS:-500}" summaries="${WSF_SUMMARIES:-160}"
   start="$(date +%s)"
   mkdir -p "$d" || { echo "wsf_build: cannot create $d" >&2; return 1; }
-  d="$(cd "$d" && pwd -P)" || return 1
+  d="$(cd "$d" && pwd -P)" && [ -n "$d" ] || return 1
   [ -z "$(ls -A "$d")" ] || { echo "wsf_build: $d is not empty" >&2; return 1; }
+  wf_hermetic_git "$d" || return 1
   [ "$wts" -le "$unmerged" ] || { echo "wsf_build: WSF_WORKTREES ($wts) exceeds WSF_UNMERGED ($unmerged)" >&2; return 1; }
   # Refs listed: heads main, develop and one per worktree; origin/main, origin/develop,
   # origin/HEAD; the unmerged remote refs; the rest are merged branches.

@@ -20,8 +20,11 @@
 #           fix/gamma-timeout     unmerged, cut from main; local only
 #         <dir>/wt-beta     a linked worktree on feature/beta-export
 #         <dir>/wt-gamma    a linked worktree on fix/gamma-timeout
-#       Sets WF_DIR, WF_ORIGIN, WF_MAIN, WF_WT_BETA, WF_WT_GAMMA. Author and committer dates are
-#       fixed (2026-01-01 onward, one day per commit), so every ordering is deterministic.
+#       Sets WF_DIR, WF_ORIGIN, WF_MAIN, WF_WT_BETA, WF_WT_GAMMA. Author and committer dates
+#       start at WF_T0 and advance one day per commit (WF_TICK, reset by every build), so every
+#       ordering is deterministic. WF_T0 is 20 days before the build, so the history falls inside
+#       the 30- and 90-day windows the subcommands use; set WF_EPOCH (seconds since 1970) before
+#       the call to pin it instead. Calls wf_hermetic_git <dir> unless a suite already did.
 #       Returns non-zero, saying why, when a step fails.
 #   wf_legacy_wiki <install>
 #       Writes the legacy wiki and its artifacts into <install> (no commit):
@@ -38,20 +41,37 @@
 #       scripts/lib/sumela-context-budgets.tsv) into <install>. No commit.
 #   wf_git <dir> <args>...   git -C <dir> with the fixture identity and dates (WF_TICK advances
 #                            the date by a day on every commit made through wf_commit)
-#   wf_commit <dir> <message>   commits every change in <dir> at the next fixed date
+#   wf_commit <dir> <message>   commits every change in <dir> at the next date
+#   wf_hermetic_git <dir>
+#       Points GIT_CONFIG_GLOBAL (exported) at <dir>/gitconfig, which holds only the caller's
+#       global core.autocrlf, when it has one. A suite calls it once, before its first git
+#       call; the builders call it themselves when no suite did (WF_GITCONFIG set means done).
 #
-# The suites' repositories never read the machine's system git config and never run the
-# developer's hooks (core.hooksPath points at an empty directory). The global config still
-# applies: the CI job sets core.autocrlf=true there for the CRLF run, and the linked worktrees
-# are then checked out with CRLF line ends, as on Windows.
+# The suites' repositories never read the machine's system git config, nor the developer's
+# global one beyond core.autocrlf: a global core.hooksPath, core.excludesFile, init template or
+# signing setting cannot reach them. core.autocrlf is kept on purpose: the CI job sets
+# core.autocrlf=true globally for the CRLF run, and the linked worktrees are then checked out
+# with CRLF line ends, as on Windows. Every repository also points core.hooksPath at an empty
+# directory.
 # Requires git 2.28+ (init -b).
 # -----------------------------------------------------------------------------
 
 WF_REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export GIT_CONFIG_NOSYSTEM=1
 WF_TICK=0
+WF_T0=""
 
-wf_date() { printf '2026-01-%02dT10:00:00Z' $((1 + WF_TICK % 28)); }
+wf_date() { printf '@%s +0000' $((WF_T0 + WF_TICK * 86400)); }
+
+wf_hermetic_git() {  # <dir>
+  local ac f="$1/gitconfig"
+  [ -n "${WF_GITCONFIG:-}" ] && return 0
+  ac="$(git config --global --get core.autocrlf)" || ac=""     # exit 1 and no output: not set
+  mkdir -p "$1" && : > "$f" || { echo "wf_hermetic_git: cannot write $f" >&2; return 1; }
+  if [ -n "$ac" ]; then git config --file "$f" core.autocrlf "$ac" || return 1; fi
+  export GIT_CONFIG_GLOBAL="$f"
+  WF_GITCONFIG="$f"
+}
 
 wf_git() {
   local d="$1"; shift
@@ -274,9 +294,11 @@ wf_install_tool() {  # <install>
 wf_build() {  # <dir>
   local d="$1" m
   mkdir -p "$d" || { echo "wf_build: cannot create $d" >&2; return 1; }
-  d="$(cd "$d" && pwd -P)" || return 1
+  d="$(cd "$d" && pwd -P)" && [ -n "$d" ] || return 1
   [ -z "$(ls -A "$d")" ] || { echo "wf_build: $d is not empty" >&2; return 1; }
   WF_DIR="$d" WF_ORIGIN="$d/origin.git" WF_MAIN="$d/main" WF_WT_BETA="$d/wt-beta" WF_WT_GAMMA="$d/wt-gamma"
+  wf_hermetic_git "$d" || return 1
+  WF_TICK=0 WF_T0="${WF_EPOCH:-$(( $(date +%s) - 20 * 86400 ))}"
   m="$WF_MAIN"
   {
     git init -q --bare -b main "$WF_ORIGIN" &&
