@@ -45,6 +45,11 @@
 #         review-punct.md     words next to curly quotes, an em dash, a no-break space and
 #               guillemets (I3)
 #         review-nfd.md       "Mu" + U+0308 + "nchen", decomposed (M2)
+#         review-prose.md, review-rfc.md   no entry, no placeholder, only ID-shaped prose
+#               ("UTF-8", "ISO-8601", "RFC-2119") (review 2, N1)
+#         review-rule.md      Status lines and a last paragraph right above "---" separators (N2)
+#         review-list.md      list items: a nested ID item, a "*" item, an ordered item, a link
+#               around the ID, a task-list item, Status lines at two depths (N6)
 # -----------------------------------------------------------------------------
 
 # shellcheck source=wiki-fixture.sh
@@ -305,5 +310,42 @@ tags: [x]
 
 **Status:** accepted' &&
   printf '%s\n' '# Punctuation page' '' '## AD-81: All calls go through the “gateway”' '' '## AD-82: Retries—queue' '' "$(printf '## AD-83: No-break\302\240cache')" '' '## AD-84: Notes on «ledger» and ‘vault’' > "$w/review-punct.md" &&
-  printf '# Decomposed Mu\314\210nchen\n' > "$w/review-nfd.md"
+  printf '# Decomposed Mu\314\210nchen\n' > "$w/review-nfd.md" &&
+  wf_write "$w/review-prose.md" '# Tech Debt and Known Issues
+
+Text is stored as UTF-8 and dates follow ISO-8601.' &&
+  wf_write "$w/review-rfc.md" '# Decisions
+
+We follow RFC-2119 wording.' &&
+  wf_write "$w/review-rule.md" '# Rules between entries
+
+## AD-1: One
+
+**Status:** superseded
+---
+
+## AD-2: Two
+
+**Status:** accepted
+
+## AD-3: Three
+
+The last paragraph of AD-3.
+---
+
+## AD-4: Four' &&
+  wf_write "$w/review-list.md" '# Tech debt
+
+- **TD-01** — retries are not configurable
+  Status: resolved
+  More detail here.
+- TD-02: export lost characters
+  - TD-03 nested follow-up item
+  - **Status:** open
+- TD-04 — plain one
+* TD-05 star bullet
+1. TD-06 ordered list item
+- [TD-07](#td-07) linked bullet
+- [ ] TD-08 task-list bullet
+- [x] TD-09 done task-list bullet'
 }

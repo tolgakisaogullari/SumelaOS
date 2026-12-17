@@ -26,6 +26,7 @@
 #                                             start (measured with --help) subtracted, within 2 s
 #   t_ps_review_round_1                       the R1-18 review's shapes (C1-C4, I1-I7, M1-M12; the
 #                                             FIFO behind a timeout guard), both twins byte for byte
+#   t_ps_review_round_2                       the round-2 shapes (N1-N4, N6), both twins
 #   t_ps_usage_and_refusals                   exit 2 and 3, the same messages
 # The repositories come from the bash builders (tests/lib/*.sh), run with bash (Git Bash on
 # Windows, Get-GitBash). Without bash the suite SKIPs.
@@ -470,6 +471,34 @@ try {
             $s = Invoke-Child $bash (@((P $toolSh)) + (C $FI) + $a) $work $null 60000
             Same ('...the same bytes as bash (' + [string]::Join(' ', $a) + ')') ([string]$s.Code + '|' + $s.Out + '|' + $s.Err) ([string]$q.Code + '|' + $q.Out + '|' + $q.Err)
         }
+    }
+
+    # ------------------------------------------------------------------------------------------
+    Write-Host '== t_ps_review_round_2'
+    foreach ($pg in @('review-prose', 'review-rfc')) {
+        $p = Compare-Twins ('--next-id on ' + $pg + ' (N1)') ((C $RV) + @('entry', $pg, '--next-id')) $null
+        Same '...no prefix from prose: exit 3, no ID' '3|' ([string]$p.Code + '|' + $p.Out)
+    }
+    $p = Compare-Twins 'entry review-rule --list (N2)' ((C $RV) + @('entry', 'review-rule', '--list')) $null
+    Has '...the Status line above --- read' $p.Out ('L3' + $MID + 'AD-1' + $MID + 'One' + $MID + 'status: superseded')
+    $p = Compare-Twins 'entry review-rule AD-3 (N2)' ((C $RV) + @('entry', 'review-rule', 'AD-3')) $null
+    Has '...the last paragraph kept' $p.Out ('The last paragraph of AD-3.' + $LF + '---')
+    $p = Compare-Twins 'entry review-list --list (N6)' ((C $RV) + @('entry', 'review-list', '--list')) $null
+    Same '...nine entries' 9 @(Lines $p.Out).Length
+    Has '...a linked ID, its target dropped' $p.Out ('TD-07' + $MID + 'linked bullet' + $MID)
+    $p = Compare-Twins 'entry review-list TD-02 (N6)' ((C $RV) + @('entry', 'review-list', 'TD-02')) $null
+    Has '...the nested item inside it' $p.Out '  - TD-03 nested follow-up item'
+    $p = Compare-Twins 'entry --list --grep with a 9,000 B term (N4)' ((C $BR) + @('entry', 'tech-debt-big', '--list', '--grep', ('module ' + ('z' * 9000)))) $null
+    Le '...within 8,000 B' (Bytes $p.Out) 8000
+    Has '...entries listed' @(Lines $p.Out)[0] ('L10' + $MID + 'TD-0001')
+    if ($onWindows) { Skip 'no symbolic links set up on Windows (N3)' }
+    else {
+        $LA = Join-Path $work 'linkabove'; $RD = Join-Path $work 'realdocs'
+        [void][IO.Directory]::CreateDirectory((Join-Path $LA '.sumela')); [void][IO.Directory]::CreateDirectory((Join-Path $RD 'second-brain/artifacts/specs'))
+        Write-Text (Join-Path $RD 'second-brain/artifacts/specs/2026-01-01-s.md') ('# Spec alpha' + $LF)
+        & ln -s $RD (Join-Path $LA 'docs')
+        $p = Compare-Twins 'catalog specs, docs/ a link (N3)' ((C $LA) + @('catalog', 'specs')) $null
+        Same '...read, no notice' ('0|1|') ([string]$p.Code + '|' + @(Lines $p.Out | Where-Object { $_.Contains('Spec alpha') }).Length + '|' + $p.Err)
     }
 
     # ------------------------------------------------------------------------------------------

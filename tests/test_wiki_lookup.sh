@@ -67,6 +67,12 @@
 #   t_prefix_validation_whole_string          "AD\nX" is no prefix, "AD-1\nX" no ID (M11)
 #   (M4, at most 20 search lines with the marker, and I8, git cat-file failing, are asserted in
 #   t_outputs_within_caps and t_next_id_across_refs.)
+#   The R1-18 review, round 2:
+#   t_next_id_prefix_never_from_prose         "UTF-8", "ISO-8601", "RFC-2119" give no prefix: exit 3 (N1)
+#   t_rule_under_a_line_is_no_heading         a Status line or a last paragraph right above "---" (N2)
+#   t_list_items_as_entries                   nested, "*", ordered, linked and task-list ID items (N6)
+#   t_link_above_a_root_is_read               docs/ a link: specs read; plans/ itself a link: not (N3)
+#   t_grep_hint_bounded                       a 9,000 B --grep term: entries and a whole marker (N4)
 #
 # Every case runs against throwaway repositories under one temporary directory; the state base is
 # redirected into it. The CI "windows" job also runs this suite under Git Bash.
@@ -764,6 +770,80 @@ twin "--next-id with a prefix holding a newline" -C "$F" entry architecture-deci
 same "a prefix is checked as one string: exit 2" 2 "$RC"
 twin "an ID holding a newline" -C "$F" entry architecture-decisions "$(printf 'AD-1\nX')"
 same "…an ID too" 2 "$RC"
+
+# ---------------------------------------------------------------------------------------------
+# The R1-18 review, round 2 (N1-N6).
+echo "== t_next_id_prefix_never_from_prose [N1]"
+for p in review-prose review-rfc; do
+  twin "--next-id on $p" -C "$RV" entry "$p" --next-id
+  same "$p: no prefix from prose (UTF-8, ISO-8601, RFC-2119): exit 3, no ID" "3|" "$RC|$OUT"
+  has "…it names the prefix to give" "$ERR" "holds no entry ID to number from; name the prefix: entry $p --next-id AD"
+done
+twin "--next-id TD on review-prose" -C "$RV" entry review-prose --next-id TD
+same "…with a prefix given: TD-01" "TD-01" "$OUT"
+
+echo "== t_rule_under_a_line_is_no_heading [N2]"
+twin "entry review-rule --list" -C "$RV" entry review-rule --list
+same "a Status line right above --- is still the Status; nothing ends early" "L3 · AD-1 · One · status: superseded
+L8 · AD-2 · Two · status: accepted
+L12 · AD-3 · Three · status: (none — in force)
+L17 · AD-4 · Four · status: (none — in force)" "$OUT"
+twin "entry review-rule AD-1" -C "$RV" entry review-rule AD-1
+same "the entry keeps its Status line and the rule" "## AD-1: One
+
+**Status:** superseded
+---" "$OUT"
+twin "entry review-rule AD-3" -C "$RV" entry review-rule AD-3
+same "a last paragraph above a separator stays in the entry" "## AD-3: Three
+
+The last paragraph of AD-3.
+---" "$OUT"
+
+echo "== t_list_items_as_entries [N6]"
+twin "entry review-list --list" -C "$RV" entry review-list --list
+same "nested, starred, ordered, linked and task-list ID items are entries" "L3 · TD-01 · retries are not configurable · status: resolved
+L6 · TD-02 · export lost characters · status: open
+L7 · TD-03 · nested follow-up item · status: (none — in force)
+L9 · TD-04 · plain one · status: (none — in force)
+L10 · TD-05 · star bullet · status: (none — in force)
+L11 · TD-06 · ordered list item · status: (none — in force)
+L12 · TD-07 · linked bullet · status: (none — in force)
+L13 · TD-08 · task-list bullet · status: (none — in force)
+L14 · TD-09 · done task-list bullet · status: (none — in force)" "$OUT"
+twin "entry review-list TD-02" -C "$RV" entry review-list TD-02
+same "a Status line at the nested item's depth belongs to the outer item, which spans it" "- TD-02: export lost characters
+  - TD-03 nested follow-up item
+  - **Status:** open" "$OUT"
+twin "--next-id on review-list" -C "$RV" entry review-list --next-id
+same "…TD-10" "TD-10" "$OUT"
+
+echo "== t_link_above_a_root_is_read [N3]"
+LA="$WORK/linkabove"; RD="$WORK/realdocs"
+mkdir -p "$LA/.sumela" "$RD/second-brain/wiki" "$RD/second-brain/artifacts/specs" "$WORK/elsewhere-plans" && printf '0.20.1\n' > "$LA/.sumela/VERSION"
+printf '# Spec alpha\n' > "$RD/second-brain/artifacts/specs/2026-01-01-s.md"
+printf '# Plan beta\n' > "$WORK/elsewhere-plans/2026-01-02-p.md"
+if ln -s "$RD" "$LA/docs" && ln -s "$WORK/elsewhere-plans" "$RD/second-brain/artifacts/plans" && [ -L "$LA/docs" ]; then
+  twin "catalog specs (docs/ is a link)" -C "$LA" catalog specs
+  same "a link above the artifacts root: the specs are read, no notice" "0|specs in docs/second-brain/artifacts/specs/: 1 document, newest first
+2026-01-01 · s · Spec alpha|" "$RC|$OUT|$ERR"
+  twin "search spec --type specs (docs/ is a link)" -C "$LA" search spec --type specs
+  has "…search reads them too" "$OUT" "docs/second-brain/artifacts/specs/2026-01-01-s.md · spec · # Spec alpha"
+  twin "catalog plans (plans/ itself a link)" -C "$LA" catalog plans
+  same "a collection that is itself a link below its root: not read" "plans in docs/second-brain/artifacts/plans/: 0 documents, newest first" "$OUT"
+  has "…said once" "$ERR" "notice: the plans directory docs/second-brain/artifacts/plans/ is a symbolic link or lies under one; it is not read"
+else
+  skip "no symbolic links here: the link-above-a-root cases are not tried"
+fi
+
+echo "== t_grep_hint_bounded [N4]"
+long9k="$(LC_ALL=C awk 'BEGIN { while (n++ < 9000) printf "z" }')"
+twin "entry --list --grep with a 9,000 B term" -C "$BR" entry tech-debt-big --list --grep "module $long9k"
+le "within the entry-list budget" "$(bytes "$OUT")" 8000
+has "…entries listed" "$(line 1 "$OUT")" "L10 · TD-0001 · "
+case "$(printf '%s' "$OUT" | tail -1)" in
+  "[cut: +"*'..." (more terms) or --open]') ok "…the marker whole, the echoed terms cut at 200 B" ;;
+  *) bad "…the marker whole (got '$(printf '%s' "$OUT" | tail -1 | cut -c1-120)')" ;;
+esac
 
 echo ""
 echo "test_wiki_lookup.sh: $PASS passed, $FAIL failed"

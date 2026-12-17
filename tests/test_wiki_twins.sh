@@ -177,7 +177,7 @@ twin "$F" entry ./docs/second-brain/wiki/architecture-decisions.md --list
 twin "$F" entry "$W/architecture-decisions.md" --list
 # The R1-18 review's page shapes: every mode on each page.
 wlf_review_pages "$W" || bad "wlf_review_pages"
-for p in review-ad review-bullets review-table review-unfm review-uncom review-punct review-nfd; do
+for p in review-ad review-bullets review-table review-unfm review-uncom review-punct review-nfd review-prose review-rfc review-rule review-list; do
   twin "$F" entry "$p" --list
   twin "$F" entry "$p" --list --open
   twin "$F" entry "$p" --next-id
@@ -185,6 +185,9 @@ done
 for id in AD-02 AD-03 AD-05 AD-12 AD-31 TD-01 TD-41 TD-51 AD-61 AD-72; do
   for p in review-ad review-bullets review-table review-unfm review-uncom; do twin "$F" entry "$p" "$id"; done
 done
+for id in AD-1 AD-3 TD-02 TD-03 TD-07 TD-09; do for p in review-rule review-list; do twin "$F" entry "$p" "$id"; done; done
+twin "$F" entry review-prose --next-id TD
+twin "$F" entry tech-debt-big --list --grep "module $(LC_ALL=C awk 'BEGIN { while (n++ < 9000) printf "z" }')"
 for q in gateway queue cache ledger vault munchen "zebra — giraffe" poll; do twin "$F" search "$q"; twin "$F" search "$q" --deep; done
 twin "$F" catalog index
 for a in "" "--list" "architecture-decisions" "architecture-decisions --list AD-01" "architecture-decisions --open" "architecture-decisions gateway" \
