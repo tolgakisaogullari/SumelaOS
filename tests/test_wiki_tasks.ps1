@@ -25,6 +25,11 @@
 #                                  record print sanitized in every show mode and list; the copy read
 #                                  without one here by tier (a base, a branch in this history, two
 #                                  worktrees of one day), TASK_SOURCE and TASK_COPIES [R1-19 review 3]
+#   t_ps_review4_equals_bash       invisible format characters as ?, emoji sequences kept, no false
+#                                  redaction; stamps ahead of the clock rank as now in list and in
+#                                  the pick of a copy when there is none here; show
+#                                  --copy; both-way differences and TASK_SOURCE's "copies differ";
+#                                  the (copies: ...) line in --open-items [R1-19 review 4]
 #   t_ps_writes_run_through_bash   a write from PowerShell lands, through Git Bash
 #   t_ps_scale_list                the scale fixture: list from both twins, timed (SKIP_SCALE=1 skips)
 # The repositories come from a bash builder run with bash (Git Bash on Windows, Get-GitBash); the
@@ -354,6 +359,29 @@ T "$W/fx11/D1" new "Date task" --key 2026-07-03-dates
 mkdir -p "$W/fx11/D2/$R"
 LC_ALL=C awk -v d="$D" -v t="$TD" '/^## Continue Point$/ { print; skip = 1; next } skip && /^## / { skip = 0 } skip { next } { print } /^## Task Ground Rules$/ { print "- R1 " d " " t " " d " user " d " written later the same day" }' "$W/fx11/D1/$R/2026-07-03-dates.md" > "$W/fx11/D2/$R/2026-07-03-dates.md"
 touch -t 202001010000 "$W/fx11/D1/$R/2026-07-03-dates.md"
+# fx12: invisible characters, emoji sequences and false secret shapes in a hand-edited record;
+# two records whose stamps run ahead of the clock (within a day)
+mk "$W/fx12" || exit 1
+M12="$W/fx12/main"; K12=2026-08-01-invisible
+T "$M12" new "Invisible task" --key "$K12"
+printf -- '- N1 %s %s %s agent %s zw\342\200\213sp, tag \363\240\200\201, bom\357\273\277, vs \357\270\200\357\270\201, mvs \341\240\216, ann \357\277\271x\n- N2 %s %s %s agent %s family \360\237\221\250\342\200\215\360\237\221\251, flag \360\237\207\271\360\237\207\267, heart \342\235\244\357\270\217, zwnj \331\205\333\214\342\200\214\330\261\331\210\331\205, co\302\255op\n- N3 %s %s %s agent %s use Bearer authentication, MAX_TOKEN=4096, pwd: /src/v2\n' \
+  "$D" "$TD" "$D" "$D" "$D" "$TD" "$D" "$D" "$D" "$TD" "$D" "$D" > "$W/ins"
+LC_ALL=C awk -v f="$W/ins" '{ print } /^## Agent Notes$/ { while ((getline l < f) > 0) print l }' "$M12/$R/$K12.md" > "$W/x" && cp "$W/x" "$M12/$R/$K12.md"
+LATER="$(date -u -d '+23 hours' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v+23H +%Y-%m-%dT%H:%M:%SZ)"
+LATER2="$(date -u -d '+22 hours' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v+22H +%Y-%m-%dT%H:%M:%SZ)"
+for k in 2026-08-02-zz-ahead 2026-08-02-aa-ahead; do
+  st="$LATER"; [ "$k" = 2026-08-02-aa-ahead ] && st="$LATER2"
+  printf -- '---\ntype: task\ntask: %s\ntitle: %s\nowner: Fixture Dev\nowner_key: dev-one\nstatus: active\ncreated: %s\nspec: -\nplan: -\n---\n\n# Task\n\n## Task Ground Rules\n\n## Task Decisions\n\n## Open Questions\n\n## Agent Notes\n\n## Continue Point\n\n## Sessions\n\n## Close-out\n' "$k" "$k" "$st" > "$M12/$R/$k.md"
+done
+# fx13: an older copy stamped ahead of the clock against a later file, neither here
+mk "$W/fx13" || exit 1
+M13="$W/fx13/main"; K13=2026-08-03-capped
+git -C "$M13" worktree add -q -b task/e1 "$W/fx13/E1" main; git -C "$M13" worktree add -q -b task/e2 "$W/fx13/E2" main
+T "$W/fx13/E1" new "Capped task" --key "$K13"
+mkdir -p "$W/fx13/E2/$R"
+LC_ALL=C awk -v d="$D" -v t="$TD" '{ print } /^## Task Ground Rules$/ { print "- R1 " d " " t " " d " user " d " written on e2" }' "$W/fx13/E1/$R/$K13.md" > "$W/fx13/E2/$R/$K13.md"
+LC_ALL=C awk -v s="$LATER" -v d="$D" '{ print } /^### task\/e1$/ { getline; print "- " s " " d " stamped ahead of the clock " d " checkpoint: -" }' "$W/fx13/E1/$R/$K13.md" > "$W/x" && cp "$W/x" "$W/fx13/E1/$R/$K13.md"
+touch -t 202001010000 "$W/fx13/E1/$R/$K13.md"
 '@
     $b = $b.Replace('__W__', $w).Replace('__TOOL__', (P $toolSh))
     $r = Invoke-BashText $b
@@ -456,7 +484,7 @@ touch -t 202001010000 "$W/fx11/D1/$R/2026-07-03-dates.md"
     Has '...feat-x named' $s.Err ('notice: record ' + $K8 + ': on origin/feat-x: R1 lifted there')
     Has '...R2 confirmed there' $s.Err ('notice: record ' + $K8 + ': on origin/feat-x: R2 confirmed there')
     Has '...D1 superseded there' $s.Err ('notice: record ' + $K8 + ': on origin/feat-x: D1 superseded there by D2')
-    Has '...over ten differences: the +N more notice' $s.Err ('notice: record ' + $K8 + ': +2 more ' + [char]0x2014 + ' task show --task ' + $K8 + ' --copies')
+    Has '...over ten differences: the +N more notice' $s.Err ('notice: record ' + $K8 + ': +3 more ' + [char]0x2014 + ' task show --task ' + $K8 + ' --copies')
     Has '...D1 read field by field' $s.Out ('D1 keep the cache ' + [char]0x2192 + ' AD-9')
     Has '...N7 with two meanings' $s.Err 'N7: different entries share one ID in this checkout''s copy; each is shown'
     foreach ($mo in @('--payload', '--copies', '')) {
@@ -491,9 +519,44 @@ touch -t 202001010000 "$W/fx11/D1/$R/2026-07-03-dates.md"
         [void](Compare-Twins ('one day, two worktrees: the later file, show ' + $mo) $a)
     }
     $s = Invoke-Sh @('-C', $M11, 'task', 'show', '--task', '2026-07-01-tiers', '--payload')
-    Has '...TASK_SOURCE: the base' $s.Out 'TASK_SOURCE: origin/main (this checkout has no copy)'
+    Has '...TASK_SOURCE: the base' $s.Out 'TASK_SOURCE: origin/main (this checkout has no copy; copies differ '
     $s = Invoke-Sh @('-C', $M11, 'task', 'show', '--task', '2026-07-03-dates', '--payload')
     Has '...the later file binds' $s.Out 'written later the same day'
+
+    Write-Host '== t_ps_review4_equals_bash (R1-19 review 4)'
+    $M12 = Join-Path $work 'fx12/main'
+    foreach ($mo in @('', '--open-items', '--payload', '--json', '--copies')) {
+        $a = @('-C', $M12, 'task', 'show', '--task', '2026-08-01-invisible'); if ($mo) { $a += $mo }
+        [void](Compare-Twins ('invisible characters print as ?, emoji kept, show ' + $mo) $a)
+    }
+    $s = Invoke-Sh @('-C', $M12, 'task', 'show', '--task', '2026-08-01-invisible', '--open-items')
+    Has '...each invisible character as ?' $s.Out 'zw?sp, tag ?, bom?, vs ??, mvs ?, ann ?x'
+    $emo = 'family ' + [char]::ConvertFromUtf32(0x1F468) + [string][char]0x200D + [char]::ConvertFromUtf32(0x1F469) + ', flag ' + [char]::ConvertFromUtf32(0x1F1F9) + [char]::ConvertFromUtf32(0x1F1F7) + ', heart ' + [string][char]0x2764 + [string][char]0xFE0F
+    Has '...an emoji sequence, a flag and one VS16 kept' $s.Out $emo
+    Has '...ZWNJ and a soft hyphen kept' $s.Out ('co' + [string][char]0x00AD + 'op')
+    Has '...no false redaction' $s.Out 'use Bearer authentication, MAX_TOKEN=4096, pwd: /src/v2'
+    $s = Compare-Twins 'list: stamps ahead of the clock rank as now, then by key' @('-C', $M12, 'task', 'list')
+    $ia = $s.Out.IndexOf('2026-08-02-aa-ahead', [StringComparison]::Ordinal); $iz = $s.Out.IndexOf('2026-08-02-zz-ahead', [StringComparison]::Ordinal)
+    if (($ia -ge 0) -and ($iz -gt $ia)) { Ok '...aa before zz' } else { Bad "...aa before zz ($ia, $iz)" }
+    $M13 = Join-Path $work 'fx13/main'
+    foreach ($mo in @('--rules', '--payload', '--copies')) {
+        [void](Compare-Twins ('a stamp ahead of the clock never wins a no-copy read, show ' + $mo) @('-C', $M13, 'task', 'show', '--task', '2026-08-03-capped', $mo))
+    }
+    $s = Invoke-Sh @('-C', $M13, 'task', 'show', '--task', '2026-08-03-capped', '--rules')
+    Has '...the later file binds' $s.Out 'written on e2'
+    $p = Invoke-Ps @('-C', $M13, 'task', 'show', '--task', '2026-08-03-capped', '--rules')
+    Has '...in pwsh too' $p.Out 'written on e2'
+    $M8 = Join-Path $work 'fx8/main'
+    foreach ($mo in @('--payload', '--open-items', '--copies', '--json')) {
+        [void](Compare-Twins ('show --copy origin/feat-x binds it, ' + $mo) @('-C', $M8, 'task', 'show', '--task', $K8, '--copy', 'origin/feat-x', $mo))
+    }
+    $s = Invoke-Sh @('-C', $M8, 'task', 'show', '--task', $K8, '--copy', 'origin/feat-x', '--payload')
+    Has '...TASK_SOURCE: chosen with --copy' $s.Out 'TASK_SOURCE: origin/feat-x (chosen with --copy)'
+    $s = Invoke-Sh @('-C', $M8, 'task', 'show', '--task', $K8, '--payload')
+    Has 'a no-copy read: TASK_SOURCE says the copies differ' $s.Out ('; copies differ ' + [string][char]0x2014 + ' choose with --copy)')
+    Has '...both ways: what the copy shown holds that a copy lacks' $s.Err 'only in the copy shown'
+    [void](Compare-Twins 'show --copy naming no copy (exit 3)' @('-C', $M8, 'task', 'show', '--task', $K8, '--copy', 'origin/nowhere'))
+    [void](Compare-Twins 'show --open-items: the (copies: ...) line' @('-C', $M8, 'task', 'show', '--task', $K8, '--open-items'))
 
     Write-Host '== t_ps_writes_run_through_bash'
     $p = Invoke-Ps @('-C', $WT, 'task', 'rule', 'a rule written from PowerShell -- through bash')
