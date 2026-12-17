@@ -1215,12 +1215,13 @@ cap_section() {  # cap_section <file> <cap> <hint>: whole lines that fit, then "
 
 - **Create:** `lib/wiki-bases.sh` and `.ps1`, `tests/test_wiki_bases.sh`.
 - **Contract:**
-  - **`bases --detect`** is read-only. It proposes the remote refs that are first-parent targets of ≥10 merges in 90 days, ordered by containment (a ref containing the others comes first), and prints one line. It proposes at most 10 refs and counts merges from one pre-filtered `for-each-ref` call [RU-M3][RU-I12].
+  - **`bases --detect`** is read-only. It proposes the remote refs that are first-parent targets of ≥10 merges in 90 days, ordered by containment (a ref containing the others comes first), and prints one line. It proposes at most 10 refs and counts merges from one pre-filtered `for-each-ref` call [RU-M3][RU-I12]. [R1-17 review] Each merge counts for one line only, and a merge whose merged-in parent lies on a line already chosen does not count for a line with commits of its own (a feature kept current by merging the base into it is never proposed). Ties go to fewer commits above the newest merge, then the ref a `refs/remotes/<remote>/HEAD` names, then fewer `/` components, then the name; after containment, the order prefers the remote-HEAD target, then the most merges.
   - **`bases --write "<ref> <ref>…"`** validates every ref, then runs `git config --local sumela.baseRefs`. The caller obtains consent.
   - **`bases --show`** prints the configured list, the fallback chain (`origin/HEAD`, `origin/main`, `origin/master`, the local default branch) and the base chosen for HEAD.
-  - **Choosing the base:** on a non-base branch, the base with the fewest commits in `<base>..HEAD`, ties going to configuration order. On a base checkout or a detached HEAD, the first configured base.
+  - **Choosing the base:** on a non-base branch, the base with the fewest commits in `<base>..HEAD`, ties going to the fewest commits in `HEAD..<base>`, then to configuration order [R1-17 review]. On a base checkout or a detached HEAD, the first configured base.
+  - **A base checkout** [R1-17 review] is HEAD's branch being a base, or a base being `refs/remotes/<remote>/<that branch>` for a configured remote. A branch whose upstream is a base is **not** one: git sets that upstream by default on `git switch -c x origin/<base>` and `git worktree add -b x <path> origin/<base>`. HEAD's base keeps the rule above; `HEAD_SELF_BASE` names the base the checkout itself is, for consumers of a `<base>..HEAD` range, while team-wide readers use `FIRST_BASE` or all bases.
   - **"Unmerged"** means merged into none of the bases.
-  - **Shared ref helpers** [wave-1 note]. `lib/wiki-bases.sh` (and its `.ps1` twin) also defines what R1-18 and R1-19 read refs through, so both source it instead of each carrying a copy: `wiki_bases_load` (sets `BASE_REFS`, the ordered bases, and `FIRST_BASE`), `wiki_candidate_refs` (R1-19's `candidate_refs`, each ref once, the bases first) and `wiki_all_copies <wiki-relative path>` (R1-19's `all_copies`). R1-19's Code block below keeps the original text for reference.
+  - **Shared ref helpers** [wave-1 note]. `lib/wiki-bases.sh` (and its `.ps1` twin) also defines what R1-18 and R1-19 read refs through, so both source it instead of each carrying a copy: `wiki_bases_load` (sets `BASE_REFS`, the ordered bases, and `FIRST_BASE`), `wiki_candidate_refs` (R1-19's `candidate_refs`, each ref once, the bases first) and `wiki_all_copies <wiki-relative path>` (R1-19's `all_copies`). R1-19's Code block below keeps the original text for reference. [R1-17 review] Also `wiki_copies_framed` (one frame per copy, `@<TAB>worktree|ref<TAB><where>`, every text line prefixed `|`, so file content cannot forge a frame) for readers that need one copy's text (R1-19's attach, R1-20's newest copy), and `wiki_bases_reset` for a caller that creates refs and reads again. Every copy reader fails (1, nothing printed) on any git failure, never returning a partial set an ID could be numbered from; refs are walked with one `--no-merged` per base ("merged into none"); symbolic links are never copies; the tool's git runs with `GIT_NO_LAZY_FETCH=1` and `GIT_CONFIG` unset.
 - **Tests:**
   - `t_detect_gitflow_two_bases_ordered`;
   - `t_fallback_chain`;
@@ -1342,7 +1343,8 @@ plan: -
 
 ```bash
 # strip_cr is lib/wiki-common.sh's (stdin when given no file); never redefined here [R1-16 review]
-# candidate_refs and all_copies ship in lib/wiki-bases.sh as wiki_candidate_refs and wiki_all_copies (R1-17, shared ref helpers) [wave-1 note]
+# candidate_refs and all_copies ship in lib/wiki-bases.sh as wiki_candidate_refs and wiki_all_copies (R1-17, shared ref helpers) [wave-1 note];
+# there, candidate refs take one --no-merged per base, not FIRST_BASE only, and all_copies prints file text only [R1-17 review]
 candidate_refs() {  # the bases, then refs merged into no base and active within 30 days (<=40): ONE for-each-ref [RU-I12]
   local cut; cut="$(( $(date -u +%s) - 30 * 86400 ))"
   wiki_git for-each-ref --sort=-committerdate --format='%(refname) %(committerdate:unix)' \
