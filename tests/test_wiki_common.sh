@@ -262,10 +262,11 @@ for want in "wiki-output digest 8000 no" "wiki-output digest-branch 2900 no" "wi
             "wiki-page _INDEX.md 8000 yes" "wiki-record task 12000 yes" "wiki-record rules-in-force 2000 no" \
             "wiki-record rules-in-force-info 1500 yes" "wiki-record focus 600 yes"; do
   set -- $want
-  got="$(LC_ALL=C awk -F '\t' -v k="$1" -v key="$2" '$1 == k && $2 == key { print $3 " " $6 }' "$TSV")"
+  got="$(LC_ALL=C awk -F '\t' -v k="$1" -v key="$2" '{ sub(/\r$/, "") } $1 == k && $2 == key { print $3 " " $6 }' "$TSV")"
   same "the table has $1 $2 at $3 B, overridable=$4" "$3 $4" "$got"
 done
 same "…and _INDEX.md's lines at most 200 B" 200 "$(lib "$B" pb wiki-page _INDEX.md max_line)"
+same "…and search at most 20 lines" 20 "$(lib "$B" pb wiki-output search lines)"
 same "no local file: the table's value" 16000 "$(lib "$B" pb wiki-output catalog)"
 printf 'wiki-output\tcatalog\t12000\t-\t-\tyes\tsmaller here\r\nwiki-output\tsearch\t3000\t40\t-\tyes\tlines too\r\neager-member\tCLAUDE.md.template\t1\t-\t-\tyes\tnot the tool'"'"'s\r\n' > "$B/.sumela/context-budgets.local.tsv"
 same "a local row replaces an overridable row (the local file has CRLF line ends)" 12000 "$(lib "$B" pb wiki-output catalog 2>"$WORK/b.err")"
@@ -283,7 +284,7 @@ same "…one line: sumela-wiki: <sub> failed to run (<reason>)" "sumela-wiki: te
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_non_overridable_rows_refuse_override"
-got="$(LC_ALL=C awk -F '\t' '!/^#/ && $1 ~ /^wiki-/ && $6 == "no" { printf "%s:%s ", $1, $2 }' "$TSV")"
+got="$(LC_ALL=C awk -F '\t' '{ sub(/\r$/, "") } !/^#/ && $1 ~ /^wiki-/ && $6 == "no" { printf "%s:%s ", $1, $2 }' "$TSV")"
 same "the rows that cannot be overridden: the digest, its section 3, current state, the rules in force" \
   "wiki-output:digest wiki-output:digest-branch wiki-page:active-project-context.md wiki-record:rules-in-force " "$got"
 printf 'wiki-output\tdigest\t9000\t-\t-\tyes\tmore room\nwiki-page\tactive-project-context.md\t5000\t-\t-\tno\tbigger page\nwiki-record\trules-in-force\t2000\t-\t-\tno\tsame value\nwiki-output\tcatalog\t12000\t-\t-\tyes\tallowed\n' > "$B/.sumela/context-budgets.local.tsv"
@@ -527,11 +528,11 @@ r="$(LC_ALL=C awk -F '\t' '
   { seen[$1] = 1 }
   END { print "rows " rows }' "$FOLD")"
 same "every row is <one non-ASCII letter><TAB><a or ab>, no letter twice, 195 rows" "rows 195" "$r"
-fold_of() { LC_ALL=C awk -F '\t' -v k="$1" '$1 == k { print $2 }' "$FOLD"; }
+fold_of() { LC_ALL=C awk -F '\t' -v k="$1" '{ sub(/\r$/, "") } $1 == k { print $2 }' "$FOLD"; }   # CRLF checkouts too
 same "the Turkish letters fold as the plan's fixtures need" "o s g i i u c" "$(fold_of ö) $(fold_of ş) $(fold_of ğ) $(fold_of ı) $(fold_of İ) $(fold_of Ü) $(fold_of Ç)"
 same "café and München fold to cafe and munchen" "e u" "$(fold_of é) $(fold_of ü)"
 same "letters without a base letter take their ASCII spelling" "ss ae oe th" "$(fold_of ß) $(fold_of æ) $(fold_of Œ) $(fold_of þ)"
-same "ASCII is not in the table (each twin lowercases A-Z itself)" "" "$(LC_ALL=C awk -F '\t' '!/^#/ && $1 ~ /^[ -~]+$/' "$FOLD")"
+same "ASCII is not in the table (each twin lowercases A-Z itself)" "" "$(LC_ALL=C awk -F '\t' '{ sub(/\r$/, "") } !/^#/ && $1 ~ /^[ -~]+$/' "$FOLD")"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_wiki_fixture_shape"

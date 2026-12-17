@@ -52,7 +52,7 @@ wiki-output	digest-branch	2900	-	-	no	digest --branch: your work (section 3), as
 wiki-output	digest-wip	4000	-	-	yes	digest --wip
 wiki-output	digest-team	4000	-	-	yes	digest --team
 wiki-output	catalog	16000	-	-	yes	catalog <kind>: one line per document, newest first, then a cut marker
-wiki-output	search	4000	-	-	yes	search: at most 20 result lines
+wiki-output	search	4000	20	-	yes	search: at most 20 result lines
 wiki-output	entry-list	8000	-	-	yes	entry <page> --list: one line per entry, then a cut marker
 wiki-output	entry-id	16000	-	-	yes	entry <page> <ID>: every entry with that ID
 wiki-page	_INDEX.md	8000	-	200	yes	the catalog of wiki pages: one line per page; the digest prints a head of 450 B

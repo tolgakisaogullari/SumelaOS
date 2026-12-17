@@ -32,3 +32,7 @@ scripts/lib/sumela-gitignore.list text eol=lf
 *.sh text eol=lf
 .sumela/git-hooks/* text eol=lf
 docs/second-brain/template/** text eol=lf
+# The tables the wiki tool reads: every reader strips a CR anyway, but a test or a tool that
+# compares a field byte for byte must not see one.
+.sumela/skills/using-second-brain/scripts/*.tsv text eol=lf
+scripts/lib/sumela-context-budgets.tsv text eol=lf
