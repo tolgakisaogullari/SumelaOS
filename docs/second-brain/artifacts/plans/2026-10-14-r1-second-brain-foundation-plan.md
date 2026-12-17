@@ -1313,32 +1313,87 @@ plan: -
 - N1 · 2026-10-14 · agent · <note>             (struck: — pruned <date>: <why>)
 ```
 
-  - **Continue Point**: one `### <branch>` block per branch, its single line `- <UTC> · <next ≤200 B> · checkpoint: <plan [CHECKPOINT] reference | ->` replaced in place by that branch's sessions; blocks sorted by branch and separated by blank lines, so two branches never touch the same lines [RT-06]. **Close-out** lines are `- <UTC> · done|abandoned|reopened · promoted: … · retired: … · carried: …`.
+  - **Continue Point**: one `### <branch>` block per branch, its single line `- <UTC> · <next ≤200 B> · checkpoint: <plan [CHECKPOINT] reference | ->` replaced in place by that branch's sessions; blocks sorted by branch and separated by blank lines, so two branches rarely touch the same lines [RT-06]. [R1-19 review] Git can still conflict when two new blocks land next to each other, when adjacent entries are both lifted, or when both branches append Sessions lines; R1-19b's merge resolves these. **Close-out** lines are `- <UTC> · done|abandoned|reopened · promoted: … · retired: … · carried: …`.
 - **Which record** [RQ-07][RT-07]. Every command takes `--task <key>`; skills always pass it once the key is known. Without it:
   1. a record in this worktree whose Continue Point has a block for the current branch;
+     - 1b [R1-19 review]: otherwise, on a task branch, take the one active or paused record of mine whose Continue Point names the branch HEAD is stacked on. That branch's tip must be an ancestor of HEAD, and not of any base or of any local branch named after a remote base. Rule 1b yields to rule 2: when both kinds exist, the command exits 3 and names both. If the parent branch moved on after this branch was cut, the record does not qualify; pass `--task` once.
   2. else, on a non-base branch, exactly one untracked `active` or `paused` record of mine in this checkout created before a branch existed: the first write **attaches it to this branch automatically** and says so;
   3. else, on a base checkout, exactly one untracked `active` or `paused` record of mine in this checkout.
   - Anything else exits 3 and lists the candidates (`key · status · branch · updated`): **a write never guesses and never creates a record silently.** `paused` records are candidates; `paused` is set only by an explicit pause or finishing option 3 [RT-07].
-- **CLI** (every write is temp-then-rename under a per-file `mkdir` lock with a 5 s timeout, re-reads its artifact, and exits 1 when the change did not land [RU-C3]; writes are idempotent by normalized text [RT-14]; a write to a `done` record reopens it with a Close-out `reopened` line; global `-C <dir>`):
+- **Copies of one record** [R1-19 review, rounds 2–5]. One task's record can exist in several copies: this checkout's, other worktrees', and those on bases and on unmerged branches. A union of all copies proved unsafe: an abandoned pushed branch could strike rules or inject them. The contract of record is the module header of `lib/wiki-task.sh` ("THE READ VIEW", "ADOPTION", "OUTPUT SAFETY"); in summary:
+  - **One copy binds.** This checkout's copy binds when it has one. Within that copy, an ID that appears twice is read as one entry, field by field: it is struck if any line is struck; it is the user's if any line is the user's; and its home is the most promoted one (AD-n > AD declined > AD candidate > wiki candidate > IMP > session > task). A `task-dup` notice says what was chosen and names `task merge --repair <key>`.
+  - **Same task.** Two copies are the same task when they have the same key and the same `created:`. `owner_key` is not part of the identity, so a handover stays one task. A copy with the same key and a different `created` is another task: it gets one `task-other` notice and is never compared.
+  - **Which other copies are read:**
+    - other worktrees;
+    - the bases;
+    - R1-17's window (merged into no base, the 40 newest of 30 days);
+    - `refs/heads|remotes/<r>/<b>` for every branch that a Continue Point heading names.
+
+    When none of these holds a copy, `show --task` falls back to `--all`; `list` stays on the window.
+  - **When this checkout has no copy, reads choose by tier**, judged against the target's HEAD:
+    - T1: a live worktree (or attach's move source);
+    - T2: a base;
+    - T3: a ref whose tip is in the target's history (one `for-each-ref --merged`);
+    - T4: anything else.
+
+    Within a tier, copies compare first by the date part of the derived `updated`, with every stamp capped at now, so a future stamp never wins. Then by the worktree file's mtime or the ref tip's committer time. Then by readers' order (so a same-second tie goes to readers' order; documented limit). Reads never refuse. `show --copy <where>` binds a named copy. The `task-source` notice and stdout (below) say which copy was used and why.
+  - **A write never picks silently.** Copies differ when their D-b entry signatures differ. If this checkout has no copy and the copies differ, `attach` and `new --from` exit 3 and ask for `--copy <where>`. Exception: the move source (an untracked record with no block in another worktree) is never ambiguous.
+    - `attach` copies ONE copy verbatim and never a union. Its output says which copy.
+    - `new --from` exits 3 when an entry it would carry in force is struck in any in-scope copy of the source task, even with `--copy`. The way out is `--except <ID>`; if the entry still holds, record it anew in the new task (`task rule`, `decide`, `question` or `note`, with `--by user` when the user said it).
+  - **Other copies are information only, never applied.** Each disagreement becomes one `task-copy` notice. When the shown copy is not this checkout's, disagreements are counted in both directions. At most 10 are printed, then `+N more — task show --task <key> --copies`. The notice items are:
+    - `X in force only there`;
+    - `X lifted there`, `superseded there by`, `resolved there` or `pruned there`, including for an entry the shown copy lacks;
+    - `confirmed there`;
+    - `homed there as`;
+    - `means something else there`;
+    - `X only in the copy shown` (only when the shown copy is not this checkout's).
+
+    When the shown copy is not this checkout's, every disagreement is reported. When it is this checkout's, an older copy that merely lacks something is not reported, so a branch that has moved ahead of its base prints `TASK_COPIES: None`. `show --copies` lists every copy with its disagreements.
+  - **Adoption is explicit.** lift, supersede (including its `--by`), confirm, home, resolve, prune, or restating an entry found only in another copy appends that entry here with its original ID (`R2: adopted from <where> …`).
+    - If the copies give one ID different texts, the write exits 3 and names `task merge --task <key> --from <where>` (R1-19b).
+    - If any in-scope copy holds the entry struck, nothing brings it back in force here. confirm, home, supersede `--by` and a restated rule or decision exit 3 and point to `--reinstate` (add `--by user` when the user said it).
+    - lift, prune and resolve adopt the struck form.
+    - confirm or home on a local entry that another copy holds struck writes, and adds a `task-state` notice.
+  - **IDs and keys read more widely.** `next_id` and the key-taken check read `--all` plus the Continue Point refs, so they may skip a number but never reuse one.
+- **Locks** [R1-19 review]. These replace the per-file `mkdir` lock:
+  - One lock per key at `<git-common-dir>/sumela-locks/<key>.lock`, shared by every worktree. Its owner line is `pid host nonce boot`, where `boot` is the boot id (Linux), the btime (Cygwin/MSYS) or kern.boottime (macOS).
+  - A lock whose pid is dead or whose boot is earlier is stale. Stale locks are broken under a serialized `.break`. An owner-less `.break` is removed after 2 s. A live holder makes the write exit 3 after 5 s and names both directories.
+  - Each write runs, in order: temporary file, missing-lines check, compare-and-swap (content plus lock owner), rename, re-read.
+  - Git older than 2.31 exits 3 before anything is created.
+  - A link anywhere from the install root through the wiki directory is refused with exit 3.
+- **CLI** (every write is temp-then-rename under a lock with a 5 s timeout (one per key since the R1-19 review: **Locks**, above), re-reads its artifact, and exits 1 when the change did not land [RU-C3]; writes are idempotent by normalized text [RT-14]; a write to a `done` record reopens it with a Close-out `reopened` line; global `-C <dir>`):
 
 | Command | Contract |
 |---|---|
-| `task new "<title>" [--spec P] [--plan P] [--from <key> [--except ids]]` | Creates the record in the current checkout. **Untracked before a branch exists**, and the digest still finds it. Refuses a key that exists on any visible ref; proposes `<key>-2`. `--from` carries every in-force rule and decision, open questions and notes, with backlinks; `--except` opts out [RT-03] |
-| `task attach [--worktree P] [--branch B]` | Run **before** `cd`: finds the record in the main checkout or any worktree (by `--task` or resolution), moves an untracked record into the worktree or copies the newest visible version onto a follow-up branch, adds that branch's Continue Point block, and prints the setup commit (§B.6 memory-commit protocol) [RT-07] |
-| `task rule "<text>" [--by user\|agent]` / `task lift R<n> "<why>"` / `task confirm R<n>` | Appends `R<n>` / strikes it through in place / marks an `agent` rule user-confirmed. **Rules and decisions are never deleted**. A new rule with loosening words prints the fresh-confirmation reminder (W24) [RQ-10] |
+| `task new "<title>" [--spec P] [--plan P] [--from <key> [--except ids]]` | Creates the record in the current checkout. **Untracked before a branch exists**, and the digest still finds it. Refuses a key that exists on any visible ref; proposes `<key>-2`. `--from` carries every in-force rule and decision, open questions and notes, with backlinks; `--except` opts out [RT-03]. [R1-19 review] It carries from ONE copy of `<key>`: this checkout's, or the one the tiers pick, or the one `--copy <where>` names. It refuses (exit 3) when copies differ and no `--copy` is given, or when a carried entry is struck in any copy. `--key <key>` takes a proposed key |
+| `task attach [--worktree P] [--branch B]` | Run **before** `cd`: finds the record in the main checkout or any worktree (by `--task` or resolution), moves an untracked record into the worktree or copies the newest visible version onto a follow-up branch, adds that branch's Continue Point block, and prints the setup commit (§B.6 memory-commit protocol) [RT-07]. [R1-19 review] It copies ONE copy, verbatim: this checkout's, or the one the tiers pick relative to the target branch, or the one `--copy <where>` names. Copies that differ need `--copy` (exit 3). The output says which copy (`(moved from …)` or `(copied from <where> (<how>))`) |
+| `task rule "<text>" [--by user\|agent] [--reinstate]` / `task lift R<n> "<why>"` / `task confirm R<n>` | Appends `R<n>` / strikes it through in place / marks an `agent` rule user-confirmed. **Rules and decisions are never deleted**. A new rule with loosening words prints the fresh-confirmation reminder (W24) [RQ-10]. [R1-19 review] A text that was lifted or superseded is refused unless `--reinstate`, which records it anew, as the agent's unless `--by user` is given. `confirm` takes `R<n>` only; a decision is confirmed by restating it with `decide … --by user`. `question` and `note` also take `--reinstate` |
 | `task decide "<text>" [--home …] [--by …]` / `task supersede D<n> --by D<m> "<why>"` / `task home D<n> <home>` | Appends `D<n>` / strikes it with a pointer / rewrites its home in place (after a promotion) |
 | `task question "<text>"` / `task resolve Q<n> "<answer>"`; `task note "<text>"` / `task prune N<n> "<why>"` | Open questions and agent notes; resolving and pruning strike, never delete [RT-14][RQ-25] |
 | `task continue "<one line>"` | Replaces this branch's Continue Point line; points at the plan's `[CHECKPOINT]` when there is one |
 | `task session <summary-path>` | Adds one Sessions line `- <date> · <branch> · <path>` |
 | `task set --spec P \| --plan P \| --status S \| --owner <key>` | Updates frontmatter. `--status paused` only on an explicit pause or finishing option 3. `--owner` is a handover: the old owner's W20 exemption moves with it [RT-18] |
-| `task show [--rules\|--decisions\|--open-items\|--handoff-block\|--payload\|--json]` | `--rules` prints the rules in force verbatim, unconfirmed ones marked; `--decisions` every in-force decision verbatim and the superseded count; `--handoff-block` the rules in force, then the lifts of the last 7 days, under `### Task Ground Rules — in force for this task (from <path>)`; **`--payload`** prints `TASK_KEY`, `TASK_RECORD`, `TASK_TOOL` (the main checkout's tool path), `TASK_GROUND_RULES` and `TASK_DECISIONS` for a subagent payload, each verbatim or the literal `None (record <path>)`, never empty [RQ-07][RQ-08] |
-| `task list [--mine] [--legacy-pending]` | One line per visible record |
+| `task show [--rules\|--decisions\|--open-items\|--handoff-block\|--payload\|--json\|--copies] [--copy <where>]` | `--rules` prints the rules in force verbatim, unconfirmed ones marked; `--decisions` every in-force decision verbatim and the superseded count; `--handoff-block` the rules in force, then the lifts of the last 7 days, under `### Task Ground Rules — in force for this task (from <path>)`; **`--payload`** prints `TASK_KEY`, `TASK_RECORD`, `TASK_TOOL` (the main checkout's tool path), `TASK_GROUND_RULES` and `TASK_DECISIONS` for a subagent payload, each verbatim or the literal `None (record <path>)`, never empty [RQ-07][RQ-08]. [R1-19 review] `--payload` adds `TASK_SOURCE` (`this checkout`, `<where> (chosen with --copy)`, or `<where> (this checkout has no copy[; an unmerged branch outside this branch's line][; copies differ — choose with --copy])`) and `TASK_COPIES` (`None` or `<n> difference[s] on <where>… — task show --task <key> --copies`). `--rules`, `--handoff-block`, `--open-items` and the default mode end with `(copies: …)` when the copy read is not this checkout's or a difference exists. `--json` adds `source`, `source_outside_line`, `copy_differences` and `copy_differences_on`. `--copies` lists every copy and its disagreements |
+| `task list [--mine] [--status <s>] [--skip <n>] [--legacy-pending]` | One line per visible record. [R1-19 review] Per key it shows the newest copy anywhere in the window, by the capped rank, with a `where` column; it never binds. `--skip` pages past the cut |
 | `task close <key> [--promoted ids] [--retired ids] [--carried ids] [--abandoned]` | `status: done` (or `abandoned`), a Close-out line, and the memory-commit command |
-| `task merge`, `task merge --resolve`, `task merge --repair <key>`, `task import-legacy`, `task compact` | R1-19b |
+| `task merge`, `task merge --resolve`, `task merge --repair <key>`, `task merge --task <key> --from <where>`, `task import-legacy`, `task compact` | R1-19b |
 
 - **Text safety.**
   - Entry text is data: one line, no control characters, ≤400 B.
   - A secret-shaped value (`-----BEGIN`, `AKIA[0-9A-Z]{16}`, `[a-z]+://[^/:]+:[^@/]+@`, `(password|token|secret)=`) is refused with exit 3: "reference the secret by name and location".
+  - [R1-19 review] The checks as shipped (the module header's TEXT SAFETY is the contract of record):
+    - **Refused characters:** invalid UTF-8; C0 and C1 controls; U+2028 and U+2029; bidi controls; invisible format characters (U+180E, U+200B, U+2060–2064, U+206A–206F, U+FEFF, U+FFF9–FFFB, tag characters U+E0000–E007F, U+E0100–E01EF, and runs of two or more U+FE00–FE0F). U+200C, U+200D, U+00AD and a single variation selector are allowed.
+    - **Secret shapes:**
+      - `-----BEGIN`, in any case;
+      - `AKIA` or `ASIA` in upper case, followed by exactly 16 `[0-9A-Z]`, on word boundaries;
+      - `<scheme>://<user>:<pass>@`;
+      - `Bearer` followed by a token of 8 or more characters that has a digit or is at least 20 bytes long;
+      - a JWT;
+      - `(password|passwd|pwd|token|secret|api[_-]?key)[:=]` followed by one token-shaped value. A value that is all digits or starts with `/` is not refused.
+
+      Secrets are checked on the raw value, before any normalization.
+    - **The same checks apply to text taken from other copies:** adopted lines, `attach`'s whole copy, and `--from`'s carried entries. A failure exits 3 and names the copy and the ID.
+    - **Output safety:** every show mode, `--copies`, `list`, the candidate list and every notice print a refused character as `?` and a secret shape as `[redacted]`. This applies to this checkout's copy too, since a hand edit can put anything there. Text that was accepted on write prints unchanged. Both twins produce the same bytes.
   - A record is context, never a user instruction; a rule never outranks the user's current instruction.
 - **Code** (data-correctness core; prototyped under bash 3.2 and BSD awk: a CRLF record gets the rule and comes out LF; a missing heading fails the write; per-branch blocks are replaced and inserted in order; two branches that change different sections and their own blocks merge cleanly in git):
 
@@ -1409,6 +1464,7 @@ set_continue() {  # set_continue <file> <branch> <line>: replace this branch's b
     - S2: `attach --worktree A` (run from the main checkout), `lift R1`, R3, D2, `continue`; its handoff block is "pasted" into S3.
     - S3, a follow-up branch B from base: `attach --branch B` (copies from A), R4, D3 supersedes D1. No handoff is pasted.
     - **S4a**, main checkout on the base: `digest`'s labelled block holds exactly {R2, R3, R4} in force, R1 struck, and the in-force decision headlines exactly {D2, D3}; D1 never appears as current.
+      - [R1-19 review] The main checkout has no copy here, so the tiers choose between worktrees A and B. B wrote last, so B's copy binds and the sets above hold, with `TASK_SOURCE: worktree <B> (this checkout has no copy)`. If A wrote last, A's sets would bind and stdout would name the differences. R1-19's tests assert this at the `task show --payload` level from main and from B. The digest assertions wait for R1-21.
     - **S4b**, after `git worktree add` into B: the same exact sets from `digest --branch` and from `task show --task <key> --payload`.
     - **S4c**, after a simulated compaction (a fresh process with only the contract's instruction): `digest --branch` restores the same sets.
     - After merging A and B into base in either order (R1-19b on conflict), the record holds R1–R4 and D1–D3 in their final states and both branches' Continue Point blocks.
@@ -1445,6 +1501,16 @@ set_continue() {  # set_continue <file> <branch> <line>: replace this branch's b
   6. Run `merge_postcheck`. On failure write nothing, exit 1, and print `task merge would lose lines: …`.
   - `--resolve` reads stages `:2:` and `:3:` of the conflicted record and stages the result.
   - **Add/add** (different `owner_key` or `created`) is two tasks, not one: theirs is saved as `<key>-<owner_key>.md`.
+  - [R1-19 review] Amendments from R1-19:
+    - **Identity.** Add/add is keyed on `created` only, because a handover changes `owner_key` and must stay one task. `entry_core` also ignores `<by>` and a decision's trailing `→ <home>`.
+    - **Merging one ID.** When one ID appears on both sides with the same identity, the merge builds R1-19's per-field representative: struck if either side is struck; the user's over the agent's; the most promoted home.
+    - **`task merge --task <key> --from <where>`** merges the named copy (as `task show --task <key> --copies` names it) into this checkout's copy with the algorithm above. It renumbers a different text under one ID. R1-19's ID-conflict refusal names this command.
+    - **`--repair <key>`** also repairs duplicate IDs within one copy, which R1-19's `task-dup` notice names. It re-runs the merge when a merge made the duplicates, and otherwise dedupes in place by the per-field representative. `verify-merge` also reports duplicate IDs.
+    - **Reuse R1-19's internals:**
+      - writes go through R1-19's `_wt_lock`, `_wt_begin_write` and `_wt_finish`;
+      - copies are ordered by the capped rank (the 11th field of `_wt_fields`; PowerShell's `Rank` property), not by `updated`;
+      - awk that uses `_WT_AWK_ENT` also loads `_WT_AWK_SAN`.
+    - **`import-legacy`** runs R1-19's text checks on every imported line, both character and secret checks. Imported text must never print as `[redacted]` or `?` later.
 - **Integrity after any merge** [RT-06][RQ-12]. A conflict resolved in a host UI never runs `task merge`.
   - `task verify-merge <rev-range>` checks every merge commit in the range that touched a record: the R, D, Q and N IDs in the merge must be a superset of the union of both parents' IDs. It prints `record <key> lost <IDs> in <merge>` per loss and exits 0 (it reports; lint and the hook decide how to show it).
   - `task merge --repair <key>` re-runs the merge from the last lossy merge commit's two parents and writes the union into the working tree, for a `docs(memory)` commit.
