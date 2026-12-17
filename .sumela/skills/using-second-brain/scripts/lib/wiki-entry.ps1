@@ -2,7 +2,7 @@
 # the subcommand: the same lines on stdout and stderr, byte for byte, and the same exit codes.
 # Dot-sourced by the dispatcher. Read-only. Its parser, class WikiEntryParse, lives in
 # lib/wiki-lookup.ps1 (PowerShell resolves the types a class names when it parses its file).
-# --next-id reads every visible copy through lib/wiki-bases.ps1's Get-WikiAllCopies.
+# --next-id reads every visible copy through lib/wiki-bases.ps1's Get-WikiAllCopies -All -Distinct.
 # Keep this file ASCII-only.
 
 . ([IO.Path]::Combine($script:WikiToolDir, 'lib/wiki-lookup.ps1'))
@@ -53,22 +53,39 @@ function Invoke-WikiEntry([string[]]$Arguments) {
     # The page: inside the wiki, a regular file.
     $bad = 'entry: ''' + (ConvertTo-WikiSafe $page) + ''' does not name a page inside the wiki'
     $rel = $page.Replace('\', '/')
+    if ([regex]::IsMatch($rel, '[\x00-\x1F\x7F]')) { Exit-WikiRefuse $bad }
+    $wikiDir = (Get-WikiLookupSlash $script:WikiDir).TrimEnd('/')
+    $wd = ''
+    if ([IO.Directory]::Exists($wikiDir)) { $wd = (Get-WikiLookupSlash (Resolve-WikiPhysical $wikiDir)).TrimEnd('/') }
+    $case = [StringComparison]::Ordinal
+    if ($script:WikiOnWindows) { $case = [StringComparison]::OrdinalIgnoreCase }
+    if ($rel.StartsWith('/', [StringComparison]::Ordinal) -or [regex]::IsMatch($rel, '\A[A-Za-z]:/')) {
+        # An absolute path: taken when its directory resolves inside the wiki directory [R1-18 review].
+        $p = $rel
+        if (-not $p.EndsWith('.md', [StringComparison]::Ordinal)) { $p += '.md' }
+        $pdir = $p.Substring(0, $p.LastIndexOf([char]47))
+        if ($pdir.Length -eq 0) { $pdir = '/' }
+        $pd = ''
+        if ([IO.Directory]::Exists($pdir)) { $pd = (Get-WikiLookupSlash (Resolve-WikiPhysical $pdir)).TrimEnd('/') }
+        if (($wd.Length -eq 0) -or ($pd.Length -eq 0)) { Exit-WikiRefuse $bad }
+        $base = $p.Substring($p.LastIndexOf([char]47) + 1)
+        if ([string]::Equals($pd, $wd, $case)) { $rel = $base }
+        elseif (($pd + '/').StartsWith($wd + '/', $case)) { $rel = $pd.Substring($wd.Length + 1) + '/' + $base }
+        else { Exit-WikiRefuse $bad }
+    }
     while ($rel.StartsWith('./', [StringComparison]::Ordinal)) { $rel = $rel.Substring(2) }
     while ($rel.IndexOf('//', [StringComparison]::Ordinal) -ge 0) { $rel = $rel.Replace('//', '/') }
     if ($rel.StartsWith($script:WikiRel + '/', [StringComparison]::Ordinal)) { $rel = $rel.Substring($script:WikiRel.Length + 1) }
     $w = '/' + $rel + '/'
     if ([string]::Equals($w, '//', [StringComparison]::Ordinal) -or ($w.IndexOf('/../', [StringComparison]::Ordinal) -ge 0) -or ($w.IndexOf('/./', [StringComparison]::Ordinal) -ge 0)) { Exit-WikiRefuse $bad }
-    if ($rel.StartsWith('/', [StringComparison]::Ordinal) -or [regex]::IsMatch($rel, '\A[A-Za-z]:') -or [regex]::IsMatch($rel, '[\x00-\x1F\x7F]')) { Exit-WikiRefuse $bad }
+    if ($rel.StartsWith('/', [StringComparison]::Ordinal) -or [regex]::IsMatch($rel, '\A[A-Za-z]:')) { Exit-WikiRefuse $bad }
     if (-not $rel.EndsWith('.md', [StringComparison]::Ordinal)) { $rel += '.md' }
-    $wikiDir = (Get-WikiLookupSlash $script:WikiDir).TrimEnd('/')
     $f = $wikiDir + '/' + $rel
     if (-not (Test-WikiRegularFile $f)) {
         Exit-WikiRefuse ('entry: no page ' + (ConvertTo-WikiSafe $rel) + ' in ' + (ConvertTo-WikiSafe $script:WikiRel) + ' (WIKI_PATH), or it is not a regular file')
     }
-    $wd = (Get-WikiLookupSlash (Resolve-WikiPhysical $wikiDir)).TrimEnd('/')
-    $d = (Get-WikiLookupSlash (Resolve-WikiPhysical ($f.Substring(0, $f.LastIndexOf('/'))))).TrimEnd('/')
-    $case = [StringComparison]::Ordinal
-    if ($script:WikiOnWindows) { $case = [StringComparison]::OrdinalIgnoreCase }
+    if ($wd.Length -eq 0) { Exit-WikiInternal ('cannot resolve the directory of ' + (ConvertTo-WikiSafe $rel)) }
+    $d = (Get-WikiLookupSlash (Resolve-WikiPhysical ($f.Substring(0, $f.LastIndexOf([char]47))))).TrimEnd('/')
     if (-not ($d + '/').StartsWith($wd + '/', $case)) { Exit-WikiRefuse ('entry: ''' + (ConvertTo-WikiSafe $page) + ''' leads out of the wiki through a link') }
     Initialize-WikiLookupFold
     switch -CaseSensitive ($mode) {
@@ -85,6 +102,13 @@ function Get-WikiEntryParse([string]$Path, [string]$Rel) {
     return [WikiEntryParse]::new($r)
 }
 
+function Test-WikiEntryClosed([string]$Status) {
+    # wiki-entry.sh closed(): a closed status word, whole, and no "part" in the value [R1-18 review]
+    $s = [WikiLookup]::AsciiLower($Status)
+    if ($s.IndexOf('part', [StringComparison]::Ordinal) -ge 0) { return $false }
+    return [regex]::IsMatch($s, '\A(superseded|deprecated|resolved|closed|fixed|done|retired|rejected|withdrawn|obsolete|wontfix|won''t)([^a-z0-9_]|\z)')
+}
+
 function Show-WikiEntryList([string]$Path, [string]$Rel, [string[]]$Terms, [bool]$Open, [string]$Grep) {
     $cap = [int](Get-WikiBudget 'wiki-output' 'entry-list')
     $e = Get-WikiEntryParse $Path $Rel
@@ -92,12 +116,11 @@ function Show-WikiEntryList([string]$Path, [string]$Rel, [string[]]$Terms, [bool
     $sb = New-Object System.Text.StringBuilder
     $ne = $e.ES.Count
     if ($ne -eq 0) {
-        [void]$sb.Append('no entries in ' + [WikiLookup]::Clean($Rel) + ': an entry is a heading "## <ID>: <title>" (an ID such as AD-12 or TD-3) or a table row whose first cell is an ID').Append([char]10)
+        [void]$sb.Append('no entries in ' + [WikiLookup]::Clean($Rel) + ': an entry is a heading "## <ID>: <title>" (an ID such as AD-12 or TD-3), a bullet line "- <ID>: <title>" or a table row whose first cell is an ID').Append([char]10)
     } else {
-        $closed = [regex]::new('\A(superseded|deprecated|resolved|closed|fixed|done|retired|rejected|withdrawn|obsolete|wontfix|won''t)')
         $shown = 0
         for ($j = 0; $j -lt $ne; $j++) {
-            if ($Open -and $closed.IsMatch([WikiLookup]::AsciiLower($e.EST[$j]))) { continue }
+            if ($Open -and (Test-WikiEntryClosed $e.EST[$j])) { continue }
             if ($Terms.Length -gt 0) {
                 $ok = $false
                 for ($i = $e.ES[$j]; ($i -le $e.EE[$j]) -and -not $ok; $i++) {
@@ -154,61 +177,125 @@ function Show-WikiEntryId([string]$Path, [string]$Rel, [string]$Id) {
     }
 }
 
+function Test-WikiEntryInRepo {
+    # _wiki_entry_in_repo: a .git (a directory or a file) at or above the install
+    $p = (Get-WikiLookupSlash $script:WikiRoot).TrimEnd('/')
+    while ($true) {
+        $g = $p + '/.git'
+        if ($p.Length -eq 0) { $g = '/.git' }
+        if ([IO.Directory]::Exists($g) -or [IO.File]::Exists($g)) { return $true }
+        $i = $p.LastIndexOf([char]47)
+        if ($i -lt 0) { return $false }
+        if ($p.Length -eq 0) { return $false }
+        $p = $p.Substring(0, $i)
+    }
+    return $false
+}
+
 function Show-WikiEntryNext([string]$Path, [string]$Rel, [string]$Prefix) {
     [string[]]$copy = $null
-    if ((Initialize-WikiWorkTree) -and ($script:WikiTopRel.Length -gt 0)) {
-        $copy = Get-WikiAllCopies $Rel
-        if ($null -eq $copy) { Exit-WikiInternal ('cannot read the copies of ' + (ConvertTo-WikiSafe $Rel) + ' on the visible refs') }
+    if (Initialize-WikiWorkTree) {
+        if ($script:WikiTopRel.Length -gt 0) {
+            $copy = Get-WikiAllCopies $Rel -All -Distinct
+            if ($null -eq $copy) { Exit-WikiInternal ('cannot read the copies of ' + (ConvertTo-WikiSafe $Rel) + ' on the visible refs') }
+        } else {
+            Write-WikiErr ('notice: the wiki is not in the install''s work tree: only this checkout''s ' + (ConvertTo-WikiSafe $Rel) + ' was read')
+            $r = [WikiLookup]::ReadLines($Path)
+            if (-not $r.Ok) { Exit-WikiInternal ('cannot read ' + (ConvertTo-WikiSafe $Rel)) }
+            $copy = $r.L
+        }
+    } elseif (Test-WikiEntryInRepo) {
+        $g = Invoke-WikiGit $script:WikiRoot @('rev-parse', '--show-toplevel')
+        Write-WikiGitErr $g
+        Exit-WikiInternal ('git cannot read the repository of ' + (ConvertTo-WikiSafe $script:WikiRoot) + ' (its message is above): --next-id reads every copy of ' + (ConvertTo-WikiSafe $Rel))
     } else {
+        Write-WikiErr ('notice: ' + (ConvertTo-WikiSafe $script:WikiRoot) + ' is in no git repository: only this checkout''s ' + (ConvertTo-WikiSafe $Rel) + ' was read')
         $r = [WikiLookup]::ReadLines($Path)
         if (-not $r.Ok) { Exit-WikiInternal ('cannot read ' + (ConvertTo-WikiSafe $Rel)) }
         $copy = $r.L
     }
-    $head = [regex]::new('\A#+[ \t]')
     $did = [regex]::new('\Adecision_id:[ \t]*')
     $quote = [regex]::new('\A["'']|["'']\z')
-    $num = [regex]::new('-[0-9]+')
+    $num = [regex]::new('-[0-9]')
     $phRx = [regex]::new('[A-Z][A-Z0-9]*-(NN|XX)')
-    $cnt = New-Object 'System.Collections.Generic.Dictionary[string,int]' ([StringComparer]::Ordinal)
-    $max = New-Object 'System.Collections.Generic.Dictionary[string,decimal]' ([StringComparer]::Ordinal)
-    $wid = New-Object 'System.Collections.Generic.Dictionary[string,int]' ([StringComparer]::Ordinal)
-    $ord = New-Object System.Collections.Generic.List[string]
-    $ph = ''
-    foreach ($s in $copy) {
-        $id = ''
-        $h = $head.Match($s)
-        if ($h.Success -and ($h.Length -le 7)) { $id = [WikiEntryParse]::LeadId([WikiLookup]::Trim($s.Substring($h.Length))) }
-        elseif ([WikiEntryParse]::PipeRx.IsMatch($s)) {
-            $c = [WikiEntryParse]::Cells($s)
-            if ($c.Length -ge 1) { $id = [WikiEntryParse]::CellClean($c[0]) }
-            if (-not [WikiEntryParse]::IsId($id)) { $id = '' }
-        } else {
-            $m = $did.Match($s)
-            if ($m.Success) { $id = $quote.Replace([WikiLookup]::Trim($s.Substring($m.Length)), ''); if (-not [WikiEntryParse]::IsId($id)) { $id = '' } }
-        }
-        if ($id.Length -gt 0) {
-            $m = $num.Match($id)
-            if (-not $m.Success) { continue }
-            $p = $id.Substring(0, $m.Index); $n = $m.Value.Substring(1)
-            if (-not $cnt.ContainsKey($p)) { $ord.Add($p); $cnt[$p] = 0 }
-            $cnt[$p]++
-            $v = [decimal]::Parse($n, [Globalization.CultureInfo]::InvariantCulture)
-            if ((-not $max.ContainsKey($p)) -or ($v -gt $max[$p])) { $max[$p] = $v; $wid[$p] = $n.Length }
-            continue
-        }
-        if ($ph.Length -eq 0) {
-            $m = $phRx.Match($s)
-            if ($m.Success) { $ph = $m.Value.Substring(0, $m.Value.Length - 3) }
-        }
-    }
     $p = $Prefix
     if ($p.Length -eq 0) {
+        # The prefix most of the page's IDs carry (ties: the first seen), else a placeholder.
+        $cnt = New-Object 'System.Collections.Generic.Dictionary[string,int]' ([StringComparer]::Ordinal)
+        $ord = New-Object System.Collections.Generic.List[string]
+        $tcnt = New-Object 'System.Collections.Generic.Dictionary[string,int]' ([StringComparer]::Ordinal)
+        $tord = New-Object System.Collections.Generic.List[string]
+        $tokRx = [regex]::new('(?:\A|[^A-Za-z0-9_])([A-Z][A-Z0-9]*)-[0-9]')
+        $ph = ''
+        foreach ($s in $copy) {
+            if ($s.IndexOf([char]45) -lt 0) { continue }       # no ID, placeholder or token without a "-"
+            $id = ''
+            $t = [WikiLookup]::Trim3($s)
+            $lv = 0
+            while (($lv -lt $t.Length) -and ($t[$lv] -eq [char]35)) { $lv++ }
+            if (($lv -ge 1) -and ($lv -le 6) -and (($lv -eq $t.Length) -or ($t[$lv] -eq [char]32) -or ($t[$lv] -eq [char]9))) { $id = [WikiEntryParse]::LeadId([WikiLookup]::Trim($t.Substring($lv))) }
+            elseif ([WikiEntryParse]::PipeRx.IsMatch($s)) {
+                $c = [WikiEntryParse]::Cells($s)
+                if ($c.Length -ge 1) { $id = [WikiEntryParse]::CellClean($c[0]) }
+                if (-not [WikiEntryParse]::IsId($id)) { $id = '' }
+            } else {
+                $bm = [WikiEntryParse]::BulletLineRx.Match($s)
+                if ($bm.Success) { $id = [WikiEntryParse]::LeadId($s.Substring($bm.Length)) }
+                else {
+                    $m = $did.Match($s)
+                    if ($m.Success) { $id = $quote.Replace([WikiLookup]::Trim($s.Substring($m.Length)), ''); if (-not [WikiEntryParse]::IsId($id)) { $id = '' } }
+                }
+            }
+            if ($id.Length -gt 0) {
+                $m = $num.Match($id)
+                if ($m.Success) {
+                    $pre = $id.Substring(0, $m.Index)
+                    if (-not $cnt.ContainsKey($pre)) { $ord.Add($pre); $cnt[$pre] = 0 }
+                    $cnt[$pre]++
+                }
+                continue
+            }
+            if ($ph.Length -eq 0) {
+                $m = $phRx.Match($s)
+                if ($m.Success) { $ph = $m.Value.Substring(0, $m.Value.Length - 3) }
+            }
+            # ID-shaped tokens anywhere, the last resort for the prefix (scanned as bash does).
+            $u = $s
+            while ($true) {
+                $m = $tokRx.Match($u)
+                if (-not $m.Success) { break }
+                $tk = $m.Groups[1].Value
+                if (-not $tcnt.ContainsKey($tk)) { $tord.Add($tk); $tcnt[$tk] = 0 }
+                $tcnt[$tk]++
+                $u = $u.Substring($m.Index + $m.Length)
+            }
+        }
         $best = 0
         foreach ($o in $ord) { if ($cnt[$o] -gt $best) { $best = $cnt[$o]; $p = $o } }
+        if ($p.Length -eq 0) { $p = $ph }
+        if ($p.Length -eq 0) { $best = 0; foreach ($o in $tord) { if ($tcnt[$o] -gt $best) { $best = $tcnt[$o]; $p = $o } } }
+        if ($p.Length -eq 0) { Exit-WikiRefuse ('entry: ' + (ConvertTo-WikiSafe $Rel) + ' holds no entry ID to number from; name the prefix: entry ' + $Rel.Substring(0, $Rel.Length - 3) + ' --next-id AD') }
     }
-    if ($p.Length -eq 0) { $p = $ph }
-    if ($p.Length -eq 0) { Exit-WikiRefuse ('entry: ' + (ConvertTo-WikiSafe $Rel) + ' holds no entry ID to number from; name the prefix: entry ' + $Rel.Substring(0, $Rel.Length - 3) + ' --next-id AD') }
-    if ($max.ContainsKey($p)) { $next = ($max[$p] + 1).ToString([Globalization.CultureInfo]::InvariantCulture); $width = $wid[$p] } else { $next = '1'; $width = 2 }
+    # Every <prefix>-<digits> token on any line of any copy, the prefix in any case, not after a
+    # letter, digit or _ [R1-18 review]; scanned as bash does (each match, then the rest of the line).
+    $rx = [regex]::new('(?:\A|[^a-z0-9_])' + [WikiLookup]::AsciiLower($p) + '-([0-9]+)')
+    $have = $false; [decimal]$max = 0; $wid = 2
+    $pl = [WikiLookup]::AsciiLower($p) + '-'
+    foreach ($s in $copy) {
+        if ($s.IndexOf($pl, [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+        $rest = [WikiLookup]::AsciiLower($s)
+        while ($true) {
+            $m = $rx.Match($rest)
+            if (-not $m.Success) { break }
+            $tok = $m.Groups[1].Value
+            if ($tok.Length -le 15) {
+                $v = [decimal]::Parse($tok, [Globalization.CultureInfo]::InvariantCulture)
+                if ((-not $have) -or ($v -gt $max)) { $max = $v; $wid = $tok.Length; $have = $true }
+            }
+            $rest = $rest.Substring($m.Index + $m.Length)
+        }
+    }
+    if ($have) { $next = ($max + 1).ToString('0', [Globalization.CultureInfo]::InvariantCulture); $width = $wid } else { $next = '1'; $width = 2 }
     while ($next.Length -lt $width) { $next = '0' + $next }
     Write-WikiOut ($p + '-' + $next + [char]10)
 }

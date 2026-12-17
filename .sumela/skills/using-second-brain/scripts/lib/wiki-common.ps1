@@ -267,6 +267,12 @@ function Test-WikiRegularFile([string]$Path) {
     try {
         if (-not [IO.File]::Exists($Path)) { return $false }
         $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+        # pwsh 7 reports a FIFO's UnixMode as a regular file's ("-rw-r--r--"); UnixStat.ItemType
+        # says what it is (File, NamedPipe, CharacterDevice, SymbolicLink...) [R1-18 review].
+        if ($null -ne $item.PSObject.Properties['UnixStat']) {
+            $st = $item.UnixStat
+            if (($null -ne $st) -and ($null -ne $st.PSObject.Properties['ItemType'])) { return [string]::Equals([string]$st.ItemType, 'File', $script:WikiOrd) }
+        }
         if (($null -ne $item.PSObject.Properties['UnixMode']) -and $item.UnixMode) { return ([string]$item.UnixMode).StartsWith('-', $script:WikiOrd) }
         $bad = [int]([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Directory -bor [IO.FileAttributes]::Device)
         return (([int]$item.Attributes -band $bad) -eq 0)

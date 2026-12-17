@@ -62,14 +62,26 @@ function Invoke-WikiSearch([string[]]$Arguments) {
     $art = Get-WikiLookupArtifacts
     $wikiDir = (Get-WikiLookupSlash $script:WikiDir).TrimEnd('/')
     $sumDir = (Get-WikiLookupSlash $script:WikiSummariesDir).TrimEnd('/')
+    $rootDir = (Get-WikiLookupSlash $script:WikiRoot).TrimEnd('/')
+    # Collections that are links (or lie under one) are not read, with one notice each [R1-18 review].
+    if ($types.Contains('tasks')) { [void](Get-WikiLookupCollection 'tasks' $wikiDir ($wikiDir + '/_tasks')) }
+    if ($types.Contains('archive')) { [void](Get-WikiLookupCollection 'archive' $wikiDir ($wikiDir + '/archive')) }
+    $sdir = ''
+    if ($types.Contains('summaries')) {
+        if (($sumDir + '/').StartsWith($wikiDir + '/', [StringComparison]::Ordinal)) { [void](Get-WikiLookupCollection 'summaries' $wikiDir $sumDir) }
+        elseif (($sumDir + '/').StartsWith($rootDir + '/', [StringComparison]::Ordinal)) { $sdir = Get-WikiLookupCollection 'summaries' $rootDir $sumDir }
+        else { $sdir = $sumDir }
+    }
+    $specs = ''; $plans = ''; $reviews = ''
+    if ($types.Contains('specs')) { $specs = Get-WikiLookupCollection 'specs' $rootDir ($art + '/specs') }
+    if ($types.Contains('plans')) { $plans = Get-WikiLookupCollection 'plans' $rootDir ($art + '/plans') }
+    if ($types.Contains('reviews')) { $rv = Get-WikiLookupReviews; $reviews = Get-WikiLookupCollection 'reviews' $rv[0] $rv[1] }
     $list = New-Object System.Collections.Generic.List[object]
     foreach ($p in (Get-WikiLookupMdFiles $wikiDir -Deep)) { $list.Add(@('w', $p)) }
-    if (-not ($sumDir + '/').StartsWith($wikiDir + '/', [StringComparison]::Ordinal)) {
-        foreach ($p in (Get-WikiLookupMdFiles $sumDir -Deep)) { $list.Add(@('summaries', $p)) }
-    }
-    foreach ($p in (Get-WikiLookupMdFiles ($art + '/specs'))) { $list.Add(@('specs', $p)) }
-    foreach ($p in (Get-WikiLookupMdFiles ($art + '/plans'))) { $list.Add(@('plans', $p)) }
-    if ($types.Contains('reviews')) { foreach ($p in (Get-WikiLookupMdFiles (Get-WikiLookupReviews))) { $list.Add(@('reviews', $p)) } }
+    if ($sdir.Length -gt 0) { foreach ($p in (Get-WikiLookupMdFiles $sdir -Deep)) { $list.Add(@('summaries', $p)) } }
+    if ($specs.Length -gt 0) { foreach ($p in (Get-WikiLookupMdFiles $specs)) { $list.Add(@('specs', $p)) } }
+    if ($plans.Length -gt 0) { foreach ($p in (Get-WikiLookupMdFiles $plans)) { $list.Add(@('plans', $p)) } }
+    if ($reviews.Length -gt 0) { foreach ($p in (Get-WikiLookupMdFiles $reviews)) { $list.Add(@('reviews', $p)) } }
 
     $st = [WikiSearchState]::new($terms, (Get-WikiLookupKey $wikiDir))
     $files = [System.Collections.Generic.List[object]]::new()
@@ -78,7 +90,7 @@ function Invoke-WikiSearch([string[]]$Arguments) {
         $c = $e[0]; $p = $e[1]; $cls = 'page'
         if ([string]::Equals($c, 'w', [StringComparison]::Ordinal)) {
             $r = $p.Substring($wikiDir.Length + 1)
-            $b = $r.Substring($r.LastIndexOf('/') + 1)
+            $b = $r.Substring($r.LastIndexOf([char]47) + 1)
             if ($p.StartsWith($sumDir + '/', [StringComparison]::Ordinal)) { $c = 'summaries' }
             elseif ($r.StartsWith('archive/', [StringComparison]::Ordinal)) { $c = 'archive' }
             elseif ($r.StartsWith('_team/', [StringComparison]::Ordinal)) { continue }
@@ -96,31 +108,31 @@ function Invoke-WikiSearch([string[]]$Arguments) {
     $dateKeys = @('date', 'session_date', 'created', 'date_created', 'date_updated', 'reviewed_at')
     $dates = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
     $fd = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
-    $doc = [WikiDoc]::new()
     $blank = [char[]]@([char]32, [char]9)
     foreach ($e in $files) {
         $p = $e[0]; $cls = $e[1]
         $key = $p
         if ($p.StartsWith($root, [StringComparison]::Ordinal)) { $key = $p.Substring($root.Length) }
-        $stem = $p.Substring($p.LastIndexOf('/') + 1); $stem = $stem.Substring(0, $stem.Length - 3)
+        $stem = $p.Substring($p.LastIndexOf([char]47) + 1); $stem = $stem.Substring(0, $stem.Length - 3)
         $fd.Clear()
         $rl = [WikiLookup]::ReadLines($p)
         if (-not $rl.Ok) { Write-WikiErrRaw ('sumela-wiki: cannot read ' + [WikiLookup]::Clean($key) + '; it is not searched') }
-        $doc.Reset()
+        $pp = [WikiParse]::Parse($rl.L)
         $sec = ''
         $isIndex = [string]::Equals($cls, 'index', [StringComparison]::Ordinal)
         $isTask = [string]::Equals($cls, 'task', [StringComparison]::Ordinal)
-        foreach ($L in $rl.L) {
-            $doc.Line($L)
-            $kind = $doc.Kind
-            if ([string]::Equals($kind, 'fm-open', [StringComparison]::Ordinal) -or [string]::Equals($kind, 'fm-close', [StringComparison]::Ordinal) -or [string]::Equals($kind, 'blank', [StringComparison]::Ordinal)) { continue }
+        for ($li = 0; $li -lt $rl.L.Length; $li++) {
+            $L = $rl.L[$li]
+            $kind = $pp.K[$li]
+            if ([string]::Equals($kind, 'fm-open', [StringComparison]::Ordinal) -or [string]::Equals($kind, 'fm-close', [StringComparison]::Ordinal) -or [string]::Equals($kind, 'blank', [StringComparison]::Ordinal) -or [string]::Equals($kind, 'setext', [StringComparison]::Ordinal)) { continue }
             if ([string]::Equals($kind, 'fm', [StringComparison]::Ordinal)) {
-                if (($doc.FmKey.Length -gt 0) -and -not $fd.ContainsKey($doc.FmKey)) {
-                    $v10 = $doc.FmVal
+                $fk = $pp.Fk[$li]; $fv = $pp.Fv[$li]
+                if (($fk.Length -gt 0) -and -not $fd.ContainsKey($fk)) {
+                    $v10 = $fv
                     if ($v10.Length -gt 10) { $v10 = $v10.Substring(0, 10) }
-                    if ([WikiLookup]::IsDate($v10)) { $fd[$doc.FmKey] = $v10 }
+                    if ([WikiLookup]::IsDate($v10)) { $fd[$fk] = $v10 }
                 }
-                if ($doc.FmVal.Length -gt 0) { $st.Hit($key, 2, $doc.FmVal, $L, $false) }
+                if ($fv.Length -gt 0) { $st.Hit($key, 2, $fv, $L, $false) }
                 continue
             }
             if ($isIndex) {
@@ -129,8 +141,8 @@ function Invoke-WikiSearch([string[]]$Arguments) {
                 continue
             }
             if ([string]::Equals($kind, 'heading', [StringComparison]::Ordinal)) {
-                if ($doc.Level -eq 2) { $sec = $doc.Text }
-                $st.Hit($key, 2, $doc.Text, $L, $false)
+                if ($pp.Lv[$li] -eq 2) { $sec = $pp.Tx[$li] }
+                $st.Hit($key, 2, $pp.Tx[$li], $L, $false)
                 continue
             }
             if ($isTask -and [string]::Equals($sec, 'Task Decisions', [StringComparison]::Ordinal) -and $L.StartsWith('- ', [StringComparison]::Ordinal)) { $st.Hit($key, 1, $L, $L, $false); continue }
@@ -156,8 +168,10 @@ function Invoke-WikiSearch([string[]]$Arguments) {
         [long]$s = 0
         $tl = New-Object System.Collections.Generic.List[string]
         for ($i = 0; $i -lt $nt; $i++) { if ($b[$i] -gt 0) { $s += $w[$i] * $b[$i]; $tl.Add($terms[$i]) } }
-        if ($st.Own.ContainsKey($u)) { $line = $st.Own[$u] } else { $line = $st.Idx[$u] }
+        if ($st.Own.ContainsKey($u)) { $line = $st.Own[$u] } elseif ($st.Idx.ContainsKey($u)) { $line = $st.Idx[$u] } else { $line = $st.Strk[$u] }
         $line = $line.TrimStart($blank)
+        # Matched in struck entries only: half the score, and the excerpt says so [R1-18 review].
+        if (-not $st.Live.Contains($u)) { $s = [long][Math]::Truncate($s / 2); $line = '(struck) ' + $line }
         $d = ''
         if ($dates.ContainsKey($u)) { $d = $dates[$u] }
         $ck = [WikiLookup]::Clean($u)
@@ -169,7 +183,7 @@ function Invoke-WikiSearch([string[]]$Arguments) {
     [Array]::Sort([Array]$sortKeys.ToArray(), [Array]$arr, [Collections.IComparer][StringComparer]::Ordinal)
     $em = [string][char]0x2014
     $mid = ' ' + [char]0x00B7 + ' '
-    $q = [WikiLookup]::Clean([string]::Join(' ', $terms))
+    $q = [WikiLookup]::Bound([WikiLookup]::Clean([string]::Join(' ', $terms)), 200)
     $sb = New-Object System.Text.StringBuilder
     $n = $arr.Length
     if ($n -eq 0) {
@@ -179,7 +193,7 @@ function Invoke-WikiSearch([string[]]$Arguments) {
         $try = 'try: '
         if (-not $deep) { $try += 'search "' + $q + '" --deep' + $mid }
         [void]$sb.Append($try + 'catalog specs|plans|summaries|reviews|tasks --match "' + $q + '"' + $mid + 'Tier-1b, the session-memory plugin''s wiki_pages (when it is installed)').Append([char]10)
-        Write-WikiOut $sb.ToString()
+        Write-WikiOut ([WikiLookup]::Cut($sb.ToString(), $cap))
         return 0
     }
     $lines = New-Object 'string[]' $n
@@ -188,7 +202,8 @@ function Invoke-WikiSearch([string[]]$Arguments) {
         $lines[$i] = [string][Math]::Truncate($r.S / 100) + '.' + ($r.S % 100).ToString('00', [Globalization.CultureInfo]::InvariantCulture) + $mid + $r.Key + $mid + $r.Terms + $mid + $r.Line + [char]10
     }
     $used = 0; $kk = 0
-    while (($kk -lt $n) -and ($kk -lt $limit)) {
+    # At most $limit results; with the marker, at most $maxLines lines in all.
+    while (($kk -lt $n) -and ($kk -lt $limit) -and (($kk + 1 -eq $n) -or ($kk + 2 -le $maxLines))) {
         $room = 0
         if ($kk + 1 -lt $n) { $room = [WikiLookup]::Bytes('[cut: +' + ($n - $kk - 1) + ' more ' + $em + ' narrow the terms or add --type]' + [char]10) }
         if ($used + [WikiLookup]::Bytes($lines[$kk]) + $room -gt $cap) { break }

@@ -13,15 +13,21 @@
 #       A legacy index (v0.19: one paragraph per artifact) is recognized by its per-artifact
 #       lines: a line holding a markdown link to a .md file under an artifacts/ directory, or a
 #       wikilink or markdown link into the session summaries directory (SUMELA_SUMMARIES_DIR,
-#       when it lies inside the wiki). Those lines, and the indented lines that continue them,
-#       are left out; every other line is curated and printed, after one note line:
+#       when it lies inside the wiki). A link inside an HTML comment does not count (the
+#       v0.20.1 template's comments name such links as examples) [R1-18 review]. Those lines,
+#       and the indented lines that continue them, are left out; every other line is curated
+#       and printed, after one note line:
 #         [legacy _INDEX.md: <n> per-artifact lines not shown; catalog specs, plans, reviews or summaries list them]
 #   catalog specs|plans|summaries|reviews|tasks [--match "<terms>"] [--since D] [--before D]
 #       One header line, then one line per document, newest first:
 #         <kind> in <dir>/: <n> documents, newest first[ (match "<terms>")][ (since D)][ (before D)]
 #         <date> · <slug> · <H1, at most 120 B>
 #       Where each kind lives (the *.md regular files directly in it; names starting with "."
-#       and symbolic links left out; a missing directory lists nothing):
+#       and symbolic links left out; a missing directory lists nothing). A kind's directory that
+#       is a symbolic link, or lies under one below the wiki (tasks, summaries in the wiki) or
+#       below the install (specs, plans, summaries elsewhere in it, reviews), is not read: one
+#       stderr line says so and the header shows 0 documents [R1-18 review]. The wiki directory
+#       itself is read physically wherever WIKI_PATH points; an absolute SUMELA_SUMMARIES_DIR too.
 #         specs, plans  docs/second-brain/artifacts/specs/ and .../plans/ of the install read,
 #                       where the brainstorming and writing-plans skills save them
 #         summaries     the session summaries directory (SUMELA_SUMMARIES_DIR, default
@@ -36,13 +42,15 @@
 #              reviewed_at, the first of them that holds one; else "undated"
 #       slug   the file name without .md and without the date (and a review's time) it starts
 #              with: <dir>/<date>-<slug>.md is the file when its name holds the date
-#       H1     the first level-1 heading outside frontmatter, fenced code and HTML comments; else
-#              the frontmatter title; else "(no title)". Control characters print as ?.
+#       H1     the first level-1 heading (ATX or setext) outside frontmatter, fenced code and HTML
+#              comments; else the frontmatter title; else "(no title)". Control characters print
+#              as ? (lib/wiki-lookup.sh).
 #       Order: newest first, then by path (bytes); undated documents last.
 #       --match keeps the documents whose file name, H1 or a frontmatter value matches any of
 #       the terms (lib/wiki-lookup.sh: folded, a word start, any term). --since D keeps the
 #       documents dated D or later, --before D those dated before D (undated ones included);
 #       D is YYYY-MM-DD.
+#       The header shows at most 300 B of the directory and 200 B of the terms ("..." when cut).
 #       At most the catalog budget (16,000 B) in all. When documents remain, the output ends with
 #         [cut: +N older — --before <date>]
 #       where <date> is the date of the last document shown: the same command with
@@ -62,7 +70,7 @@
 _wiki_catalog_kinds="index, specs, plans, summaries, reviews or tasks"
 
 wiki_catalog_main() {
-  local kind cap terms="" query="" since="" before="" seen=" " dir dirkey
+  local kind cap terms="" query="" since="" before="" seen=" " dir dirkey rv shown=""
   [ $# -gt 0 ] || usage_error "catalog takes one of $_wiki_catalog_kinds"
   kind="$1"; shift
   case "$kind" in
@@ -98,13 +106,23 @@ wiki_catalog_main() {
     return 0
   fi
   case "$kind" in
-    specs) dir="$(wiki_lookup_artifacts)/specs" ;;
-    plans) dir="$(wiki_lookup_artifacts)/plans" ;;
-    summaries) dir="$WIKI_SUMMARIES_DIR" ;;
-    reviews) dir="$(wiki_lookup_reviews)" ;;
-    tasks) dir="$WIKI_DIR/_tasks" ;;
+    specs|plans) wiki_lookup_collection dir "$kind" "$WIKI_ROOT" "$(wiki_lookup_artifacts)/$kind" ;;
+    summaries)
+      case "$WIKI_SUMMARIES_DIR/" in
+        "$WIKI_DIR"/*) wiki_lookup_collection dir summaries "$WIKI_DIR" "$WIKI_SUMMARIES_DIR" ;;
+        "$WIKI_ROOT"/*) wiki_lookup_collection dir summaries "$WIKI_ROOT" "$WIKI_SUMMARIES_DIR" ;;
+        *) dir="$WIKI_SUMMARIES_DIR" ;;      # an absolute SUMELA_SUMMARIES_DIR: configured, read where it points
+      esac ;;
+    reviews) rv="$(wiki_lookup_reviews)"; wiki_lookup_collection dir reviews "${rv%%"$WIKI_TAB"*}" "${rv#*"$WIKI_TAB"}"; shown="${rv#*"$WIKI_TAB"}" ;;
+    tasks) wiki_lookup_collection dir tasks "$WIKI_DIR" "$WIKI_DIR/_tasks" ;;
   esac
-  wiki_lookup_md_files "$dir" > "$RT/catalog.files" || internal_error "cannot list $(wiki_safe "$dir")"
+  [ -n "$shown" ] || shown="$dir"
+  if [ -n "$dir" ]; then
+    wiki_lookup_md_files "$dir" > "$RT/catalog.files" || internal_error "cannot list $(wiki_safe "$dir")"
+  else
+    : > "$RT/catalog.files"
+    case "$kind" in specs|plans) shown="$(wiki_lookup_artifacts)/$kind" ;; summaries) shown="$WIKI_SUMMARIES_DIR" ;; tasks) shown="$WIKI_DIR/_tasks" ;; esac
+  fi
   wiki_lookup_fold_file
   WIKI_TERMS="$terms" WIKI_A_fold_file="$WIKI_FOLD_FILE" WIKI_A_root="$WIKI_ROOT/" WIKI_A_list="$RT/catalog.files" LC_ALL=C awk -v kind="$kind" -v since="$since" -v before="$before" \
     'BEGIN { fold_file = ENVIRON["WIKI_A_fold_file"]; root = ENVIRON["WIKI_A_root"]; list = ENVIRON["WIKI_A_list"] }'"$_WIKI_AWK_LOOKUP$_WIKI_AWK_DOC"'
@@ -115,16 +133,17 @@ wiki_catalog_main() {
       split("date session_date created date_created date_updated reviewed_at", DK, " ")
       while ((getline f < list) > 0) {
         b = f; sub(/^.*\//, "", b); stem = b; sub(/\.md$/, "", stem)
-        RD_NR = 0; RD_ERR = 0; doc_reset(); h1 = ""; title = ""; hay = fold(stem); split("", FD)
-        while (rd_next(f)) {
-          doc_line(RD_LINE)
-          if (DOC_KIND == "fm") {
-            if (DOC_FMKEY != "" && !(DOC_FMKEY in FD) && is_date(substr(DOC_FMVAL, 1, 10))) FD[DOC_FMKEY] = substr(DOC_FMVAL, 1, 10)
-            if (DOC_FMKEY == "title" && title == "") title = DOC_FMVAL
-            if (nt && DOC_FMVAL != "") hay = hay "\n" fold(DOC_FMVAL)
-          } else if (DOC_KIND == "heading" && DOC_LEVEL == 1) { h1 = DOC_TEXT; close(f); break }
-        }
+        h1 = ""; title = ""; hay = fold(stem); split("", FD)
+        n = rd_all(f)
         if (RD_ERR) { printf "sumela-wiki: cannot read %s; it is not listed\n", clean(key(f)) > "/dev/stderr"; continue }
+        doc_parse(n)
+        for (i = 1; i <= n; i++) {
+          if (K[i] == "fm") {
+            if (FK[i] != "" && !(FK[i] in FD) && is_date(substr(FV[i], 1, 10))) FD[FK[i]] = substr(FV[i], 1, 10)
+            if (FK[i] == "title" && title == "") title = FV[i]
+            if (nt && FV[i] != "") hay = hay "\n" fold(FV[i])
+          } else if (K[i] == "heading" && LV[i] == 1) { h1 = TX[i]; break }
+        }
         d = name_date(stem); slug = stem
         if (d != "") {
           slug = substr(stem, 11)
@@ -142,25 +161,26 @@ wiki_catalog_main() {
         if (before != "" && d != "" && d >= before) continue
         if (nt) {
           hay = hay "\n" fold(h1); ok = 0
-          n = split(hay, H, "\n")
-          for (i = 1; i <= nt && !ok; i++) for (j = 1; j <= n && !ok; j++) if (term_hit(H[j], T[i])) ok = 1
+          m = split(hay, H, "\n")
+          for (i = 1; i <= nt && !ok; i++) for (j = 1; j <= m && !ok; j++) if (term_hit(H[j], T[i])) ok = 1
           if (!ok) continue
         }
-        printf "%s\t%s\t%s\t%s\n", d, key(f), cut(clean(slug), 120), cut(clean(h1), 120)
+        printf "%s\t%s\t%s\t%s\n", d, clean(key(f)), cut(clean(slug), 120), cut(clean(h1), 120)
       }
       close(list)
     }' > "$RT/catalog.rows" || internal_error "awk failed reading the $kind"
   LC_ALL=C sort -t "$WIKI_TAB" -k1,1r -k2,2 "$RT/catalog.rows" > "$RT/catalog.sorted" || internal_error "sort failed"
-  dirkey="$(wiki_lookup_key "$dir")/"
+  dirkey="$(wiki_lookup_key "$shown")/"
   WIKI_Q="$(printf '%s' "$terms" | LC_ALL=C tr '\n' ' ')" WIKI_A_dir="$dirkey" LC_ALL=C awk -F '\t' -v cap="$cap" -v kind="$kind" \
     -v since="$since" -v before="$before" 'BEGIN { dir = ENVIRON["WIKI_A_dir"] }'"$_WIKI_AWK_LOOKUP"'
     { D[++n] = $1; L[n] = (($1 == "") ? "undated" : $1) " \302\267 " $3 " \302\267 " $4 }
     END {
       n += 0; q = ENVIRON["WIKI_Q"]; sub(/ $/, "", q)
-      head = kind " in " clean(dir) ": " n " document" (n == 1 ? "" : "s") ", newest first"
-      if (q != "") head = head " (match \"" clean(q) "\")"
+      head = kind " in " bound(clean(dir), 300) ": " n " document" (n == 1 ? "" : "s") ", newest first"
+      if (q != "") head = head " (match \"" bound(clean(q), 200) "\")"
       if (since != "") head = head " (since " since ")"
       if (before != "") head = head " (before " before ")"
+      head = cut(head, cap - 1)
       print head; used = length(head) + 1
       k = 0
       while (k < n && used + length(L[k + 1]) + 1 + ((k + 1 < n) ? 120 : 0) <= cap) { k++; used += length(L[k]) + 1 }
@@ -190,7 +210,7 @@ _wiki_catalog_index() {
   local cap="$1" f="$WIKI_DIR/_INDEX.md" sump=""
   wiki_regular_file "$f" || refuse "catalog index: no _INDEX.md in $(wiki_safe "$WIKI_REL") (WIKI_PATH), or it is not a regular file"
   case "$WIKI_SUMMARIES_REL" in "$WIKI_REL"/?*) sump="${WIKI_SUMMARIES_REL#"$WIKI_REL"/}/" ;; esac
-  WIKI_A_f="$f" WIKI_A_sump="$sump" WIKI_A_out="$RT/index.out" LC_ALL=C awk 'BEGIN { f = ENVIRON["WIKI_A_f"]; sump = ENVIRON["WIKI_A_sump"]; out = ENVIRON["WIKI_A_out"] }'"$_WIKI_AWK_LOOKUP"'
+  WIKI_A_f="$f" WIKI_A_sump="$sump" WIKI_A_out="$RT/index.out" LC_ALL=C awk 'BEGIN { f = ENVIRON["WIKI_A_f"]; sump = ENVIRON["WIKI_A_sump"]; out = ENVIRON["WIKI_A_out"] }'"$_WIKI_AWK_LOOKUP$_WIKI_AWK_DOC"'
     function arttarget(t) {
       sub(/#.*/, "", t); sub(/^</, "", t); sub(/>$/, "", t); t = trim(t)
       while (substr(t, 1, 2) == "./") t = substr(t, 3)
@@ -214,17 +234,30 @@ _wiki_catalog_index() {
       }
       return 0
     }
-    BEGIN {
-      RD_NR = 0
-      while (rd_next(f)) {
-        if (skip && RD_LINE ~ /^[ \t]+[^ \t]/) { cut_n++; continue }
-        skip = 0
-        if (per_artifact(RD_LINE) || wiki_artifact(RD_LINE)) { cut_n++; skip = 1; continue }
-        L[++n] = RD_LINE
+    # no_comments(s): s without its inline <!-- ... --> spans (an unclosed one runs to the end)
+    function no_comments(s,   a, t, b) {
+      while ((a = index(s, "<!--")) > 0) {
+        t = substr(s, a + 4); b = index(t, "-->")
+        if (!b) return substr(s, 1, a - 1)
+        s = substr(s, 1, a - 1) " " substr(t, b + 3)
       }
+      return s
+    }
+    BEGIN {
+      n = rd_all(f)
       if (RD_ERR) exit 2
+      doc_parse(n)
+      for (i = 1; i <= n; i++) {
+        if (skip && K[i] == "text" && A[i] ~ /^[ \t]+[^ \t]/) { cut_n++; continue }
+        skip = 0
+        if (K[i] == "text" || K[i] == "heading") {
+          s = no_comments(A[i])
+          if (per_artifact(s) || wiki_artifact(s)) { cut_n++; skip = 1; continue }
+        }
+        L[++m] = A[i]
+      }
       if (cut_n) print "[legacy _INDEX.md: " cut_n " per-artifact line" (cut_n == 1 ? "" : "s") " not shown; catalog specs, plans, reviews or summaries list them]" > out
-      for (i = 1; i <= n; i++) print L[i] > out
+      for (i = 1; i <= m; i++) print L[i] > out
       close(out)
     }' || internal_error "cannot read $(wiki_safe "$WIKI_REL")/_INDEX.md"
   [ -f "$RT/index.out" ] || : > "$RT/index.out"

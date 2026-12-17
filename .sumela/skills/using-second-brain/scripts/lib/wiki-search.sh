@@ -21,11 +21,16 @@
 #       reviews    .sumela/reviews/ of the main checkout (catalog reviews' directory): only
 #                  when --type names it
 #       _team/ (focus files) is never read. Without --type: wiki, tasks, summaries, specs and
-#       plans, and archive with --deep. --type keeps only the named collections.
+#       plans, and archive with --deep. --type keeps only the named collections. The wiki
+#       directory is read physically wherever WIKI_PATH points; a link inside it is never
+#       followed, and a collection directory that is a link, or lies under one (below the wiki
+#       for tasks, archive and summaries in it; below the install for specs, plans, summaries
+#       elsewhere in it and reviews), is not read, with one stderr line each [R1-18 review].
 #   Which lines count, and their weight (spec B.4: x2 for frontmatter, headings, index lines):
 #       x2  a frontmatter value (the text after "key:", or a list item, in the first block
-#           "---" ... "---"); a heading's text (outside fenced code and HTML comments); every
-#           non-blank line of an index file, outside comments (table separators aside)
+#           "---" ... "---"); a heading's text (ATX or setext, outside fenced code and HTML
+#           comments: lib/wiki-lookup.sh); every non-blank line of an index file, outside
+#           comments (table separators aside)
 #       x1  a line of "## Task Decisions" in a task record that starts with "- " (struck ones
 #           too) [RT-16]
 #       x1  with --deep, every other non-blank line: bodies, fenced code, comments
@@ -41,11 +46,17 @@
 #   Output: at most --limit lines (default and maximum: the search budget's lines, 20), one per
 #   document:
 #       <score as units.hundredths> · <path from the install> · <terms it matched, comma-joined> · <first matching line>
-#   The first matching line is the document's own first line that matched, in file order (else
-#   the first index line that counted for it), leading blanks dropped, at most 160 B, control
-#   characters as ? (a TAB as a space). The whole output stays within the search budget
-#   (4,000 B); when documents remain it ends with "[cut: +N more — narrow the terms or add --type]".
-#   With no hit it prints, on stdout:
+#   Struck entries [R1-18 review]: a line whose text (a list marker aside) starts with "~~" is
+#   struck. A document that matched only in struck lines scores half (int(score / 2)) and its
+#   excerpt starts "(struck) ".
+#   The first matching line is the document's own first unstruck line that matched, in file
+#   order, else the first index line that counted for it, else its first struck one; leading
+#   blanks dropped, at most 160 B, control characters as ? (lib/wiki-lookup.sh). At most the
+#   search budget's lines in all, the cut marker included (20: 19 documents and the marker when
+#   more remain) [R1-18 review], and within the search budget (4,000 B); when documents remain
+#   it ends with "[cut: +N more — narrow the terms or add --type]".
+#   With no hit it prints, on stdout (the terms shown at most 200 B each time, "..." when cut,
+#   the whole within the search budget):
 #       no match for "<terms>" in <where it looked>
 #       try: <search ... --deep when not deep> · catalog specs|plans|summaries|reviews|tasks --match "<terms>" · Tier-1b, the session-memory plugin's wiki_pages (when it is installed)
 #
@@ -59,7 +70,7 @@
 _wiki_search_types="wiki tasks summaries specs plans archive reviews"
 
 wiki_search_main() {
-  local query="" terms deep=false limit="" types="" t cap lines art sumd wikikey seen=" " typed
+  local query="" terms deep=false limit="" types="" t cap lines art sumd sdir wikikey seen=" " typed specs plans reviews rv
   while [ $# -gt 0 ]; do
     case "$1" in
       --deep)
@@ -101,12 +112,27 @@ wiki_search_main() {
   wiki_rt
   art="$(wiki_lookup_artifacts)"
   sumd="$WIKI_SUMMARIES_DIR"
+  # Collections that are links (or lie under one) are not read, with one notice each [R1-18 review].
+  case "$types" in *" tasks "*) wiki_lookup_collection t tasks "$WIKI_DIR" "$WIKI_DIR/_tasks" ;; esac
+  case "$types" in *" archive "*) wiki_lookup_collection t archive "$WIKI_DIR" "$WIKI_DIR/archive" ;; esac
+  sdir=""
+  case "$types" in *" summaries "*)
+    case "$sumd/" in
+      "$WIKI_DIR"/*) wiki_lookup_collection t summaries "$WIKI_DIR" "$sumd" ;;
+      "$WIKI_ROOT"/*) wiki_lookup_collection sdir summaries "$WIKI_ROOT" "$sumd" ;;
+      *) sdir="$sumd" ;;
+    esac ;;
+  esac
+  specs="" plans="" reviews=""
+  case "$types" in *" specs "*) wiki_lookup_collection specs specs "$WIKI_ROOT" "$art/specs" ;; esac
+  case "$types" in *" plans "*) wiki_lookup_collection plans plans "$WIKI_ROOT" "$art/plans" ;; esac
+  case "$types" in *" reviews "*) rv="$(wiki_lookup_reviews)"; wiki_lookup_collection reviews reviews "${rv%%"$WIKI_TAB"*}" "${rv#*"$WIKI_TAB"}" ;; esac
   {
     wiki_lookup_md_files "$WIKI_DIR" deep | LC_ALL=C awk '{ print "w\t" $0 }'
-    case "$sumd/" in "$WIKI_DIR"/*) ;; *) wiki_lookup_md_files "$sumd" deep | LC_ALL=C awk '{ print "summaries\t" $0 }' ;; esac
-    wiki_lookup_md_files "$art/specs" | LC_ALL=C awk '{ print "specs\t" $0 }'
-    wiki_lookup_md_files "$art/plans" | LC_ALL=C awk '{ print "plans\t" $0 }'
-    case "$types" in *" reviews "*) wiki_lookup_md_files "$(wiki_lookup_reviews)" | LC_ALL=C awk '{ print "reviews\t" $0 }' ;; esac
+    [ -z "$sdir" ] || wiki_lookup_md_files "$sdir" deep | LC_ALL=C awk '{ print "summaries\t" $0 }'
+    [ -z "$specs" ] || wiki_lookup_md_files "$specs" | LC_ALL=C awk '{ print "specs\t" $0 }'
+    [ -z "$plans" ] || wiki_lookup_md_files "$plans" | LC_ALL=C awk '{ print "plans\t" $0 }'
+    [ -z "$reviews" ] || wiki_lookup_md_files "$reviews" | LC_ALL=C awk '{ print "reviews\t" $0 }'
   } > "$RT/search.files" || internal_error "cannot list the documents to search"
   wikikey="$(wiki_lookup_key "$WIKI_DIR")"
   wiki_lookup_fold_file
@@ -147,14 +173,19 @@ wiki_search_main() {
       }
       return self
     }
-    function hit(u, m, line, idx,   i, f, any, H) {
+    # struck(L): an entry struck through: its text (a list marker aside) starts with ~~
+    function struck(L,   t) { t = trim(L); sub(/^[-*+][ \t]+/, "", t); return substr(t, 1, 2) == "~~" }
+    function hit(u, m, line, idx,   i, f, any, H, st) {
       f = fold(FOLDME); any = 0
       for (i = 1; i <= nt; i++) if (term_hit(f, T[i])) { H[i] = 1; any = 1 }
       if (!any) return
       if (idx) u = target(line, u)
       for (i = 1; i <= nt; i++) if ((i in H) && BEST[u, i] < m) BEST[u, i] = m
       HIT[u] = 1
-      if (!idx && !(u in OWN)) OWN[u] = line
+      st = !idx && struck(line)
+      if (!st) LIVE[u] = 1
+      if (st && !(u in STRK)) STRK[u] = line
+      if (!idx && !st && !(u in OWN)) OWN[u] = line
       if (idx && !(u in IDXL)) IDXL[u] = line
     }
     BEGIN {
@@ -184,29 +215,31 @@ wiki_search_main() {
       for (fi = 1; fi <= nf; fi++) {
         p = F[fi]; k = key(p); cls = FC[fi]
         stem = p; sub(/^.*\//, "", stem); sub(/\.md$/, "", stem)
-        RD_NR = 0; RD_ERR = 0; doc_reset(); sec = ""; split("", FD)
-        while (rd_next(p)) {
-          L = RD_LINE; doc_line(L)
-          if (DOC_KIND == "fm-open" || DOC_KIND == "fm-close" || DOC_KIND == "blank") continue
-          if (DOC_KIND == "fm") {
-            if (DOC_FMKEY != "" && !(DOC_FMKEY in FD) && is_date(substr(DOC_FMVAL, 1, 10))) FD[DOC_FMKEY] = substr(DOC_FMVAL, 1, 10)
-            if (DOC_FMVAL != "") { FOLDME = DOC_FMVAL; hit(k, 2, L, 0) }
+        sec = ""; split("", FD)
+        n = rd_all(p)
+        if (RD_ERR) printf "sumela-wiki: cannot read %s; it is not searched\n", clean(k) > "/dev/stderr"
+        doc_parse(n)
+        for (li = 1; li <= n; li++) {
+          L = A[li]; kd = K[li]
+          if (kd == "fm-open" || kd == "fm-close" || kd == "blank" || kd == "setext") continue
+          if (kd == "fm") {
+            if (FK[li] != "" && !(FK[li] in FD) && is_date(substr(FV[li], 1, 10))) FD[FK[li]] = substr(FV[li], 1, 10)
+            if (FV[li] != "") { FOLDME = FV[li]; hit(k, 2, L, 0) }
             continue
           }
           if (cls == "index") {
-            if (DOC_KIND == "comment" || L ~ /^[ \t|:-]+$/) continue
+            if (kd == "comment" || L ~ /^[ \t|:-]+$/) continue
             FOLDME = L; hit(k, 2, L, 1)
             continue
           }
-          if (DOC_KIND == "heading") {
-            if (DOC_LEVEL == 2) sec = DOC_TEXT
-            FOLDME = DOC_TEXT; hit(k, 2, L, 0)
+          if (kd == "heading") {
+            if (LV[li] == 2) sec = TX[li]
+            FOLDME = TX[li]; hit(k, 2, L, 0)
             continue
           }
           if (cls == "task" && sec == "Task Decisions" && substr(L, 1, 2) == "- ") { FOLDME = L; hit(k, 1, L, 0); continue }
           if (deep == "true") { FOLDME = L; hit(k, 1, L, 0) }
         }
-        if (RD_ERR) printf "sumela-wiki: cannot read %s; it is not searched\n", clean(k) > "/dev/stderr"
         d = name_date(stem)
         if (d == "") for (i = 1; i <= 6; i++) if (DK[i] in FD) { d = FD[DK[i]]; break }
         DATE[k] = d
@@ -216,32 +249,37 @@ wiki_search_main() {
       for (u in HIT) {
         s = 0; tl = ""
         for (i = 1; i <= nt; i++) if (BEST[u, i] > 0) { s += W[i] * BEST[u, i]; tl = tl (tl == "" ? "" : ",") T[i] }
-        line = (u in OWN) ? OWN[u] : IDXL[u]
+        if (u in OWN) line = OWN[u]
+        else if (u in IDXL) line = IDXL[u]
+        else line = STRK[u]
         sub(/^[ \t]+/, "", line)
+        if (!(u in LIVE)) { s = int(s / 2); line = "(struck) " line }
         printf "%d\t%s\t%s\t%s\t%s\n", s, DATE[u], clean(u), clean(tl), cut(clean(line), 160)
       }
     }' > "$RT/search.rows" || internal_error "awk failed searching"
   LC_ALL=C sort -t "$WIKI_TAB" -k1,1nr -k2,2r -k3,3 "$RT/search.rows" > "$RT/search.sorted" || internal_error "sort failed"
   typed=no
   case "$seen" in *" --type "*) typed=yes ;; esac
-  WIKI_Q="$(printf '%s' "$terms" | LC_ALL=C tr '\n' ' ')" LC_ALL=C awk -F '\t' -v cap="$cap" -v limit="$limit" -v deep="$deep" \
+  WIKI_Q="$(printf '%s' "$terms" | LC_ALL=C tr '\n' ' ')" LC_ALL=C awk -F '\t' -v cap="$cap" -v limit="$limit" -v lines="$lines" -v deep="$deep" \
     -v types="$types" -v typed="$typed" "$_WIKI_AWK_LOOKUP"'
     function mark(r) { return "[cut: +" r " more \342\200\224 narrow the terms or add --type]\n" }
     { L[++n] = sprintf("%d.%02d", int($1 / 100), $1 % 100) " \302\267 " $3 " \302\267 " $4 " \302\267 " $5 "\n" }
     END {
-      q = ENVIRON["WIKI_Q"]; sub(/ $/, "", q); q = clean(q)
+      q = ENVIRON["WIKI_Q"]; sub(/ $/, "", q); q = bound(clean(q), 200)
       if (n == 0) {
         w = (deep == "true") ? "any line" : "frontmatter, headings, index lines and task decisions"
         t = types; sub(/^ /, "", t); sub(/ $/, "", t); gsub(/ /, ", ", t)
         if (typed == "yes") w = w " of " t
-        print "no match for \"" q "\" in " w
+        o = "no match for \"" q "\" in " w "\n"
         s = "try: "
         if (deep != "true") s = s "search \"" q "\" --deep \302\267 "
-        print s "catalog specs|plans|summaries|reviews|tasks --match \"" q "\" \302\267 Tier-1b, the session-memory plugin\047s wiki_pages (when it is installed)"
+        o = o s "catalog specs|plans|summaries|reviews|tasks --match \"" q "\" \302\267 Tier-1b, the session-memory plugin\047s wiki_pages (when it is installed)\n"
+        printf "%s", cut(o, cap)
         exit
       }
       used = 0; k = 0
-      while (k < n && k < limit && used + length(L[k + 1]) + ((k + 1 < n) ? length(mark(n - k - 1)) : 0) <= cap) { k++; used += length(L[k]) }
+      # At most limit results; with the marker, at most lines lines in all.
+      while (k < n && k < limit && (k + 1 == n || k + 2 <= lines) && used + length(L[k + 1]) + ((k + 1 < n) ? length(mark(n - k - 1)) : 0) <= cap) { k++; used += length(L[k]) }
       for (i = 1; i <= k; i++) printf "%s", L[i]
       if (k < n) printf "%s", cut(mark(n - k), cap - used)
     }' "$RT/search.sorted" || internal_error "awk failed printing the matches"

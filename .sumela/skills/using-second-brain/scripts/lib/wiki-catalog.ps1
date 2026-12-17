@@ -39,43 +39,51 @@ function Invoke-WikiCatalog([string[]]$Arguments) {
     }
     $cap = [int](Get-WikiBudget 'wiki-output' 'catalog')
     if ([string]::Equals($kind, 'index', [StringComparison]::Ordinal)) { Show-WikiCatalogIndex $cap; return 0 }
+    # A collection that is a link (or lies under one) is not read, with one notice [R1-18 review].
+    $rootDir = (Get-WikiLookupSlash $script:WikiRoot).TrimEnd('/')
+    $wikiDir = (Get-WikiLookupSlash $script:WikiDir).TrimEnd('/')
     switch -CaseSensitive ($kind) {
-        'specs' { $dir = (Get-WikiLookupArtifacts) + '/specs' }
-        'plans' { $dir = (Get-WikiLookupArtifacts) + '/plans' }
-        'summaries' { $dir = Get-WikiLookupSlash $script:WikiSummariesDir }
-        'reviews' { $dir = Get-WikiLookupReviews }
-        'tasks' { $dir = (Get-WikiLookupSlash $script:WikiDir) + '/_tasks' }
+        'summaries' {
+            $shown = (Get-WikiLookupSlash $script:WikiSummariesDir).TrimEnd('/')
+            if (($shown + '/').StartsWith($wikiDir + '/', [StringComparison]::Ordinal)) { $dir = Get-WikiLookupCollection 'summaries' $wikiDir $shown }
+            elseif (($shown + '/').StartsWith($rootDir + '/', [StringComparison]::Ordinal)) { $dir = Get-WikiLookupCollection 'summaries' $rootDir $shown }
+            else { $dir = $shown }
+        }
+        'reviews' { $rv = Get-WikiLookupReviews; $shown = $rv[1]; $dir = Get-WikiLookupCollection 'reviews' $rv[0] $rv[1] }
+        'tasks' { $shown = $wikiDir + '/_tasks'; $dir = Get-WikiLookupCollection 'tasks' $wikiDir $shown }
+        default { $shown = (Get-WikiLookupArtifacts) + '/' + $kind; $dir = Get-WikiLookupCollection $kind $rootDir $shown }
     }
     Initialize-WikiLookupFold
-    $files = Get-WikiLookupMdFiles $dir
+    [string[]]$files = @()
+    if ($dir.Length -gt 0) { $files = Get-WikiLookupMdFiles $dir }
     $dateKeys = @('date', 'session_date', 'created', 'date_created', 'date_updated', 'reviewed_at')
     $rows = [System.Collections.Generic.List[object]]::new()
     $sortKeys = [System.Collections.Generic.List[string]]::new()
-    $doc = [WikiDoc]::new()
     $fd = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
     $hay = [System.Collections.Generic.List[string]]::new()
     $root = (Get-WikiLookupSlash $script:WikiRoot).TrimEnd('/') + '/'
     foreach ($f in $files) {
-        $stem = $f.Substring($f.LastIndexOf('/') + 1)
+        $stem = $f.Substring($f.LastIndexOf([char]47) + 1)
         $stem = $stem.Substring(0, $stem.Length - 3)
         $r = [WikiLookup]::ReadLines($f)
         if (-not $r.Ok) { Write-WikiErrRaw ('sumela-wiki: cannot read ' + [WikiLookup]::Clean((Get-WikiLookupKey $f)) + '; it is not listed'); continue }
-        $doc.Reset()
+        $pp = [WikiParse]::Parse($r.L)
         $h1 = ''; $title = ''
         $fd.Clear(); $hay.Clear()
         $hay.Add([WikiLookup]::FoldText($stem))
         $gotTitle = $false
-        foreach ($line in $r.L) {
-            $doc.Line($line)
-            if ([string]::Equals($doc.Kind, 'fm', [StringComparison]::Ordinal)) {
-                if (($doc.FmKey.Length -gt 0) -and -not $fd.ContainsKey($doc.FmKey)) {
-                    $v10 = $doc.FmVal
+        for ($i = 0; $i -lt $r.L.Length; $i++) {
+            $kd = $pp.K[$i]
+            if ([string]::Equals($kd, 'fm', [StringComparison]::Ordinal)) {
+                $fk = $pp.Fk[$i]; $fv = $pp.Fv[$i]
+                if (($fk.Length -gt 0) -and -not $fd.ContainsKey($fk)) {
+                    $v10 = $fv
                     if ($v10.Length -gt 10) { $v10 = $v10.Substring(0, 10) }
-                    if ([WikiLookup]::IsDate($v10)) { $fd[$doc.FmKey] = $v10 }
+                    if ([WikiLookup]::IsDate($v10)) { $fd[$fk] = $v10 }
                 }
-                if ([string]::Equals($doc.FmKey, 'title', [StringComparison]::Ordinal) -and -not $gotTitle -and ($doc.FmVal.Length -gt 0)) { $title = $doc.FmVal; $gotTitle = $true }
-                if (($terms.Length -gt 0) -and ($doc.FmVal.Length -gt 0)) { $hay.Add([WikiLookup]::FoldText($doc.FmVal)) }
-            } elseif ([string]::Equals($doc.Kind, 'heading', [StringComparison]::Ordinal) -and ($doc.Level -eq 1)) { $h1 = $doc.Text; break }
+                if ([string]::Equals($fk, 'title', [StringComparison]::Ordinal) -and -not $gotTitle -and ($fv.Length -gt 0)) { $title = $fv; $gotTitle = $true }
+                if (($terms.Length -gt 0) -and ($fv.Length -gt 0)) { $hay.Add([WikiLookup]::FoldText($fv)) }
+            } elseif ([string]::Equals($kd, 'heading', [StringComparison]::Ordinal) -and ($pp.Lv[$i] -eq 1)) { $h1 = $pp.Tx[$i]; break }
         }
         $d = [WikiLookup]::NameDate($stem)
         $slug = $stem
@@ -110,7 +118,7 @@ function Invoke-WikiCatalog([string[]]$Arguments) {
         $key = $f
         if ($f.StartsWith($root, [StringComparison]::Ordinal)) { $key = $f.Substring($root.Length) }
         $rows.Add([pscustomobject]@{ D = $d; Slug = [WikiLookup]::Cut([WikiLookup]::Clean($slug), 120); H1 = [WikiLookup]::Cut([WikiLookup]::Clean($h1), 120) })
-        $sortKeys.Add([WikiLookup]::DescDate($d) + [char]1 + [WikiLookup]::ByteKey($key))
+        $sortKeys.Add([WikiLookup]::DescDate($d) + [char]1 + [WikiLookup]::ByteKey([WikiLookup]::Clean($key)))
     }
     # Newest first, then by path (bytes): sort -t TAB -k1,1r -k2,2 in the bash twin.
     $arr = $rows.ToArray()
@@ -118,12 +126,13 @@ function Invoke-WikiCatalog([string[]]$Arguments) {
     $mid = ' ' + [char]0x00B7 + ' '
     $em = [string][char]0x2014
     $n = $arr.Length
-    $head = $kind + ' in ' + [WikiLookup]::Clean((Get-WikiLookupKey $dir) + '/') + ': ' + $n + ' document'
+    $head = $kind + ' in ' + [WikiLookup]::Bound([WikiLookup]::Clean((Get-WikiLookupKey $shown) + '/'), 300) + ': ' + $n + ' document'
     if ($n -ne 1) { $head += 's' }
     $head += ', newest first'
-    if ($terms.Length -gt 0) { $head += ' (match "' + [WikiLookup]::Clean([string]::Join(' ', $terms)) + '")' }
+    if ($terms.Length -gt 0) { $head += ' (match "' + [WikiLookup]::Bound([WikiLookup]::Clean([string]::Join(' ', $terms)), 200) + '")' }
     if ($since.Length -gt 0) { $head += ' (since ' + $since + ')' }
     if ($before.Length -gt 0) { $head += ' (before ' + $before + ')' }
+    $head = [WikiLookup]::Cut($head, $cap - 1)
     $sb = New-Object System.Text.StringBuilder
     [void]$sb.Append($head).Append([char]10)
     $used = [WikiLookup]::Bytes($head) + 1
@@ -170,7 +179,7 @@ function Invoke-WikiCatalog([string[]]$Arguments) {
 }
 
 function Test-WikiCatalogArtTarget([string]$t, [string]$sump) {
-    $h = $t.IndexOf('#')
+    $h = $t.IndexOf([char]35)
     if ($h -ge 0) { $t = $t.Substring(0, $h) }
     if ($t.StartsWith('<', [StringComparison]::Ordinal)) { $t = $t.Substring(1) }
     if ($t.EndsWith('>', [StringComparison]::Ordinal)) { $t = $t.Substring(0, $t.Length - 1) }
@@ -186,7 +195,7 @@ function Test-WikiCatalogPerArtifact([string]$s, [string]$sump) {
         $i = $u.IndexOf('](', [StringComparison]::Ordinal)
         if ($i -lt 0) { break }
         $u = $u.Substring($i + 2)
-        $j = $u.IndexOf(')')
+        $j = $u.IndexOf([char]41)
         if ($j -lt 0) { break }
         if (Test-WikiCatalogArtTarget $u.Substring(0, $j) $sump) { return $true }
         $u = $u.Substring($j + 1)
@@ -208,6 +217,19 @@ function Test-WikiCatalogPerArtifact([string]$s, [string]$sump) {
     return $false
 }
 
+function Remove-WikiCatalogComments([string]$s) {
+    # The line without its inline <!-- ... --> spans (an unclosed one runs to the end).
+    while ($true) {
+        $a = $s.IndexOf('<!--', [StringComparison]::Ordinal)
+        if ($a -lt 0) { return $s }
+        $t = $s.Substring($a + 4)
+        $b = $t.IndexOf('-->', [StringComparison]::Ordinal)
+        if ($b -lt 0) { return $s.Substring(0, $a) }
+        $s = $s.Substring(0, $a) + ' ' + $t.Substring($b + 3)
+    }
+    return $s
+}
+
 function Show-WikiCatalogIndex([int]$Cap) {
     $f = (Get-WikiLookupSlash $script:WikiDir) + '/_INDEX.md'
     if (-not (Test-WikiRegularFile $f)) { Exit-WikiRefuse ('catalog index: no _INDEX.md in ' + (ConvertTo-WikiSafe $script:WikiRel) + ' (WIKI_PATH), or it is not a regular file') }
@@ -217,13 +239,18 @@ function Show-WikiCatalogIndex([int]$Cap) {
     }
     $r = [WikiLookup]::ReadLines($f)
     if (-not $r.Ok) { Exit-WikiInternal ('cannot read ' + (ConvertTo-WikiSafe $script:WikiRel) + '/_INDEX.md') }
+    $pp = [WikiParse]::Parse($r.L)
     $keep = New-Object System.Collections.Generic.List[string]
     $cut = 0
     $skip = $false
-    foreach ($line in $r.L) {
-        if ($skip -and [regex]::IsMatch($line, '\A[ \t]+[^ \t]')) { $cut++; continue }
+    for ($i = 0; $i -lt $r.L.Length; $i++) {
+        $line = $r.L[$i]; $kd = $pp.K[$i]
+        if ($skip -and [string]::Equals($kd, 'text', [StringComparison]::Ordinal) -and [regex]::IsMatch($line, '\A[ \t]+[^ \t]')) { $cut++; continue }
         $skip = $false
-        if (Test-WikiCatalogPerArtifact $line $sump) { $cut++; $skip = $true; continue }
+        # A link in an HTML comment is no per-artifact line [R1-18 review].
+        if ([string]::Equals($kd, 'text', [StringComparison]::Ordinal) -or [string]::Equals($kd, 'heading', [StringComparison]::Ordinal)) {
+            if (Test-WikiCatalogPerArtifact (Remove-WikiCatalogComments $line) $sump) { $cut++; $skip = $true; continue }
+        }
         $keep.Add($line)
     }
     $sb = New-Object System.Text.StringBuilder

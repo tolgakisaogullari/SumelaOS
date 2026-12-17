@@ -1,7 +1,7 @@
 # lib/wiki-lookup.ps1 - what the read-only lookups share (R1-18), twin of lib/wiki-lookup.sh, which
-# documents the folding, the terms, the dates and the line structure in full. Dot-sourced at the
-# top level of lib/wiki-catalog.ps1, lib/wiki-search.ps1 and lib/wiki-entry.ps1 (never inside a
-# function). Loading it defines two classes and a few functions; it runs nothing.
+# documents the folding, the terms, the dates, reading a file and the line structure in full.
+# Dot-sourced at the top level of lib/wiki-catalog.ps1, lib/wiki-search.ps1 and lib/wiki-entry.ps1
+# (never inside a function). Loading it defines classes and a few functions; it runs nothing.
 #
 # The per-line work lives in classes: a PowerShell function call costs tens of microseconds, a
 # static method a few, and a 512 KB register has ten thousand lines. Every comparison is ordinal
@@ -12,20 +12,26 @@
 # reads a script without a BOM as ANSI.
 #
 #   [WikiLookup]::LoadFold(<fold-latin.tsv>), ::FoldText(s), ::Hit(folded, term), ::Terms(query),
-#   ::IsDate(s), ::NameDate(stem), ::Clean(s), ::Trim(s), ::Cut(s, maxBytes), ::Bytes(s),
-#   ::AsciiLower(s), ::CompareUtf8(a, b), ::ByteKey(s), ::DescDate(d) (ordinal sort keys),
-#   ::ReadLines(path) -> [WikiLines] (L: the lines, CRs and
-#   a leading BOM dropped; Off: 1 when a first line holding only the BOM was skipped, so line i
-#   (0-based) is physical line i + 1 + Off; Ok: $false when the file cannot be read)
-#   [WikiDoc]: Reset(), Line(<line>) -> sets Kind (fm-open fm-close fm fence comment heading blank
-#   text), FmKey, FmVal, Level, Text (wiki-lookup.sh _WIKI_AWK_DOC)
+#   ::IsDate(s), ::NameDate(stem), ::Clean(s), ::Trim(s), ::Trim3(s), ::Cut(s, maxBytes),
+#   ::Bound(s, maxBytes), ::Bytes(s), ::AsciiLower(s), ::CompareUtf8(a, b), ::ByteKey(s),
+#   ::DescDate(d) (ordinal sort keys), ::ReadLines(path) -> [WikiLines] (L: the lines, CRs and a
+#   leading BOM dropped, each cut at its first NUL; Off: 1 when a first line holding only the BOM
+#   was skipped, so line i (0-based) is physical line i + 1 + Off; Ok: $false when the file
+#   cannot be read)
+#   [WikiParse]::Parse(<lines>) -> K (fm-open fm-close fm fence comment heading setext blank
+#   text), Lv, Tx, Fk, Fv, one per line (wiki-lookup.sh doc_parse, the recall re-parse included)
 #   [WikiSearchState]: search's state (lib/wiki-search.ps1); [WikiEntryParse]: entry's parser
 #   (lib/wiki-entry.ps1). Every class lives here: PowerShell resolves the types a class names when
 #   it parses the file that holds it, before any dot-source in that file has run.
 #   Get-WikiLookupTerms <query>      the terms ([string[]], empty when none)
 #   Initialize-WikiLookupFold        loads the fold table once; an internal error when it is missing
-#   Get-WikiLookupMdFiles <dir> [-Deep]   wiki_lookup_md_files (paths with /, sorted by UTF-8 bytes)
-#   Get-WikiLookupKey <path>, Get-WikiLookupArtifacts, Get-WikiLookupReviews, Get-WikiLookupSlash <path>
+#   Get-WikiLookupMdFiles <dir> [-Deep]   wiki_lookup_md_files (paths with /, sorted by UTF-8 bytes;
+#                                    <dir> read physically, printed as given; links, names starting
+#                                    with "." and anything but a regular file left out)
+#   Get-WikiLookupCollection <name> <base> <dir>   wiki_lookup_collection: <dir>, or '' after the
+#                                    notice when it (or a directory between <base> and it) is a link
+#   Get-WikiLookupKey <path>, Get-WikiLookupArtifacts, Get-WikiLookupReviews (@(<base>, <dir>)),
+#   Get-WikiLookupSlash <path>
 
 class WikiLines {
     [string[]]$L
@@ -38,7 +44,7 @@ class WikiLookup {
     static [System.Collections.Generic.Dictionary[string, string]]$Fold = $null
     static [regex]$NonAscii = [regex]::new('[^\x00-\x7F]')
     static [regex]$NonAsciiRun = [regex]::new('([^\x00-\x7F]+)')
-    static [regex]$Control = [regex]::new('[\x01-\x1F\x7F]')
+    static [regex]$Control = [regex]::new('[\x01-\x1F\x7F-\x9F]')
     static [System.Text.UTF8Encoding]$Utf8 = [System.Text.UTF8Encoding]::new($false)
     static [char[]]$Blank = [char[]]@([char]32, [char]9)
 
@@ -68,16 +74,29 @@ class WikiLookup {
         return $sb.ToString()
     }
 
+    # What one non-ASCII character folds to (wiki-lookup.sh fold_of): the table, a combining mark
+    # to nothing, a Unicode space or punctuation mark to a space, anything else to itself.
+    static [string] FoldChar([char]$ch) {
+        [string]$v = $null
+        if ([WikiLookup]::Fold.TryGetValue([string]$ch, [ref]$v)) { return $v }
+        $c = [int]$ch
+        if (($c -ge 0xA0) -and ($c -le 0xBF)) { if (($c -eq 0xAA) -or ($c -eq 0xB5) -or ($c -eq 0xBA)) { return [string]$ch }; return ' ' }
+        if (($c -ge 0x300) -and ($c -le 0x36F)) { return '' }
+        if (($c -ge 0x2000) -and ($c -le 0x206F)) { return ' ' }
+        if (($c -ge 0x3000) -and ($c -le 0x303F)) {
+            if ((($c -ge 0x3005) -and ($c -le 0x3007)) -or (($c -ge 0x3021) -and ($c -le 0x3029)) -or (($c -ge 0x3031) -and ($c -le 0x3035)) -or (($c -ge 0x3038) -and ($c -le 0x303C))) { return [string]$ch }
+            return ' '
+        }
+        return [string]$ch
+    }
+
     static [string] FoldText([string]$s) {
         if (-not [WikiLookup]::NonAscii.IsMatch($s)) { return $s.ToLowerInvariant() }
         $parts = [WikiLookup]::NonAsciiRun.Split($s)
         $sb = [System.Text.StringBuilder]::new()
-        [string]$v = $null
         for ($i = 0; $i -lt $parts.Length; $i++) {
             if (($i % 2) -eq 0) { [void]$sb.Append($parts[$i].ToLowerInvariant()); continue }
-            foreach ($ch in $parts[$i].ToCharArray()) {
-                if ([WikiLookup]::Fold.TryGetValue([string]$ch, [ref]$v)) { [void]$sb.Append($v) } else { [void]$sb.Append($ch) }
-            }
+            foreach ($ch in $parts[$i].ToCharArray()) { [void]$sb.Append([WikiLookup]::FoldChar($ch)) }
         }
         return $sb.ToString()
     }
@@ -140,6 +159,7 @@ class WikiLookup {
         return ''
     }
 
+    # A TAB as a space; every other C0 control, DEL and every C1 control (U+0080-U+009F) as ?.
     static [string] Clean([string]$s) {
         if (-not [WikiLookup]::Control.IsMatch($s)) { return $s }
         $s = $s.Replace([string][char]9, ' ')
@@ -147,6 +167,12 @@ class WikiLookup {
     }
 
     static [string] Trim([string]$s) { return $s.Trim([WikiLookup]::Blank) }
+
+    static [string] Trim3([string]$L) {
+        $k = 0
+        while (($k -lt 3) -and ($k -lt $L.Length) -and ($L[$k] -eq [char]32)) { $k++ }
+        return $L.Substring($k)
+    }
 
     static [int] Bytes([string]$s) { return [WikiLookup]::Utf8.GetByteCount($s) }
 
@@ -164,6 +190,12 @@ class WikiLookup {
             if (($lim - $i + 1) -lt $need) { $n = $i - 1 }
         }
         return [WikiLookup]::Utf8.GetString($b, 0, $n)
+    }
+
+    static [string] Bound([string]$s, [int]$lim) {
+        $t = [WikiLookup]::Cut($s, $lim)
+        if ([string]::Equals($t, $s, [StringComparison]::Ordinal)) { return $s }
+        return $t + '...'
     }
 
     static [int] CompareUtf8([string]$a, [string]$b) {
@@ -199,6 +231,10 @@ class WikiLookup {
         $parts = $text.Split([char]10)
         $n = $parts.Length
         if ($text.EndsWith([string][char]10, [StringComparison]::Ordinal)) { $n-- }
+        for ($i = 0; $i -lt $n; $i++) {
+            $z = $parts[$i].IndexOf([char]0)
+            if ($z -ge 0) { $parts[$i] = $parts[$i].Substring(0, $z) }
+        }
         $start = 0
         $off = 0
         if (($n -gt 0) -and $parts[0].StartsWith([string][char]0xFEFF, [StringComparison]::Ordinal)) {
@@ -215,79 +251,120 @@ class WikiLookup {
     }
 }
 
-class WikiDoc {
-    [int]$N = 0
-    [bool]$Fm = $false
-    [string]$Fence = ''
-    [bool]$Comment = $false
-    [string]$Kind = ''
-    [string]$FmKey = ''
-    [string]$FmVal = ''
-    [int]$Level = 0
-    [string]$Text = ''
+# The line structure (wiki-lookup.sh _WIKI_AWK_DOC, doc_parse), 0-based: frontmatter, fences,
+# comment blocks opened only at a line start, ATX and setext headings, and the recall re-parse
+# when the file ends inside an unclosed frontmatter, comment or fence.
+class WikiParse {
+    [string[]]$K
+    [int[]]$Lv
+    [string[]]$Tx
+    [string[]]$Fk
+    [string[]]$Fv
     static [regex]$FmKeyRx = [regex]::new('\A[A-Za-z_][A-Za-z0-9_-]*:')
     static [regex]$FmItemRx = [regex]::new('\A[ \t]*- ')
-    static [regex]$HeadRx = [regex]::new('\A#+[ \t]')
     static [regex]$CloseHashRx = [regex]::new('[ \t]+#+\z')
+    static [regex]$UnderRx = [regex]::new('\A(=+|-+)\z')
+    static [regex]$NotTextRx = [regex]::new('\A([-*+]|[0-9]+[.)])([ \t]|\z)')
 
-    [void] Reset() { $this.N = 0; $this.Fm = $false; $this.Fence = ''; $this.Comment = $false }
-
-    static [string] Trim3([string]$L) {
-        $k = 0
-        while (($k -lt 3) -and ($k -lt $L.Length) -and ($L[$k] -eq [char]32)) { $k++ }
-        return $L.Substring($k)
+    static [bool] SetextUnder([string]$s) { return [WikiParse]::UnderRx.IsMatch([WikiLookup]::Trim3($s).TrimEnd([WikiLookup]::Blank)) }
+    static [bool] SetextText([string]$s) {
+        if ($s.Trim([WikiLookup]::Blank).Length -eq 0) { return $false }
+        $t = [WikiLookup]::Trim3($s)
+        if ($t.StartsWith(' ', [StringComparison]::Ordinal) -or $t.StartsWith([string][char]9, [StringComparison]::Ordinal)) { return $false }
+        if ([WikiParse]::NotTextRx.IsMatch($t) -or $t.StartsWith('|', [StringComparison]::Ordinal) -or $t.StartsWith('>', [StringComparison]::Ordinal)) { return $false }
+        return $true
     }
 
-    [void] Line([string]$L) {
-        $this.N++
-        $this.FmKey = ''; $this.FmVal = ''; $this.Level = 0; $this.Text = ''
-        if (($this.N -eq 1) -and [string]::Equals($L, '---', [StringComparison]::Ordinal)) { $this.Fm = $true; $this.Kind = 'fm-open'; return }
-        if ($this.Fm) {
-            if ([string]::Equals($L, '---', [StringComparison]::Ordinal) -or [string]::Equals($L, '...', [StringComparison]::Ordinal)) { $this.Fm = $false; $this.Kind = 'fm-close'; return }
-            $this.Kind = 'fm'
-            $m = [WikiDoc]::FmKeyRx.Match($L)
-            if ($m.Success) { $this.FmKey = $L.Substring(0, $m.Length - 1); $this.FmVal = [WikiLookup]::Trim($L.Substring($m.Length)) }
-            else {
-                $m = [WikiDoc]::FmItemRx.Match($L)
-                if ($m.Success) { $this.FmVal = [WikiLookup]::Trim($L.Substring($m.Length)) }
+    static [WikiParse] Parse([string[]]$A) {
+        $p = [WikiParse]::new()
+        $n = $A.Length
+        $p.K = [string[]]::new($n); $p.Lv = [int[]]::new($n); $p.Tx = [string[]]::new($n); $p.Fk = [string[]]::new($n); $p.Fv = [string[]]::new($n)
+        $noopen = [System.Collections.Generic.HashSet[int]]::new()
+        for ($pass = 1; $pass -le 200; $pass++) {
+            $u = $p.Pass($A, $noopen)
+            if ($u -lt 0) { break }
+            [void]$noopen.Add($u)
+        }
+        return $p
+    }
+
+    # One pass; returns the index of an unclosed opener (-1 when everything closed).
+    [int] Pass([string[]]$A, [System.Collections.Generic.HashSet[int]]$noopen) {
+        $n = $A.Length
+        $fm = $false; $fence = ''; $com = $false; $fopen = -1; $copen = -1
+        for ($i = 0; $i -lt $n; $i++) {
+            $L = $A[$i]
+            $this.Lv[$i] = 0; $this.Tx[$i] = ''; $this.Fk[$i] = ''; $this.Fv[$i] = ''
+            if (($i -eq 0) -and [string]::Equals($L, '---', [StringComparison]::Ordinal) -and -not $noopen.Contains(0)) { $fm = $true; $this.K[$i] = 'fm-open'; continue }
+            if ($fm) {
+                if ([string]::Equals($L, '---', [StringComparison]::Ordinal) -or [string]::Equals($L, '...', [StringComparison]::Ordinal)) { $fm = $false; $this.K[$i] = 'fm-close'; continue }
+                $this.K[$i] = 'fm'
+                $m = [WikiParse]::FmKeyRx.Match($L)
+                if ($m.Success) { $this.Fk[$i] = $L.Substring(0, $m.Length - 1); $this.Fv[$i] = [WikiLookup]::Trim($L.Substring($m.Length)) }
+                else {
+                    $m = [WikiParse]::FmItemRx.Match($L)
+                    if ($m.Success) { $this.Fv[$i] = [WikiLookup]::Trim($L.Substring($m.Length)) }
+                }
+                continue
             }
-            return
+            if ($fence.Length -gt 0) {
+                $this.K[$i] = 'fence'
+                if ([WikiLookup]::Trim3($L).StartsWith($fence, [StringComparison]::Ordinal)) { $fence = '' }
+                continue
+            }
+            if ($com) {
+                $this.K[$i] = 'comment'
+                if ($L.IndexOf('-->', [StringComparison]::Ordinal) -ge 0) { $com = $false }
+                continue
+            }
+            $t3 = [WikiLookup]::Trim3($L)
+            if (($t3.StartsWith('```', [StringComparison]::Ordinal) -or $t3.StartsWith('~~~', [StringComparison]::Ordinal)) -and -not $noopen.Contains($i)) {
+                $fence = $t3.Substring(0, 3); $fopen = $i; $this.K[$i] = 'fence'; continue
+            }
+            if ($t3.StartsWith('<!--', [StringComparison]::Ordinal)) {
+                $this.K[$i] = 'comment'
+                if ($t3.IndexOf('-->', 4, [StringComparison]::Ordinal) -lt 0) {
+                    if ($noopen.Contains($i)) { $this.K[$i] = 'text' } else { $com = $true; $copen = $i }
+                }
+                continue
+            }
+            $hl = 0
+            while (($hl -lt $t3.Length) -and ($t3[$hl] -eq [char]35)) { $hl++ }
+            if (($hl -ge 1) -and ($hl -le 6) -and (($hl -eq $t3.Length) -or ($t3[$hl] -eq [char]32) -or ($t3[$hl] -eq [char]9))) {
+                $this.K[$i] = 'heading'; $this.Lv[$i] = $hl
+                $this.Tx[$i] = [WikiParse]::CloseHashRx.Replace([WikiLookup]::Trim($t3.Substring($hl)), '')
+                continue
+            }
+            if (($i + 1 -lt $n) -and [WikiParse]::SetextText($L) -and [WikiParse]::SetextUnder($A[$i + 1])) {
+                $this.K[$i] = 'heading'; $this.Tx[$i] = [WikiLookup]::Trim($L)
+                if ([WikiLookup]::Trim3($A[$i + 1]).StartsWith('=', [StringComparison]::Ordinal)) { $this.Lv[$i] = 1 } else { $this.Lv[$i] = 2 }
+                $i++
+                $this.K[$i] = 'setext'; $this.Lv[$i] = 0; $this.Tx[$i] = ''; $this.Fk[$i] = ''; $this.Fv[$i] = ''
+                continue
+            }
+            if ($L.Trim([WikiLookup]::Blank).Length -eq 0) { $this.K[$i] = 'blank' } else { $this.K[$i] = 'text' }
         }
-        if ($this.Fence.Length -gt 0) {
-            $this.Kind = 'fence'
-            if ([WikiDoc]::Trim3($L).StartsWith($this.Fence, [StringComparison]::Ordinal)) { $this.Fence = '' }
-            return
-        }
-        if ($this.Comment) {
-            $this.Kind = 'comment'
-            if ($L.IndexOf('-->', [StringComparison]::Ordinal) -ge 0) { $this.Comment = $false }
-            return
-        }
-        $t3 = [WikiDoc]::Trim3($L)
-        if ($t3.StartsWith('```', [StringComparison]::Ordinal)) { $this.Fence = '```'; $this.Kind = 'fence'; return }
-        if ($t3.StartsWith('~~~', [StringComparison]::Ordinal)) { $this.Fence = '~~~'; $this.Kind = 'fence'; return }
-        $c = $L.IndexOf('<!--', [StringComparison]::Ordinal)
-        if (($c -ge 0) -and ($L.IndexOf('-->', $c + 4, [StringComparison]::Ordinal) -lt 0)) { $this.Comment = $true; $this.Kind = 'comment'; return }
-        $h = [WikiDoc]::HeadRx.Match($L)
-        if ($h.Success -and ($h.Length -le 7)) {
-            $this.Kind = 'heading'
-            $this.Level = $h.Length - 1
-            $this.Text = [WikiDoc]::CloseHashRx.Replace([WikiLookup]::Trim($L.Substring($h.Length)), '')
-            return
-        }
-        if ($L.Trim([WikiLookup]::Blank).Length -eq 0) { $this.Kind = 'blank' } else { $this.Kind = 'text' }
+        if ($com) { return $copen }
+        if ($fm) { return 0 }
+        if ($fence.Length -gt 0) { return $fopen }
+        return -1
     }
 }
 
 # search's per-document state (lib/wiki-search.ps1): the best multiplier per term, the first own
-# and index line per document, and the index-line link targets.
+# (unstruck), index and struck line per document, whether a live line matched, the index-line
+# link targets.
 class WikiSearchState {
     [string[]]$Terms
     [System.Collections.Generic.Dictionary[string, int[]]]$Best
     [System.Collections.Generic.Dictionary[string, string]]$Own
     [System.Collections.Generic.Dictionary[string, string]]$Idx
+    [System.Collections.Generic.Dictionary[string, string]]$Strk
+    [System.Collections.Generic.HashSet[string]]$Live
     [System.Collections.Generic.HashSet[string]]$Docs
     [string]$WikiKey
+    static [regex]$ListRx = [regex]::new('\A[-*+][ \t]+')
+    static [regex]$SchemeRx = [regex]::new('\A[A-Za-z][A-Za-z0-9+.-]*:')
 
     WikiSearchState([string[]]$terms, [string]$wikiKey) {
         $this.Terms = $terms
@@ -295,6 +372,8 @@ class WikiSearchState {
         $this.Best = [System.Collections.Generic.Dictionary[string, int[]]]::new([StringComparer]::Ordinal)
         $this.Own = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
         $this.Idx = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+        $this.Strk = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+        $this.Live = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         $this.Docs = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     }
 
@@ -313,9 +392,16 @@ class WikiSearchState {
     }
 
     static [string] DirOf([string]$p) {
-        $i = $p.LastIndexOf('/')
+        $i = $p.LastIndexOf([char]47)
         if ($i -lt 0) { return '' }
         return $p.Substring(0, $i)
+    }
+
+    static [bool] Struck([string]$L) {
+        $t = [WikiLookup]::Trim($L)
+        $m = [WikiSearchState]::ListRx.Match($t)
+        if ($m.Success) { $t = $t.Substring($m.Length) }
+        return $t.StartsWith('~~', [StringComparison]::Ordinal)
     }
 
     [string] Target([string]$s, [string]$self) {
@@ -341,7 +427,7 @@ class WikiSearchState {
             $i = $u.IndexOf('](', [StringComparison]::Ordinal)
             if ($i -lt 0) { break }
             $u = $u.Substring($i + 2)
-            $j = $u.IndexOf(')')
+            $j = $u.IndexOf([char]41)
             if ($j -lt 0) { break }
             $t = $u.Substring(0, $j)
             $u = $u.Substring($j + 1)
@@ -349,9 +435,9 @@ class WikiSearchState {
             $c = $t.IndexOfAny([char[]]@([char]32, [char]9))
             if ($c -ge 0) { $t = $t.Substring(0, $c) }
             if ($t.EndsWith('>', [StringComparison]::Ordinal)) { $t = $t.Substring(0, $t.Length - 1) }
-            $c = $t.IndexOf('#')
+            $c = $t.IndexOf([char]35)
             if ($c -ge 0) { $t = $t.Substring(0, $c) }
-            if (($t.Length -eq 0) -or [regex]::IsMatch($t, '\A[A-Za-z][A-Za-z0-9+.-]*:') -or $t.StartsWith('/', [StringComparison]::Ordinal)) { continue }
+            if (($t.Length -eq 0) -or [WikiSearchState]::SchemeRx.IsMatch($t) -or $t.StartsWith('/', [StringComparison]::Ordinal)) { continue }
             $t = [WikiSearchState]::Norm([WikiSearchState]::DirOf($self) + '/' + $t)
             if ($this.Docs.Contains($t)) { return $t }
         }
@@ -369,14 +455,17 @@ class WikiSearchState {
         [int[]]$b = $null
         if (-not $this.Best.TryGetValue($u, [ref]$b)) { $b = [int[]]::new($nt); $this.Best[$u] = $b }
         for ($i = 0; $i -lt $nt; $i++) { if ($h[$i] -and ($b[$i] -lt $m)) { $b[$i] = $m } }
-        if ((-not $idx) -and -not $this.Own.ContainsKey($u)) { $this.Own[$u] = $line }
+        $st = (-not $idx) -and [WikiSearchState]::Struck($line)
+        if (-not $st) { [void]$this.Live.Add($u) }
+        if ($st -and -not $this.Strk.ContainsKey($u)) { $this.Strk[$u] = $line }
+        if ((-not $idx) -and (-not $st) -and -not $this.Own.ContainsKey($u)) { $this.Own[$u] = $line }
         if ($idx -and -not $this.Idx.ContainsKey($u)) { $this.Idx[$u] = $line }
     }
 }
 
-# entry's parser (lib/wiki-entry.ps1), wiki-entry.sh's _WIKI_AWK_ENTRY: the lines are 1-based
+# entry's parser (lib/wiki-entry.ps1), wiki-entry.sh's _WIKI_AWK_ENTRY. The lines are 1-based
 # (A[0] unused); per entry j (0-based lists) its first and last line, ID, title, Status, kind
-# (h heading, t table row) and a table row's header and separator lines (0 when none).
+# (h heading, b bullet line, t table row) and a table row's header and separator lines (0 when none).
 class WikiEntryParse {
     [string[]]$A
     [int]$N
@@ -389,27 +478,64 @@ class WikiEntryParse {
     [System.Collections.Generic.List[string]]$ETI = [System.Collections.Generic.List[string]]::new()
     [System.Collections.Generic.List[string]]$EST = [System.Collections.Generic.List[string]]::new()
     [System.Collections.Generic.List[string]]$ET = [System.Collections.Generic.List[string]]::new()
+    [System.Collections.Generic.List[bool]]$Got = [System.Collections.Generic.List[bool]]::new()
     static [regex]$IdRx = [regex]::new('\A[A-Z][A-Z0-9]*-[0-9][A-Za-z0-9]*(-[A-Za-z0-9]+)*\z')
     static [regex]$LeadRx = [regex]::new('\A[A-Z][A-Z0-9]*-[0-9][A-Za-z0-9]*(-[A-Za-z0-9]+)*')
     static [regex]$MarkupRx = [regex]::new('\*\*|__|`|~~|\[\[|\]\]')
     static [regex]$SepRx = [regex]::new('\A[ \t]*\|?[ \t:|-]*-[ \t:|-]*\z')
     static [regex]$PipeRx = [regex]::new('\A[ \t]*\|')
+    static [regex]$BulletLineRx = [regex]::new('\A {0,3}[-*+][ \t]+')
+    static [regex]$IndentRx = [regex]::new('\A[ \t]')
     static [regex]$BulletRx = [regex]::new('\A[ \t]*([-*+][ \t]+)?')
     static [regex]$Status1Rx = [regex]::new('\A\*\*[Ss]tatus:?\*\*:?')
     static [regex]$Status2Rx = [regex]::new('\A__[Ss]tatus:?__:?')
     static [regex]$Status3Rx = [regex]::new('\A[Ss]tatus:')
     static [regex]$EdgeRx = [regex]::new('\A[*_`]+|[*_`]+\z')
     static [regex]$BlankRx = [regex]::new('\A[ \t]*\z')
+    static [string]$LidRest = ''
+    static [bool]$LeadMk = $false
+    static [bool]$StOk = $false
 
     static [bool] IsId([string]$s) { return [WikiEntryParse]::IdRx.IsMatch($s) }
-    static [string] LeadId([string]$s) {
-        $m = [WikiEntryParse]::LeadRx.Match($s)
-        if (-not $m.Success) { return '' }
-        if ($m.Length -lt $s.Length) {
-            $c = [int]$s[$m.Length]
-            if ((($c -ge 65) -and ($c -le 90)) -or (($c -ge 97) -and ($c -le 122)) -or (($c -ge 48) -and ($c -le 57)) -or ($c -eq 95)) { return '' }
+    static [string] LeadMarkup([string]$s) {
+        [WikiEntryParse]::LeadMk = $false
+        while ($s.Length -gt 0) {
+            if ($s.StartsWith('**', [StringComparison]::Ordinal) -or $s.StartsWith('__', [StringComparison]::Ordinal) -or $s.StartsWith('~~', [StringComparison]::Ordinal)) { $s = $s.Substring(2); [WikiEntryParse]::LeadMk = $true; continue }
+            if (($s[0] -eq [char]96) -or ($s[0] -eq [char]91)) { $s = $s.Substring(1); [WikiEntryParse]::LeadMk = $true; continue }
+            break
         }
+        return $s
+    }
+    # The ID <s> starts with, markup first dropped ('' when none); LidRest the text after it.
+    static [string] LeadId([string]$s) {
+        [WikiEntryParse]::LidRest = ''
+        $t = [WikiEntryParse]::LeadMarkup($s)
+        $m = [WikiEntryParse]::LeadRx.Match($t)
+        if (-not $m.Success) { return '' }
+        if ($m.Length -lt $t.Length) {
+            $c = [int]$t[$m.Length]
+            if ((($c -ge 65) -and ($c -le 90)) -or (($c -ge 97) -and ($c -le 122)) -or (($c -ge 48) -and ($c -le 57)) -or ($c -eq 95)) { return '' }
+            if (($c -eq 46) -and ($m.Length + 1 -lt $t.Length) -and ([int]$t[$m.Length + 1] -ge 48) -and ([int]$t[$m.Length + 1] -le 57)) { return '' }
+        }
+        [WikiEntryParse]::LidRest = $t.Substring($m.Length)
         return $m.Value
+    }
+    static [string] Closers([string]$s) {
+        while ($s.Length -gt 0) {
+            if ($s.StartsWith('**', [StringComparison]::Ordinal) -or $s.StartsWith('__', [StringComparison]::Ordinal) -or $s.StartsWith('~~', [StringComparison]::Ordinal)) { $s = $s.Substring(2); continue }
+            if (($s[0] -eq [char]96) -or ($s[0] -eq [char]93)) { $s = $s.Substring(1); continue }
+            break
+        }
+        return $s
+    }
+    static [string] TailClosers([string]$s) {
+        while ($s.Length -gt 0) {
+            if ($s.EndsWith('**', [StringComparison]::Ordinal) -or $s.EndsWith('__', [StringComparison]::Ordinal) -or $s.EndsWith('~~', [StringComparison]::Ordinal)) { $s = $s.Substring(0, $s.Length - 2); continue }
+            $c = $s[$s.Length - 1]
+            if (($c -eq [char]96) -or ($c -eq [char]93)) { $s = $s.Substring(0, $s.Length - 1); continue }
+            break
+        }
+        return $s
     }
     static [string] StripSep([string]$s) {
         while ($s.Length -gt 0) {
@@ -419,32 +545,51 @@ class WikiEntryParse {
         }
         return $s
     }
+    static [string] TitleOf([string]$r) {
+        $mk = [WikiEntryParse]::LeadMk
+        if ($mk) { $r = [WikiEntryParse]::Closers($r) }
+        $r = [WikiEntryParse]::StripSep($r)
+        if ($mk) { $r = [WikiEntryParse]::TailClosers([WikiLookup]::Trim($r)) }
+        return [WikiLookup]::Trim($r)
+    }
     static [string] CellClean([string]$s) { return [WikiLookup]::Trim([WikiEntryParse]::MarkupRx.Replace($s, '')) }
+    # The cells of a table row: split at a | that is not escaped (\| is a pipe inside a cell).
     static [string[]] Cells([string]$s) {
         $s = [WikiLookup]::Trim($s)
         if ($s.StartsWith('|', [StringComparison]::Ordinal)) { $s = $s.Substring(1) }
-        if ($s.EndsWith('|', [StringComparison]::Ordinal)) { $s = $s.Substring(0, $s.Length - 1) }
+        if ($s.EndsWith('|', [StringComparison]::Ordinal) -and -not $s.EndsWith('\|', [StringComparison]::Ordinal)) { $s = $s.Substring(0, $s.Length - 1) }
         if ($s.Length -eq 0) { return [string[]]@() }
-        return $s.Split([char]124)
+        $s = $s.Replace('\|', [string][char]1)
+        $c = $s.Split([char]124)
+        for ($i = 0; $i -lt $c.Length; $i++) { $c[$i] = $c[$i].Replace([string][char]1, '|') }
+        return $c
     }
     static [bool] IsSep([string]$s) { return ([WikiEntryParse]::SepRx.IsMatch($s) -and ($s.IndexOf([char]124) -ge 0)) }
     static [bool] IsBlank([string]$s) { return [WikiEntryParse]::BlankRx.IsMatch($s) }
-    # $null when the line is no Status line
+    # The Status value of a line; StOk says whether the line is a Status line at all [R1-18 review]
+    # (a [string] method returns '' for $null, so the flag, as bash's STOK, carries it).
     static [string] StatusOf([string]$s) {
+        [WikiEntryParse]::StOk = $false
         $s = $s.Substring([WikiEntryParse]::BulletRx.Match($s).Length)
         $m = [WikiEntryParse]::Status1Rx.Match($s)
         if (-not $m.Success) { $m = [WikiEntryParse]::Status2Rx.Match($s) }
         if (-not $m.Success) { $m = [WikiEntryParse]::Status3Rx.Match($s) }
-        if (-not $m.Success) { return $null }
+        if (-not $m.Success) { return '' }
+        [WikiEntryParse]::StOk = $true
         $v = [WikiLookup]::Trim($s.Substring($m.Length))
         return [WikiLookup]::Trim([WikiEntryParse]::EdgeRx.Replace($v, ''))
     }
     static [string] IdNorm([string]$s) {
-        $p = $s.ToUpperInvariant().Split([char]45)
+        $p = [WikiLookup]::AsciiLower($s).ToUpperInvariant().Split([char]45)
         for ($i = 0; $i -lt $p.Length; $i++) {
             if ([regex]::IsMatch($p[$i], '\A[0-9]+\z')) { $p[$i] = $p[$i].TrimStart([char]48); if ($p[$i].Length -eq 0) { $p[$i] = '0' } }
         }
         return [string]::Join('-', $p)
+    }
+
+    [int] Add([int]$i, [string]$id, [string]$kind, [string]$title, [int]$hdr, [int]$sepl) {
+        $this.ES.Add($i); $this.EE.Add($i); $this.EID.Add($id); $this.ET.Add($kind); $this.ETI.Add($title); $this.EST.Add(''); $this.EH.Add($hdr); $this.ESP.Add($sepl); $this.Got.Add($false)
+        return $this.ES.Count - 1
     }
 
     WikiEntryParse([WikiLines]$r) {
@@ -453,68 +598,93 @@ class WikiEntryParse {
         $this.A = [string[]]::new($this.N + 1)
         $this.A[0] = ''
         for ($i = 0; $i -lt $this.N; $i++) { $this.A[$i + 1] = $r.L[$i] }
-        $doc = [WikiDoc]::new()
-        $cur = -1; $curlev = 0; $tab = $false; $hdr = 0; $sepl = 0; $scol = 0; $lastPipe = 0; $fmst = ''
-        $gotst = [System.Collections.Generic.List[bool]]::new()
+        $pp = [WikiParse]::Parse($r.L)
+        $cur = -1; $curlev = 0; $bcur = -1; $tab = $false; $hdr = 0; $sepl = 0; $scol = 0; $icol = 0; $tcol = 0; $lastPipe = -1; $fmst = ''
         for ($i = 1; $i -le $this.N; $i++) {
+            $kd = $pp.K[$i - 1]
             $L = $this.A[$i]
-            $doc.Line($L)
-            $kind = $doc.Kind
-            if ([string]::Equals($kind, 'fm', [StringComparison]::Ordinal)) {
-                if ([string]::Equals($doc.FmKey, 'decision_status', [StringComparison]::Ordinal) -and ($fmst.Length -eq 0)) { $fmst = $doc.FmVal }
+            if ([string]::Equals($kd, 'fm', [StringComparison]::Ordinal)) {
+                if ([string]::Equals($pp.Fk[$i - 1], 'decision_status', [StringComparison]::Ordinal) -and ($fmst.Length -eq 0)) { $fmst = $pp.Fv[$i - 1] }
                 continue
             }
-            if ([string]::Equals($kind, 'heading', [StringComparison]::Ordinal)) {
-                $tab = $false
-                $id = [WikiEntryParse]::LeadId($doc.Text)
-                if (($cur -ge 0) -and (($id.Length -gt 0) -or ($doc.Level -le $curlev))) { $this.EE[$cur] = $i - 1; $cur = -1 }
-                if ($id.Length -gt 0) {
-                    $this.ES.Add($i); $this.EE.Add($i); $this.EID.Add($id); $this.ET.Add('h'); $this.EST.Add(''); $this.EH.Add(0); $this.ESP.Add(0)
-                    $this.ETI.Add([WikiEntryParse]::StripSep($doc.Text.Substring($id.Length))); $gotst.Add($false)
-                    $cur = $this.ES.Count - 1; $curlev = $doc.Level
-                }
+            if ([string]::Equals($kd, 'heading', [StringComparison]::Ordinal)) {
+                $tab = $false; $bcur = -1
+                $id = [WikiEntryParse]::LeadId($pp.Tx[$i - 1])
+                if (($cur -ge 0) -and (($id.Length -gt 0) -or ($pp.Lv[$i - 1] -le $curlev))) { $this.EE[$cur] = $i - 1; $cur = -1 }
+                if ($id.Length -gt 0) { $cur = $this.Add($i, $id, 'h', [WikiEntryParse]::TitleOf([WikiEntryParse]::LidRest), 0, 0); $curlev = $pp.Lv[$i - 1] }
                 continue
             }
-            if (-not [string]::Equals($kind, 'text', [StringComparison]::Ordinal)) {
-                if (-not ([string]::Equals($kind, 'fence', [StringComparison]::Ordinal) -or [string]::Equals($kind, 'comment', [StringComparison]::Ordinal))) { $tab = $false }
+            if ([string]::Equals($kd, 'setext', [StringComparison]::Ordinal)) { continue }
+            if (-not [string]::Equals($kd, 'text', [StringComparison]::Ordinal)) {
+                if (-not ([string]::Equals($kd, 'fence', [StringComparison]::Ordinal) -or [string]::Equals($kd, 'comment', [StringComparison]::Ordinal))) { $tab = $false; $bcur = -1 }
                 continue
             }
             if ($cur -ge 0) {
-                if (-not $gotst[$cur]) {
+                if (-not $this.Got[$cur]) {
                     $v = [WikiEntryParse]::StatusOf($L)
-                    if ($null -ne $v) { $this.EST[$cur] = $v; $gotst[$cur] = $true }
+                    if ([WikiEntryParse]::StOk) { $this.EST[$cur] = $v; $this.Got[$cur] = $true }
                 }
                 continue
             }
+            if (($bcur -ge 0) -and [WikiEntryParse]::IndentRx.IsMatch($L)) {
+                $this.EE[$bcur] = $i
+                if (-not $this.Got[$bcur]) {
+                    $v = [WikiEntryParse]::StatusOf($L)
+                    if ([WikiEntryParse]::StOk) { $this.EST[$bcur] = $v; $this.Got[$bcur] = $true }
+                }
+                continue
+            }
+            $bm = [WikiEntryParse]::BulletLineRx.Match($L)
+            if ($bm.Success) {
+                $tab = $false; $bcur = -1
+                $id = [WikiEntryParse]::LeadId($L.Substring($bm.Length))
+                if ($id.Length -gt 0) { $bcur = $this.Add($i, $id, 'b', [WikiEntryParse]::TitleOf([WikiEntryParse]::LidRest), 0, 0) }
+                continue
+            }
+            $bcur = -1
             if (-not [WikiEntryParse]::PipeRx.IsMatch($L)) { $tab = $false; continue }
             if ([WikiEntryParse]::IsSep($L)) {
                 if ($tab -and ($i - 1 -eq $lastPipe)) {
-                    $hdr = $i - 1; $sepl = $i; $scol = 0
+                    $hdr = $i - 1; $sepl = $i; $scol = 0; $icol = 0; $tcol = 0
                     $h = [WikiEntryParse]::Cells($this.A[$i - 1])
                     for ($k = 0; $k -lt $h.Length; $k++) {
-                        if ([string]::Equals([WikiLookup]::AsciiLower([WikiEntryParse]::CellClean($h[$k])), 'status', [StringComparison]::Ordinal)) { $scol = $k + 1; break }
+                        $hn = [WikiLookup]::AsciiLower([WikiEntryParse]::CellClean($h[$k]))
+                        if ([string]::Equals($hn, 'status', [StringComparison]::Ordinal) -and ($scol -eq 0)) { $scol = $k + 1 }
+                        if ([string]::Equals($hn, 'id', [StringComparison]::Ordinal) -and ($icol -eq 0)) { $icol = $k + 1 }
+                        if ([string]::Equals($hn, 'title', [StringComparison]::Ordinal) -and ($tcol -eq 0)) { $tcol = $k + 1 }
                     }
                 }
                 $tab = $true; $lastPipe = $i; continue
             }
-            if (-not $tab) { $tab = $true; $hdr = 0; $sepl = 0; $scol = 0 }
+            if (-not $tab) { $tab = $true; $hdr = 0; $sepl = 0; $scol = 0; $icol = 0; $tcol = 0 }
             $lastPipe = $i
             $c = [WikiEntryParse]::Cells($L)
+            $ic = 1
+            if ($icol -gt 0) { $ic = $icol }
             $c1 = ''
-            if ($c.Length -ge 1) { $c1 = [WikiEntryParse]::CellClean($c[0]) }
+            if ($ic -le $c.Length) { $c1 = [WikiEntryParse]::CellClean($c[$ic - 1]) }
             if (-not [WikiEntryParse]::IsId($c1)) { continue }
-            $this.ES.Add($i); $this.EE.Add($i); $this.EID.Add($c1); $this.ET.Add('t'); $this.EH.Add($hdr); $this.ESP.Add($sepl); $gotst.Add($true)
+            $tc = $ic + 1
+            if ($tcol -gt 0) { $tc = $tcol }
             $t = ''
-            if ($c.Length -ge 2) { $t = [WikiEntryParse]::CellClean($c[1]) }
-            $this.ETI.Add($t)
+            if ($tc -le $c.Length) { $t = [WikiEntryParse]::CellClean($c[$tc - 1]) }
+            $j = $this.Add($i, $c1, 't', $t, $hdr, $sepl)
             $v = ''
             if (($scol -gt 0) -and ($scol -le $c.Length)) { $v = [WikiEntryParse]::CellClean($c[$scol - 1]) }
-            $this.EST.Add([WikiLookup]::Trim([WikiEntryParse]::EdgeRx.Replace($v, '')))
+            $this.EST[$j] = [WikiLookup]::Trim([WikiEntryParse]::EdgeRx.Replace($v, ''))
         }
         if ($cur -ge 0) { $this.EE[$cur] = $this.N }
         for ($k = 0; $k -lt $this.ES.Count; $k++) {
             if ([string]::Equals($this.ET[$k], 'h', [StringComparison]::Ordinal)) {
                 while (($this.EE[$k] -gt $this.ES[$k]) -and [WikiEntryParse]::IsBlank($this.A[$this.EE[$k]])) { $this.EE[$k]-- }
+            }
+        }
+        # A table row or bullet line whose ID a heading entry has is a summary of that entry.
+        $hid = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        for ($k = 0; $k -lt $this.ES.Count; $k++) { if ([string]::Equals($this.ET[$k], 'h', [StringComparison]::Ordinal)) { [void]$hid.Add([WikiEntryParse]::IdNorm($this.EID[$k])) } }
+        for ($k = $this.ES.Count - 1; $k -ge 0; $k--) {
+            if ((-not [string]::Equals($this.ET[$k], 'h', [StringComparison]::Ordinal)) -and $hid.Contains([WikiEntryParse]::IdNorm($this.EID[$k]))) {
+                $this.ES.RemoveAt($k); $this.EE.RemoveAt($k); $this.EID.RemoveAt($k); $this.ET.RemoveAt($k); $this.ETI.RemoveAt($k); $this.EST.RemoveAt($k); $this.EH.RemoveAt($k); $this.ESP.RemoveAt($k); $this.Got.RemoveAt($k)
             }
         }
         if (($this.ES.Count -eq 1) -and ($this.EST[0].Length -eq 0) -and ($fmst.Length -gt 0)) { $this.EST[0] = $fmst }
@@ -545,6 +715,7 @@ function Get-WikiLookupKey([string]$Path) {
 function Get-WikiLookupArtifacts { return (Get-WikiLookupSlash $script:WikiRoot).TrimEnd('/') + '/docs/second-brain/artifacts' }
 
 function Get-WikiLookupReviews {
+    # @(<base>, <dir>): the main checkout's .sumela/reviews and the install it belongs to.
     if (Initialize-WikiWorkTree) {
         $r = Invoke-WikiTopGit @('rev-parse', '--path-format=absolute', '--git-common-dir')
         if ($r.ExitCode -ne 0) { Write-WikiGitErr $r }
@@ -553,21 +724,59 @@ function Get-WikiLookupReviews {
             if ($common.EndsWith('/.git', [StringComparison]::Ordinal)) {
                 $main = $common.Substring(0, $common.Length - 5)
                 $d = $main + '/' + $script:WikiPrefix + '.sumela/reviews'
-                if ([IO.Directory]::Exists($d)) { return $d }
+                if ([IO.Directory]::Exists($d)) { return ,@(($main + '/' + $script:WikiPrefix.TrimEnd('/')), $d) }
             }
         }
     }
-    return (Get-WikiLookupSlash $script:WikiRoot).TrimEnd('/') + '/.sumela/reviews'
+    $root = (Get-WikiLookupSlash $script:WikiRoot).TrimEnd('/')
+    return ,@($root, ($root + '/.sumela/reviews'))
+}
+
+function Test-WikiLookupLinked([string]$Base, [string]$Dir) {
+    # wiki_lookup_linked: $Dir, or a directory between $Base and it, is a symbolic link.
+    $b = (Get-WikiLookupSlash $Base).TrimEnd('/')
+    $d = (Get-WikiLookupSlash $Dir).TrimEnd('/')
+    if ([string]::Equals($d, $b, [StringComparison]::Ordinal) -or -not $d.StartsWith($b + '/', [StringComparison]::Ordinal)) {
+        return ($null -ne (Get-WikiLinkTarget $d))
+    }
+    $cur = $b
+    foreach ($c in $d.Substring($b.Length + 1).Split([char]47)) {
+        $cur = $cur + '/' + $c
+        if ($null -ne (Get-WikiLinkTarget $cur)) { return $true }
+    }
+    return $false
+}
+
+function Get-WikiLookupCollection([string]$Name, [string]$Base, [string]$Dir) {
+    $d = Get-WikiLookupSlash $Dir
+    if (([IO.Directory]::Exists($d) -or [IO.File]::Exists($d)) -and (Test-WikiLookupLinked $Base $d)) {
+        Write-WikiErr ('notice: the ' + $Name + ' directory ' + (ConvertTo-WikiSafe (Get-WikiLookupKey $d)) + '/ is a symbolic link or lies under one; it is not read')
+        return ''
+    }
+    return $d
+}
+
+function Test-WikiLookupFileItem($Item) {
+    # A regular file: no link, no device, no FIFO [R1-18 review]. A FIFO or a device reports a
+    # length of 0, and an enumerated FileInfo carries no UnixStat, so a zero-length entry is checked
+    # through Test-WikiRegularFile (Get-Item's UnixStat.ItemType); the rest are files.
+    if (([int]$Item.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) { return $false }
+    $len = 0L
+    try { $len = $Item.Length } catch { return $false }
+    if ($len -gt 0) { return $true }
+    return (Test-WikiRegularFile $Item.FullName)
 }
 
 function Get-WikiLookupMdFiles([string]$Dir, [switch]$Deep) {
     # wiki_lookup_md_files: the *.md regular files in $Dir (-Deep: at any depth); names starting with
-    # "." (files or directories) and links left out; paths with /, sorted by UTF-8 bytes.
+    # "." (files or directories), links and anything but a regular file left out; $Dir itself read
+    # through its physical path, the paths printed under $Dir as given, with /, sorted by UTF-8 bytes.
     $out = New-Object System.Collections.Generic.List[string]
-    $d0 = Get-WikiLookupSlash $Dir
+    $d0 = (Get-WikiLookupSlash $Dir).TrimEnd('/')
     if (-not [IO.Directory]::Exists($d0)) { return ,($out.ToArray()) }
+    $phys = (Get-WikiLookupSlash (Resolve-WikiPhysical $d0)).TrimEnd('/')
     $todo = New-Object System.Collections.Generic.Stack[string]
-    $todo.Push($d0.TrimEnd('/'))
+    $todo.Push($phys)
     $link = [int][IO.FileAttributes]::ReparsePoint
     while ($todo.Count -gt 0) {
         $d = $todo.Pop()
@@ -577,7 +786,7 @@ function Get-WikiLookupMdFiles([string]$Dir, [switch]$Deep) {
             if (([int]$it.Attributes -band $link) -ne 0) { continue }
             $p = $d + '/' + $it.Name
             if ($it -is [IO.DirectoryInfo]) { if ($Deep) { $todo.Push($p) }; continue }
-            if ($it.Name.EndsWith('.md', [StringComparison]::Ordinal)) { $out.Add($p) }
+            if ($it.Name.EndsWith('.md', [StringComparison]::Ordinal) -and (Test-WikiLookupFileItem $it)) { $out.Add($d0 + $p.Substring($phys.Length)) }
         }
     }
     $arr = $out.ToArray()
