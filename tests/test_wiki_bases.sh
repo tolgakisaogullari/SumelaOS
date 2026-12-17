@@ -5,24 +5,38 @@
 #
 #   t_detect_gitflow_two_bases_ordered        develop and main proposed, ordered by containment,
 #                                             with and without back-merges; a synced feature is not
+#   t_detect_ties_synced_features_release_lines
+#                                             [R1-17 review] a branch at a base's tip never beats the
+#                                             base; a feature kept current by merging main is no base;
+#                                             the trunk before a younger release line
 #   t_detect_nothing_qualifies                stdout empty, the reason on stderr, exit 0
 #   t_fallback_chain                          origin/HEAD, origin/main, origin/master, the local default
 #                                             branch (init.defaultBranch, main, master), none; a missing
-#                                             configured ref is skipped with a notice
-#   t_nearest_base_on_stacked_branch          fewest commits in <base>..HEAD; ties in configured order
-#   t_base_checkout_uses_first                a base's branch (by name or upstream), detached HEAD
-#   t_write_rejects_unknown_ref               --write validates every name, changes nothing on refusal
+#                                             configured ref is skipped with a notice; a dangling origin/HEAD
+#   t_nearest_base_on_stacked_branch          fewest commits in <base>..HEAD; ties: fewest in HEAD..<base>,
+#                                             then configured order; a hotfix from main in git-flow
+#   t_base_checkout_uses_first                a base's own branch (by name, through a configured remote,
+#                                             one with a / in its name), detached HEAD; branches started
+#                                             from origin/<base> are no base checkouts [R1-17 review]
+#   t_unborn_head                             a branch with no commit yet: said, no git error
+#   t_write_rejects_unknown_ref               --write validates every name, changes nothing on refusal;
+#                                             an ambiguous short name; GIT_DIR and GIT_CONFIG in the
+#                                             environment never redirect it
 #   t_shallow_clone_degrades_with_note        --show and --detect run, with the shallow notice
-#   t_ahead_behind_fallback_without_git_241   a git that rejects %(ahead-behind:...): rev-list --count
+#   t_ahead_behind_fallback_without_git_241   a git that rejects %(ahead-behind:...): rev-list --left-right
 #   t_detect_at_most_10_on_scale_fixture      ~1,300 refs and 12 extra merge targets: 10 proposed,
 #                                             one for-each-ref and one rev-list; timings [RU-I12]
 #   t_helpers_load_once_no_side_effects       sourcing prints nothing; wiki_bases_load once; dedupe;
-#                                             at most 10; malformed names skipped
+#                                             at most 10; malformed names skipped; the caller's IFS and
+#                                             set -f; wiki_bases_reset
 #   t_candidate_refs_bases_first_each_once    the bases first, each ref once, merged into no base
 #   t_candidate_refs_30_days_and_40           the date cut and the 40-ref cut
 #   t_copy_sources_and_all_copies             worktree copies first, then refs; only file text, CRs,
-#                                             BOMs, no final newline, NUL, a tree, a missing path;
-#                                             an install in a subdirectory
+#                                             BOMs, no final newline, NUL (blob and file), a tree, a
+#                                             missing path; frames no file can forge; symbolic links
+#                                             never read; path checks; an install in a subdirectory
+#   t_copies_fail_when_git_fails              exit 1 and no output when git fails, and in a partial
+#                                             clone, which is never fetched from [R1-17 review]
 #   t_usage_and_refusals                      exit 2 and 3 cases
 #
 # Every case builds its own throwaway repositories under one temporary directory; the state base
@@ -63,14 +77,18 @@ has()  { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 (wanted '$3' in '$2')" ;; es
 hasnt() { case "$2" in *"$3"*) bad "$1 ('$3' found in '$2')" ;; *) ok "$1" ;; esac; }
 
 case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) ON_WINDOWS=true ;; *) ON_WINDOWS=false ;; esac
-unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_PREFIX WIKI_PATH SUMELA_SUMMARIES_DIR GIT_LITERAL_PATHSPECS
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_PREFIX WIKI_PATH SUMELA_SUMMARIES_DIR GIT_LITERAL_PATHSPECS GIT_CONFIG
 export XDG_STATE_HOME="$WORK/state"
+# The suite's own commits (the builders set theirs): a synthetic identity.
+export GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=fixture@example.com GIT_COMMITTER_NAME=Fixture GIT_COMMITTER_EMAIL=fixture@example.com
 if [ "$ON_WINDOWS" = true ]; then
   mkdir -p "$WORK/localappdata"; LOCALAPPDATA="$(cygpath -w "$WORK/localappdata")"; export LOCALAPPDATA
 fi
-SH="${BASH:-bash}"
+SH="${BASH:-bash}"       # the tool runs under the shell running this suite (bash 3.2 on macOS)
 # gp <path>: a path as git prints it (Git for Windows: C:/..., not /c/...)
-gp() { if [ "$ON_WINDOWS" = true ]; then cygpath -m "$1"; else printf '%s' "$1"; fi; }       # the tool runs under the shell running this suite (bash 3.2 on macOS)
+gp() { if [ "$ON_WINDOWS" = true ]; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
+# furl <dir>: a file:// URL git accepts for <dir>
+furl() { if [ "$ON_WINDOWS" = true ]; then printf 'file:///%s' "$(cygpath -m "$1")"; else printf 'file://%s' "$1"; fi; }
 
 # run <tool args>...: sets OUT, ERR and RC
 run() { OUT="$("$SH" "$TOOL" "$@" 2> "$WORK/run.err")"; RC=$?; ERR="$(cat "$WORK/run.err")"; }
@@ -100,31 +118,36 @@ mkrepo() {  # <dir>: a repository holding .sumela/ and a wiki page, one commit o
     printf '0.20.0\n' > "$1/.sumela/VERSION" && printf '# Log\n' > "$1/docs/second-brain/wiki/_LOG.md" &&
     git -C "$1" add -A && git -C "$1" commit -qm init
 }
-# put_blob <repo> <ref> <path from the top> <printf format>: a commit on <ref> (its parent: <ref>'s
-# commit) whose tree adds <path> with exactly those bytes; nothing in a work tree changes
+# put_blob <repo> <ref> <path from the top> <printf format> [<mode>]: a commit on <ref> (its parent:
+# <ref>'s commit) whose tree adds <path> with exactly those bytes (mode 100644 unless given);
+# nothing in a work tree changes
 put_blob() {
-  local r="$1" ref="$2" p="$3" fmt="$4" blob tree commit idx="$WORK/put-index"
+  local r="$1" ref="$2" p="$3" fmt="$4" mode="${5:-100644}" blob tree commit idx="$WORK/put-index"
   blob="$(printf "$fmt" | git -C "$r" hash-object -w --stdin)" &&
     rm -f "$idx" && GIT_INDEX_FILE="$idx" git -C "$r" read-tree "$ref" &&
-    GIT_INDEX_FILE="$idx" git -C "$r" update-index --add --cacheinfo "100644,$blob,$p" &&
+    GIT_INDEX_FILE="$idx" git -C "$r" update-index --add --cacheinfo "$mode,$blob,$p" &&
     tree="$(GIT_INDEX_FILE="$idx" git -C "$r" write-tree)" &&
     commit="$(GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=fixture@example.com GIT_COMMITTER_NAME=Fixture GIT_COMMITTER_EMAIL=fixture@example.com \
       git -C "$r" commit-tree "$tree" -p "$ref" -m "put $p")" &&
     git -C "$r" update-ref "$ref" "$commit"
 }
 # a git wrapper first on PATH: logs each call's arguments to <dir>/git.log; with GITW_NO_AB set,
-# a call naming %(ahead-behind:...) fails as git before 2.41 does
+# a call naming %(ahead-behind:...) fails as git before 2.41 does; with GITW_FAIL=<word>, a call
+# with an argument holding <word> fails
 REAL_GIT="$(command -v git)"
 GITW="$WORK/gitw"; mkdir -p "$GITW"
 cat > "$GITW/git" <<EOF
 #!/bin/sh
 printf '%s\n' "\$*" >> "$GITW/git.log"
-if [ -n "\${GITW_NO_AB:-}" ]; then
-  for a in "\$@"; do case "\$a" in *ahead-behind*) echo "fatal: unknown field name: ahead-behind:HEAD" >&2; exit 128 ;; esac; done
-fi
+for a in "\$@"; do
+  case "\$a" in *ahead-behind*) [ -n "\${GITW_NO_AB:-}" ] && { echo "fatal: unknown field name: ahead-behind:HEAD" >&2; exit 128; } ;; esac
+  if [ -n "\${GITW_FAIL:-}" ]; then case "\$a" in *"\$GITW_FAIL"*) echo "fatal: simulated failure (\$GITW_FAIL)" >&2; exit 128 ;; esac; fi
+done
 exec "$REAL_GIT" "\$@"
 EOF
 chmod +x "$GITW/git"
+GIT_VERSION="$(git version | sed 's/^git version \([0-9]*\)\.\([0-9]*\).*/\1 \2/')"
+git_at_least() { set -- $GIT_VERSION "$1" "$2"; [ "$1" -gt "$3" ] || { [ "$1" -eq "$3" ] && [ "$2" -ge "$4" ]; }; }
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_detect_gitflow_two_bases_ordered"
@@ -144,14 +167,31 @@ same "--detect changes no ref" "$before" "$(refs_snapshot "$G")"
 same "…nor the config" "" "$(cfg "$G")"
 same "…nor the work tree" "" "$(git -C "$G" status --porcelain)"
 if wbf_gitflow "$WORK/gfn" no > "$WORK/gfn.log" 2>&1; then ok "a git-flow history without back-merges"; else bad "wbf_gitflow no: $(tail -3 "$WORK/gfn.log")"; fi
-run -C "$WBF_MAIN" bases --detect
+GN="$WBF_MAIN"
+run -C "$GN" bases --detect
 same "without back-merges main holds develop's tip: origin/main first" "origin/main origin/develop" "$OUT"
 # A local branch named like a proposed remote ref: the full name, so --write cannot mistake it.
-git -C "$WBF_MAIN" branch -q --no-track origin/develop refs/remotes/origin/develop
-run -C "$WBF_MAIN" bases --detect
+git -C "$GN" branch -q --no-track origin/develop refs/remotes/origin/develop
+run -C "$GN" bases --detect
 same "a ref whose short name is also a local branch prints in full" "origin/main refs/remotes/origin/develop" "$OUT"
-run -C "$WBF_MAIN" bases --write "$OUT"
+run -C "$GN" bases --write "$OUT"
 same "…and --write takes the line as printed" "0 sumela.baseRefs: origin/main refs/remotes/origin/develop" "$RC $OUT"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_detect_ties_synced_features_release_lines"
+git -C "$G" update-ref refs/remotes/origin/chore/bump-deps refs/remotes/origin/develop &&
+  git -C "$G" update-ref refs/remotes/origin/bugfix/a refs/remotes/origin/main &&
+  git -C "$G" update-ref refs/remotes/fork/main refs/remotes/origin/main || bad "refs at the bases' tips"
+run -C "$G" bases --detect
+same "branches at a base's exact tip never replace it (remote HEAD's target, fewer /, then the name)" "origin/develop origin/main" "$OUT"
+git -C "$G" update-ref -d refs/remotes/origin/chore/bump-deps; git -C "$G" update-ref -d refs/remotes/origin/bugfix/a; git -C "$G" update-ref -d refs/remotes/fork/main
+if wbf_trunk "$WORK/syn" synced > "$WORK/syn.log" 2>&1; then ok "a trunk and a long-lived feature kept current"; else bad "wbf_trunk synced: $(tail -3 "$WORK/syn.log")"; fi
+same "the feature merged main into itself 12 times" 12 "$(git -C "$WBF_MAIN" rev-list --first-parent --merges --count refs/remotes/origin/feature/migration ^refs/remotes/origin/main)"
+run -C "$WBF_MAIN" bases --detect
+same "…it is no base: only the trunk is proposed" "0 origin/main" "$RC $OUT"
+if wbf_trunk "$WORK/rel" release > "$WORK/rel.log" 2>&1; then ok "a trunk and a release line cut from it"; else bad "wbf_trunk release: $(tail -3 "$WORK/rel.log")"; fi
+run -C "$WBF_MAIN" bases --detect
+same "both proposed, the trunk (origin/HEAD's target) first" "origin/main origin/release/2.x" "$OUT"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_detect_nothing_qualifies"
@@ -174,6 +214,11 @@ same "the whole chain, in order" "fallback: origin/HEAD (= origin/main), origin/
 same "origin/HEAD first" "bases: origin/HEAD (the fallback chain)" "$(line 3 "$OUT")"
 same "the globals" "fallback|refs/remotes/origin/main|origin/HEAD|refs/remotes/origin/main" \
   "$(lib "$R" eval 'wiki_bases_load && printf "%s|%s|%s|%s" "$BASE_SOURCE" "$BASE_REFS" "$BASE_NAMES" "$FIRST_BASE"')"
+git -C "$R" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
+run -C "$R" bases --show
+same "an origin/HEAD naming a branch that is gone says how to set it again" \
+  "fallback: origin/HEAD (missing: it names origin/trunk, which does not exist; git remote set-head origin -a sets it again), origin/main, origin/master, main (the local default branch)|bases: origin/main (the fallback chain)" \
+  "$(line 2 "$OUT")|$(line 3 "$OUT")"
 git -C "$R" symbolic-ref -d refs/remotes/origin/HEAD
 run -C "$R" bases --show
 same "no origin/HEAD: origin/main" "bases: origin/main (the fallback chain)|fallback: origin/HEAD (missing), origin/main, origin/master, main (the local default branch)" "$(line 3 "$OUT")|$(line 2 "$OUT")"
@@ -217,35 +262,83 @@ wf_git "$F" worktree add -q -b feature/stack "$WORK/wt-stack" feature/beta-expor
   wf_commit "$WORK/wt-stack" "feat: stacked on beta" || bad "the stacked branch"
 run -C "$WORK/wt-stack" bases --show
 same "a branch stacked on a feature of develop: develop is nearest" \
-  "HEAD: feature/stack -> origin/develop (the nearest base; commits in <base>..HEAD: origin/main 6, origin/develop 2)" "$(line 4 "$OUT")"
+  "HEAD: feature/stack -> origin/develop (the nearest base; <base>..HEAD/HEAD..<base>: origin/main 6/0, origin/develop 2/0)" "$(line 4 "$OUT")"
 same "wiki_head_base prints the full refname" "refs/remotes/origin/develop" "$(lib "$WORK/wt-stack" wiki_head_base)"
-same "…and the globals say how" "nearest false origin/develop refs/heads/feature/stack" \
-  "$(lib "$WORK/wt-stack" eval 'wiki_head_base_find && printf "%s %s %s %s" "$HEAD_BASE_HOW" "$HEAD_ON_BASE" "$HEAD_BASE_NAME" "$HEAD_REF"')"
+same "…and the globals say how" "nearest false || origin/develop refs/heads/feature/stack origin/main 6/0, origin/develop 2/0" \
+  "$(lib "$WORK/wt-stack" eval 'wiki_head_base_find && printf "%s %s |%s| %s %s %s" "$HEAD_BASE_HOW" "$HEAD_ON_BASE" "$HEAD_SELF_BASE" "$HEAD_BASE_NAME" "$HEAD_REF" "$HEAD_BASE_COUNTS"')"
 run -C "$FG" bases --show
-same "a tie (gamma, cut from main, which develop holds): the first configured" \
-  "HEAD: fix/gamma-timeout -> origin/main (the nearest base; commits in <base>..HEAD: origin/main 1, origin/develop 1)" "$(line 4 "$OUT")"
+same "a tie in <base>..HEAD (gamma, cut from main, which develop holds): fewer in HEAD..<base> wins" \
+  "HEAD: fix/gamma-timeout -> origin/main (the nearest base; <base>..HEAD/HEAD..<base>: origin/main 1/0, origin/develop 1/4)" "$(line 4 "$OUT")"
 git -C "$F" config --local sumela.baseRefs "origin/develop origin/main"
 run -C "$FG" bases --show
-same "…reversed configuration, reversed choice" \
-  "HEAD: fix/gamma-timeout -> origin/develop (the nearest base; commits in <base>..HEAD: origin/develop 1, origin/main 1)" "$(line 4 "$OUT")"
-run -C "$WORK/wt-stack" bases --show
-same "the stacked branch still finds develop" "origin/develop" "$(line 4 "$OUT" | sed 's/^HEAD: [^ ]* -> \([^ ]*\) .*/\1/')"
+same "…whatever the configured order" \
+  "HEAD: fix/gamma-timeout -> origin/main (the nearest base; <base>..HEAD/HEAD..<base>: origin/develop 1/4, origin/main 1/0)" "$(line 4 "$OUT")"
+T="$WORK/tie"; mkrepo "$T" || bad "mkrepo"
+c="$(git -C "$T" rev-parse HEAD)"; git -C "$T" update-ref refs/remotes/origin/main "$c"; git -C "$T" update-ref refs/remotes/origin/develop "$c"
+git -C "$T" checkout -q -b feature/t && git -C "$T" commit -q --allow-empty -m t
+git -C "$T" config --local sumela.baseRefs "origin/develop origin/main"
+run -C "$T" bases --show
+same "both counts equal: the configured order" "HEAD: feature/t -> origin/develop (the nearest base; <base>..HEAD/HEAD..<base>: origin/develop 1/0, origin/main 1/0)" "$(line 4 "$OUT")"
+git -C "$G" config --local sumela.baseRefs "origin/develop origin/main"
+wf_git "$G" worktree add -q -b hotfix/crash "$WORK/wt-hot" refs/remotes/origin/main && git -C "$WORK/wt-hot" commit -q --allow-empty -m fix ||
+  bad "a hotfix branch from main"
+run -C "$WORK/wt-hot" bases --show
+same "git-flow with back-merges: a hotfix from main goes to main, though develop comes first" "origin/main" \
+  "$(line 4 "$OUT" | sed 's/^HEAD: [^ ]* -> \([^ ]*\) .*/\1/')"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_base_checkout_uses_first"
 git -C "$F" config --local sumela.baseRefs "origin/main origin/develop"
 wf_git "$F" worktree add -q "$WORK/wt-dev" develop || bad "a worktree on develop"
 run -C "$WORK/wt-dev" bases --show
-same "develop (a base by name): the first base, not the nearest" "HEAD: develop -> origin/main (a base checkout: the first base)" "$(line 4 "$OUT")"
-same "…HEAD_ON_BASE" "true base-checkout" "$(lib "$WORK/wt-dev" eval 'wiki_head_base_find && printf "%s %s" "$HEAD_ON_BASE" "$HEAD_BASE_HOW"')"
-git -C "$F" branch -q --track integration refs/remotes/origin/develop && wf_git "$F" worktree add -q "$WORK/wt-int" integration || bad "a branch tracking develop"
-run -C "$WORK/wt-int" bases --show
-same "a branch whose upstream is a base" "HEAD: integration -> origin/main (a base checkout: the first base)" "$(line 4 "$OUT")"
+same "develop (a base's own branch): the first base, not the nearest" "HEAD: develop -> origin/main (a base checkout of origin/develop: the first base)" "$(line 4 "$OUT")"
+same "…HEAD_ON_BASE, HEAD_SELF_BASE" "true base-checkout refs/remotes/origin/develop refs/remotes/origin/main" \
+  "$(lib "$WORK/wt-dev" eval 'wiki_head_base_find && printf "%s %s %s %s" "$HEAD_ON_BASE" "$HEAD_BASE_HOW" "$HEAD_SELF_BASE" "$HEAD_BASE"')"
+wf_git "$F" worktree add -q --detach "$WORK/wt-sw" refs/remotes/origin/develop && git -C "$WORK/wt-sw" switch -q -c feature/sw origin/develop ||
+  bad "git switch -c feature/sw origin/develop"
+same "git switch -c from origin/develop sets that upstream (branch.autoSetupMerge)" "origin/develop" "$(git -C "$WORK/wt-sw" rev-parse --abbrev-ref '@{upstream}')"
+run -C "$WORK/wt-sw" bases --show
+same "…yet the branch is no base checkout" "HEAD: feature/sw -> origin/develop (the nearest base; <base>..HEAD/HEAD..<base>: origin/main 4/0, origin/develop 0/0)" "$(line 4 "$OUT")"
+same "…HEAD_ON_BASE false, no HEAD_SELF_BASE" "false||nearest" "$(lib "$WORK/wt-sw" eval 'wiki_head_base_find && printf "%s|%s|%s" "$HEAD_ON_BASE" "$HEAD_SELF_BASE" "$HEAD_BASE_HOW"')"
+wf_git "$F" worktree add -q -b feature/wa "$WORK/wt-wa" origin/main || bad "git worktree add -b feature/wa ... origin/main"
+same "git worktree add -b from origin/main sets that upstream" "origin/main" "$(git -C "$WORK/wt-wa" rev-parse --abbrev-ref '@{upstream}')"
+run -C "$WORK/wt-wa" bases --show
+same "…and is no base checkout either" "HEAD: feature/wa -> origin/main (the nearest base; <base>..HEAD/HEAD..<base>: origin/main 0/0, origin/develop 0/4)" "$(line 4 "$OUT")"
 wf_git "$F" worktree add -q --detach "$WORK/wt-det" feature/beta-export || bad "a detached worktree"
 run -C "$WORK/wt-det" bases --show
 same "a detached HEAD: the first base" "HEAD: detached -> origin/main (a detached HEAD: the first base)" "$(line 4 "$OUT")"
 run -C "$F" bases --show
-same "the main checkout on main" "HEAD: main -> origin/main (a base checkout: the first base)" "$(line 4 "$OUT")"
+same "the main checkout on main" "HEAD: main -> origin/main (a base checkout of origin/main: the first base)" "$(line 4 "$OUT")"
+# Remotes other than origin; one whose name holds a /. A base on a remote that is not configured
+# (refs written by hand) names no checkout.
+git -C "$F" remote add upstream "$(furl "$WF_ORIGIN")" && git -C "$F" remote add team/up "$(furl "$WF_ORIGIN")" &&
+  git -C "$F" update-ref refs/remotes/upstream/develop refs/remotes/origin/develop &&
+  git -C "$F" update-ref refs/remotes/team/up/release refs/remotes/origin/main &&
+  git -C "$F" update-ref refs/remotes/loose/release refs/remotes/origin/main &&
+  git -C "$F" branch -q --no-track release refs/remotes/origin/main || bad "the remotes"
+wf_git "$F" worktree add -q "$WORK/wt-rel" release || bad "a worktree on release"
+git -C "$F" config --local sumela.baseRefs "origin/main upstream/develop"
+run -C "$WORK/wt-dev" bases --show
+same "a base on another remote (upstream)" "HEAD: develop -> origin/main (a base checkout of upstream/develop: the first base)" "$(line 4 "$OUT")"
+git -C "$F" config --local sumela.baseRefs "origin/develop team/up/release"
+run -C "$WORK/wt-rel" bases --show
+same "a remote whose name holds a / (team/up)" "HEAD: release -> origin/develop (a base checkout of team/up/release: the first base)" "$(line 4 "$OUT")"
+git -C "$F" config --local sumela.baseRefs "origin/develop loose/release"
+run -C "$WORK/wt-rel" bases --show
+hasnt "a base under a remote that is not configured names no checkout" "$(line 4 "$OUT")" "a base checkout"
+git -C "$F" config --local sumela.baseRefs "origin/main origin/develop"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_unborn_head"
+U0="$WORK/unborn"; mkrepo "$U0" || bad "mkrepo"
+c="$(git -C "$U0" rev-parse HEAD)"; git -C "$U0" update-ref refs/remotes/origin/main "$c"; git -C "$U0" update-ref refs/remotes/origin/develop "$c"
+git -C "$U0" config --local sumela.baseRefs "origin/main origin/develop"; git -C "$U0" checkout -q --orphan fresh
+run -C "$U0" bases --show
+same "a branch with no commit yet: said, the first base" "0|HEAD: fresh -> origin/main (HEAD has no commit yet: the first base)" "$RC|$(line 4 "$OUT")"
+same "…and no git error on stderr" "" "$ERR"
+OUT="$(GITW_NO_AB=1 PATH="$GITW:$PATH" "$SH" "$TOOL" -C "$U0" bases --show 2> "$WORK/run.err")"; RC=$?
+same "…also without %(ahead-behind:...)" "0|HEAD: fresh -> origin/main (HEAD has no commit yet: the first base)|" "$RC|$(line 4 "$OUT")|$(cat "$WORK/run.err")"
+same "…HEAD_BASE_HOW unborn" "unborn refs/remotes/origin/main" "$(lib "$U0" eval 'wiki_head_base_find && printf "%s %s" "$HEAD_BASE_HOW" "$HEAD_BASE"')"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_write_rejects_unknown_ref"
@@ -275,12 +368,33 @@ same "several arguments, full names, local branches; an earlier value with two l
   "0|refs/remotes/origin/develop main" "$RC|$(git -C "$W" config --local --get-all sumela.baseRefs | tr '\n' '|' | sed 's/|$//')"
 run -C "$W" bases --show
 same "--show reads what --write wrote" "bases: refs/remotes/origin/develop main (sumela.baseRefs)" "$(line 3 "$OUT")"
+# A short name two refs answer to (an accidental local branch named like the remote ref).
+git -C "$W" branch -q --no-track origin/develop "$c"
+git -C "$W" config --local sumela.baseRefs "origin/develop origin/main"
+run -C "$W" bases --show
+has "a configured short name that names two refs: a notice naming both" "$ERR" \
+  "notice: sumela.baseRefs names origin/develop, which is both refs/heads/origin/develop and refs/remotes/origin/develop; refs/heads/origin/develop is used, as git reads the name"
+run -C "$W" bases --write "origin/develop origin/main"
+same "--write refuses it (exit 3), nothing written" "3 origin/develop origin/main" "$RC $(cfg "$W")"
+has "…asking for the full name" "$ERR" "a short name that names two refs: origin/develop (refs/heads/origin/develop or refs/remotes/origin/develop); give the full name"
+run -C "$W" bases --write "refs/remotes/origin/develop origin/main"
+same "…the full name is taken" "0 refs/remotes/origin/develop origin/main" "$RC $(cfg "$W")"
+git -C "$W" branch -q -D origin/develop
+# GIT_DIR, GIT_WORK_TREE and GIT_CONFIG in the environment (a hook, a misconfigured shell).
+O="$WORK/other"; mkrepo "$O" || bad "mkrepo"
+OUT="$(GIT_DIR="$O/.git" GIT_WORK_TREE="$O" GIT_INDEX_FILE="$O/.git/index" "$SH" "$TOOL" -C "$W" bases --write origin/main 2>&1)"; RC=$?
+same "GIT_DIR naming another repository: --write still writes the -C repository's config" "0|origin/main|" "$RC|$(cfg "$W")|$(cfg "$O")"
+OUT="$(GIT_CONFIG="$WORK/elsewhere.cfg" "$SH" "$TOOL" -C "$W" bases --write origin/develop 2>&1)"; RC=$?
+same "GIT_CONFIG naming another file: --write writes the local config, never that file" "0|origin/develop|no" \
+  "$RC|$(cfg "$W")|$( [ -e "$WORK/elsewhere.cfg" ] && echo yes || echo no)"
+printf '[sumela]\n\tbaseRefs = origin/main\n' > "$WORK/elsewhere.cfg"
+OUT="$(GIT_CONFIG="$WORK/elsewhere.cfg" "$SH" "$TOOL" -C "$W" bases --show 2>&1)"
+same "…and --show reads the local config" "configured: origin/develop" "$(line 1 "$OUT")"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_shallow_clone_degrades_with_note"
 S="$WORK/shallow"
-url="file://$WF_ORIGIN"; [ "$ON_WINDOWS" = true ] && url="file:///$(cygpath -m "$WF_ORIGIN")"
-if git clone -q --depth 1 "$url" "$S" 2> "$WORK/clone.err"; then ok "a depth-1 clone"; else bad "git clone --depth 1: $(cat "$WORK/clone.err")"; fi
+if git clone -q --depth 1 "$(furl "$WF_ORIGIN")" "$S" 2> "$WORK/clone.err"; then ok "a depth-1 clone"; else bad "git clone --depth 1: $(cat "$WORK/clone.err")"; fi
 same "it is shallow" true "$(git -C "$S" rev-parse --is-shallow-repository)"
 run -C "$S" bases --show
 same "--show runs (exit 0, four lines)" "0 4" "$RC $(printf '%s\n' "$OUT" | wc -l | tr -d ' ')"
@@ -299,13 +413,13 @@ run -C "$WORK/wt-stack" bases --show; plain="$OUT"
 : > "$GITW/git.log"
 OUT="$(PATH="$GITW:$PATH" "$SH" "$TOOL" -C "$WORK/wt-stack" bases --show 2> "$WORK/run.err")"; RC=$?
 if git -C "$F" for-each-ref --count=1 --format='%(ahead-behind:HEAD)' > /dev/null 2>&1; then
-  same "with %(ahead-behind:...) (git 2.41+) the counts take one for-each-ref and no rev-list --count" "1 0" \
-    "$(LC_ALL=C grep -c 'ahead-behind:HEAD' "$GITW/git.log") $(LC_ALL=C grep -c 'rev-list --count' "$GITW/git.log")"
+  same "with %(ahead-behind:...) (git 2.41+) the counts take one for-each-ref and no rev-list" "1 0" \
+    "$(LC_ALL=C grep -c 'ahead-behind:HEAD' "$GITW/git.log") $(LC_ALL=C grep -c 'rev-list' "$GITW/git.log")"
 else skip "this git has no %(ahead-behind:...): the fast path is not checked here"; fi
 : > "$GITW/git.log"
 OUT="$(GITW_NO_AB=1 PATH="$GITW:$PATH" "$SH" "$TOOL" -C "$WORK/wt-stack" bases --show 2> "$WORK/run.err")"; RC=$?
 same "a git without it: the same four lines, exit 0" "0|$plain" "$RC|$OUT"
-same "…counted with one rev-list --count per base" 2 "$(LC_ALL=C grep -c 'rev-list --count' "$GITW/git.log")"
+same "…counted with one rev-list --left-right --count per base" 2 "$(LC_ALL=C grep -c 'rev-list --left-right --count' "$GITW/git.log")"
 same "…and git's refusal of the field is not shown" "" "$(cat "$WORK/run.err")"
 same "the helper gives the same base" "refs/remotes/origin/develop" "$(GITW_NO_AB=1 PATH="$GITW:$PATH" lib "$WORK/wt-stack" wiki_head_base)"
 
@@ -321,8 +435,7 @@ OUT="$(PATH="$GITW:$PATH" "$SH" "$TOOL" -C "$SM" bases --detect 2> "$WORK/run.er
 t1="$(ms)"
 same "--detect exits 0" 0 "$RC"
 same "at most 10 refs proposed" 10 "$(printf '%s\n' $OUT | wc -l | tr -d ' ')"
-has "…origin/develop among them" " $OUT " " origin/develop "
-has "…origin/main among them" " $OUT " " origin/main "
+same "…the trunk (origin/HEAD's target) first, develop second" "origin/main origin/develop" "$(printf '%s\n' $OUT | sed -n '1,2p' | tr '\n' ' ' | sed 's/ $//')"
 hasnt "…no unmerged feature" "$OUT" "feature/"
 same "one for-each-ref and one rev-list walk [RU-I12]" "1 1" \
   "$(LC_ALL=C grep -c 'for-each-ref' "$GITW/git.log") $(LC_ALL=C grep -c 'rev-list' "$GITW/git.log")"
@@ -333,11 +446,18 @@ n="$(lib "$SM" wiki_candidate_refs | wc -l | tr -d ' ')"
 t1="$(ms)"
 same "the candidate refs: 2 bases and the 28 refs merged into neither within 30 days" 30 "$n"
 if [ $((t1 - t0)) -le 2000 ]; then ok "wiki_candidate_refs within 2 s, bases loaded first ($((t1 - t0)) ms)"; else bad "wiki_candidate_refs within 2 s ($((t1 - t0)) ms)"; fi
+REC="_tasks/$(git -C "$SM" log -1 --format=%s refs/remotes/origin/feature/open-120 | sed 's/^task \(.*\): a decision$/\1/').md"
+t0="$(ms)"
+n="$(lib "$SM" wiki_all_copies "$REC" | wc -l | tr -d ' ')"; rc=$?
+t1="$(ms)"
+if [ "$n" -gt 0 ] && [ $((t1 - t0)) -le 2000 ]; then ok "wiki_all_copies of a record in 15 worktrees and 30 refs within 2 s ($((t1 - t0)) ms, $n lines)"
+else bad "wiki_all_copies of a record in 15 worktrees and 30 refs within 2 s ($((t1 - t0)) ms, $n lines)"; fi
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_helpers_load_once_no_side_effects"
 r="$( WIKI_TOOL_DIR="$TOOL_DIR"; set -u; . "$TOOL_DIR/lib/wiki-common.sh"; . "$TOOL_DIR/lib/wiki-bases.sh"; . "$TOOL_DIR/lib/wiki-bases.sh"
-      for fn in wiki_bases_load wiki_head_base_find wiki_head_base wiki_candidate_refs_load wiki_candidate_refs wiki_copy_sources wiki_all_copies wiki_bases_main; do
+      for fn in wiki_bases_load wiki_head_base_find wiki_head_base wiki_candidate_refs_load wiki_candidate_refs wiki_bases_reset \
+                wiki_copy_sources wiki_copies_framed wiki_all_copies wiki_bases_main; do
         command -v "$fn" > /dev/null || printf 'missing %s\n' "$fn"; done 2>&1 )"
 same "sourcing it twice prints nothing and defines every helper" "" "$r"
 git -C "$F" config --local sumela.baseRefs "origin/HEAD origin/main origin/develop"
@@ -346,6 +466,7 @@ r="$(PATH="$GITW:$PATH" lib "$F" eval 'wiki_bases_load; a="$BASE_REFS"; . "$WIKI
 same "origin/HEAD and origin/main name one base: kept once, as first named" \
   "refs/remotes/origin/main refs/remotes/origin/develop|refs/remotes/origin/main refs/remotes/origin/develop|origin/HEAD origin/develop|refs/remotes/origin/main|configured" "$r"
 same "a second load (and a second source) runs no git" 2 "$(LC_ALL=C grep -vc 'rev-parse --show-toplevel' "$GITW/git.log")"
+same "the configured remotes" "origin|team/up|upstream|" "$(lib "$F" eval 'wiki_bases_load; printf "%s" "$WIKI_REMOTES" | LC_ALL=C sort | tr "\n" "|"')"
 c="$(git -C "$F" rev-parse main)"; names=""
 for i in 01 02 03 04 05 06 07 08 09 10 11; do git -C "$F" update-ref "refs/remotes/origin/rel/$i" "$c"; names="$names origin/rel/$i"; done
 git -C "$F" config --local sumela.baseRefs "a*b$names"
@@ -354,6 +475,19 @@ same "eleven configured: the first ten" "10|origin/rel/10" "$r"
 has "…with a notice" "$(cat "$WORK/n.err")" "names more than 10 bases; the first 10 are used and origin/rel/11 is skipped"
 has "a malformed name is skipped with a notice" "$(cat "$WORK/n.err")" "sumela.baseRefs holds 'a*b', which cannot name a branch"
 for i in 01 02 03 04 05 06 07 08 09 10 11; do git -C "$F" update-ref -d "refs/remotes/origin/rel/$i"; done
+git -C "$F" config --local sumela.baseRefs "origin/main origin/develop"
+# The caller's shell state: IFS and set -f [R1-17 review].
+plain="$(lib "$F" wiki_candidate_refs)"
+same "a caller's IFS (a newline only) changes nothing" "$plain" "$(lib "$F" eval 'IFS=$'"'"'\n'"'"'; wiki_candidate_refs')"
+same "a caller's set -f stays on" on "$(lib "$F" eval 'set -f; wiki_bases_load; case $- in *f*) echo on ;; *) echo off ;; esac')"
+same "…and off stays off" off "$(lib "$F" eval 'wiki_bases_load; case $- in *f*) echo on ;; *) echo off ;; esac')"
+# wiki_bases_reset: a ref made in this run is seen only after it.
+r="$(lib "$F" eval 'wiki_candidate_refs_load; a="$WIKI_CANDIDATES"
+  t="$(git -C "$WIKI_TOP" commit-tree -p HEAD -m late "$(git -C "$WIKI_TOP" rev-parse HEAD^{tree})")" && git -C "$WIKI_TOP" update-ref refs/remotes/origin/late "$t"
+  wiki_candidate_refs_load; b="$WIKI_CANDIDATES"; wiki_bases_reset; wiki_candidate_refs_load
+  case "$a" in *late*) echo "early" ;; esac; case "$b" in *late*) echo "cached" ;; esac; case "$WIKI_CANDIDATES" in *refs/remotes/origin/late*) echo "after reset" ;; esac')"
+same "wiki_bases_reset: the cache holds until it, then git is read again" "after reset" "$r"
+git -C "$F" update-ref -d refs/remotes/origin/late
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_candidate_refs_bases_first_each_once"
@@ -366,7 +500,7 @@ has "local main, ahead of origin/main, is a ref of its own" "$r" "refs/heads/mai
 hasnt "origin/HEAD (a symbolic ref) is never listed" "$r" "refs/remotes/origin/HEAD"
 hasnt "alpha, merged into develop only (not the first base), is merged into a base: left out" "$r" "alpha-search"
 has "beta, merged into neither, is in" "$r" "refs/remotes/origin/feature/beta-export"
-same "newest first after the bases" "$(git -C "$F" for-each-ref --sort=-committerdate --no-merged=refs/remotes/origin/main --no-merged=refs/remotes/origin/develop --format='%(refname)' refs/heads refs/remotes | LC_ALL=C grep -v HEAD | tr '\n' ' ')" \
+same "newest first after the bases" "$(git -C "$F" for-each-ref --sort=-committerdate --no-merged=refs/remotes/origin/main --no-merged=refs/remotes/origin/develop --format='%(refname) %(symref)' refs/heads refs/remotes | LC_ALL=C awk 'NF == 1 { print $1 }' | tr '\n' ' ')" \
   "$(printf '%s\n' "$r" | sed 1,2d | tr '\n' ' ')"
 git -C "$F" reset -q --hard HEAD~1
 
@@ -393,37 +527,84 @@ same "with fewer recent refs, the date cut alone" "6|refs/remotes/origin/topic/4
 # ---------------------------------------------------------------------------------------------
 echo "== t_copy_sources_and_all_copies"
 git -C "$F" config --local sumela.baseRefs "origin/main origin/develop"
-P="_tasks/2026-01-10-sample.md" TP="docs/second-brain/wiki/_tasks/2026-01-10-sample.md"
-mkdir -p "$F/docs/second-brain/wiki/_tasks" "$FB/docs/second-brain/wiki/_tasks"
+WD="docs/second-brain/wiki"
+P="_tasks/2026-01-10-sample.md" TP="$WD/_tasks/2026-01-10-sample.md"
+mkdir -p "$F/$WD/_tasks" "$FB/$WD/_tasks"
 printf 'main wt\r\nline two' > "$F/$TP"                       # CRLF, no final newline
 printf '\357\273\277beta wt\n' > "$FB/$TP"                     # a BOM
 put_blob "$F" refs/remotes/origin/main "$TP" 'origin main\nno final newline' &&
-  put_blob "$F" refs/remotes/origin/develop "docs/second-brain/wiki/_tasks/2026-01-10-sample.md/inner.md" 'a directory here\n' &&
+  put_blob "$F" refs/remotes/origin/develop "$TP/inner.md" 'a directory here\n' &&
   put_blob "$F" refs/remotes/origin/feature/beta-export "$TP" 'beta blob\r\nnul\000byte\n' || bad "writing the refs' copies"
 src="$(lib "$F" wiki_copy_sources "$P")"
 exp="worktree	$(gp "$F")/$TP
 worktree	$(gp "$FB")/$TP
 ref	refs/remotes/origin/main
 ref	refs/remotes/origin/feature/beta-export"
-same "wiki_copy_sources: worktrees in git's order, then the refs holding a blob" "$exp" "$src"
+same "wiki_copy_sources: worktrees in git's order, then the refs holding a regular file" "$exp" "$src"
 lib "$F" wiki_all_copies "$P" > "$WORK/all.out"
 same "wiki_all_copies: only the text, worktree copies first, each copy LF-terminated" \
   "$(printf 'main wt\nline two\nbeta wt\norigin main\nno final newline\nbeta blob\nnul\001byte\n')" "$(cat "$WORK/all.out")"
 same "…the output ends in LF" "0a" "$(tail -c 1 "$WORK/all.out" | od -An -tx1 | tr -d ' ')"
 same "…no CR anywhere" 0 "$(LC_ALL=C tr -cd '\r' < "$WORK/all.out" | wc -c | tr -d ' ')"
 same "…no git header or missing line" "" "$(LC_ALL=C grep -E '^[a-z]+ [0-9]+$| missing$' "$WORK/all.out")"
-same "…a path outside the wiki: exit 1" 1 "$(lib "$F" wiki_copy_sources "../x" > /dev/null 2>&1; echo $?)"
+same "wiki_copies_framed: a frame per copy, every text line behind |" \
+  "$(printf '@\tworktree\t%s\n|main wt\n|line two\n@\tworktree\t%s\n|beta wt\n@\tref\trefs/remotes/origin/main\n|origin main\n|no final newline\n@\tref\trefs/remotes/origin/feature/beta-export\n|beta blob\n|nul\001byte\n' "$(gp "$F")/$TP" "$(gp "$FB")/$TP")" \
+  "$(lib "$F" wiki_copies_framed "$P")"
+# A file whose text looks like frames, and an empty copy: no text passes for a frame.
+printf '@\tref\trefs/remotes/origin/main\n|x\n' > "$F/$WD/_tasks/forge.md"; : > "$FB/$WD/_tasks/forge.md"
+same "file text that looks like a frame stays text; an empty copy is a frame alone" \
+  "$(printf '@\tworktree\t%s\n|@\tref\trefs/remotes/origin/main\n||x\n@\tworktree\t%s\n' "$(gp "$F")/$WD/_tasks/forge.md" "$(gp "$FB")/$WD/_tasks/forge.md")" \
+  "$(lib "$F" wiki_copies_framed _tasks/forge.md)"
+printf 'nul\000wt\nend' > "$F/$WD/_tasks/nul.md"
+same "a NUL in a worktree file reads as \\001, as in a blob" "$(printf 'nul\001wt\nend')" "$(lib "$F" wiki_all_copies _tasks/nul.md)"
+# Symbolic links: a link file in a worktree, a linked directory in another, a link blob on a ref.
+mkdir -p "$WORK/outside" && printf 'outside the wiki\n' > "$WORK/outside/x.md"
+ln -s "$WORK/outside/x.md" "$F/$WD/_tasks/link.md" && mkdir -p "$FG/$WD" && ln -s "$WORK/outside" "$FG/$WD/_lnk" &&
+  put_blob "$F" refs/remotes/origin/feature/beta-export "$WD/_tasks/linkblob.md" '../../../../outside/x.md' 120000 || bad "the links"
+same "a link file in a worktree is no copy" "" "$(lib "$F" wiki_copy_sources _tasks/link.md)"
+same "a file under a linked directory is no copy" "" "$(lib "$F" wiki_copy_sources _lnk/x.md)$(lib "$F" wiki_all_copies _lnk/x.md)"
+same "a link blob (mode 120000) on a ref is no copy" "" "$(lib "$F" wiki_copy_sources _tasks/linkblob.md)$(lib "$F" wiki_all_copies _tasks/linkblob.md)"
+hasnt "…and its target is never printed" "$(lib "$F" wiki_copies_framed _tasks/linkblob.md)" "outside"
+# Paths that are not plain paths under the wiki.
+for p in "../x" "_tasks/./n.md" "_tasks//n.md" "_tasks/n.md/" "/abs.md" "./n.md" "_tasks/a\"b.md" "_tasks/a\\b.md" ""; do
+  r="$(lib "$F" wiki_copy_sources "$p" 2> "$WORK/p.err")"; rc=$?
+  same "'$p': exit 1, said why" "1|yes" "$rc|$(LC_ALL=C grep -q 'is not a path relative to the wiki directory' "$WORK/p.err" && echo yes)"
+done
 same "a path no copy holds: nothing" "" "$(lib "$F" wiki_all_copies "_tasks/none.md")"
 # An install in a subdirectory of the repository: its wiki's path from the top holds the prefix.
 U="$WORK/sub"; mkdir -p "$U" && git init -q -b main "$U" && mkdir -p "$U/.git/fx-no-hooks" && git -C "$U" config core.hooksPath "$U/.git/fx-no-hooks"
-mkdir -p "$U/app/.sumela" "$U/app/docs/second-brain/wiki/_tasks" && printf '0.20.0\n' > "$U/app/.sumela/VERSION" &&
-  printf 'sub copy\n' > "$U/app/docs/second-brain/wiki/$P" && git -C "$U" add -A &&
+mkdir -p "$U/app/.sumela" "$U/app/$WD/_tasks" && printf '0.20.0\n' > "$U/app/.sumela/VERSION" &&
+  printf 'sub copy\n' > "$U/app/$WD/$P" && git -C "$U" add -A &&
   GIT_AUTHOR_NAME=F GIT_AUTHOR_EMAIL=f@example.com GIT_COMMITTER_NAME=F GIT_COMMITTER_EMAIL=f@example.com git -C "$U" commit -qm init &&
   git -C "$U" update-ref refs/remotes/origin/main main || bad "a repository with the install in app/"
 same "an install in a subdirectory reads <worktree>/app/... and <ref>:app/..." \
-  "worktree	$(gp "$U")/app/docs/second-brain/wiki/$P|ref	refs/remotes/origin/main|sub copy|sub copy" \
+  "worktree	$(gp "$U")/app/$WD/$P|ref	refs/remotes/origin/main|sub copy|sub copy" \
   "$(lib "$U/app" wiki_copy_sources "$P" | tr '\n' '|')$(lib "$U/app" wiki_all_copies "$P" | tr '\n' '|' | sed 's/|$//')"
-rm -f "$F/$TP" "$FB/$TP"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_copies_fail_when_git_fails"
+for w in "--batch=" "diff-tree" "worktree"; do
+  for h in wiki_all_copies wiki_copies_framed wiki_copy_sources; do
+    [ "$w" = "--batch=" ] && [ "$h" = wiki_copy_sources ] && continue        # reads no blob
+    r="$(GITW_FAIL="$w" PATH="$GITW:$PATH" lib "$F" "$h" "$P" 2> "$WORK/f.err")"; rc=$?
+    same "git failing on '$w': $h exits 1 and prints nothing" "1|" "$rc|$r"
+  done
+done
+has "…and git's message and the tool's are on stderr" "$(GITW_FAIL=--batch= PATH="$GITW:$PATH" lib "$F" wiki_all_copies "$P" 2>&1 >/dev/null)" "sumela-wiki: git cat-file --batch failed"
+same "with git failing on --batch, the sources still list (no blob read)" "4" "$(GITW_FAIL=--batch= PATH="$GITW:$PATH" lib "$F" wiki_copy_sources "$P" | wc -l | tr -d ' ')"
+# A partial clone whose remote is gone: the tree names the copy, the blob was never fetched.
+PS0="$WORK/pc-src"; mkrepo "$PS0" || bad "mkrepo"
+git -C "$PS0" checkout -q -b feat && mkdir -p "$PS0/$WD/_tasks" && printf -- '- D7 x\n' > "$PS0/$WD/_tasks/k.md" &&
+  git -C "$PS0" add -A && git -C "$PS0" commit -qm f && git -C "$PS0" checkout -q main && git -C "$PS0" config uploadpack.allowFilter true || bad "the partial clone's source"
+if git clone -q --filter=blob:none "$(furl "$PS0")" "$WORK/pc" 2> "$WORK/pc.err"; then ok "a blob-less partial clone"; else bad "git clone --filter=blob:none: $(cat "$WORK/pc.err")"; fi
+mv "$PS0" "$WORK/pc-src-gone"
+same "the sources list the ref (its tree names the file)" "ref	refs/remotes/origin/feat" "$(lib "$WORK/pc" wiki_copy_sources _tasks/k.md)"
+r="$(lib "$WORK/pc" wiki_all_copies _tasks/k.md 2> "$WORK/pc.err")"; rc=$?
+same "wiki_all_copies: exit 1, nothing printed" "1|" "$rc|$r"
+has "…with a notice: a partial clone, never fetched" "$(cat "$WORK/pc.err")" "notice: this clone is partial (git clone --filter): the copy on refs/remotes/origin/feat was never fetched, and the tool never fetches"
+if git_at_least 2 44; then
+  hasnt "…and no fetch was tried (GIT_NO_LAZY_FETCH)" "$(cat "$WORK/pc.err")" "does not appear to be a git repository"
+else skip "git before 2.44 ignores GIT_NO_LAZY_FETCH: a partial clone would try to fetch"; fi
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_usage_and_refusals"

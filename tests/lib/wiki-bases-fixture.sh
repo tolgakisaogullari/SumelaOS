@@ -25,6 +25,16 @@
 #       the commit of develop's first-parent line that is <days-ago> days old, each taking
 #       <merges> merges (--no-ff shape, a one-commit topic each) dated between 50 and 10 days ago.
 #       Merge targets that are no base, for the at-most-10 cut.
+#   wbf_trunk <dir> <shape: release|synced>   [R1-17 review]
+#       Builds <dir>/origin.git (empty, bare) and <dir>/main (the install, on main) with a trunk:
+#       origin/main takes PR merges (--no-ff shape) over the last 80 days; origin/HEAD names it.
+#         release  30 merges; refs/remotes/origin/release/2.x cut from main after its 15th merge,
+#                  then 12 hotfix merges of its own (a release line busier than nothing, younger
+#                  than the trunk: the trunk is proposed first)
+#         synced   26 merges; refs/remotes/origin/feature/migration cut after the 2nd, then a
+#                  commit of its own and a merge of main into it after every second merge of the
+#                  trunk (12 such merges): a long-lived feature kept current, never a base
+#       Sets WBF_DIR, WBF_MAIN.
 # Requires git 2.28+.
 # -----------------------------------------------------------------------------
 
@@ -127,4 +137,69 @@ wbf_lines() {  # <repo> <count> <merges> <days-ago>
   git -C "$r" fast-import --quiet < "$r/.git/wbf-stream" || { echo "wbf_lines: git fast-import failed" >&2; return 1; }
   rm -f "$r/.git/wbf-stream"
   git -C "$r" update-ref -d refs/sumela-fixture/topic || { echo "wbf_lines: removing the topic ref failed" >&2; return 1; }
+}
+
+wbf_trunk() {  # <dir> <release|synced>
+  local d="$1" shape="$2" m now t0
+  case "$shape" in release|synced) ;; *) echo "wbf_trunk: the shape must be release or synced" >&2; return 1 ;; esac
+  mkdir -p "$d" || { echo "wbf_trunk: cannot create $d" >&2; return 1; }
+  d="$(cd "$d" && pwd -P)" && [ -n "$d" ] || return 1
+  [ -z "$(ls -A "$d")" ] || { echo "wbf_trunk: $d is not empty" >&2; return 1; }
+  wf_hermetic_git "$d" || return 1
+  WBF_DIR="$d" WBF_MAIN="$d/main"
+  m="$WBF_MAIN"
+  now="$(date +%s)"
+  t0=$((now - 85 * 86400))
+  {
+    git init -q --bare -b main "$d/origin.git" &&
+      git init -q -b main "$m" && mkdir -p "$m/.git/fx-no-hooks" &&
+      git -C "$m" config core.hooksPath "$m/.git/fx-no-hooks" &&
+      git -C "$m" config commit.gpgsign false &&
+      git -C "$m" remote add origin "$d/origin.git" &&
+      mkdir -p "$m/.sumela" && printf '0.20.0\n' > "$m/.sumela/VERSION" &&
+      printf '.sumela/.wiki/\n' > "$m/.gitignore" && git -C "$m" add -A &&
+      GIT_AUTHOR_NAME="Dev 01" GIT_AUTHOR_EMAIL="dev-01@example.com" GIT_AUTHOR_DATE="@$t0 +0000" \
+      GIT_COMMITTER_NAME="Dev 01" GIT_COMMITTER_EMAIL="dev-01@example.com" GIT_COMMITTER_DATE="@$t0 +0000" \
+      git -C "$m" commit -q --no-verify -m "init: install"
+  } || { echo "wbf_trunk: git init failed" >&2; return 1; }
+  LC_ALL=C awk -v base="$(git -C "$m" rev-parse HEAD)" -v now="$now" -v shape="$shape" '
+    function data(s) { printf "data %d\n%s\n", length(s), s }
+    function c(ref, from, merge, t, msg) {
+      mk++; printf "commit %s\nmark :%d\ncommitter Dev %02d <dev-%02d@example.com> %d +0000\n", ref, mk, 1 + (mk % 12), 1 + (mk % 12), t
+      data(msg); printf "from %s\n", from; if (merge != "") printf "merge %s\n", merge
+      printf "M 100644 inline src/f%d.txt\n", mk; data("x"); print ""; return ":" mk
+    }
+    BEGIN {
+      m = base
+      if (shape == "release") {
+        for (i = 1; i <= 30; i++) {
+          t = now - (78 - 2.5 * i) * 86400; tp = c("refs/sumela-fixture/topic", m, "", t - 100, "topic")
+          m = c("refs/heads/main", m, tp, t, "Merge pull request #" i); if (i == 15) rel = m
+        }
+        r = rel
+        for (j = 1; j <= 12; j++) {
+          t = now - (38 - 3 * j) * 86400; tp = c("refs/sumela-fixture/topic", r, "", t - 100, "hotfix")
+          r = c("refs/remotes/origin/release/2.x", r, tp, t, "Merge pull request #h" j)
+        }
+      } else {
+        for (i = 1; i <= 26; i++) {
+          t = now - (82 - 3 * i) * 86400; tp = c("refs/sumela-fixture/topic", m, "", t - 100, "topic")
+          m = c("refs/heads/main", m, tp, t, "Merge pull request #" i)
+          if (i == 2) f = c("refs/remotes/origin/feature/migration", m, "", t + 50, "start the migration")
+          if (i > 2 && i % 2 == 0) {
+            f = c("refs/remotes/origin/feature/migration", f, "", t + 60, "more of the migration")
+            f = c("refs/remotes/origin/feature/migration", f, m, t + 70, "Merge branch \047main\047 into feature/migration")
+          }
+        }
+      }
+      printf "reset refs/remotes/origin/main\nfrom %s\n\n", m
+    }' > "$d/stream" || { echo "wbf_trunk: writing the fast-import stream failed" >&2; return 1; }
+  git -C "$m" fast-import --quiet < "$d/stream" || { echo "wbf_trunk: git fast-import failed" >&2; return 1; }
+  rm -f "$d/stream"
+  {
+    git -C "$m" update-ref -d refs/sumela-fixture/topic &&
+      git -C "$m" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main &&
+      git -C "$m" reset -q --hard main
+  } || { echo "wbf_trunk: checking out main failed" >&2; return 1; }
+  return 0
 }
