@@ -615,15 +615,18 @@ function Invoke-WikiGit([string]$Dir, [string[]]$GitArgs, [switch]$Literal) {
     # git -C <dir> <args>, UTF-8 output, a hook's GIT_* cleared, pathspecs literal with -Literal,
     # and nothing the repository configures runs: hooks off (core.hooksPath names a path that
     # cannot exist) and core.fsmonitor=false. Returns ExitCode, Out (stdout, its lines joined with
-    # LF) and Err (stderr lines). Never throws for a git failure.
+    # LF) and Err (stderr lines). Never throws for a git failure. [R1-17 review] GIT_CONFIG is
+    # cleared (git config would read and write another file) and GIT_NO_LAZY_FETCH=1 set (a
+    # partial clone never fetches a missing object; git 2.44 and later), as in bash.
     $ErrorActionPreference = 'Continue'
-    $names = @('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_PREFIX', 'GIT_LITERAL_PATHSPECS')
+    $names = @('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_PREFIX', 'GIT_LITERAL_PATHSPECS', 'GIT_CONFIG', 'GIT_NO_LAZY_FETCH')
     $saved = @{}
     foreach ($n in $names) {
         $saved[$n] = [Environment]::GetEnvironmentVariable($n)
         [Environment]::SetEnvironmentVariable($n, [NullString]::Value)
     }
     if ($Literal) { [Environment]::SetEnvironmentVariable('GIT_LITERAL_PATHSPECS', '1') }
+    [Environment]::SetEnvironmentVariable('GIT_NO_LAZY_FETCH', '1')
     $pre = @('-C', $Dir, '-c', 'core.quotepath=off', '-c', 'core.hooksPath=/dev/null/sumela-wiki-no-hooks', '-c', 'core.fsmonitor=false')
     $prevEnc = $null
     $all = $null

@@ -67,6 +67,10 @@
 #                            that cannot exist) and core.fsmonitor=false: the tool's own git
 #                            plumbing runs no command the repository configures. A module that
 #                            must see a hook's index (lint --staged) calls git itself.
+#                            [R1-17 review] It, and every git call of the tool, also runs with
+#                            GIT_CONFIG unset (it would make git config read and write another
+#                            file) and GIT_NO_LAZY_FETCH=1: a partial clone never fetches a missing
+#                            object over the network (git 2.44 and later honor it).
 #
 # Text (spec B.1 [RU-C3]): every reader strips a trailing CR and a leading UTF-8 byte-order mark
 # (a first line that holds only the mark is no line: a file holding only a BOM reads as empty in
@@ -151,14 +155,14 @@ wiki_rt() {  # sets RT: this run's temporary directory (an explicit template: ma
 }
 
 # _wiki_plain_git <args>...: git with a hook's GIT_* variables cleared (for discovery from -C)
-_wiki_plain_git() { ( unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_PREFIX; exec git "$@" ); }
+_wiki_plain_git() { ( unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_PREFIX GIT_CONFIG; GIT_NO_LAZY_FETCH=1 exec git "$@" ); }
 
 # The tool's own git plumbing runs nothing the repository configures: hooks are off through a
 # hooks path that cannot exist (a directory below /dev/null), and so is the fsmonitor.
 wiki_git() {
   wiki_work_tree || { wiki_err "wiki_git: $(wiki_safe "$WIKI_ROOT") is not in a git work tree"; return 1; }
-  ( unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_PREFIX
-    GIT_LITERAL_PATHSPECS=1 exec git -C "$WIKI_TOP" -c core.hooksPath=/dev/null/sumela-wiki-no-hooks \
+  ( unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_PREFIX GIT_CONFIG
+    GIT_NO_LAZY_FETCH=1 GIT_LITERAL_PATHSPECS=1 exec git -C "$WIKI_TOP" -c core.hooksPath=/dev/null/sumela-wiki-no-hooks \
       -c core.fsmonitor=false -c core.quotepath=off "$@" )
 }
 
