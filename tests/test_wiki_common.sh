@@ -1,0 +1,561 @@
+#!/usr/bin/env bash
+# -----------------------------------------------------------------------------
+# tests/test_wiki_common.sh - the sumela-wiki skeleton (R1-16): the dispatcher, lib/wiki-common.sh,
+# the eol subcommand, the fold table and the two fixture builders. Twin suite:
+# tests/test_wiki_common.ps1 (the PowerShell twins, the byte-for-byte cut parity, Git Bash
+# location, the tr-TR culture).
+#
+#   t_utf8_cut_never_splits                   every cut point over ö, ş, İ, € and an emoji
+#   t_cap_section_marker_within_cap           every cap; whole lines, then the marker, within the cap
+#   t_budgets_from_tsv_and_local_override     the table's wiki rows; .sumela/context-budgets.local.tsv
+#   t_non_overridable_rows_refuse_override    the digest and current state keep their value, with a notice
+#   t_unknown_subcommand_exit2                usage errors exit 2 and print nothing on stdout
+#   t_dispatch_contract                       module per subcommand, arguments, exit code, anchoring;
+#                                             a subcommand not built yet exits 3, a missing one 1
+#   t_anchor_and_paths                        -C, the nearest .sumela/, WIKI_PATH, SUMELA_SUMMARIES_DIR
+#   t_crlf_input_lf_output                    strip_cr, write_lf [RU-C3]
+#   t_write_verified_fails_on_missing_heading the re-read check [RU-C3]
+#   t_eol_check_and_recheckout_refuses_dirty_wiki
+#   t_fold_table_well_formed                  fold-latin.tsv
+#   t_wiki_fixture_shape                      tests/lib/wiki-fixture.sh
+#   t_scale_fixture_shape                     tests/lib/wiki-scale-fixture.sh [RU-I12]
+#
+# Every case builds its own throwaway repositories under one temporary directory; the state base
+# is redirected into it. The CI "windows" job also runs this suite under Git Bash with
+# core.autocrlf=true (tests/run-gitbash-fixtures.sh).
+#
+# Run from anywhere:  bash tests/test_wiki_common.sh
+# Exit 0 = all assertions passed, 1 = a failure (printed above).
+# -----------------------------------------------------------------------------
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+TOOL_DIR="$REPO_ROOT/.sumela/skills/using-second-brain/scripts"
+TOOL="$TOOL_DIR/sumela-wiki.sh"
+TSV="$REPO_ROOT/scripts/lib/sumela-context-budgets.tsv"
+for f in "$TOOL" "$TOOL_DIR/lib/wiki-common.sh" "$TOOL_DIR/lib/wiki-eol.sh" "$TOOL_DIR/fold-latin.tsv"; do
+  [ -f "$f" ] || { echo "FAIL: $f missing"; exit 1; }
+done
+# shellcheck source=lib/wiki-scale-fixture.sh
+. "$REPO_ROOT/tests/lib/wiki-scale-fixture.sh"       # also sources wiki-fixture.sh
+# shellcheck source=../scripts/lib/sumela-state.sh
+. "$REPO_ROOT/scripts/lib/sumela-state.sh"
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/wiki-common.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+WORK="$(cd "$WORK" && pwd -P)"
+mkdir -p "$WORK/tmp"
+export TMPDIR="$WORK/tmp"
+
+PASS=0 FAIL=0
+ok()   { echo "  PASS  $1"; PASS=$((PASS + 1)); }
+bad()  { echo "  FAIL  $1"; FAIL=$((FAIL + 1)); }
+skip() { echo "  SKIP  $1"; }
+same() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (expected '$2', got '$3')"; fi; }
+has()  { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 (wanted '$3' in '$2')" ;; esac; }
+hasnt() { case "$2" in *"$3"*) bad "$1 ('$3' found in '$2')" ;; *) ok "$1" ;; esac; }
+
+case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) ON_WINDOWS=true ;; *) ON_WINDOWS=false ;; esac
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_PREFIX WIKI_PATH SUMELA_SUMMARIES_DIR GIT_LITERAL_PATHSPECS
+export XDG_STATE_HOME="$WORK/state"
+if [ "$ON_WINDOWS" = true ]; then
+  mkdir -p "$WORK/localappdata"; LOCALAPPDATA="$(cygpath -w "$WORK/localappdata")"; export LOCALAPPDATA
+fi
+
+# lib <dir> <command>...: runs <command> in a subshell in <dir> with lib/wiki-common.sh loaded
+# and anchored there, as the dispatcher sets it up. An exit inside ends only the subshell.
+lib() {
+  local d="$1"; shift
+  ( cd "$d" || exit 99
+    WIKI_TOOL_DIR="$TOOL_DIR" WIKI_TOOL_ROOT="$REPO_ROOT" WIKI_TOOL="$TOOL" WIKI_SUB=test
+    # shellcheck source=../.sumela/skills/using-second-brain/scripts/lib/wiki-common.sh
+    . "$TOOL_DIR/lib/wiki-common.sh"
+    wiki_anchor ""
+    "$@" )
+}
+pb() { local v; wiki_budget v "$1" "$2" "${3:-bytes}"; printf '%s\n' "$v"; }   # print one budget
+bytes() { LC_ALL=C wc -c < "$1" | tr -d ' '; }
+# utf8_valid <file>: 0 when the file is well-formed UTF-8 (structure: leads and continuations)
+utf8_valid() {
+  LC_ALL=C awk 'BEGIN { RS = "\001" } { s = s $0 } END {
+    n = length(s); i = 1
+    while (i <= n) {
+      c = substr(s, i, 1)
+      if (c < "\200") { i++; continue }
+      if (c >= "\302" && c <= "\337") need = 1
+      else if (c >= "\340" && c <= "\357") need = 2
+      else if (c >= "\360" && c <= "\364") need = 3
+      else exit 1
+      for (j = 1; j <= need; j++) { d = substr(s, i + j, 1); if (d == "" || d < "\200" || d > "\277") exit 1 }
+      i += need + 1
+    }
+    exit 0 }' "$1"
+}
+mkinstall() {  # <dir>: a git repository holding .sumela/ and a wiki directory, one commit
+  mkdir -p "$1/.sumela" "$1/docs/second-brain/wiki" && git init -q -b main "$1" &&
+    git -C "$1" config user.email fixture@example.com && git -C "$1" config user.name Fixture &&
+    git -C "$1" config commit.gpgsign false && mkdir -p "$1/.git/fx-no-hooks" &&
+    git -C "$1" config core.hooksPath "$1/.git/fx-no-hooks" &&
+    printf '0.20.0\n' > "$1/.sumela/VERSION" && printf '# Log\n' > "$1/docs/second-brain/wiki/_LOG.md" &&
+    git -C "$1" add -A && git -C "$1" commit -qm init
+}
+snap() {  # <dir>: a checksum of every file under <dir> but .git, one line each
+  ( cd "$1" && find . -path ./.git -prune -o -type f -exec cksum {} + | LC_ALL=C sort )
+}
+crs() { LC_ALL=C tr -cd '\r' < "$1" | wc -c | tr -d ' '; }
+P="$WORK/plain"; mkdir -p "$P/.sumela"     # an install for the library calls that need no repository
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_utf8_cut_never_splits"
+S="$WORK/u.txt"
+printf 'aö€😀İş\nxğ' > "$S"                     # a(1) ö(2) €(3) emoji(4) İ(2) ş(2) LF(1) x(1) ğ(2)
+BOUNDS="0 1 3 6 10 12 14 15 16 18"
+LEN="$(bytes "$S")"
+same "the test string is 18 bytes" 18 "$LEN"
+cut_bad=""
+max=0
+while [ "$max" -le $((LEN + 1)) ]; do
+  lib "$P" utf8_cut "$max" < "$S" > "$WORK/u.out"
+  want=0; for b in $BOUNDS; do [ "$b" -le "$max" ] && want="$b"; done
+  got="$(bytes "$WORK/u.out")"
+  if [ "$want" -gt 0 ]; then head -c "$want" "$S" > "$WORK/u.want"; else : > "$WORK/u.want"; fi
+  if [ "$got" != "$want" ] || ! cmp -s "$WORK/u.out" "$WORK/u.want" || ! utf8_valid "$WORK/u.out"; then
+    cut_bad="$cut_bad $max(got $got B, want $want B)"
+  fi
+  max=$((max + 1))
+done
+if [ -z "$cut_bad" ]; then ok "at every cut point 0..$((LEN + 1)): the longest whole-character prefix, valid UTF-8"
+else bad "utf8_cut splits or over-cuts at:$cut_bad"; fi
+printf 'a\n\n' | lib "$P" utf8_cut 10 > "$WORK/u.nl"
+same "trailing newlines are kept (input within the cap)" "$(printf 'a\n\n' | od -An -tx1)" "$(od -An -tx1 < "$WORK/u.nl")"
+printf '' | lib "$P" utf8_cut 5 > "$WORK/u.empty"
+same "empty input gives empty output" 0 "$(bytes "$WORK/u.empty")"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_cap_section_marker_within_cap"
+# cap_all <file> <hint> <dir> <cap>...: cap_section at each cap, into <dir>/<cap> (run under lib)
+cap_all() {
+  local f="$1" hint="$2" dir="$3" c; shift 3
+  mkdir -p "$dir" || return 1
+  for c in "$@"; do cap_section "$f" "$c" "$hint" > "$dir/$c"; done
+}
+# cap_ref <file> <hint> <dir> <cap>...: the contract, written out on its own, into <dir>/<cap>:
+# the whole file when it fits; else the most whole lines k that leave room for the marker for
+# the other lines, then that marker, cut to the bytes left on a character boundary.
+cap_ref() {
+  local f="$1" hint="$2" dir="$3"; shift 3
+  mkdir -p "$dir" && LC_ALL=C awk -v caps="$*" -v hint="$hint" -v dir="$dir" '
+    function mark(c) { return "[cut: +" c " lines \342\200\224 " hint "]\n" }
+    function cut(s, lim,   i, c, w, best) {
+      if (length(s) <= lim) return s
+      best = 0; i = 1
+      while (i <= length(s)) {
+        c = substr(s, i, 1)
+        w = (c < "\200") ? 1 : (c >= "\360") ? 4 : (c >= "\340") ? 3 : 2
+        if (i + w - 1 > lim) break
+        best = i + w - 1; i += w
+      }
+      return substr(s, 1, best)
+    }
+    { L[NR] = $0 }
+    END {
+      T = NR; S = 0; for (i = 1; i <= T; i++) S += length(L[i]) + 1
+      n = split(caps, cs, " ")
+      for (q = 1; q <= n; q++) {
+        c = cs[q] + 0; out = ""
+        if (S <= c) { for (i = 1; i <= T; i++) out = out L[i] "\n" }
+        else {
+          k = 0; used = 0
+          while (k < T && used + length(L[k + 1]) + 1 + length(mark(T - k - 1)) <= c) { used += length(L[k + 1]) + 1; k++ }
+          for (i = 1; i <= k; i++) out = out L[i] "\n"
+          out = out cut(mark(T - k), c - used)
+        }
+        f = dir "/" cs[q]; printf "%s", out > f; close(f)
+      }
+    }' "$f"
+}
+# capcheck <file> <hint> <cap>...: one line per violation; nothing when every cap passes
+capcheck() {
+  local f="$1" hint="$2" got="$WORK/cap.got" want="$WORK/cap.want"
+  shift 2
+  rm -rf "$got" "$want"
+  lib "$P" cap_all "$f" "$hint" "$got" "$@" || { echo "cap_section did not run"; return; }
+  cap_ref "$f" "$hint" "$want" "$@"
+  # Within the cap and valid UTF-8, each output on its own (a file is one record; an empty one
+  # is neither long nor invalid).
+  LC_ALL=C awk 'BEGIN { RS = "\001" }
+    { s = $0; c = FILENAME; sub(/.*\//, "", c)
+      if (length(s) > c + 0) print "cap " c ": " length(s) " B printed"
+      n = length(s); i = 1
+      while (i <= n) {
+        ch = substr(s, i, 1)
+        if (ch < "\200") { i++; continue }
+        if (ch >= "\302" && ch <= "\337") w = 1; else if (ch >= "\340" && ch <= "\357") w = 2
+        else if (ch >= "\360" && ch <= "\364") w = 3; else { print "cap " c ": not valid UTF-8"; break }
+        for (j = 1; j <= w; j++) { d = substr(s, i + j, 1); if (d == "" || d < "\200" || d > "\277") { print "cap " c ": not valid UTF-8"; i = n + 1; break } }
+        i += w + 1
+      } }' "$got"/*
+  ( cd "$got" && cksum * ) > "$WORK/cap.got.sum"; ( cd "$want" && cksum * ) > "$WORK/cap.want.sum"
+  LC_ALL=C awk 'NR == FNR { w[$3] = $1 " " $2; next } w[$3] != $1 " " $2 { print "cap " $3 ": not the contract'"'"'s output (" $2 " B)" }' "$WORK/cap.want.sum" "$WORK/cap.got.sum"
+}
+seq_caps() { local i="$1" out=""; while [ "$i" -le "$2" ]; do out="$out $i"; i=$((i + 1)); done; printf '%s' "$out"; }
+F1="$WORK/cap1.txt"
+printf '%s\n' '## State' '- Ödeme — şema' '- İçerik 😀' '- last' > "$F1"
+F1B="$(bytes "$F1")"
+# shellcheck disable=SC2046
+r="$(capcheck "$F1" 'task show --rules' $(seq_caps 0 $((F1B + 3))))"
+if [ -z "$r" ]; then ok "four lines, an ASCII hint, every cap 0..$((F1B + 3)): within the cap, valid UTF-8, whole lines then the marker, the whole file once it fits"
+else bad "four lines, an ASCII hint:"; printf '%s\n' "$r" | head -8 | sed 's/^/        /'; fi
+# shellcheck disable=SC2046
+r="$(capcheck "$F1" 'görev — ayrıntı' $(seq_caps 0 40) $((F1B - 1)) "$F1B")"
+if [ -z "$r" ]; then ok "a non-ASCII hint: the marker is cut on a character boundary"
+else bad "a non-ASCII hint:"; printf '%s\n' "$r" | head -8 | sed 's/^/        /'; fi
+F2="$WORK/cap2.txt"
+printf '%s\n%s' "$(printf 'a%.0s' $(seq_caps 1 40))" "$(printf 'b%.0s' $(seq_caps 1 50))" > "$F2"   # 40 a, LF, 50 b, no final LF
+r="$(capcheck "$F2" h 0 21 22 62 63 64 91 92 93)"
+if [ -z "$r" ]; then ok "a last line without a final newline: counted, never dropped without a marker"
+else bad "a last line without a final newline:"; printf '%s\n' "$r" | head -8 | sed 's/^/        /'; fi
+lib "$P" cap_section "$F2" 63 h > "$WORK/cap2.out"
+same "…at a cap with room for the first line and a marker only: the first line, then '+1 lines'" \
+  "$(printf 'a%.0s' $(seq_caps 1 40))|[cut: +1 lines — h]|" "$(tr '\n' '|' < "$WORK/cap2.out")"
+lib "$P" cap_section "$F2" 92 h > "$WORK/cap2.out"
+same "…at its printed size (92 B): whole, its last line ended with LF" "$(cat "$F2")|" "$(cat "$WORK/cap2.out")|"
+F3="$WORK/cap3.txt"; : > "$F3"
+lib "$P" cap_section "$F3" 10 h > "$WORK/cap3.out"
+same "an empty file prints nothing" 0 "$(bytes "$WORK/cap3.out")"
+lib "$P" cap_section "$F1" "$F1B" h > "$WORK/cap4.out"
+if cmp -s "$F1" "$WORK/cap4.out"; then ok "a file exactly at the cap is printed whole"; else bad "a file exactly at the cap is printed whole"; fi
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_budgets_from_tsv_and_local_override"
+B="$WORK/budgets"; mkinstall "$B" || bad "the budgets install could not be built"
+tsv_rows() { LC_ALL=C awk -F '\t' '{ sub(/\r$/, "") } !/^#/ && $1 ~ /^wiki-/ { print $1 "\t" $2 "\t" $3 "\t" $4 "\t" $5 "\t" $6 }' "$TSV"; }
+n_rows=0 row_bad=""
+while IFS="$(printf '\t')" read -r kind key b l ml ov; do
+  n_rows=$((n_rows + 1))
+  got="$(lib "$B" pb "$kind" "$key")/$(lib "$B" pb "$kind" "$key" lines)/$(lib "$B" pb "$kind" "$key" max_line)"
+  [ "$got" = "$b/$l/$ml" ] || row_bad="$row_bad $kind:$key($got≠$b/$l/$ml)"
+done <<EOF
+$(tsv_rows)
+EOF
+if [ "$n_rows" -gt 0 ] && [ -z "$row_bad" ]; then ok "every wiki row of the table reads back as the table has it ($n_rows rows)"
+else bad "wiki rows read back ($n_rows rows):$row_bad"; fi
+# The rows the plan names, with the plan's numbers (a KB is 1,000 B).
+for want in "wiki-output digest 8000 no" "wiki-output digest-branch 2900 no" "wiki-output digest-wip 4000 yes" \
+            "wiki-output digest-team 4000 yes" "wiki-output catalog 16000 yes" "wiki-output search 4000 yes" \
+            "wiki-output entry-list 8000 yes" "wiki-output entry-id 16000 yes" "wiki-page active-project-context.md 3000 no" \
+            "wiki-page _INDEX.md 8000 yes" "wiki-record task 12000 yes" "wiki-record rules-in-force 2000 no" \
+            "wiki-record rules-in-force-info 1500 yes" "wiki-record focus 600 yes"; do
+  set -- $want
+  got="$(LC_ALL=C awk -F '\t' -v k="$1" -v key="$2" '$1 == k && $2 == key { print $3 " " $6 }' "$TSV")"
+  same "the table has $1 $2 at $3 B, overridable=$4" "$3 $4" "$got"
+done
+same "…and _INDEX.md's lines at most 200 B" 200 "$(lib "$B" pb wiki-page _INDEX.md max_line)"
+same "no local file: the table's value" 16000 "$(lib "$B" pb wiki-output catalog)"
+printf 'wiki-output\tcatalog\t12000\t-\t-\tyes\tsmaller here\r\nwiki-output\tsearch\t3000\t40\t-\tyes\tlines too\r\neager-member\tCLAUDE.md.template\t1\t-\t-\tyes\tnot the tool'"'"'s\r\n' > "$B/.sumela/context-budgets.local.tsv"
+same "a local row replaces an overridable row (the local file has CRLF line ends)" 12000 "$(lib "$B" pb wiki-output catalog 2>"$WORK/b.err")"
+same "…its lines column too" 40 "$(lib "$B" pb wiki-output search lines 2>/dev/null)"
+same "…and prints no notice" "" "$(cat "$WORK/b.err")"
+same "a row the local file does not name keeps the table's value" 8000 "$(lib "$B" pb wiki-output entry-list 2>/dev/null)"
+printf 'wiki-output\tcatalog\t12k\t-\t-\tyes\tbad\nwiki-output\tsearch\t3000\t-\tyes\tsix columns\nwiki-output\tentry-id\t09000\t-\t-\tyes\tleading zero\n' > "$B/.sumela/context-budgets.local.tsv"
+same "a malformed local row is ignored" 16000 "$(lib "$B" pb wiki-output catalog 2>"$WORK/b.err")"
+has "…with a notice naming its line" "$(cat "$WORK/b.err")" "sumela-wiki: notice: .sumela/context-budgets.local.tsv line 1 is malformed and was ignored"
+has "…a row with six columns too" "$(cat "$WORK/b.err")" "line 2 is malformed"
+has "…and a number with a leading zero" "$(cat "$WORK/b.err")" "line 3 is malformed"
+lib "$P" pb wiki-output no-such-row > "$WORK/b.out" 2>"$WORK/b.err"; rc=$?
+same "a row missing from the table is an internal error (exit 1)" 1 "$rc"
+same "…one line: sumela-wiki: <sub> failed to run (<reason>)" "sumela-wiki: test failed to run (no budget wiki-output no-such-row in $REPO_ROOT/scripts/lib/sumela-context-budgets.tsv)" "$(cat "$WORK/b.err")"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_non_overridable_rows_refuse_override"
+got="$(LC_ALL=C awk -F '\t' '!/^#/ && $1 ~ /^wiki-/ && $6 == "no" { printf "%s:%s ", $1, $2 }' "$TSV")"
+same "the rows that cannot be overridden: the digest, its section 3, current state, the rules in force" \
+  "wiki-output:digest wiki-output:digest-branch wiki-page:active-project-context.md wiki-record:rules-in-force " "$got"
+printf 'wiki-output\tdigest\t9000\t-\t-\tyes\tmore room\nwiki-page\tactive-project-context.md\t5000\t-\t-\tno\tbigger page\nwiki-record\trules-in-force\t2000\t-\t-\tno\tsame value\nwiki-output\tcatalog\t12000\t-\t-\tyes\tallowed\n' > "$B/.sumela/context-budgets.local.tsv"
+same "the digest keeps 8,000 B" 8000 "$(lib "$B" pb wiki-output digest 2>"$WORK/n.err")"
+NOTICE1="sumela-wiki: notice: .sumela/context-budgets.local.tsv line 1 changes the budget wiki-output digest, which cannot be overridden; 8000 B stands"
+NOTICE2="sumela-wiki: notice: .sumela/context-budgets.local.tsv line 2 changes the budget wiki-page active-project-context.md, which cannot be overridden; 3000 B stands"
+has "…with a notice on stderr" "$(cat "$WORK/n.err")" "$NOTICE1"
+has "…current state keeps 3,000 B, with its own notice" "$(cat "$WORK/n.err")" "$NOTICE2"
+same "current state reads 3000" 3000 "$(lib "$B" pb wiki-page active-project-context.md 2>/dev/null)"
+hasnt "a local row equal to the table's (rules in force) gives no notice" "$(cat "$WORK/n.err")" "rules-in-force"
+same "an overridable row in the same file still applies" 12000 "$(lib "$B" pb wiki-output catalog 2>/dev/null)"
+SD="$(sumela_state_dir --root "$B")"
+same "the notices are recorded in the state directory, once each" 2 "$(LC_ALL=C grep -c '^budget-override-refused	' "$SD/wiki-notices" 2>/dev/null)"
+lib "$B" pb wiki-output digest >/dev/null 2>&1; lib "$B" pb wiki-output digest >/dev/null 2>&1
+same "…and not again on later runs" 2 "$(LC_ALL=C grep -c '^budget-override-refused	' "$SD/wiki-notices" 2>/dev/null)"
+has "…as <code><TAB><text>" "$(cat "$SD/wiki-notices")" "$(printf 'budget-override-refused\t%s' "${NOTICE1#sumela-wiki: notice: }")"
+NG="$WORK/nogit"; mkdir -p "$NG/.sumela"
+printf 'wiki-output\tdigest\t9000\t-\t-\tyes\tmore room\n' > "$NG/.sumela/context-budgets.local.tsv"
+same "outside a git work tree the value still stands" 8000 "$(GIT_CEILING_DIRECTORIES="$WORK" lib "$NG" pb wiki-output digest 2>"$WORK/ng.err")"
+has "…and the notice says it was not recorded" "$(cat "$WORK/ng.err")" "(not recorded: no state directory)"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_unknown_subcommand_exit2"
+# usage_case <label> <args>...: exit 2, nothing on stdout, a reason and the usage on stderr
+usage_case() {
+  local label="$1" rc; shift
+  ( cd "$B" && bash "$TOOL" "$@" ) > "$WORK/x.out" 2> "$WORK/x.err"; rc=$?
+  if [ "$rc" = 2 ] && [ ! -s "$WORK/x.out" ] && LC_ALL=C grep -q '^sumela-wiki: ' "$WORK/x.err"; then ok "$label: exit 2, stdout empty"
+  else bad "$label: exit 2, stdout empty (exit $rc; stdout '$(cat "$WORK/x.out")'; stderr '$(cat "$WORK/x.err")')"; fi
+}
+usage_case "an unknown subcommand" frobnicate
+has "…named on stderr, with the usage" "$(cat "$WORK/x.err")" "sumela-wiki: unknown subcommand 'frobnicate'"
+has "…the usage lists the subcommands" "$(cat "$WORK/x.err")" "subcommands: digest bases catalog search entry lint task team eol review-tree compact resolve-legacy"
+usage_case "no subcommand"
+usage_case "an unknown option" --verbose eol --check
+usage_case "-C without a directory" -C
+usage_case "-C given twice" -C . -C . eol --check
+usage_case "eol without its argument" eol
+usage_case "eol with an unknown argument" eol --fix
+usage_case "eol with two arguments" eol --check --recheckout
+usage_case "a subcommand is case-sensitive" EOL --check
+( cd "$B" && bash "$TOOL" --help ) > "$WORK/x.out" 2> "$WORK/x.err"; rc=$?
+same "--help exits 0" 0 "$rc"
+has "…and prints the usage on stdout" "$(cat "$WORK/x.out")" "usage: sumela-wiki [-C <dir>] <subcommand> [<argument>...]"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_dispatch_contract"
+TC="$WORK/toolcopy"
+mkdir -p "$TC/.sumela/skills/using-second-brain/scripts/lib" "$TC/scripts/lib"
+cp "$TOOL" "$TC/.sumela/skills/using-second-brain/scripts/"
+cp "$TOOL_DIR/lib/wiki-common.sh" "$TC/.sumela/skills/using-second-brain/scripts/lib/"
+cp "$TSV" "$REPO_ROOT/scripts/lib/sumela-state.sh" "$TC/scripts/lib/"
+TCT="$TC/.sumela/skills/using-second-brain/scripts/sumela-wiki.sh"
+printf '0.20.0\n' > "$TC/.sumela/VERSION"
+run_tc() { ( cd "$B" && bash "$TCT" "$@" ) > "$WORK/d.out" 2> "$WORK/d.err"; echo $?; }
+same "a subcommand this version has not built yet exits 3" 3 "$(run_tc digest --branch)"
+same "…naming the release that ships it" "sumela-wiki: digest is not in this version of the tool (SumelaOS 0.20.0); it ships with SumelaOS 0.20.1. Nothing was done." "$(cat "$WORK/d.err")"
+same "…and prints nothing on stdout" "" "$(cat "$WORK/d.out")"
+printf '0.20.1\r\n' > "$TC/.sumela/VERSION"
+same "missing from an install whose version ships it: exit 1" 1 "$(run_tc digest)"
+same "…as an internal error, one line" "sumela-wiki: digest failed to run (lib/wiki-digest.sh is missing from this install of SumelaOS 0.20.1)" "$(cat "$WORK/d.err")"
+same "a 0.20.2 subcommand under 0.20.1 is still not built (exit 3)" 3 "$(run_tc compact --plan)"
+has "…it ships with 0.20.2" "$(cat "$WORK/d.err")" "it ships with SumelaOS 0.20.2"
+mv "$TC/.sumela/VERSION" "$TC/.sumela/VERSION.off"
+same "no VERSION: not built (exit 3)" 3 "$(run_tc digest)"
+has "…of unknown version" "$(cat "$WORK/d.err")" "(SumelaOS of unknown version)"
+mv "$TC/.sumela/VERSION.off" "$TC/.sumela/VERSION"
+# A module: resolve-legacy lives in lib/wiki-legacy.sh (the table maps subcommand to module).
+cat > "$TC/.sumela/skills/using-second-brain/scripts/lib/wiki-legacy.sh" <<'MOD'
+wiki_legacy_main() {
+  printf 'root=%s\nwiki=%s\nsummaries=%s\nstate=%s\nsub=%s\nargc=%s\n' "$WIKI_ROOT" "$WIKI_REL" "$WIKI_SUMMARIES_REL" "$WIKI_STATE" "$WIKI_SUB" "$#"
+  printf 'arg=%s\n' "$@"
+  return 7
+}
+MOD
+mkdir -p "$B/sub/deeper"
+rc="$(cd "$WORK" && bash "$TCT" -C "$B/sub/deeper" resolve-legacy --scan "two words" > "$WORK/d.out" 2> "$WORK/d.err"; echo $?)"
+same "a module's return is the exit code" 7 "$rc"
+same "…it gets the subcommand's arguments as given, the anchor set from -C" \
+  "root=$B|wiki=docs/second-brain/wiki|summaries=docs/second-brain/wiki/session-summaries|state=$B/.sumela/.wiki|sub=resolve-legacy|argc=2|arg=--scan|arg=two words" \
+  "$(tr '\n' '|' < "$WORK/d.out" | sed 's/|$//')"
+same "…and nothing on stderr" "" "$(cat "$WORK/d.err")"
+printf 'wiki_other() { :; }\n' > "$TC/.sumela/skills/using-second-brain/scripts/lib/wiki-legacy.sh"
+same "a module without its entry function: exit 1" 1 "$(run_tc resolve-legacy)"
+same "…naming it" "sumela-wiki: resolve-legacy failed to run (lib/wiki-legacy.sh defines no wiki_legacy_main)" "$(cat "$WORK/d.err")"
+same "-C naming no directory: exit 3" 3 "$(cd "$WORK" && bash "$TOOL" -C "$WORK/none" eol --check > /dev/null 2> "$WORK/d.err"; echo $?)"
+same "…said so" "sumela-wiki: no such directory: $WORK/none" "$(cat "$WORK/d.err")"
+mkdir -p "$WORK/bare-dir"
+same "no .sumela/ at or above: exit 3" 3 "$(cd "$WORK/bare-dir" && bash "$TOOL" eol --check > /dev/null 2> "$WORK/d.err"; echo $?)"
+has "…said so" "$(cat "$WORK/d.err")" "sumela-wiki: no SumelaOS install (.sumela/) at or above $WORK/bare-dir"
+mv "$TC/.sumela/skills/using-second-brain/scripts/lib/wiki-common.sh" "$TC/.sumela/skills/using-second-brain/scripts/lib/wiki-common.off"
+same "lib/wiki-common.sh missing: exit 1" 1 "$(run_tc eol --check)"
+has "…one line naming it" "$(cat "$WORK/d.err")" "sumela-wiki: eol failed to run (lib/wiki-common.sh is missing beside"
+mv "$TC/.sumela/skills/using-second-brain/scripts/lib/wiki-common.off" "$TC/.sumela/skills/using-second-brain/scripts/lib/wiki-common.sh"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_anchor_and_paths"
+anchor() { printf '%s|%s|%s|%s|%s' "$WIKI_ROOT" "$WIKI_REL" "$WIKI_DIR" "$WIKI_SUMMARIES_REL" "$WIKI_SUMMARIES_DIR"; }
+same "from a subdirectory: the nearest .sumela/ above it" \
+  "$B|docs/second-brain/wiki|$B/docs/second-brain/wiki|docs/second-brain/wiki/session-summaries|$B/docs/second-brain/wiki/session-summaries" \
+  "$(lib "$B/sub/deeper" anchor)"
+same "WIKI_PATH: a leading ./, doubled slashes and a trailing / dropped" \
+  "$B|docs/kb|$B/docs/kb|docs/kb/session-summaries|$B/docs/kb/session-summaries" "$(WIKI_PATH='./docs//kb/' lib "$B" anchor)"
+same "SUMELA_SUMMARIES_DIR is its own path" \
+  "$B|docs/second-brain/wiki|$B/docs/second-brain/wiki|notes/summaries|$B/notes/summaries" "$(SUMELA_SUMMARIES_DIR=notes/summaries/ lib "$B" anchor)"
+mkdir -p "$B/nested/.sumela"
+same "a nested install wins over the outer one" "$B/nested" "$(lib "$B/nested" anchor | cut -d'|' -f1)"
+for wp in . ./ .. ../wiki a/../b; do
+  rc="$(WIKI_PATH="$wp" lib "$B" anchor > /dev/null 2> "$WORK/a.err"; echo $?)"
+  same "WIKI_PATH='$wp' is refused (exit 3)" 3 "$rc"
+done
+has "…saying why" "$(cat "$WORK/a.err")" "sumela-wiki: WIKI_PATH must name the wiki directory, not 'a/../b'"
+same "SUMELA_SUMMARIES_DIR='..' is refused (exit 3)" 3 "$(SUMELA_SUMMARIES_DIR=.. lib "$B" anchor > /dev/null 2>&1; echo $?)"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_crlf_input_lf_output"
+same "strip_cr drops each trailing CR" "$(printf 'a\nb\n' | od -An -tx1)" "$(printf 'a\r\nb\r\n' | lib "$P" strip_cr | od -An -tx1)"
+same "…ends an unterminated last line with LF" "$(printf 'a\nb\n' | od -An -tx1)" "$(printf 'a\r\nb' | lib "$P" strip_cr | od -An -tx1)"
+same "…and keeps a CR inside a line" "$(printf 'a\rb\n' | od -An -tx1)" "$(printf 'a\rb\r\n' | lib "$P" strip_cr | od -An -tx1)"
+R="$WORK/crlf/record.md"; mkdir -p "$WORK/crlf/.sumela"
+printf -- '---\r\ntype: task\r\n---\r\n\r\n## Task Ground Rules\r\n\r\n- R1 · keep it LF\r\n' > "$R"
+same "a heading match on a CRLF record fails without strip_cr (the defect)" 0 "$(LC_ALL=C grep -cx '## Task Ground Rules' "$R")"
+same "…and matches with it" 1 "$(lib "$WORK/crlf" strip_cr "$R" | LC_ALL=C grep -cx '## Task Ground Rules')"
+chmod 755 "$R"
+printf -- '---\r\ntype: task\r\n---\r\n\r\n## Task Ground Rules\r\n\r\n- R1 · keep it LF\r\n- R2 · ş, İ and ı unchanged\r\n' | lib "$WORK/crlf" write_lf "$R"; rc=$?
+same "write_lf: exit 0" 0 "$rc"
+same "…no CR is written" 0 "$(crs "$R")"
+same "…the text is kept, LF line ends" "$(printf -- '---\ntype: task\n---\n\n## Task Ground Rules\n\n- R1 · keep it LF\n- R2 · ş, İ and ı unchanged\n' | od -An -tx1)" "$(od -An -tx1 < "$R")"
+if [ "$ON_WINDOWS" = true ]; then skip "…the file's mode is kept (no POSIX modes on Windows)"
+else same "…the file's mode is kept" 755 "$(stat -c %a "$R" 2>/dev/null || stat -f %Lp "$R")"; fi
+same "…no temporary file is left beside it" "record.md" "$(cd "$WORK/crlf" && ls -A | grep -v '^\.sumela$' | tr '\n' ' ' | sed 's/ $//')"
+printf 'x\n' | lib "$WORK/crlf" write_lf "$WORK/crlf/no-such-dir/f.md" 2> "$WORK/w.err"; rc=$?
+same "write_lf into a missing directory: exit 1" 1 "$rc"
+has "…saying why" "$(cat "$WORK/w.err")" "sumela-wiki: cannot write $WORK/crlf/no-such-dir/f.md: no directory $WORK/crlf/no-such-dir"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_write_verified_fails_on_missing_heading"
+V="$WORK/crlf/task.md"
+printf '# Task\n\n## Task Ground Rules\n\n- R1 · first\n' > "$V"; cp "$V" "$WORK/v.before"
+printf '# Task\n\n## Task Decisions\n\n- R1 · first\n- R2 · second\n' | lib "$WORK/crlf" write_verified "$V" '## Task Ground Rules' '- R2 · second' 2> "$WORK/v.err"; rc=$?
+same "the new text lacks a heading it must have: exit 1" 1 "$rc"
+if cmp -s "$V" "$WORK/v.before"; then ok "…the file is left as it was"; else bad "…the file is left as it was"; fi
+same "…stderr names only the missing line, and that nothing was written" \
+  "sumela-wiki: $V: the new text is missing a line: ## Task Ground Rules|sumela-wiki: $V was not written" "$(tr '\n' '|' < "$WORK/v.err" | sed 's/|$//')"
+same "…no temporary file is left" "record.md task.md" "$(cd "$WORK/crlf" && ls -A | grep -v '^\.sumela$' | tr '\n' ' ' | sed 's/ $//')"
+printf '# Task\r\n\r\n## Task Ground Rules\r\n\r\n- R1 · first\r\n- R2 · second\r\n' | lib "$WORK/crlf" write_verified "$V" '## Task Ground Rules' '- R2 · second' 2> "$WORK/v.err"; rc=$?
+same "CRLF text with every line it must have: exit 0" 0 "$rc"
+same "…written with LF line ends" 0 "$(crs "$V")"
+same "…the new line is there" 1 "$(LC_ALL=C grep -cx -- '- R2 · second' "$V")"
+same "…nothing on stderr" "" "$(cat "$WORK/v.err")"
+printf 'only this\n' > "$WORK/crlf/check.md"
+lib "$WORK/crlf" wiki_reread_check "$WORK/crlf/check.md" 'only this' 'and this' 2> "$WORK/v.err"; rc=$?
+same "wiki_reread_check: a missing line returns 1" 1 "$rc"
+same "…and is named" "sumela-wiki: $WORK/crlf/check.md: a line is missing: and this" "$(cat "$WORK/v.err")"
+same "wiki_reread_check: every line present returns 0" 0 "$(lib "$WORK/crlf" wiki_reread_check "$WORK/crlf/check.md" 'only this'; echo $?)"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_eol_check_and_recheckout_refuses_dirty_wiki"
+E="$WORK/eol"
+mkinstall "$E" || bad "the eol install could not be built"
+git -C "$E" config core.autocrlf true
+W="$E/docs/second-brain/wiki"
+mkdir -p "$W/_tasks" "$E/docs/other"
+printf '# Log\r\n\r\n## [2026-01-01] note | one\r\n' > "$W/_LOG.md"
+printf -- '---\r\ntype: task\r\n---\r\n## Task Ground Rules\r\n' > "$W/_tasks/2026-01-01-task-one.md"
+printf '# Öğrenim notları\r\n' > "$W/notes-öğrenim.md"
+printf '# Outside the wiki\r\n' > "$E/docs/other/outside.md"
+printf 'docs/second-brain/wiki/*.local\n' > "$E/.gitignore"
+git -C "$E" add -A && git -C "$E" commit -qm "wiki with CRLF in the working tree"
+printf 'docs/second-brain/wiki/** text eol=lf\n' > "$E/.gitattributes"
+git -C "$E" add .gitattributes && git -C "$E" commit -qm "pin the wiki to LF"
+printf 'ignored\r\n' > "$W/scratch.local"
+( cd "$E" && bash "$TOOL" eol --check ) > "$WORK/e.out" 2> "$WORK/e.err"; rc=$?
+same "eol --check: exit 0" 0 "$rc"
+same "…prints exactly crlf=<n>: the three tracked wiki files, not the one outside, not the ignored one" "crlf=3" "$(cat "$WORK/e.out")"
+same "…and nothing on stderr" "" "$(cat "$WORK/e.err")"
+same "…from anywhere, with -C" "crlf=3" "$(cd "$WORK" && bash "$TOOL" -C "$E/docs" eol --check 2>&1)"
+same "…a git status shows the wiki clean (the rule normalizes on read)" "" "$(git -C "$E" status --porcelain)"
+before="$(snap "$E")"
+printf 'new line\r\n' >> "$W/_LOG.md"
+( cd "$E" && bash "$TOOL" eol --recheckout ) > "$WORK/e.out" 2> "$WORK/e.err"; rc=$?
+same "a modified wiki file: --recheckout refuses (exit 3)" 3 "$rc"
+has "…saying nothing was changed" "$(cat "$WORK/e.err")" "eol --recheckout refused: the wiki has changes git status shows; nothing was changed"
+has "…naming the file" "$(cat "$WORK/e.err")" " M docs/second-brain/wiki/_LOG.md"
+same "…stdout stays empty" "" "$(cat "$WORK/e.out")"
+printf '# Log\r\n\r\n## [2026-01-01] note | one\r\n' > "$W/_LOG.md"
+same "…every file is byte for byte as it was" "$before" "$(snap "$E")"
+printf 'draft\r\n' > "$W/untracked-draft.md"
+( cd "$E" && bash "$TOOL" eol --recheckout ) > /dev/null 2> "$WORK/e.err"; rc=$?
+same "an untracked wiki file: refused too (exit 3)" 3 "$rc"
+has "…naming it" "$(cat "$WORK/e.err")" "?? docs/second-brain/wiki/untracked-draft.md"
+rm -f "$W/untracked-draft.md"
+git -C "$E" update-index --assume-unchanged docs/second-brain/wiki/_LOG.md
+( cd "$E" && bash "$TOOL" eol --recheckout ) > /dev/null 2> "$WORK/e.err"; rc=$?
+same "an assume-unchanged wiki file: refused (exit 3)" 3 "$rc"
+has "…naming it" "$(cat "$WORK/e.err")" "h docs/second-brain/wiki/_LOG.md"
+git -C "$E" update-index --no-assume-unchanged docs/second-brain/wiki/_LOG.md
+same "…and still nothing changed" "$before" "$(snap "$E")"
+cp "$E/docs/other/outside.md" "$WORK/outside.before"; cp "$W/scratch.local" "$WORK/scratch.before"
+( cd "$E" && bash "$TOOL" eol --recheckout ) > "$WORK/e.out" 2> "$WORK/e.err"; rc=$?
+same "a clean wiki: --recheckout exit 0" 0 "$rc"
+same "…says what it did, then crlf=0" "checked out again: 3 files under docs/second-brain/wiki|crlf=0" "$(tr '\n' '|' < "$WORK/e.out" | sed 's/|$//')"
+same "…nothing on stderr" "" "$(cat "$WORK/e.err")"
+same "…the wiki files hold no CR" "0 0 0" "$(crs "$W/_LOG.md") $(crs "$W/_tasks/2026-01-01-task-one.md") $(crs "$W/notes-öğrenim.md")"
+same "…their text is the committed text" "$(git -C "$E" show HEAD:docs/second-brain/wiki/notes-öğrenim.md | od -An -tx1)" "$(od -An -tx1 < "$W/notes-öğrenim.md")"
+if cmp -s "$E/docs/other/outside.md" "$WORK/outside.before"; then ok "…the file outside the wiki is untouched (still CRLF)"; else bad "…the file outside the wiki is untouched"; fi
+if cmp -s "$W/scratch.local" "$WORK/scratch.before"; then ok "…the ignored file inside the wiki is untouched"; else bad "…the ignored file inside the wiki is untouched"; fi
+same "…git status stays clean" "" "$(git -C "$E" status --porcelain)"
+same "…and --check now prints crlf=0" "crlf=0" "$( cd "$E" && bash "$TOOL" eol --check 2>&1)"
+( cd "$E" && bash "$TOOL" eol --recheckout ) > "$WORK/e.out" 2>&1; rc=$?
+same "a second run: nothing to do, exit 0" "0|nothing to check out again under docs/second-brain/wiki|crlf=0" "$rc|$(tr '\n' '|' < "$WORK/e.out" | sed 's/|$//')"
+# Without the LF rule, core.autocrlf=true writes CRLF again: said, exit 3.
+E2="$WORK/eol2"
+mkinstall "$E2" || bad "the second eol install could not be built"
+git -C "$E2" config core.autocrlf true
+printf '# Log, with CRLF\r\n' > "$E2/docs/second-brain/wiki/_LOG.md"
+git -C "$E2" add -A && git -C "$E2" commit -qm crlf
+( cd "$E2" && bash "$TOOL" eol --recheckout ) > "$WORK/e.out" 2> "$WORK/e.err"; rc=$?
+same "no 'text eol=lf' rule under core.autocrlf=true: exit 3" 3 "$rc"
+same "…stdout says what it did and what is left" "checked out again: 1 files under docs/second-brain/wiki|crlf=1" "$(tr '\n' '|' < "$WORK/e.out" | sed 's/|$//')"
+has "…stderr names the cause and the fix" "$(cat "$WORK/e.err")" "Add 'docs/second-brain/wiki/** text eol=lf' (migration step 0.20.1-02)"
+same "…git status stays clean" "" "$(git -C "$E2" status --porcelain)"
+NGE="$WORK/nogit-eol"; mkdir -p "$NGE/.sumela" "$NGE/docs/second-brain/wiki"
+same "not a git work tree: exit 3" 3 "$( (cd "$NGE" && GIT_CEILING_DIRECTORIES="$WORK" bash "$TOOL" eol --check) > /dev/null 2> "$WORK/e.err"; echo $?)"
+has "…said" "$(cat "$WORK/e.err")" "sumela-wiki: eol: $NGE is not in a git work tree"
+same "no wiki directory: exit 3" 3 "$( (cd "$E" && WIKI_PATH=docs/none bash "$TOOL" eol --check) > /dev/null 2> "$WORK/e.err"; echo $?)"
+same "…said" "sumela-wiki: eol: no wiki directory at docs/none (WIKI_PATH)" "$(cat "$WORK/e.err")"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_fold_table_well_formed"
+FOLD="$TOOL_DIR/fold-latin.tsv"
+r="$(LC_ALL=C awk -F '\t' '
+  { sub(/\r$/, "") }
+  /^#/ || /^$/ { next }
+  { rows++ }
+  NF != 2 { print "line " NR ": " NF " columns"; next }
+  $2 !~ /^[a-z][a-z]?$/ { print "line " NR ": the fold is not one or two lowercase ASCII letters: " $2 }
+  { c = substr($1, 1, 1); n = length($1)
+    if (!((c >= "\302" && c <= "\337" && n == 2) || (c >= "\340" && c <= "\357" && n == 3))) print "line " NR ": not one 2- or 3-byte UTF-8 letter" }
+  ($1 in seen) { print "line " NR ": listed twice" }
+  { seen[$1] = 1 }
+  END { print "rows " rows }' "$FOLD")"
+same "every row is <one non-ASCII letter><TAB><a or ab>, no letter twice, 195 rows" "rows 195" "$r"
+fold_of() { LC_ALL=C awk -F '\t' -v k="$1" '$1 == k { print $2 }' "$FOLD"; }
+same "the Turkish letters fold as the plan's fixtures need" "o s g i i u c" "$(fold_of ö) $(fold_of ş) $(fold_of ğ) $(fold_of ı) $(fold_of İ) $(fold_of Ü) $(fold_of Ç)"
+same "café and München fold to cafe and munchen" "e u" "$(fold_of é) $(fold_of ü)"
+same "letters without a base letter take their ASCII spelling" "ss ae oe th" "$(fold_of ß) $(fold_of æ) $(fold_of Œ) $(fold_of þ)"
+same "ASCII is not in the table (each twin lowercases A-Z itself)" "" "$(LC_ALL=C awk -F '\t' '!/^#/ && $1 ~ /^[ -~]+$/' "$FOLD")"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_wiki_fixture_shape"
+if wf_build "$WORK/fx" > "$WORK/fx.log" 2>&1; then ok "wf_build builds the fixture"; else bad "wf_build builds the fixture: $(cat "$WORK/fx.log")"; fi
+M="$WF_MAIN"
+same "the bases and the branches" \
+  "refs/heads/develop refs/heads/feature/alpha-search refs/heads/feature/beta-export refs/heads/feature/delta-cache refs/heads/fix/gamma-timeout refs/heads/main" \
+  "$(git -C "$M" for-each-ref --format='%(refname)' refs/heads | tr '\n' ' ' | sed 's/ $//')"
+same "origin/HEAD names origin/main" refs/remotes/origin/main "$(git -C "$M" symbolic-ref refs/remotes/origin/HEAD)"
+same "two merges on develop's first-parent history" 2 "$(git -C "$M" rev-list --first-parent --merges develop | wc -l | tr -d ' ')"
+same "unmerged into develop: beta-export and gamma-timeout" "feature/beta-export fix/gamma-timeout" \
+  "$(git -C "$M" for-each-ref --no-merged=develop --format='%(refname:short)' refs/heads | tr '\n' ' ' | sed 's/ $//')"
+same "two linked worktrees beside the main checkout" 3 "$(git -C "$M" worktree list --porcelain | LC_ALL=C grep -c '^worktree ')"
+has "non-ASCII Latin text in the wiki" "$(cat "$M/docs/second-brain/wiki/active-project-context.md")" "İçerik dışa aktarma"
+same "…and a page with a non-ASCII name" yes "$( [ -f "$M/docs/second-brain/wiki/notes-öğrenim.md" ] && echo yes)"
+same "an AD without a Status line (pre-v0.18)" 1 "$(LC_ALL=C awk '/^## AD-04/ { f = 1; next } /^## / { f = 0 } f && /Status/ { n++ } END { print (n ? 0 : 1) }' "$M/docs/second-brain/wiki/architecture-decisions.md")"
+same "eol --check runs in a worktree through -C" "crlf=" "$(bash "$TOOL" -C "$WF_WT_BETA" eol --check 2>&1 | cut -c1-5)"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_scale_fixture_shape"
+if wsf_build "$WORK/sc" > "$WORK/sc.log" 2>&1; then ok "wsf_build builds the scale fixture (${WSF_SECONDS} s)"; else bad "wsf_build builds the scale fixture: $(tail -5 "$WORK/sc.log")"; fi
+SM="$WSF_MAIN"
+same "≈1,300 refs" 1300 "$(git -C "$SM" for-each-ref | wc -l | tr -d ' ')"
+same "120 unmerged branches (into either base)" "120 120" \
+  "$(git -C "$SM" for-each-ref --no-merged=develop refs/remotes/origin/feature | wc -l | tr -d ' ') $(git -C "$SM" for-each-ref --no-merged=main refs/remotes/origin/feature/open-* | wc -l | tr -d ' ')"
+same "14 linked worktrees" 15 "$(git -C "$SM" worktree list --porcelain | LC_ALL=C grep -c '^worktree ')"
+same "500 task records, 160 summaries" "500 160" \
+  "$(ls "$SM/docs/second-brain/wiki/_tasks" | wc -l | tr -d ' ') $(ls "$SM/docs/second-brain/wiki/session-summaries" | wc -l | tr -d ' ')"
+d90="$(git -C "$SM" rev-list --first-parent --merges --since=90.days develop | wc -l | tr -d ' ')"
+m90="$(git -C "$SM" rev-list --first-parent --merges --since=90.days main | wc -l | tr -d ' ')"
+if [ "$d90" -ge 10 ] && [ "$m90" -ge 10 ]; then ok "both bases took at least 10 merges in 90 days (develop $d90, main $m90)"
+else bad "both bases took at least 10 merges in 90 days (develop $d90, main $m90)"; fi
+recent="$(git -C "$SM" for-each-ref --no-merged=develop --format='%(committerdate:unix)' refs/remotes/origin/feature |
+  LC_ALL=C awk -v c=$(( $(date +%s) - 90 * 86400 )) '$1 >= c { n++ } END { print n + 0 }')"
+if [ "$recent" -gt 0 ] && [ "$recent" -lt 120 ]; then ok "a 90-day cut keeps some unmerged branches and drops others ($recent of 120 kept)"
+else bad "a 90-day cut keeps some unmerged branches and drops others ($recent of 120 kept)"; fi
+same "the main checkout is clean" "" "$(git -C "$SM" status --porcelain)"
+
+echo ""
+echo "test_wiki_common.sh: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

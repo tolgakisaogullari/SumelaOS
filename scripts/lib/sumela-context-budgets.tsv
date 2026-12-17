@@ -16,6 +16,22 @@
 # pin, a pin replaced by '-', a row turned overridable, or a dropped row, measured against the
 # previous tag's table (or, while that tag has none, against the commit that added this file).
 # The test does not check rows of other kinds.
+#
+# Kinds read by .sumela/skills/using-second-brain/scripts/sumela-wiki.{sh,ps1} (lib/wiki-common),
+# beside .sumela/context-budgets.local.tsv of the install it reads (same format, consumer-owned):
+#   wiki-output  <form>  the most bytes one subcommand prints: digest, digest-branch, digest-wip,
+#                        digest-team, catalog, search, entry-list (entry <page> --list) and
+#                        entry-id (entry <page> <ID>)
+#   wiki-page    <path>  a wiki page, by its path under the wiki directory (WIKI_PATH); max_line
+#                        is the longest line it should hold
+#   wiki-record  <name>  the per-task and per-developer files: task (one task record),
+#                        rules-in-force (a record's Task Ground Rules in force),
+#                        rules-in-force-info (the size from which lint reports them, as info)
+#                        and focus (one developer's focus file)
+# A local row with the same kind and key replaces an overridable=yes row. For an overridable=no
+# row the tool keeps this table's value and records a notice: the digest's own caps, current
+# state, and the rules in force, which the digest prints whole inside its 8,000 B. Sizes in
+# bytes; a KB in the plan is 1,000 B here.
 eager-member	CLAUDE.md.template	457	-	-	no	the Claude Code pointer (CLAUDE.md), loaded with every session
 eager-member	AGENTS.md.template	12172	-	-	no	AGENTS.md, the pointer every IDE loads before the contract
 eager-member	.sumela/sumela-prompt.md	35723	-	-	no	the runtime contract, loaded through the pointer chain
@@ -31,3 +47,17 @@ eager-member	.sumela/rules/identity_and_behavior.md	5449	-	-	no	STEP 4 universal
 eager-const	log-tail+imp-count	66	-	-	no	STEP 2 command output on a fresh install: the _LOG.md tail (64 B) and the pending-signal count (2 B)
 eager-total	*	134641	-	-	no	the eager set measured on v0.19.0: the 12 eager-member files plus eager-const
 file	.sumela/sumela-prompt.md	35723	-	-	no	the contract on its own, apart from the eager set it belongs to
+wiki-output	digest	8000	-	-	no	the digest (STEP 2), sentinel included: every session reads it before its first answer
+wiki-output	digest-branch	2900	-	-	no	digest --branch: your work (section 3), as the post-checkout hook prints it
+wiki-output	digest-wip	4000	-	-	yes	digest --wip
+wiki-output	digest-team	4000	-	-	yes	digest --team
+wiki-output	catalog	16000	-	-	yes	catalog <kind>: one line per document, newest first, then a cut marker
+wiki-output	search	4000	-	-	yes	search: at most 20 result lines
+wiki-output	entry-list	8000	-	-	yes	entry <page> --list: one line per entry, then a cut marker
+wiki-output	entry-id	16000	-	-	yes	entry <page> <ID>: every entry with that ID
+wiki-page	_INDEX.md	8000	-	200	yes	the catalog of wiki pages: one line per page; the digest prints a head of 450 B
+wiki-page	active-project-context.md	3000	-	-	no	current state: the digest shows it whole, from the base version
+wiki-record	task	12000	-	-	yes	one task record, _tasks/<key>.md: the STEP 2 fallback reads it whole; lint W22 above it
+wiki-record	rules-in-force	2000	-	-	no	a record's Task Ground Rules in force: the digest prints them verbatim and never cuts them
+wiki-record	rules-in-force-info	1500	-	-	yes	lint W22 reports the rules in force from this size on (info)
+wiki-record	focus	600	-	-	yes	one developer's focus file, _team/<dev-key>.md (lint W21)
