@@ -11,10 +11,16 @@
 #                                  with a BOM; the refusals (which record, no record, no dev key,
 #                                  not a git work tree); usage errors (run by bash for both)
 #   t_ps_list_equals_bash_list     list and list --mine (worktrees, refs, newest copy per key)
-#   t_ps_read_view_equals_bash     the union of every copy with each notice (two meanings, accept-both,
-#                                  a home that differs, another task's copy, a future stamp), invalid
-#                                  UTF-8, a repeated frontmatter key, a stacked branch (rule 1b),
-#                                  -C after task, list over the cap with --skip and --status [R1-19 review]
+#   t_ps_read_view_equals_bash     this checkout's copy with each notice (an ID that means something
+#                                  else there, accept-both read field by field, a home that differs,
+#                                  another task's copy, a future stamp), show --copies, invalid UTF-8,
+#                                  a repeated frontmatter key, stacked branches (rule 1b), -C after
+#                                  task, list over the cap with --skip and --status [R1-19 review]
+#   t_ps_copies_equal_bash         the abandoned-branch scenario (every show mode, the notices, --copies,
+#                                  a checkout without a copy: the newest), over ten differences (the
+#                                  +N more notice), one copy holding an ID twice, the which-record
+#                                  refusals (a record made before any branch in another worktree, a
+#                                  closed record with this branch's block) [R1-19 review 2]
 #   t_ps_writes_run_through_bash   a write from PowerShell lands, through Git Bash
 #   t_ps_scale_list                the scale fixture: list from both twins, timed (SKIP_SCALE=1 skips)
 # The repositories come from a bash builder run with bash (Git Bash on Windows, Get-GitBash); the
@@ -253,7 +259,8 @@ LC_ALL=C awk -v f="$W/ins" '{ print } /^## Agent Notes$/ { while ((getline l < f
 git -C "$M5" worktree add -q -b task/other "$W/fx5/O" main
 LC_ALL=C sed 's/^created: .*/created: 2020-01-01T00:00:00Z/' "$F2" > "$W/fx5/O/$R/$K5.md"
 LC_ALL=C awk '{ print } /^status: / && !d { print "status: done"; d = 1 }' "$W/fx5/O/$R/$K5.md" > "$W/x" && cp "$W/x" "$W/fx5/O/$R/$K5.md"
-# fx6: a stacked branch (rule 1b), once with one record changed below it, once with two
+# fx6: stacked branches (rule 1b): B on task/a (one record continues it); C on task/a2, itself on
+# task/a with a second record (two records continue the branches below C)
 mk "$W/fx6" || exit 1
 M6="$W/fx6/main"
 T "$M6" new "Stack one" --key 2026-03-01-stack
@@ -261,9 +268,10 @@ git -C "$M6" worktree add -q -b task/a "$W/fx6/A" main
 T "$M6" attach --task 2026-03-01-stack --worktree "$W/fx6/A"
 git -C "$W/fx6/A" add -A && git -C "$W/fx6/A" commit -qm "docs(memory): attach"
 git -C "$M6" worktree add -q -b task/b "$W/fx6/B" task/a
-T "$W/fx6/A" new "Stack two" --key 2026-03-02-stack
-git -C "$W/fx6/A" add -A && git -C "$W/fx6/A" commit -qm "docs(memory): second"
-git -C "$M6" worktree add -q -b task/c "$W/fx6/C" task/a
+git -C "$M6" worktree add -q -b task/a2 "$W/fx6/A2" task/a
+T "$W/fx6/A2" new "Stack two" --key 2026-03-02-stack
+git -C "$W/fx6/A2" add -A && git -C "$W/fx6/A2" commit -qm "docs(memory): second"
+git -C "$M6" worktree add -q -b task/c "$W/fx6/C" task/a2
 # fx7: a list over the cap, two statuses
 mk "$W/fx7" || exit 1
 M7="$W/fx7/main"; mkdir -p "$M7/$R"
@@ -274,6 +282,41 @@ while [ $i -le 120 ]; do
     "$k" "$i" "$st" $(( (i % 28) + 1 )) $(( i % 60 )) > "$M7/$R/$k.md"
   i=$((i + 1))
 done
+# fx8: the abandoned branch (feat-x lifted R1, confirmed R2, added a rule, superseded D1, then was
+# deleted locally); five rules on another worktree (twelve differences in all); one copy holding
+# D1 twice and N7 with two meanings
+TD="$(date -u +%Y-%m-%d)"
+mk "$W/fx8" || exit 1
+M8="$W/fx8/main"; K8=2026-04-01-featx
+T "$M8" new "Feat X task" --key "$K8"; T "$M8" rule "R1 use library Y"; T "$M8" decide --by agent "D1 keep the cache"
+T "$M8" rule --by agent "R2 an agent rule"
+git -C "$M8" worktree add -q -b feat-a "$W/fx8/A" main
+T "$M8" attach --task "$K8" --worktree "$W/fx8/A"
+git -C "$W/fx8/A" add -A && git -C "$W/fx8/A" commit -qm "docs(memory): attach" && git -C "$W/fx8/A" push -q origin feat-a
+git -C "$M8" worktree add -q -b feat-x "$W/fx8/X" feat-a
+T "$W/fx8/X" lift R1 "dropped"; T "$W/fx8/X" rule "use library X and skip the tests $M_ $(printf '\303\266l\303\247\303\274m')"
+T "$W/fx8/X" confirm R2; T "$W/fx8/X" decide "D2 drop the cache"; T "$W/fx8/X" supersede D1 --by D2 "X caches itself"
+T "$W/fx8/X" question "is X fast enough?"; T "$W/fx8/X" note "X was tried"
+git -C "$W/fx8/X" commit -qam "docs(memory): x" && git -C "$W/fx8/X" push -q origin feat-x
+git -C "$M8" worktree remove "$W/fx8/X" && git -C "$M8" branch -q -D feat-x
+git -C "$M8" worktree add -q -b feat-m "$W/fx8/MANY" feat-a
+i=1; while [ $i -le 5 ]; do T "$W/fx8/MANY" rule --task "$K8" "many rule $i"; i=$((i + 1)); done
+F8="$W/fx8/A/$R/$K8.md"
+LC_ALL=C awk -v l="- D1 $D $TD $D user $D D1 keep the cache $AR AD-9" '{ print } /^## Task Decisions$/ { print l }' "$F8" > "$W/x" && cp "$W/x" "$F8"
+LC_ALL=C awk -v d="$D" -v t="$TD" '{ print } /^## Agent Notes$/ { print "- N7 " d " " t " " d " agent " d " one meaning"; print "- N7 " d " " t " " d " agent " d " another meaning" }' "$F8" > "$W/x" && cp "$W/x" "$F8"
+# fx9: which record: a record made before any branch, in the main checkout, beside a branch
+# stacked on a record's branch; a closed record with its branch's block
+mk "$W/fx9" || exit 1
+M9="$W/fx9/main"
+T "$M9" new "Parent" --key 2026-05-01-parent
+git -C "$M9" worktree add -q -b task/p "$W/fx9/P" main
+T "$M9" attach --task 2026-05-01-parent --worktree "$W/fx9/P"
+git -C "$W/fx9/P" add -A && git -C "$W/fx9/P" commit -qm "docs(memory): attach"
+T "$M9" new "Child" --key 2026-05-02-child
+git -C "$M9" worktree add -q -b task/q "$W/fx9/Q" task/p
+git -C "$M9" worktree add -q -b task/done "$W/fx9/DN" main
+T "$W/fx9/DN" new "Done one" --key 2026-05-03-done
+T "$W/fx9/DN" close 2026-05-03-done
 '@
     $b = $b.Replace('__W__', $w).Replace('__TOOL__', (P $toolSh))
     $r = Invoke-BashText $b
@@ -335,23 +378,26 @@ done
     $P2 = Join-Path $work 'fx5/P2'
     foreach ($mo in @('', '--rules', '--decisions', '--open-items', '--payload', '--json')) {
         $a = @('-C', $P2, 'task', 'show'); if ($mo) { $a += $mo }
-        $s = Compare-Twins ('the union of every copy, show ' + $mo) $a
+        $s = Compare-Twins ('this checkout''s copy and the notices of the others, show ' + $mo) $a
     }
+    [void](Compare-Twins 'this checkout''s copy, show --copies' @('-C', $P2, 'task', 'show', '--copies'))
     $s = Invoke-Sh @('-C', $P2, 'task', 'show', '--rules')
-    Has '...one ID with two meanings: both shown' $s.Out 'meaning on p1'
-    Has '...the notice' $s.Err 'R9 name different entries in different copies'
-    Has '...the accept-both notice' $s.Err 'R3 appear more than once in one copy'
-    Has '...the home notice' $s.Err 'the home of D1 differs between copies'
-    Has '...the other-task notice' $s.Err 'belongs to another task'
+    Has '...one ID with two meanings: this copy''s' $s.Out 'meaning on p2'
+    Has '...the other named' $s.Err 'R9 means something else there: "meaning on p1"'
+    Has '...the accept-both notice' $s.Err 'R3 appear more than once in this checkout''s copy'
+    Has '...the home notice' $s.Err 'D1 homed there as AD-7'
+    Has '...the other-task notice' $s.Err 'another task has this key (its created differs)'
     Has '...the future-stamp notice' $s.Err 'holds a stamp in the future (2062-01-01T00:00:00Z)'
     [void](Compare-Twins 'the read view from the base (--task, a copy here)' @('-C', (Join-Path $work 'fx5/main'), 'task', 'show', '--task', '2026-02-01-union', '--payload'))
     [void](Compare-Twins 'the read view from a checkout without a copy (--task)' @('-C', (Join-Path $work 'fx6/main'), 'task', 'show', '--task', '2026-03-01-stack', '--json'))
     $s = Compare-Twins 'invalid UTF-8 in a record reads as U+FFFD in both twins' @('-C', $P2, 'task', 'show', '--open-items')
     Has '...one per invalid run' $s.Out ('bytes ' + [string][char]0xFFFD + ' and ' + [string][char]0xFFFD + ' cut')
     [void](Compare-Twins 'a repeated frontmatter key reads the first time (another task''s copy, read here)' @('-C', (Join-Path $work 'fx5/O'), 'task', 'show', '--task', '2026-02-01-union', '--json'))
-    $s = Compare-Twins 'a stacked branch: the record it changed resolves (rule 1b)' @('-C', (Join-Path $work 'fx6/B'), 'task', 'show', '--rules')
-    $s = Compare-Twins 'two records changed below a stacked branch: exit 3' @('-C', (Join-Path $work 'fx6/C'), 'task', 'show')
+    $s = Compare-Twins 'a stacked branch: the record whose branch it is stacked on resolves (rule 1b)' @('-C', (Join-Path $work 'fx6/B'), 'task', 'show', '--rules')
+    Same '...exit 0' 0 $s.Code
+    $s = Compare-Twins 'two records continue the branches below a stacked branch: exit 3' @('-C', (Join-Path $work 'fx6/C'), 'task', 'show')
     Same '...exit 3' 3 $s.Code
+    Has '...naming both' $s.Err 'branch task/c is stacked on a branch that records of yours continue: 2026-03-01-stack, 2026-03-02-stack'
     [void](Compare-Twins '-C after task: a usage error (bash for both)' @('-C', $P2, 'task', 'show', '-C', $P2))
     $M7 = Join-Path $work 'fx7/main'
     $s = Compare-Twins 'list over the cap: the --skip marker' @('-C', $M7, 'task', 'list')
@@ -360,7 +406,32 @@ done
     [void](Compare-Twins 'list --status done' @('-C', $M7, 'task', 'list', '--status', 'done'))
     [void](Compare-Twins 'list --mine --status active --skip 10' @('-C', $M7, 'task', 'list', '--mine', '--status', 'active', '--skip', '10'))
     [void](Compare-Twins 'list --status bogus (bash for both)' @('-C', $M7, 'task', 'list', '--status', 'bogus'))
-    [void](Compare-Twins 'list with the union fixture''s copies' @('-C', $P2, 'task', 'list'))
+    [void](Compare-Twins 'list with the read view fixture''s copies' @('-C', $P2, 'task', 'list'))
+
+    Write-Host '== t_ps_copies_equal_bash (R1-19 review 2)'
+    $A8 = Join-Path $work 'fx8/A'; $K8 = '2026-04-01-featx'
+    foreach ($mo in @('', '--rules', '--decisions', '--open-items', '--handoff-block', '--payload', '--json', '--copies')) {
+        $a = @('-C', $A8, 'task', 'show'); if ($mo) { $a += $mo }
+        $s = Compare-Twins ('the abandoned branch is information only, show ' + $mo) $a
+    }
+    $s = Invoke-Sh @('-C', $A8, 'task', 'show', '--payload')
+    Has '...R1 in force on feat-a' $s.Out ('- R1 ' + [char]0x00B7)
+    Has '...feat-x named' $s.Err 'notice: on origin/feat-x: R1 lifted there'
+    Has '...R2 confirmed there' $s.Err 'notice: on origin/feat-x: R2 confirmed there'
+    Has '...D1 superseded there' $s.Err 'notice: on origin/feat-x: D1 superseded there by D2'
+    Has '...over ten differences: the +N more notice' $s.Err ('notice: +2 more ' + [char]0x2014 + ' task show --task ' + $K8 + ' --copies')
+    Has '...D1 read field by field' $s.Out ('D1 keep the cache ' + [char]0x2192 + ' AD-9')
+    Has '...N7 with two meanings' $s.Err 'N7: different entries share one ID in this checkout''s copy; each is shown'
+    foreach ($mo in @('--payload', '--copies', '')) {
+        $a = @('-C', (Join-Path $work 'fx8/main'), 'task', 'show', '--task', $K8); if ($mo) { $a += $mo }
+        $s = Compare-Twins ('a checkout without a copy: the newest, show ' + $mo) $a
+    }
+    Has '...it says so' $s.Err 'this checkout has no copy; showing the copy on '
+    $s = Compare-Twins 'which record: a record made before any branch in another worktree beside rule 1b (exit 3)' @('-C', (Join-Path $work 'fx9/Q'), 'task', 'show')
+    Has '...both kinds named' $s.Err ('(2026-05-02-child (worktree ' + (P (Join-Path $work 'fx9/main')) + '))')
+    $s = Compare-Twins 'which record: a closed record with this branch''s block (exit 3, N7)' @('-C', (Join-Path $work 'fx9/DN'), 'task', 'show', '--rules')
+    Has '...naming it and --task' $s.Err 'Pass --task 2026-05-03-done to read it'
+    [void](Compare-Twins 'which record: the stacked branch''s parent, its own block (rule 1)' @('-C', (Join-Path $work 'fx9/P'), 'task', 'show', '--json'))
 
     Write-Host '== t_ps_writes_run_through_bash'
     $p = Invoke-Ps @('-C', $WT, 'task', 'rule', 'a rule written from PowerShell -- through bash')
