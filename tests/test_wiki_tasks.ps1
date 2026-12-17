@@ -30,6 +30,9 @@
 #                                  the pick of a copy when there is none here; show
 #                                  --copy; both-way differences and TASK_SOURCE's "copies differ";
 #                                  the (copies: ...) line in --open-items [R1-19 review 4]
+#   t_ps_older_copies_are_quiet    this checkout's copy ahead of the base's and a merged parent's:
+#                                  no differences, no (copies: ...) line; the same copy read from
+#                                  main counts both ways [R1-19 review 5]
 #   t_ps_writes_run_through_bash   a write from PowerShell lands, through Git Bash
 #   t_ps_scale_list                the scale fixture: list from both twins, timed (SKIP_SCALE=1 skips)
 # The repositories come from a bash builder run with bash (Git Bash on Windows, Get-GitBash); the
@@ -382,6 +385,15 @@ mkdir -p "$W/fx13/E2/$R"
 LC_ALL=C awk -v d="$D" -v t="$TD" '{ print } /^## Task Ground Rules$/ { print "- R1 " d " " t " " d " user " d " written on e2" }' "$W/fx13/E1/$R/$K13.md" > "$W/fx13/E2/$R/$K13.md"
 LC_ALL=C awk -v s="$LATER" -v d="$D" '{ print } /^### task\/e1$/ { getline; print "- " s " " d " stamped ahead of the clock " d " checkpoint: -" }' "$W/fx13/E1/$R/$K13.md" > "$W/x" && cp "$W/x" "$W/fx13/E1/$R/$K13.md"
 touch -t 202001010000 "$W/fx13/E1/$R/$K13.md"
+# fx14: a task branch ahead of the base's copy and the merged parent's
+mk "$W/fx14" || exit 1
+M14="$W/fx14/main"; K14=2026-08-04-older
+T "$M14" new "Older" --key "$K14"; T "$M14" rule "R1 base"
+git -C "$M14" worktree add -q -b task/p1 "$W/fx14/P1" main
+T "$M14" attach --task "$K14" --worktree "$W/fx14/P1"; git -C "$W/fx14/P1" add -A; git -C "$W/fx14/P1" commit -qm attach
+git -C "$M14" merge -q --no-ff -m "merge p1" task/p1
+git -C "$M14" worktree add -q -b task/p2 "$W/fx14/P2" main
+T "$W/fx14/P2" rule --task "$K14" "R2 on p2"; T "$W/fx14/P2" decide --task "$K14" "D1 on p2"
 '@
     $b = $b.Replace('__W__', $w).Replace('__TOOL__', (P $toolSh))
     $r = Invoke-BashText $b
@@ -484,7 +496,7 @@ touch -t 202001010000 "$W/fx13/E1/$R/$K13.md"
     Has '...feat-x named' $s.Err ('notice: record ' + $K8 + ': on origin/feat-x: R1 lifted there')
     Has '...R2 confirmed there' $s.Err ('notice: record ' + $K8 + ': on origin/feat-x: R2 confirmed there')
     Has '...D1 superseded there' $s.Err ('notice: record ' + $K8 + ': on origin/feat-x: D1 superseded there by D2')
-    Has '...over ten differences: the +N more notice' $s.Err ('notice: record ' + $K8 + ': +3 more ' + [char]0x2014 + ' task show --task ' + $K8 + ' --copies')
+    Has '...over ten differences: the +N more notice' $s.Err ('notice: record ' + $K8 + ': +2 more ' + [char]0x2014 + ' task show --task ' + $K8 + ' --copies')
     Has '...D1 read field by field' $s.Out ('D1 keep the cache ' + [char]0x2192 + ' AD-9')
     Has '...N7 with two meanings' $s.Err 'N7: different entries share one ID in this checkout''s copy; each is shown'
     foreach ($mo in @('--payload', '--copies', '')) {
@@ -557,6 +569,23 @@ touch -t 202001010000 "$W/fx13/E1/$R/$K13.md"
     Has '...both ways: what the copy shown holds that a copy lacks' $s.Err 'only in the copy shown'
     [void](Compare-Twins 'show --copy naming no copy (exit 3)' @('-C', $M8, 'task', 'show', '--task', $K8, '--copy', 'origin/nowhere'))
     [void](Compare-Twins 'show --open-items: the (copies: ...) line' @('-C', $M8, 'task', 'show', '--task', $K8, '--open-items'))
+
+    Write-Host '== t_ps_older_copies_are_quiet (R1-19 review 5)'
+    $P14 = Join-Path $work 'fx14/P2'; $K14 = '2026-08-04-older'
+    foreach ($mo in @('--payload', '--rules', '--handoff-block', '--open-items', '--json', '--copies')) {
+        $s = Compare-Twins ('this checkout ahead of the older copies, show ' + $mo) @('-C', $P14, 'task', 'show', '--task', $K14, $mo)
+        if ($s.Out.IndexOf('(copies:', [StringComparison]::Ordinal) -lt 0) { Ok ('...no (copies: ...) line in ' + $mo) } else { Bad ('...no (copies: ...) line in ' + $mo + ': ' + $s.Out) }
+        if ($s.Err.IndexOf('only in the copy shown', [StringComparison]::Ordinal) -lt 0) { Ok '...no notice of what only this copy holds' } else { Bad ('...no notice of what only this copy holds: ' + $s.Err) }
+    }
+    $s = Invoke-Sh @('-C', $P14, 'task', 'show', '--task', $K14, '--payload')
+    Has '...TASK_COPIES: None' $s.Out 'TASK_COPIES: None'
+    $s = Invoke-Sh @('-C', $P14, 'task', 'show', '--task', $K14, '--json')
+    Has '...--json: copy_differences 0' $s.Out '"copy_differences": 0,'
+    $M14 = Join-Path $work 'fx14/main'
+    $a = @('-C', $M14, 'task', 'show', '--task', $K14, '--copy', ('worktree ' + (P $P14)), '--payload')
+    $s = Compare-Twins 'the same copy read from main (not this checkout''s): both ways' $a
+    Has '...R2 only in the copy shown' $s.Err 'R2 only in the copy shown'
+    Has '...counted in TASK_COPIES' $s.Out 'TASK_COPIES: 2 differences on '
 
     Write-Host '== t_ps_writes_run_through_bash'
     $p = Invoke-Ps @('-C', $WT, 'task', 'rule', 'a rule written from PowerShell -- through bash')

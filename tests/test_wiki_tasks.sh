@@ -567,8 +567,17 @@ same "...R1 struck" "R2 R3 R4|R1" "$(inforce R "$OUT")|$(struck R "$OUT")"
 T "$B" show --payload
 same "S4b from B: the same sets" "R2 R3 R4|D2 D3" "$(inforce R "$(printf '%s\n' "$OUT" | sed -n '/^TASK_GROUND_RULES:/,/^TASK_DECISIONS/p')")|$(inforce D "$(printf '%s\n' "$OUT" | sed -n '/^TASK_DECISIONS:/,/^TASK_SOURCE/p')")"
 has "...TASK_SOURCE: this checkout" "$OUT" "TASK_SOURCE: this checkout"
+has "...TASK_COPIES: None, A's copy only behind B's [R1-19 review 5]" "$OUT" "TASK_COPIES: None"
+hasnt "...no notice of what B holds and A lacks" "$ERR" "only in the copy shown"
 T "$B" show --rules
 same "...R1 struck" "R1" "$(struck R "$OUT")"
+hasnt "...no (copies: ...) line in --rules" "$OUT" "(copies:"
+T "$B" show --handoff-block
+hasnt "...nor in --handoff-block" "$OUT" "(copies:"
+T "$B" show --open-items
+hasnt "...nor in --open-items" "$OUT" "(copies:"
+T "$B" show --json
+has "...--json: copy_differences 0" "$OUT" "\"copy_differences\": 0,"
 git -C "$A" add -A -- "$TASKS" > /dev/null 2>&1; git -C "$A" commit -qm "docs(memory): a" -- "$TASKS/$QK.md" > /dev/null 2>&1
 pending "S4a: on the base, digest's labelled block holds exactly {R2, R3, R4} in force, R1 struck, decision headlines exactly {D2, D3} (R1-21: digest)"
 # S4b: after git worktree add into B
@@ -859,7 +868,10 @@ same "from the main checkout, B newest: B's rules exactly" "R3" "$(inforce R "$(
 has "...TASK_RECORD is B's copy" "$OUT" "TASK_RECORD: $(gp "$WORK/r3/B")/$TASKS/$RK3.md"
 has "...it says which, and why" "$ERR" "this checkout has no copy; reading the copy on worktree $(gp "$WORK/r3/B") (a live worktree)"
 has "...A's R2 named, never applied" "$ERR" "on worktree $(gp "$WORK/r3/A"): R2 in force only there: \"R2 on A\""
-has "...R1, lifted on B, still in force on A: reported, the copy shown not being this checkout's [R1-19 review 4]" "$ERR" "on worktree $(gp "$WORK/r3/A"), task/b and 1 more: R1 still in force there"
+L1="$(printf '%s\n' "$ERR" | grep -F ': R1 still in force there')"
+has "...R1, lifted on B, still in force on A: reported, the copy shown not being this checkout's [R1-19 review 4]" "$L1" "on worktree $(gp "$WORK/r3/A"), task/"
+has "...on A and two refs" "$L1" " and 1 more: R1 still in force there"
+same "...one of task/a, task/b named second (the readers' order of same-second refs) [R1-19 review 5]" 1 "$(printf '%s\n' "$L1" | grep -c -e ', task/a and 1 more' -e ', task/b and 1 more')"
 T "$WORK/r3/A" show --rules
 same "from A: A's own copy, R1 and R2 in force" "R1 R2" "$(inforce R "$OUT")"
 has "...B's lift is named" "$ERR" "on worktree $(gp "$WORK/r3/B"): R1 lifted there"
@@ -1203,7 +1215,7 @@ has "...it copies this checkout's copy, and says so (N8)" "$OUT" "copied from wo
 same "...R1 in force there, as here; never a union" "R1|R2" "$(inforce R "$(cat "$(recf "$WORK/fx/B" "$XK")")")|$(struck R "$(cat "$(recf "$WORK/fx/B" "$XK")")")"
 T "$XA" new "Follow-up of feat x" --key 2026-12-02-follow --from "$XK"
 same "new --from on feat-a: R1 is lifted on feat-x: exit 3 [R1-19 review 4: F2]" 3 "$RC"
-has "...naming the entry, where, and the ways out" "$ERR" "task new: --from $XK: R1 would be carried in force, but on origin/feat-x it is struck (lifted $TODAY: an idea we dropped). Leave it out with --except R1, or carry it and restate it later with --reinstate"
+has "...naming the entry, where, and the ways out" "$ERR" "task new: --from $XK: R1 would be carried in force, but on origin/feat-x it is struck (lifted $TODAY: an idea we dropped). Leave it out with --except R1; if it still holds, record it in the new task with task rule (add --by user when the user said it). Nothing was written."
 T "$XA" new "Follow-up of feat x" --key 2026-12-02-follow --from "$XK" --copy "worktree $(gp "$XA")"
 same "...also with --copy" 3 "$RC"
 T "$XA" new "Follow-up of feat x" --key 2026-12-02-follow --from "$XK" --except R1
@@ -1213,6 +1225,14 @@ T "$XA" new "Follow-up two" --key 2026-12-02-follow2 --from "$XK" --copy origin/
 same "...a copy holding R2 in force while this checkout lifted it: exit 3" 3 "$RC"
 has "..." "$ERR" "R2 would be carried in force, but on worktree $(gp "$XA") it is struck"
 hasnt "...never the abandoned rule" "$(cat "$(recf "$XA" 2026-12-02-follow)")" "use library X"
+cp "$XF" "$WORK/fxA.q"; cp "$(recf "$WORK/fx/B" "$XK")" "$WORK/fxB.q"
+T "$XA" question --task "$XK" "is the queue durable?"
+XQ="$(printf '%s' "$OUT" | sed -n 's/^\(Q[0-9]*\): recorded.*/\1/p')"
+T "$WORK/fx/B" resolve --task "$XK" "$XQ" "yes, on disk"
+T "$XA" new "Follow-up three" --key 2026-12-02-follow3 --from "$XK" --except R1
+same "a question carried open, resolved on another copy: exit 3 [R1-19 review 5]" 3 "$RC"
+has "...the way out names task question" "$ERR" "$XQ would be carried in force, but on worktree $(gp "$WORK/fx/B") it is struck (resolved $TODAY: yes, on disk). Leave it out with --except $XQ; if it still holds, record it in the new task with task question (add --by user when the user said it). Nothing was written."
+cp "$WORK/fxA.q" "$XF"; cp "$WORK/fxB.q" "$(recf "$WORK/fx/B" "$XK")"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_handover_is_one_task (R1-19 review 2: identity is the key and created; owner_key is not)"
@@ -1519,7 +1539,12 @@ git -C "$T4M" worktree remove "$WORK/t4/X1"; git -C "$T4M" worktree remove "$WOR
 git -C "$T4M" worktree add -q -b task/n "$WORK/t4/N" main
 T "$T4M" attach --task "$T4K" --worktree "$WORK/t4/N"
 same "attach: only copies on unmerged branches outside the line, and they differ: exit 3" 3 "$RC"
-has "...naming the copies and --copy" "$ERR" "and the copies differ (origin/task/x2, origin/task/x1); the one that would be used is on origin/task/x2 (an unmerged branch outside this branch's line). Choose one with --copy <where>"
+L1="$(printf '%s\n' "$ERR" | grep -F 'and the copies differ (')"
+has "...naming the copies and --copy" "$L1" "and the copies differ (origin/task/x"
+has "...x1 among them" "$L1" "origin/task/x1"
+has "...x2 among them" "$L1" "origin/task/x2"
+has "...the one that would be used (x2, or x1 when both were committed in one second) [R1-19 review 5]" "$L1" "; the one that would be used is on origin/task/x"
+has "..." "$L1" " (an unmerged branch outside this branch's line). Choose one with --copy <where>"
 [ -e "$(recf "$WORK/t4/N" "$T4K")" ] && bad "...nothing written" || ok "...nothing written"
 T "$T4M" attach --task "$T4K" --worktree "$WORK/t4/N" --copy origin/task/bogus
 same "--copy that names no copy: exit 3" 3 "$RC"
@@ -1700,7 +1725,10 @@ git -C "$W1M" worktree add -q -b task/b "$W1B" task/a
 T "$W1B" rule --task "$W1K" "R2 on b"
 T "$W1M" new "From pick" --key 2026-12-02-frompick --from "$W1K"
 same "new --from without a copy here, the copies differing, on tier 1: exit 3" 3 "$RC"
-has "...naming them, the one that would be used, and --copy" "$ERR" "this checkout has no copy of $W1K, and the copies differ (worktree $(gp "$W1B"), worktree $(gp "$W1A"), worktree $(gp "$WORK/w1/N1"), task/a, task/b); the one that would be used is on worktree $(gp "$W1B") (a live worktree). Choose one with --copy <where>"
+L1="$(printf '%s\n' "$ERR" | grep -F 'and the copies differ (')"
+has "...naming them and --copy" "$L1" "task new --from $W1K: this checkout has no copy of $W1K, and the copies differ (worktree "
+for l in "worktree $(gp "$W1B")" "worktree $(gp "$W1A")" "worktree $(gp "$WORK/w1/N1")" "task/a, task/b)"; do has "...$l among them" "$L1" "$l"; done
+has "...the one that would be used, a live worktree's, and the way out" "$L1" " (a live worktree). Choose one with --copy <where>"
 has "..." "$ERR" "task new \"<title>\" --from $W1K --copy <where>"
 T "$W1M" new "From pick" --key 2026-12-02-frompick --from "$W1K" --copy "worktree $(gp "$W1B")"
 same "...--copy chooses: exit 0, B's entries" "0 R1 R2" "$RC $(inforce R "$(cat "$(recf "$W1M" 2026-12-02-frompick)")")"
@@ -1749,15 +1777,29 @@ LATER2="$(date -u -d '+22 hours' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v+2
 sed "s/^created: .*/created: $LATER2/" "$S4M/$TASKS/2026-12-01-aa-ahead.md" > "$WORK/x" && cp "$WORK/x" "$S4M/$TASKS/2026-12-01-aa-ahead.md"
 T "$S4M" list
 same "list: stamps ahead of the clock rank as now, then by key" "2026-12-01-aa-ahead 2026-12-01-zz-ahead" "$(printf '%s\n' "$OUT" | sed -n 's/^\(2026-12-01-[a-z]*-ahead\) .*/\1/p' | tr '\n' ' ' | sed 's/ $//')"
-# both ways, from this checkout's own copy
+# both ways only when the copy shown is not this checkout's [R1-19 review 5]
 git -C "$S4M" worktree add -q -b task/e3 "$WORK/sc4/E3" main
 cp "$(recf "$WORK/sc4/E2" "$S4K")" "$WORK/x"; mkdir -p "$WORK/sc4/E3/$TASKS"
 LC_ALL=C awk -v d="$DOT" -v t="$TODAY" '{ print } /^## Task Ground Rules$/ { print "- R9 " d " " t " " d " user " d " only on e3" }' "$WORK/x" > "$(recf "$WORK/sc4/E3" "$S4K")"
 T "$WORK/sc4/E3" show --task "$S4K" --payload
-has "an entry only in this checkout's copy counts as a difference" "$ERR" "on worktree $(gp "$WORK/sc4/E1"), worktree $(gp "$WORK/sc4/E2"): R9 only in the copy shown"
-has "...in TASK_COPIES" "$OUT" "TASK_COPIES: 2 differences on worktree $(gp "$WORK/sc4/E1"), worktree $(gp "$WORK/sc4/E2")"
+has "this checkout's copy shown, the others only behind it: TASK_COPIES: None [R1-19 review 5]" "$OUT" "TASK_COPIES: None"
+hasnt "...no notice of what only this copy holds" "$ERR" "only in the copy shown"
 T "$WORK/sc4/E3" show --task "$S4K" --open-items
-same "--open-items ends with the (copies: ...) line" "(copies: 2 differences on worktree $(gp "$WORK/sc4/E1"), worktree $(gp "$WORK/sc4/E2") $MDASH task show --task $S4K --copies)" "$(printf '%s\n' "$OUT" | tail -1)"
+hasnt "...no (copies: ...) line" "$OUT" "(copies:"
+T "$S4M" show --task "$S4K" --copy "worktree $(gp "$WORK/sc4/E3")" --payload
+L1="$(printf '%s\n' "$ERR" | grep -F ': R9 only in the copy shown')"
+has "the same copy read from main, not this checkout's: an entry only in it counts as a difference" "$L1" "worktree $(gp "$WORK/sc4/E1")"
+has "...on E1 and E2 (the worktree list's order)" "$L1" "worktree $(gp "$WORK/sc4/E2")"
+L1="$(printf '%s\n' "$OUT" | grep -F 'TASK_COPIES: ')"
+has "...in TASK_COPIES" "$L1" "TASK_COPIES: 2 differences on worktree "
+has "..." "$L1" "worktree $(gp "$WORK/sc4/E1")"
+has "..." "$L1" "worktree $(gp "$WORK/sc4/E2")"
+T "$S4M" show --task "$S4K" --copy "worktree $(gp "$WORK/sc4/E3")" --open-items
+L1="$(printf '%s\n' "$OUT" | tail -1)"
+has "--open-items ends with the (copies: ...) line" "$L1" "(copies: source worktree $(gp "$WORK/sc4/E3") (chosen with --copy); 2 differences on worktree "
+has "..." "$L1" "worktree $(gp "$WORK/sc4/E1")"
+has "..." "$L1" "worktree $(gp "$WORK/sc4/E2")"
+has "..." "$L1" " $MDASH task show --task $S4K --copies)"
 # show --copy
 T "$S4M" show --task "$S4K" --copy "worktree $(gp "$WORK/sc4/E1")" --payload
 same "show --copy binds the copy named" "" "$(inforce R "$(printf '%s\n' "$OUT" | sed -n '/^TASK_GROUND_RULES/,/^TASK_DECISIONS/p')")"
@@ -1765,6 +1807,31 @@ has "...TASK_SOURCE says so" "$OUT" "TASK_SOURCE: worktree $(gp "$WORK/sc4/E1") 
 has "...the notice too" "$ERR" "reading the copy on worktree $(gp "$WORK/sc4/E1") (chosen with --copy)"
 T "$S4M" show --task "$S4K" --copy "worktree /nowhere"
 same "show --copy naming no copy: exit 3" 3 "$RC"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_older_copies_are_quiet (R1-19 review 5: I1)"
+mkfx "$WORK/ol" > /dev/null 2>&1 || bad "building fixture ol"
+OLM="$WORK/ol/main"; OLK=2026-12-01-older
+T "$OLM" new "Older" --key "$OLK"; T "$OLM" rule "R1 base"
+git -C "$OLM" worktree add -q -b task/p1 "$WORK/ol/P1" main
+T "$OLM" attach --task "$OLK" --worktree "$WORK/ol/P1"; git -C "$WORK/ol/P1" add -A; git -C "$WORK/ol/P1" commit -qm attach
+git -C "$OLM" merge -q --no-ff -m "merge p1" task/p1
+git -C "$OLM" worktree add -q -b task/p2 "$WORK/ol/P2" main
+T "$WORK/ol/P2" rule --task "$OLK" "R2 on p2"; T "$WORK/ol/P2" decide --task "$OLK" "D1 on p2"
+T "$WORK/ol/P2" show --task "$OLK" --payload
+has "a task branch ahead of the base's and the merged parent's copies: TASK_COPIES: None" "$OUT" "TASK_COPIES: None"
+same "...no notice at all" "" "$ERR"
+for mo in --rules --handoff-block --open-items; do
+  T "$WORK/ol/P2" show --task "$OLK" $mo
+  hasnt "...no (copies: ...) line in $mo" "$OUT" "(copies:"
+done
+T "$WORK/ol/P2" show --task "$OLK" --json
+has "...--json: copy_differences 0" "$OUT" "\"copy_differences\": 0,"
+T "$WORK/ol/P2" show --task "$OLK" --copies
+hasnt "...--copies lists no difference under the older copies" "$OUT" "only in the copy shown"
+T "$OLM" show --task "$OLK" --copy "worktree $(gp "$WORK/ol/P2")" --payload
+has "...P2's copy read from main (not this checkout's): both ways" "$OUT" "TASK_COPIES: 2 differences on worktree $(gp "$OLM"), worktree $(gp "$WORK/ol/P1") and 3 more"
+has "..." "$ERR" "R2 only in the copy shown"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_review4_minors (R1-19 review 4)"
