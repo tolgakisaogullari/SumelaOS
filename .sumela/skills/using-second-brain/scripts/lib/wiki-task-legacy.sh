@@ -11,15 +11,23 @@
 # CONSENT, IN TWO STEPS (an agent drives this; the user decides):
 #   1. Without --apply, nothing is written: the PROPOSAL is printed: where the record would go, the
 #      sources read, every entry exactly as it would be written, and a set ID (12 hex digits: a hash
-#      of the key, the target and those lines). --decisions prints the decisions grouped by session
-#      for the user to pick from.
+#      of the key, the target, the title and those lines without their IDs). --decisions prints the
+#      decisions grouped by session for the user to pick from (every line through san()). A record
+#      that holds every entry already: "holds everything ... nothing to import", no set ID.
 #   2. --apply <set ID> writes the record, and only that set: the proposal is computed again and a
-#      different set ID (a source changed, another option) exits 3, nothing written. So the user
-#      confirms one exact set, and the agent passes back the ID the proposal printed.
-#   3. --commit (with --apply) also makes the docs(memory) pathspec commit; without it the commit
-#      is printed, never run. A branch with no worktree is written through a temporary linked
-#      worktree, which is removed afterwards: there, --apply needs --commit (else exit 3: the
-#      record would vanish with the worktree).
+#      different set ID (a source changed, another option) exits 3, nothing written; under the key's
+#      lock it is computed once more from the record as it is then, and its entries numbered past
+#      every copy's IDs as they are then (a write between the proposal and --apply never makes an
+#      ID twice). So the user confirms one exact set, and the agent passes back the ID it printed.
+#   3. --commit (with --apply) also makes the docs(memory) pathspec commit, with the repository's
+#      own hooks (pre-commit, commit-msg: a commit of the user's); without it the commit is printed,
+#      never run. A failed commit (a hook, signing) leaves the record written and uncommitted, and
+#      prints the commit command (exit 1). A branch with no worktree is written through a temporary
+#      linked worktree outside the run's temporary directory, added and removed with no hook run (a
+#      post-checkout hook must never re-index the wiki), then removed (git worktree remove; failing
+#      that, its files and its own administrative directory, never a repository-wide prune); a failed
+#      commit keeps it, named. There, --apply needs --commit (else exit 3: the record would vanish
+#      with the worktree).
 #   --decline records that the user declined a branch (the developer's state directory), so --scan
 #   and list --legacy-pending stop listing it; writes nothing else.
 #   As with R1-19's writes, the record is written under the key's lock, through a temporary file,
@@ -49,7 +57,10 @@
 # WHAT IS IMPORTED
 #   Rules ("## Task Ground Rules" or "### Task Ground Rules" in each source; "- " or "* " items, an
 #   indented line continuing an item, HTML comments and "none" left out):
-#     - the NEWEST LIST (the newest source that has the block, plan or summary) is the set in force;
+#     - the SET IN FORCE: the newest summary's list, and each line of the plan's block that a commit
+#       newer than that summary added (git blame; a line not committed counts as newest; a plan
+#       blame cannot read counts by the plan's own time); with no summary list, the newest list. A
+#       [CHECKPOINT] appended to the plan never makes its older block newer.
 #     - an item of the newest list written "~~<text>~~ — lifted <date>: <why>" is imported struck
 #       (lifted, with that date and why);
 #     - an item seen only in older lists was pruned by omission under v0.19's rules: imported
@@ -71,8 +82,9 @@
 #   valid UTF-8, no secret shape; no "~~" inside a text; at most 380 B, a why at most 300 B), so it
 #   never prints later as "?" or "[redacted]"; one that fails exits 3 naming the file and line,
 #   never the text. Fix the source (it is the user's file) and run again.
-#   Idempotent: an entry whose identity (its date and text: entry_core) the record holds already is
-#   not written again; a record that holds everything says so (exit 0). The record is the one the
+#   Idempotent: an entry whose identity (its date and text: entry_core) the record holds already,
+#   or the target's archive of the record holds (task compact moved it), is not written again; a
+#   record that holds everything says so (exit 0). The record is the one the
 #   target holds with a Continue Point block for <b> (or --key's), else a new one: --key, else
 #   today's date and a slug of the title (the plan's H1, else the branch), refused like task new's
 #   when any copy has that key.
@@ -140,7 +152,7 @@ function flush(   i, s, fm, k, v, sec, item, iln, d, nm, p, q) {
     if (s ~ /^[ \t]*$/ && LN[i] !~ /^[ \t]*$/) continue
     if (s ~ /^(#|##|###) / || s ~ /^## END$/) {
       if (item != "") { take(sec, item, iln, d); item = "" }
-      if (s ~ /^(##|###) Task Ground Rules/) { sec = "R"; hasr = 1; RL[++NLIST] = path; LD[NLIST] = d }
+      if (s ~ /^(##|###) Task Ground Rules/) { sec = "R"; hasr = 1; RL[++NLIST] = path; LD[NLIST] = d; LK[NLIST] = kind }
       else if (kind == "summary" && s ~ /^## Decisions( Made)?[ \t]*$/) { sec = "D"; hasd = 1 }
       else sec = ""
       if (kind == "plan" && TITLE == "" && s ~ /^# /) TITLE = trim(substr(s, 3))
@@ -160,7 +172,7 @@ function take(sec, t, ln, d,   inner, suf, key, p, q, h, home, txt) {
     if (t ~ /^~~/ && (p = lasttil2(t)) > 0) { inner = substr(t, 3, p - 3); suf = substr(t, p + 2) }
     inner = trim(inner); key = norm(inner)
     if (key == "") return
-    n_ = ++NI; IL[n_] = NLIST; IK[n_] = key; IT[n_] = inner; IS[n_] = (suf != "" || t ~ /^~~/); ISUF[n_] = suf; IW[n_] = path ":" ln; ID_[n_] = d
+    n_ = ++NI; IL[n_] = NLIST; IK[n_] = key; IT[n_] = inner; IS[n_] = (suf != "" || t ~ /^~~/); ISUF[n_] = suf; IW[n_] = path ":" ln; ID_[n_] = d; ILN[n_] = ln
     return }
   # a decision: the home after the last arrow, when it is one
   home = "task"; txt = t; p = 0
@@ -178,18 +190,32 @@ function liftof(suf, d,   s, ld, why) {
   if (!isdate(ld)) ld = d
   LIFTD = ld; LIFTW = why }
 BEGIN { HOMERE = "^(task|session|AD-[0-9]+|AD candidate \\(deferred\\)|AD declined \\([0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\\)|wiki candidate \\(deferred\\)|IMP-[A-Za-z0-9._-]+)$"
-  TODAY = ENVIRON["WTL_TODAY"] }
+  TODAY = ENVIRON["WTL_TODAY"]
+  # each source'"'"'s time ("<epoch><TAB><date><TAB><kind><TAB><path>"), and each plan line'"'"'s: the time of
+  # the commit that added it, "new" when it is not committed ("<line><TAB><epoch|new>") [D11]
+  tf = ENVIRON["WTL_TIMES"]; if (tf != "") { while ((getline l < tf) > 0) { split(l, a, "\t"); STIME[a[4]] = a[1] + 0 }; close(tf) }
+  tf = ENVIRON["WTL_PLT"]; if (tf != "") { while ((getline l < tf) > 0) { split(l, a, "\t"); PLT[a[1] + 0] = a[2] }; close(tf) } }
 /^@\t/ { flush(); split(substr($0, 3), f, "\t"); kind = f[1]; fdate = f[2]; path = f[3]; src = path; nl = 0; next }
 /^\|/ { LN[++nl] = substr($0, 2); next }
 END { flush()
   if (TITLE != "") print "T\t" TITLE
   if (CKP != "") print "C\t" CKP
-  if (NEWEST) print "W\t" RL[NEWEST]
-  # rules: one per text (normalized), in the order it first appeared; the newest list decides
+  # the set in force [D11]: the newest summary'"'"'s list, and each line of the plan'"'"'s block that a
+  # commit newer than that summary added (an uncommitted line counts as newest); with no summary
+  # list, the newest list. Of two such lines of one text, the newer decides.
+  NS = 0; for (i = 1; i <= NLIST; i++) if (LK[i] == "summary") NS = i
+  if (NS) SE = STIME[RL[NS]] + 0
   for (n_ = 1; n_ <= NI; n_++) { k = IK[n_]
     if (!(k in FIRST)) { FIRST[k] = ++NK; KO[NK] = k; FD[k] = ID_[n_]; FW[k] = IW[n_]; TX[k] = IT[n_] }
     if (IS[n_]) { LS[k] = ISUF[n_]; LSD[k] = ID_[n_] }
-    if (IL[n_] == NEWEST) { INNEW[k] = IS[n_] ? "lifted" : "in"; TX[k] = IT[n_]; NW[k] = IW[n_]; NSUF[k] = ISUF[n_]; NSD[k] = ID_[n_] } }
+    inn = 0; ot = 0
+    if (NS) { if (IL[n_] == NS) { inn = 1; ot = SE }
+      else if (LK[IL[n_]] == "plan") { t = (ILN[n_] in PLT) ? PLT[ILN[n_]] : STIME[RL[IL[n_]]]
+        if (t == "new") { inn = 1; ot = 9e15 } else if (t + 0 > SE) { inn = 1; ot = t + 0 } } }
+    else if (IL[n_] == NEWEST) inn = 1
+    if (inn && (!(k in NOT) || ot >= NOT[k])) { if (NS && IL[n_] != NS && !(k in FROMPL)) { FROMPL[k] = 1; NPL++ }
+      NOT[k] = ot; INNEW[k] = IS[n_] ? "lifted" : "in"; TX[k] = IT[n_]; NW[k] = IW[n_]; NSUF[k] = ISUF[n_]; NSD[k] = ID_[n_] } }
+  if (NS) print "W\t" RL[NS] "\t" (NPL + 0); else if (NEWEST) print "W\t" RL[NEWEST] "\t0"
   for (j = 1; j <= NK; j++) { k = KO[j]; w = (k in NW) ? NW[k] : FW[k]; t = TX[k]
     if (k in INNEW) st = INNEW[k]; else if (k in LS) st = "lifted"; else st = "retired"
     ld = ""; why = ""
@@ -248,7 +274,7 @@ _wtl_branch_files() {
   [ -n "$WTL_WT" ] || return 0
   set -- "$WTL_PLANG/"
   [ -n "$WTL_SUMG" ] && set -- "$@" "$WTL_SUMG/"
-  _wt_git_in "$WTL_WT" ls-files -o --exclude-standard -- "$@" > "$RT/l.untr" || internal_error "git ls-files failed in $(wiki_safe "$WTL_WT")"
+  _wt_git_in "$WTL_WT" ls-files -o --exclude-standard -- "$@" > "$RT/l.untr" || internal_error "git ls-files failed in $(_wt_san_str "$WTL_WT")"
   while IFS= read -r f; do
     case "$f" in *.md) ;; *) continue ;; esac
     wiki_regular_file "$WTL_WT/$f" || continue
@@ -304,8 +330,8 @@ _wtl_gather() {
   : > "$RT/l.files"
   if [ -n "$b" ]; then
     wiki_git rev-parse -q --verify "refs/heads/$b^{commit}" > /dev/null ||
-      refuse "task import-legacy: no local branch $(wiki_safe "$b") (a remote one: git branch $(wiki_safe "$b") <remote>/$(wiki_safe "$b") first). Nothing was written."
-    _wt_is_base_branch "$b" && refuse "task import-legacy: $(wiki_safe "$b") is a base (bases --show); a legacy import goes into a task branch. Nothing was written."
+      refuse "task import-legacy: no local branch $(_wt_san_str "$b") (a remote one: git branch $(_wt_san_str "$b") <remote>/$(_wt_san_str "$b") first). Nothing was written."
+    _wt_is_base_branch "$b" && refuse "task import-legacy: $(_wt_san_str "$b") is a base (bases --show); a legacy import goes into a task branch. Nothing was written."
     _wt_worktrees
     WTL_WT="$(LC_ALL=C awk -F '\t' -v b="refs/heads/$b" '$2 == b { print $1; exit }' < "$RT/wt.tsv")"
     WTL_REV="refs/heads/$b"
@@ -334,7 +360,7 @@ _wtl_gather() {
   printf '%s\n' "$WTL_SUMS" | LC_ALL=C awk 'NF' > "$RT/l.given"
   while IFS= read -r p; do
     t="$(_wtl_time_of "$WTL_REV" "$p" "$WTL_ROOT")"
-    [ -n "$t" ] || refuse "task import-legacy: --summary $(wiki_safe "$p"): no such file on $(wiki_safe "${b:-this checkout}"). Nothing was written."
+    [ -n "$t" ] || refuse "task import-legacy: --summary $(_wt_san_str "$p"): no such file on $(_wt_san_str "${b:-this checkout}"). Nothing was written."
     printf '%s\tsummary\t%s\n' "$t" "$p" >> "$RT/l.files"
     WTL_MUST="$WTL_MUST$p$WIKI_NL"
   done < "$RT/l.given"
@@ -350,7 +376,7 @@ _wtl_gather() {
     _wtl_read "$RT/l.pl"
     n="$(LC_ALL=C awk '/^@\t/ { p = $0; sub(/^@\t[^\t]*\t[^\t]*\t/, "", p); next } /^\|(##|###) Task Ground Rules/ && !s[p]++ { print p }' "$RT/l.pl")"
     case "$n" in
-      *"$WIKI_NL"*) refuse "task import-legacy: more than one plan added on $(wiki_safe "$b") holds a ground-rules block ($(printf '%s' "$n" | tr '\n' ' ')); name one with --plan <path>. Nothing was written." ;;
+      *"$WIKI_NL"*) refuse "task import-legacy: more than one plan added on $(_wt_san_str "$b") holds a ground-rules block ($(_wt_san_str "$(printf '%s' "$n" | tr '\n' ' ')")); name one with --plan <path>. Nothing was written." ;;
       ?*) WTL_PLANUSED="$n" ;;
     esac
   fi
@@ -365,7 +391,7 @@ _wtl_gather() {
     case "$pa" in *"$WIKI_NL"*) pa="" ;; esac
     WTL_PLANUSED="$pa"
     if [ -n "$pa" ] && [ -z "$(_wtl_time_of "$WTL_REV" "$pa" "$WTL_ROOT")" ] && ! wiki_git cat-file -e "$WTL_REV:$WIKI_PREFIX$pa" 2>/dev/null; then
-      wiki_err "notice: the summaries name the plan $(wiki_safe "$pa") (plan_artifact:), which is not on $(wiki_safe "${b:-this checkout}"); it is not read (name it with --plan when it is elsewhere)"
+      wiki_err "notice: the summaries name the plan $(_wt_san_str "$pa") (plan_artifact:), which is not on $(_wt_san_str "${b:-this checkout}"); it is not read (name it with --plan when it is elsewhere)"
       WTL_PLANUSED=""
     fi
   fi
@@ -381,25 +407,47 @@ _wtl_gather() {
     if [ -z "$t" ] && wiki_git cat-file -e "$WTL_REV:$WIKI_PREFIX$WTL_PLANUSED" 2>/dev/null; then
       t="$(TZ=UTC wiki_git log -1 --format='%ct%x09%cd' --date=format-local:%Y-%m-%d --end-of-options "$WTL_REV" 2>/dev/null)" || t=""
     fi
-    [ -n "$t" ] || refuse "task import-legacy: the plan $(wiki_safe "$WTL_PLANUSED") is not on $(wiki_safe "${b:-this checkout}"). Nothing was written."
+    [ -n "$t" ] || refuse "task import-legacy: the plan $(_wt_san_str "$WTL_PLANUSED") is not on $(_wt_san_str "${b:-this checkout}"). Nothing was written."
     printf '%s\tplan\t%s\n' "$t" "$WTL_PLANUSED" >> "$RT/l.sel"
   fi
-  [ -s "$RT/l.sel" ] || refuse "task import-legacy: no legacy source${b:+ on $(wiki_safe "$b")} (no plan or summary added there; name them with --plan or --summary). Nothing was written."
+  [ -s "$RT/l.sel" ] || refuse "task import-legacy: no legacy source${b:+ on $(_wt_san_str "$b")} (no plan or summary added there; name them with --plan or --summary). Nothing was written."
   LC_ALL=C sort -t "$WIKI_TAB" -k1,1n -k2,2 -k4,4 "$RT/l.sel" > "$RT/l.sel2" && mv -f -- "$RT/l.sel2" "$RT/l.sel" || internal_error "ordering the sources failed"
   _wtl_read "$RT/l.src"
   if [ -s "$RT/l.missing" ]; then
     while IFS= read -r p; do
       printf '%s' "$WTL_MUST" | LC_ALL=C grep -qxF -- "$p" &&
-        refuse "task import-legacy: $(wiki_safe "$p") is not on $(wiki_safe "${b:-this checkout}") (removed since it was added?). Nothing was written."
+        refuse "task import-legacy: $(_wt_san_str "$p") is not on $(_wt_san_str "${b:-this checkout}") (removed since it was added?). Nothing was written."
     done < "$RT/l.missing"
     LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { m[$0] = 1; next } !($4 in m)' "$RT/l.missing" "$RT/l.sel" > "$RT/l.sel2" && mv -f -- "$RT/l.sel2" "$RT/l.sel" || internal_error "ordering the sources failed"
-    [ -s "$RT/l.sel" ] || refuse "task import-legacy: no legacy source is left on $(wiki_safe "${b:-this checkout}"). Nothing was written."
+    [ -s "$RT/l.sel" ] || refuse "task import-legacy: no legacy source is left on $(_wt_san_str "${b:-this checkout}"). Nothing was written."
   fi
-  WTL_TODAY="$WT_TODAY" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WTL_AWK_PARSE" < "$RT/l.src" > "$RT/l.ent" || internal_error "reading the legacy sources failed"
+  _wtl_plan_times
+  WTL_TODAY="$WT_TODAY" WTL_TIMES="$RT/l.sel" WTL_PLT="$RT/l.plt" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WTL_AWK_PARSE" < "$RT/l.src" > "$RT/l.ent" || internal_error "reading the legacy sources failed"
   if LC_ALL=C grep -q '^X	' "$RT/l.ent"; then
-    p="$(LC_ALL=C awk -F '\t' '$1 == "X" { print $2 " (" $3 ")"; n++ } END { }' "$RT/l.ent" | head -5 | tr '\n' ';')"
+    p="$(LC_ALL=C awk -F '\t' '$1 == "X" { print $2 " (" $3 ")"; n++ } END { }' "$RT/l.ent" | head -5 | LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN"'{ print san(u8fix($0)) }' | tr '\n' ';')"
     refuse "task import-legacy: R1-19's text checks refuse these lines, which are not imported: ${p%;} (the text is not printed). Fix them in the source (it is the user's file; reference a secret by name and location, never its value), then run again. Nothing was written."
   fi
+}
+
+# _wtl_plan_times: $RT/l.plt, "<line><TAB><epoch|new>" for each line of the plan read: the committer
+# time of the commit that added it (git blame), "new" when it is not committed; nothing when blame
+# cannot run on a committed file (the plan's own time counts then) [D11]
+_wtl_plan_times() {
+  local ok=true
+  : > "$RT/l.plt"
+  [ -n "$WTL_PLANUSED" ] || return 0
+  if [ -n "$WTL_ROOT" ] && wiki_regular_file "$WTL_ROOT/$WIKI_PREFIX$WTL_PLANUSED"; then
+    if ! _wt_git_in "$WTL_ROOT" ls-files --error-unmatch -- "$WIKI_PREFIX$WTL_PLANUSED" > /dev/null 2>&1; then
+      LC_ALL=C awk '{ print NR "\tnew" }' "$WTL_ROOT/$WIKI_PREFIX$WTL_PLANUSED" > "$RT/l.plt"; return 0
+    fi
+    _wt_git_in "$WTL_ROOT" blame --line-porcelain -- "$WIKI_PREFIX$WTL_PLANUSED" > "$RT/l.blame" 2>/dev/null || ok=false
+  else
+    wiki_git blame --line-porcelain "$WTL_REV" -- "$WIKI_PREFIX$WTL_PLANUSED" > "$RT/l.blame" 2>/dev/null || ok=false
+  fi
+  [ "$ok" = true ] || return 0
+  LC_ALL=C awk '/^[0-9a-f]+ [0-9]+ [0-9]+/ && !inl { split($0, h, " "); ln = h[3]; z = (h[1] ~ /^0+$/); t = ""; inl = 1; next }
+    inl && /^committer-time / { t = $2; next }
+    inl && /^\t/ { print ln "\t" (z ? "new" : t); inl = 0 }' "$RT/l.blame" > "$RT/l.plt" || : > "$RT/l.plt"
 }
 
 # _wtl_target: the record: WTL_KEY, WTL_TITLE, WTL_EXISTS (the file in the target, or ""), WTL_DIR
@@ -433,7 +481,7 @@ _wtl_target() {
     fi
     hit="$(printf '%s' "$hit" | LC_ALL=C awk 'NF && !s[$0]++')"
     case "$hit" in
-      *"$WIKI_NL"*) refuse "task import-legacy: more than one record continues $(wiki_safe "$b") ($(printf '%s' "$hit" | tr '\n' ' ')); name one with --key <key>. Nothing was written." ;;
+      *"$WIKI_NL"*) refuse "task import-legacy: more than one record continues $(_wt_san_str "$b") ($(printf '%s' "$hit" | tr '\n' ' ')); name one with --key <key>. Nothing was written." ;;
       ?*) WTL_KEY="${hit%.md}" ;;
     esac
   fi
@@ -449,23 +497,39 @@ _wtl_target() {
     wiki_regular_file "$f" && WTL_EXISTS="$f"
   else
     if wiki_git cat-file -e "refs/heads/$b:$WIKI_TOP_REL/_tasks/$WTL_KEY.md" 2>/dev/null; then
-      wiki_git cat-file blob "refs/heads/$b:$WIKI_TOP_REL/_tasks/$WTL_KEY.md" | strip_cr > "$RT/l.exist" || internal_error "reading the record on $(wiki_safe "$b") failed"
+      wiki_git cat-file blob "refs/heads/$b:$WIKI_TOP_REL/_tasks/$WTL_KEY.md" | strip_cr > "$RT/l.exist" || internal_error "reading the record on $(_wt_san_str "$b") failed"
       WTL_EXISTS="$RT/l.exist"
     fi
   fi
   if [ -z "$WTL_EXISTS" ] && _wt_taken "$WTL_KEY"; then
     n=2; while [ $n -lt 100 ] && _wt_taken "$WTL_KEY-$n"; do n=$((n + 1)); done
-    refuse "task import-legacy: a record $WTL_KEY exists already elsewhere ($(wiki_safe "$(printf '%s\n' "$WT_SRC" | head -1)")). If it is this task, import into it where it lives (--branch, or attach it first); if not, take another key: --key $WTL_KEY-$n. Nothing was written."
+    refuse "task import-legacy: a record $WTL_KEY exists already elsewhere ($(_wt_san_str "$(printf '%s\n' "$WT_SRC" | head -1)")). If it is this task, import into it where it lives (--branch, or attach it first); if not, take another key: --key $WTL_KEY-$n. Nothing was written."
   fi
 }
 
-# _wtl_lines: the entry lines the record would gain, numbered past every copy's IDs, into
-# $RT/l.lines ("<letter><TAB><line>": R, D, S for Sessions, P for the Continue Point line), and
-# WTL_SET, the set ID
+# _wtl_lines [<work tree of the target>]: the entry lines the record would gain, numbered past every
+# copy's IDs, into $RT/l.lines ("<letter><TAB><line>": R, D, S for Sessions, P for the Continue Point
+# line), and WTL_SET, the set ID: a hash of the key, the target, the title and those lines without
+# their IDs (the IDs are given again under the key's lock when the set is written) [D11]. An entry
+# the record holds, or the target's archive of the record holds (task compact), is not imported again.
 _wtl_lines() {
-  local mr md
+  local root="${1:-$WTL_ROOT}" ad f
   : > "$RT/l.have"; : > "$RT/l.old"
   if [ -n "$WTL_EXISTS" ]; then entry_core < "$WTL_EXISTS" > "$RT/l.have"; strip_cr "$WTL_EXISTS" > "$RT/l.old"; fi
+  if [ -n "$root" ]; then
+    if [ -n "$WIKI_TOP_REL" ]; then ad="$root/$WIKI_TOP_REL/archive/tasks"; else ad="$WIKI_DIR/archive/tasks"; fi
+    for f in "$ad/$WTL_KEY"-*.md; do
+      _wtm_arch_name_ok "$WTL_KEY" "${f##*/}" && wiki_regular_file "$f" || continue
+      strip_cr "$f" | entry_core >> "$RT/l.have" || internal_error "reading $(_wt_san_str "$f") failed"
+    done
+  elif [ -n "$WTL_BRANCH" ]; then
+    wiki_git ls-tree --name-only "refs/heads/$WTL_BRANCH" -- "$WIKI_TOP_REL/archive/tasks/" > "$RT/l.alst" 2>/dev/null || : > "$RT/l.alst"
+    LC_ALL=C awk -v r="refs/heads/$WTL_BRANCH" -v k="$WTL_KEY" '{ n = $0; sub(/^.*\//, "", n); if (substr(n, 1, length(k) + 1) == k "-" && substr(n, length(k) + 2) ~ /^[0-9]+\.md$/) print r ":" $0 }' "$RT/l.alst" > "$RT/l.aq"
+    if [ -s "$RT/l.aq" ]; then
+      wiki_git cat-file --batch < "$RT/l.aq" | LC_ALL=C tr '\000' '\001' | LC_ALL=C awk '/^[0-9a-f]+ blob [0-9]+$/ { print "## (archive)"; next } { print }' | entry_core >> "$RT/l.have" ||
+        internal_error "reading the archives on $(_wt_san_str "$WTL_BRANCH") failed"
+    fi
+  fi
   WT_KEY="$WTL_KEY"
   if [ -n "$WTL_EXISTS" ]; then _wt_write_scope "$WTL_KEY" "$WTL_EXISTS"; else : > "$RT/s.framed"; fi
   _wtm_maxids "$RT/s.framed" ${WTL_EXISTS:+"$WTL_EXISTS"}
@@ -489,9 +553,11 @@ _wtl_lines() {
   # a pick that names no decision is a usage error
   if [ -n "$WTL_PICK" ]; then
     LC_ALL=C awk -F '\t' -v pk="$WTL_PICK" 'FILENAME == ARGV[1] { if ($1 == "D") n++; next } END { m = split(pk, a, /[ ,]+/); for (i = 1; i <= m; i++) { x = a[i]; if (x == "" || x == "newest" || x == "all" || x == "none") continue; if (x !~ /^d[0-9]+$/ || substr(x, 2) + 0 < 1 || substr(x, 2) + 0 > n) { print x; exit 1 } } }' "$RT/l.ent" /dev/null > "$RT/l.badpick" ||
-      usage_error "task import-legacy: --pick takes d<n> from --decisions (or newest, all, none); $(wiki_safe "$(cat "$RT/l.badpick")") is none of them"
+      usage_error "task import-legacy: --pick takes d<n> from --decisions (or newest, all, none); $(_wt_san_str "$(cat "$RT/l.badpick")") is none of them"
   fi
-  WTL_SET="$( { printf '%s\n%s\n%s\n' "$WTL_KEY" "$WTL_TARGET_LABEL" "$WTL_TITLE"; cat "$RT/l.lines"; } | git hash-object --stdin)" || internal_error "git hash-object failed"
+  WTL_SET="$( { printf '%s\n%s\n%s\n' "$WTL_KEY" "$WTL_TARGET_LABEL" "$WTL_TITLE"
+               LC_ALL=C awk -F '\t' '{ s = substr($0, length($1) + 2); if (match(s, /^- (~~)?[RD][0-9]+ /)) { p = substr(s, 1, RLENGTH); sub(/[RD][0-9]+ $/, "@ ", p); s = p substr(s, RLENGTH + 1) }; print $1 "\t" s }' "$RT/l.lines"; } | git hash-object --stdin)" ||
+    internal_error "git hash-object failed"
   WTL_SET="$(printf '%s' "$WTL_SET" | cut -c1-12)"
 }
 
@@ -514,9 +580,9 @@ _wtl_proposal() {
   if [ -n "$WTL_EXISTS" ]; then echo "  record: $rel (key $WTL_KEY, existing: what it holds is not imported again) in $WTL_TARGET_LABEL"
   else echo "  record: $rel (key $WTL_KEY, new; title: $WTL_TITLE) in $WTL_TARGET_LABEL"; fi
   echo "  sources, oldest first:"
-  LC_ALL=C awk -F '\t' '{ print "    " $3 " " $4 " (" $2 ")" }' "$RT/l.sel" | LC_ALL=C tr '\000-\011\013-\037\177' '?'
-  n="$(LC_ALL=C awk -F '\t' '$1 == "W" { print $2 }' "$RT/l.ent")"
-  echo "  the newest ground-rules list (in force): ${n:-none (no source has a ground-rules block)}"
+  LC_ALL=C awk -F '\t' '{ print "    " $3 " " $4 " (" $2 ")" }' "$RT/l.sel" | LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN"'{ print san(u8fix($0)) }'
+  n="$(LC_ALL=C awk -F '\t' '$1 == "W" { print $2 ($3 + 0 > 0 ? ", and " $3 " line(s) of the plan'"'"'s block added after it" : ""); exit }' "$RT/l.ent")"
+  echo "  the set in force: the newest ground-rules list, $(_wt_san_str "${n:-none (no source has a ground-rules block)}")"
   echo "  rules, as they would be written:"
   LC_ALL=C awk -F '\t' '$1 == "R" { print "    " substr($0, 3); n++ } END { if (!n) print "    (none to add)" }' "$RT/l.lines"
   echo "  decisions picked ($(LC_ALL=C awk -F '\t' '$1 == "D" { n++ } END { print n + 0 }' "$RT/l.ent") in the summaries; task import-legacy ... --decisions lists them by session):"
@@ -526,13 +592,17 @@ _wtl_proposal() {
   echo "  set: $WTL_SET"
   echo "Show this to the user; on their confirmation of this exact set:"
   echo "  $(_wtl_cmdline) --apply $WTL_SET$( [ "$WTL_TEMP" = true ] && echo " --commit")"
-  [ "$WTL_TEMP" = true ] && echo "  ($(wiki_safe "$WTL_BRANCH") has no worktree: the record goes through a temporary worktree, so --apply needs --commit, the docs(memory) commit, which is the user's consent too)" ||
+  [ "$WTL_TEMP" = true ] && echo "  ($(_wt_san_str "$WTL_BRANCH") has no worktree: the record goes through a temporary worktree, so --apply needs --commit, the docs(memory) commit, which is the user's consent too)" ||
     echo "  (add --commit to make the docs(memory) commit as well, when the user agrees)"
   [ -z "$WTL_BRANCH" ] || echo "  If the user declines: $(_wtl_cmdline) --decline"
 }
 
 _wtl_decisions() {
   echo "task import-legacy: the decisions of the summaries, by session (x: picked; always: imported whatever is picked; stays: session-scoped, it stays in its summary):"
+  _wtl_decisions_list | LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN"'{ print san(u8fix($0)) }'
+  echo "pick with --pick d1,d3 (or newest, all, none), then show the proposal again: $(_wtl_cmdline)"
+}
+_wtl_decisions_list() {  # the listing itself (every line through san() by the caller) [D9]
   WTL_PICKS="${WTL_PICK:-newest}" LC_ALL=C awk -F '\t' -v arw="$_WT_ARROW" '
     BEGIN { n = split(ENVIRON["WTL_PICKS"], a, /[ ,]+/); for (i = 1; i <= n; i++) if (a[i] != "") want[a[i]] = 1 }
     $1 == "S" { s++; sd[s] = $2; sp[s] = $3; next }
@@ -540,23 +610,39 @@ _wtl_decisions() {
       m = ($6 == "stays") ? "stays " : ($6 == "always") ? "always" : (("all" in want) || (("newest" in want) && $6 == "newest") || (("d" k) in want)) ? "[x]   " : "[ ]   "
       print "  " m " d" k " " $5 " " arw " " $4 }
     END { if (!k) print "  (no decisions in the summaries)" }' "$RT/l.ent"
-  echo "pick with --pick d1,d3 (or newest, all, none), then show the proposal again: $(_wtl_cmdline)"
 }
 
 # --- apply ---------------------------------------------------------------------------------------
 
+# _wtl_tmpwt_drop: the temporary worktree goes: git worktree remove (no hook runs), else its files
+# and its own administrative directory, never another worktree's (no repository-wide prune) [D11]
+_wtl_tmpwt_drop() {
+  [ -n "${WTL_TMPWT:-}" ] || return 0
+  if ! wiki_git worktree remove --force -- "$WTL_TMPWT" > /dev/null 2>&1; then
+    rm -rf -- "$WTL_TMPWT"
+    [ -n "${WTL_TMPADMIN:-}" ] && [ -d "$WTL_TMPADMIN" ] && rm -rf -- "$WTL_TMPADMIN"
+  fi
+  [ -n "${WTL_TMPPARENT:-}" ] && rmdir -- "$WTL_TMPPARENT" 2>/dev/null
+  WTL_TMPWT="" WTL_TMPADMIN="" WTL_TMPPARENT=""
+}
 _wtl_exit() {  # the EXIT trap while a temporary worktree exists: it goes, then R1-19's trap runs
   local rc=$?
-  if [ -n "${WTL_TMPWT:-}" ]; then wiki_git worktree remove --force -- "$WTL_TMPWT" > /dev/null 2>&1 || rm -rf -- "$WTL_TMPWT"; wiki_git worktree prune > /dev/null 2>&1; fi
-  WTL_TMPWT=""
+  _wtl_tmpwt_drop
   (exit "$rc"); _wt_on_exit
+}
+# _wtl_git_hooks <dir> <args>...: git -C <dir> as the user runs it, the repository's hooks included
+# (the --commit: pre-commit and commit-msg run, as for any commit of the user's) [D11]
+_wtl_git_hooks() {
+  local d="$1"; shift
+  ( unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_PREFIX GIT_CONFIG
+    GIT_LITERAL_PATHSPECS=1 exec git -C "$d" -c core.fsmonitor=false -c core.quotepath=off "$@" )
 }
 
 _wtl_apply() {
   local rel tdir tfile l line ckp out err cp
   rel="$(_wt_rel "$WTL_KEY")"
   if [ "$WTL_TEMP" = true ] && [ "$WTL_COMMIT" != true ]; then
-    refuse "task import-legacy: $(wiki_safe "$WTL_BRANCH") has no worktree, so the record goes through a temporary one, which is removed afterwards: --apply needs --commit (the docs(memory) commit; the user's consent), or check the branch out first (git worktree add <path> $(wiki_safe "$WTL_BRANCH")). Nothing was written."
+    refuse "task import-legacy: $(_wt_san_str "$WTL_BRANCH") has no worktree, so the record goes through a temporary one, which is removed afterwards: --apply needs --commit (the docs(memory) commit; the user's consent), or check the branch out first (git worktree add <path> $(_wt_san_str "$WTL_BRANCH")). Nothing was written."
   fi
   if ! LC_ALL=C grep -q '^[RDS]	' "$RT/l.lines" && [ -n "$WTL_EXISTS" ]; then
     echo "task import-legacy: nothing to write: $rel holds every entry of the set already"
@@ -564,10 +650,16 @@ _wtl_apply() {
   fi
   _wt_lock "$WTL_KEY"
   if [ "$WTL_TEMP" = true ]; then
-    WTL_TMPWT="$RT/import-wt"
+    # outside this run's temporary directory (a failed --commit keeps it, with the record); git
+    # worktree add runs with hooks off (a post-checkout hook must never re-index the wiki) [D11]
+    WTL_TMPPARENT="$(mktemp -d "${TMPDIR:-/tmp}/sumela-import.XXXXXX")" && [ -d "$WTL_TMPPARENT" ] ||
+      internal_error "cannot create a temporary directory for the worktree of $(_wt_san_str "$WTL_BRANCH")"
+    WTL_TMPWT="$WTL_TMPPARENT/wt"
     trap '_wtl_exit' EXIT
     wiki_git worktree add -q -- "$WTL_TMPWT" "$WTL_BRANCH" > "$RT/l.wt.err" 2>&1 ||
-      { cat "$RT/l.wt.err" >&2; internal_error "git worktree add failed (a temporary worktree of $(wiki_safe "$WTL_BRANCH"))"; }
+      { cat "$RT/l.wt.err" >&2; internal_error "git worktree add failed (a temporary worktree of $(_wt_san_str "$WTL_BRANCH"))"; }
+    WTL_TMPADMIN="$(_wt_git_in "$WTL_TMPWT" rev-parse --absolute-git-dir 2>/dev/null)" || WTL_TMPADMIN=""
+    case "$WTL_TMPADMIN" in */worktrees/*) ;; *) WTL_TMPADMIN="" ;; esac
     tdir="$(_wt_git_in "$WTL_TMPWT" rev-parse --show-toplevel)" || internal_error "the temporary worktree cannot be read"
   else
     tdir="$WTL_TARGET"
@@ -577,9 +669,15 @@ _wtl_apply() {
   [ "$tdir" != "$WIKI_TOP" ] && WT_FILE_TOP="$tdir"
   _wt_no_links_here "$WTL_KEY"
   ckp="$(LC_ALL=C awk -F '\t' '$1 == "C" { print $2; exit }' "$RT/l.ent")"
+  # under the key's lock: the set again, from the record as it is now, its IDs given past every
+  # copy's IDs as they are now; another set than the one confirmed: exit 3 [D11]
+  if [ -e "$tfile" ]; then WTL_EXISTS="$tfile"; elif [ "$WTL_TEMP" = true ]; then WTL_EXISTS=""; fi
+  WT_SCOPE_KEY=""
+  _wtl_lines "$tdir"
+  [ "$WTL_SET" = "$WTL_APPLY" ] || refuse "task import-legacy: $(_wt_san_str "$rel") changed while this ran (another write?): the set is $WTL_SET now. Show the proposal again ($(_wtl_cmdline)) and confirm it with the user. Nothing was written."
   if [ -e "$tfile" ]; then
     _wt_begin_write
-    [ "$(_wt_fm_get "$RT/w.0" task)" = "$WTL_KEY" ] || [ -z "$(_wt_fm_get "$RT/w.0" task)" ] || refuse "task import-legacy: $(wiki_safe "$tfile") names another task; nothing was written"
+    [ "$(_wt_fm_get "$RT/w.0" task)" = "$WTL_KEY" ] || [ -z "$(_wt_fm_get "$RT/w.0" task)" ] || refuse "task import-legacy: $(_wt_san_str "$tfile") names another task; nothing was written"
   else
     _wt_me
     [ -n "$WT_ME" ] || refuse "task import-legacy: no developer key (git config --local sumela.devKey is not set), so the record would have no owner_key. Set it once: git config --local sumela.devKey <key>. Nothing was written."
@@ -610,26 +708,34 @@ _wtl_apply() {
     _wt_step _wt_x_cp "$WTL_BRANCH" "$line"
     _wt_check "### $WTL_BRANCH"; _wt_check "$line"
   fi
-  mkdir -p -- "${tfile%/*}" || internal_error "cannot create $(wiki_safe "${tfile%/*}")"
+  mkdir -p -- "${tfile%/*}" || internal_error "cannot create $(_wt_san_str "${tfile%/*}")"
   _wt_no_links_here "$WTL_KEY"
   _wt_finish
-  echo "task import-legacy: wrote $(LC_ALL=C awk -F '\t' '$1 == "R" { r++ } $1 == "D" { d++ } END { print r + 0 " rules and " d + 0 " decisions" }' "$RT/l.lines") into $(wiki_safe "$tfile") (set $WTL_SET)"
+  echo "task import-legacy: wrote $(LC_ALL=C awk -F '\t' '$1 == "R" { r++ } $1 == "D" { d++ } END { print r + 0 " rules and " d + 0 " decisions" }' "$RT/l.lines") into $(_wt_san_str "$tfile") (set $WTL_SET)"
   # visible from that worktree [RU-I4]
   out="$("${BASH:-bash}" "$WIKI_TOOL" -C "$tdir" task show --task "$WTL_KEY" 2> "$RT/l.show.err")" ||
-    { cat "$RT/l.show.err" >&2; internal_error "the record was written to $(wiki_safe "$tfile"), but sumela-wiki.sh -C $(wiki_safe "$tdir") task show --task $WTL_KEY does not find it"; }
-  case "$out" in "task $WTL_KEY $_WT_DOT "*) ;; *) internal_error "the record was written, but task show -C $(wiki_safe "$tdir") --task $WTL_KEY shows another record" ;; esac
+    { cat "$RT/l.show.err" >&2; internal_error "the record was written to $(_wt_san_str "$tfile"), but sumela-wiki.sh -C $(_wt_san_str "$tdir") task show --task $WTL_KEY does not find it"; }
+  case "$out" in "task $WTL_KEY $_WT_DOT "*) ;; *) internal_error "the record was written, but task show -C $(_wt_san_str "$tdir") --task $WTL_KEY shows another record" ;; esac
   echo "verified: sumela-wiki.sh -C $(_wt_q "$tdir") task show --task $WTL_KEY finds it"
   if [ "$WTL_COMMIT" = true ]; then
-    _wt_git_in "$tdir" add -- "$rel" && _wt_git_in "$tdir" commit -q -m "docs(memory): import legacy task ground rules into $WTL_KEY" -- "$rel" ||
-      internal_error "the record is written, but the docs(memory) commit failed (git's message is above)"
-    echo "committed on $(wiki_safe "${WTL_BRANCH:-the current branch}"): docs(memory): import legacy task ground rules into $WTL_KEY"
+    _wt_git_in "$tdir" add -- "$rel" || internal_error "the record is written, but git add failed (git's message is above)"
+    if ! _wtl_git_hooks "$tdir" commit -q -m "docs(memory): import legacy task ground rules into $WTL_KEY" -- "$rel"; then
+      wiki_err "task import-legacy: the record is written, but the docs(memory) commit failed (a hook, or signing: git's message is above); the record stays written and uncommitted. Commit it when that is fixed:"
+      wiki_err "  git -C $(_wt_q "$tdir") commit -m $(_wt_q "docs(memory): import legacy task ground rules into $WTL_KEY") -- $(_wt_q "$rel")"
+      if [ "$WTL_TEMP" = true ]; then
+        wiki_err "  $(_wt_q "$tdir") is the temporary worktree of $(_wt_san_str "$WTL_BRANCH") that holds it; it is kept. After the commit: git worktree remove $(_wt_q "$tdir")"
+        WTL_TMPWT="" WTL_TMPADMIN="" WTL_TMPPARENT=""
+        trap '_wt_on_exit' EXIT
+      fi
+      internal_error "the docs(memory) commit failed; the record is written, uncommitted (above)"
+    fi
+    echo "committed on $(_wt_san_str "${WTL_BRANCH:-the current branch}"): docs(memory): import legacy task ground rules into $WTL_KEY"
   else
     echo "memory commit (with the user's consent):"
     echo "  git -C $(_wt_q "$tdir") add -- $(_wt_q "$rel") && git -C $(_wt_q "$tdir") commit -m $(_wt_q "docs(memory): import legacy task ground rules into $WTL_KEY") -- $(_wt_q "$rel")"
   fi
   if [ "$WTL_TEMP" = true ]; then
-    wiki_git worktree remove --force -- "$WTL_TMPWT" > /dev/null 2>&1 || internal_error "the record is committed, but the temporary worktree $(wiki_safe "$WTL_TMPWT") could not be removed (git worktree remove)"
-    WTL_TMPWT=""
+    _wtl_tmpwt_drop
     trap '_wt_on_exit' EXIT
   fi
   return 0
@@ -649,12 +755,12 @@ _wtl_declined() {  # prints the branches the user declined (the developer's stat
 _wtl_decline() {
   local lib="$WIKI_TOOL_ROOT/scripts/lib/sumela-state.sh"
   [ -n "$WTL_BRANCH" ] || usage_error "task import-legacy: --decline goes with --branch <b>"
-  wiki_git rev-parse -q --verify "refs/heads/$WTL_BRANCH^{commit}" > /dev/null || refuse "task import-legacy: no local branch $(wiki_safe "$WTL_BRANCH"). Nothing was written."
+  wiki_git rev-parse -q --verify "refs/heads/$WTL_BRANCH^{commit}" > /dev/null || refuse "task import-legacy: no local branch $(_wt_san_str "$WTL_BRANCH"). Nothing was written."
   [ -f "$lib" ] || internal_error "$lib is missing (the developer's state directory records a declined branch)"
   command -v sumela_state_dir > /dev/null 2>&1 || . "$lib" || internal_error "$lib cannot be read"
   printf '%s\t%s\n' "$WT_NOW" "$WTL_BRANCH" | sumela_state_write --root "$WIKI_ROOT" --append task-legacy-declined ||
     internal_error "recording the declined branch failed"
-  echo "task import-legacy: $(wiki_safe "$WTL_BRANCH") is recorded as declined; --scan and task list --legacy-pending leave it out. Nothing else was written."
+  echo "task import-legacy: $(_wt_san_str "$WTL_BRANCH") is recorded as declined; --scan and task list --legacy-pending leave it out. Nothing else was written."
 }
 
 # _wtl_scan [--mine]: the candidates (header)
@@ -815,6 +921,10 @@ wiki_task_legacy_main() {
   else WTL_TARGET_LABEL="this checkout (untracked until the task has a branch)"; fi
   WTL_TARGET_LABEL="$(_wt_san_str "$WTL_TARGET_LABEL")"
   _wtl_lines
+  if [ -n "$WTL_EXISTS" ] && ! LC_ALL=C grep -q '^[RDS]	' "$RT/l.lines"; then
+    echo "task import-legacy: $(_wt_rel "$WTL_KEY") holds everything the legacy sources hold (in $WTL_TARGET_LABEL); nothing to import"
+    return 0
+  fi
   if [ -z "$WTL_APPLY" ]; then _wtl_proposal; return 0; fi
   [ "$WTL_APPLY" = "$WTL_SET" ] || refuse "task import-legacy: the set changed since it was shown (--apply $WTL_APPLY; it is $WTL_SET now: a source, an option or another copy changed). Show the proposal again ($(_wtl_cmdline)) and confirm it with the user. Nothing was written."
   _wtl_apply
