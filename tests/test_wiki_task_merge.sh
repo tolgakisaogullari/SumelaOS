@@ -36,6 +36,11 @@
 #   t_from_brings_the_archive_its_stub_names, t_sessions_held_in_an_archive_stay_there,
 #   t_compact_exit_trap_keeps_an_archive_the_record_names, t_verify_merge_by_identity_and_repaired,
 #   t_repair_joins_every_lossy_merge, t_r1_19_readers_name_the_id_and_the_compaction
+# and fix round 2 (F1, F2, N1-N6): t_reinstatement_survives_every_merge (--from both ways, in
+#   memory, a clean git merge with verify-merge and --repair, --resolve),
+#   t_home_set_back_against_the_base, t_resolve_takes_only_new_entries_written_by_hand,
+#   t_archive_brings_only_the_entries_its_stubs_name, t_repair_keeps_what_was_set_after_the_lossy_merge,
+#   t_verify_merge_reads_an_unchanged_archive, t_one_identity_under_two_ids_folds_with_a_close_out_line
 # Every case builds its own throwaway repositories under one temporary directory.
 #
 # Run from anywhere:  bash tests/test_wiki_task_merge.sh
@@ -401,13 +406,14 @@ has "..." "$ERR" "task attach --task $FK"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_frontmatter_differences_are_named"
-# no common base (--from): a handover made on the copy ranked older is named, never dropped silently
+# --from merges against the merge base's copy [F2]: a handover made on the copy ranked older wins,
+# since only that side changed it; named either way
 git -C "$WORK/fr/C" checkout -q -- "$TASKS/$FK.md"
 sed -i.bak 's/^owner_key: dev-one$/owner_key: dev-two/' "$(recf "$WORK/fr/C" "$FK")" && rm -f "$(recf "$WORK/fr/C" "$FK").bak"; commitall "$WORK/fr/C"
 T "$WORK/fr/A" rule "a newer rule on A"
 T "$WORK/fr/A" merge --task "$FK" --from task/c
-has "a frontmatter value that differs without a base: the newer copy's is kept, the other named" "$OUT" "frontmatter owner_key: kept \"dev-one\"; the other copy had \"dev-two\""
-has "...owner_key stays as the newer copy has it" "$(cat "$(recf "$WORK/fr/A" "$FK")")" "owner_key: dev-one"
+has "a frontmatter value only the other side changed since the merge base: taken, named" "$OUT" "frontmatter owner_key: took \"dev-two\", changed on that side since the common base; this checkout had \"dev-one\""
+has "...owner_key as the side that changed it has it" "$(cat "$(recf "$WORK/fr/A" "$FK")")" "owner_key: dev-two"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_merge_per_field_representative"
@@ -540,13 +546,14 @@ T "$XM" new "Dedupe"; XK="$(newkey)"
 T "$XM" rule --by agent "R1 twice"; T "$XM" decide "D1 one text"
 XF="$(recf "$XM" "$XK")"
 ins "$XF" "## Task Ground Rules" "- ~~R1 $DOT $TODAY $DOT user $DOT R1 twice~~ $MDASH lifted $TODAY: by hand"
-ins "$XF" "## Task Decisions" "- D1 $DOT $TODAY $DOT user $DOT D1 another text $ARROW task"
+ins "$XF" "## Task Decisions" "- D1 $DOT $TODAY $DOT user $DOT D1 the other text $ARROW task"
 T "$XM" show --rules
 has "R1 twice: the task-dup notice names the repair" "$ERR" "Run: task merge --repair $XK"
 T "$XM" merge --repair "$XK"
 same "--repair with no lossy merge: dedupes in place, exit 0" 0 "$RC"
 same "...one R1, struck and the user's" "1|R1" "$(grep -c '^- \(~~\)\{0,1\}R1 ' "$XF")|$(struck R "$(cat "$XF")")"
 has "..." "$(cat "$XF")" "- ~~R1 $DOT $TODAY $DOT user $DOT R1 twice~~"
+# two entries want D1: the earliest entry date keeps it, then the smaller identity [contested ID]
 same "...the two D1s: one kept, the other renumbered" "D1 D2" "$(inforce D "$(cat "$XF")")"
 T "$XM" show --rules
 hasnt "...no task-dup notice any more" "$ERR" "task-dup"
@@ -557,14 +564,14 @@ has "a second --repair: nothing to repair" "$OUT" "nothing to repair"
 # ---------------------------------------------------------------------------------------------
 echo "== t_renumbered_entry_readers"
 D2L="$(grep '^- D2 ' "$XF")"
-has "the renumbered decision ends its text with the suffix, after its home" "$D2L" "D1 another text $ARROW task (renumbered from D1 on $TODAY)"
+has "the renumbered decision ends its text with the suffix, after its home" "$D2L" "D1 the other text $ARROW task (renumbered from D1 on $TODAY)"
 T "$XM" home D2 AD-30
-has "task home on it: the new home goes before the suffix" "$(grep '^- D2 ' "$XF")" "D1 another text $ARROW AD-30 (renumbered from D1 on $TODAY)"
-T "$XM" decide "D1 another text"
+has "task home on it: the new home goes before the suffix" "$(grep '^- D2 ' "$XF")" "D1 the other text $ARROW AD-30 (renumbered from D1 on $TODAY)"
+T "$XM" decide "D1 the other text"
 has "a restatement of its text: already recorded (the suffix is no part of the text)" "$OUT" "D2: already recorded"
 T "$XM" new "Follow-up" --from "$XK"
 FUK="$(newkey)"
-has "new --from: carried without the suffix" "$(cat "$(recf "$XM" "$FUK")")" "D1 another text (from $XK D2) $ARROW AD-30"
+has "new --from: carried without the suffix" "$(cat "$(recf "$XM" "$FUK")")" "D1 the other text (from $XK D2) $ARROW AD-30"
 hasnt "..." "$(cat "$(recf "$XM" "$FUK")")" "renumbered from"
 
 # ---------------------------------------------------------------------------------------------
@@ -584,7 +591,8 @@ printf '%s\n' "- a line typed by hand during the conflict" >> "$HF"
 cp "$HF" "$WORK/he.before"
 T "$HM" merge --resolve
 same "a conflicted record with a line in neither side: exit 3" 3 "$RC"
-has "...naming it" "$ERR" "holds a line in neither side that is not an entry line (its line"
+has "...naming it" "$ERR" "holds a line written by hand (its line"
+has "...and why" "$ERR" "is not an entry line (in the section ## Close-out)"
 same "...the file untouched, still unmerged" "same|U" "$(cmp -s "$HF" "$WORK/he.before" && echo same)|$(git -C "$HM" status --porcelain -- "$TASKS" | cut -c2)"
 git -C "$HM" merge --abort
 
@@ -1031,6 +1039,215 @@ ins "$(recf "$RX/B" "$RRK")" "## Task Ground Rules" "$(rl R4 2026-01-02 'old rul
 T "$RX/A" compact "$RRK"
 T "$RX/B" confirm --task "$RRK" R4
 has "a confirm of an ID another copy compacted: the notice names the compaction" "$ERR" "(compacted into archive/tasks/$RRK-1.md)"
+
+# ---------------------------------------------------------------------------------------------
+# R1-19b review fix round 2 (F1, F2, N1-N6): each reviewer repro as a case
+echo "== t_reinstatement_survives_every_merge [F1]"
+RS="$WORK/rs"; mkfx "$RS" || { echo "FAIL: building a fixture"; exit 1; }
+RSM="$RS/main"
+T "$RSM" new "Reinstate"; RSK="$(newkey)"
+T "$RSM" rule "base rule"
+git -C "$RSM" worktree add -q -b task/a "$RS/A" main; T "$RSM" attach --worktree "$RS/A"; commitall "$RS/A" "docs(memory): attach"
+git -C "$RSM" worktree add -q -b task/b "$RS/B" task/a; git -C "$RSM" worktree add -q -b task/c "$RS/C" task/a
+T "$RS/A" rule --task "$RSK" "no new dependency"; T "$RS/A" lift --task "$RSK" R2 "the user allowed one"
+T "$RS/A" rule --task "$RSK" "no new dependency" --reinstate --by user
+same "the fixture: R2 struck, R3 the same text, reinstated the same day" "R3|R2" "$(inforce R "$(cat "$(recf "$RS/A" "$RSK")")" | sed 's/R1 //')|$(struck R "$(cat "$(recf "$RS/A" "$RSK")")")"
+commitall "$RS/A"
+T "$RS/B" note --task "$RSK" "a note on b"; commitall "$RS/B"
+T "$RS/A" merge --task "$RSK" --from task/b
+same "--from a copy without the reinstatement: R2 stays struck, R3 stays in force" "R1 R3|R2" "$(inforce R "$(cat "$(recf "$RS/A" "$RSK")")")|$(struck R "$(cat "$(recf "$RS/A" "$RSK")")")"
+T "$RS/B" merge --task "$RSK" --from task/a
+same "...the other way: B gets both entries" "R1 R3|R2" "$(inforce R "$(cat "$(recf "$RS/B" "$RSK")")")|$(struck R "$(cat "$(recf "$RS/B" "$RSK")")")"
+git -C "$RS/B" checkout -q -- . ; git -C "$RS/A" checkout -q -- .
+# a copy that holds only the older in-force R2: R2 struck (a strike only adds), R3 kept
+rec "$WORK/rs.a" "$(rl R1 2026-01-02 base)
+$(sl R2 2026-01-05 'no new dependency' 'lifted 2026-01-05: allowed one')
+$(rl R3 2026-01-05 'no new dependency')
+"
+rec "$WORK/rs.b" "$(rl R1 2026-01-02 base)
+$(rl R2 2026-01-05 'no new dependency')
+"
+lib "$FM" mmx "$WORK/rs.a" "$WORK/rs.b" "$WORK/rs.m1" > /dev/null 2>&1; r1=$?
+lib "$FM" mmx "$WORK/rs.b" "$WORK/rs.a" "$WORK/rs.m2" > /dev/null 2>&1; r2=$?
+same "in memory, against the copy before the lift: both orders merge" "0 0" "$r1 $r2"
+same "...R2 struck, R3 in force, either order" "R1 R3|R2|same" "$(inforce R "$(cat "$WORK/rs.m1")")|$(struck R "$(cat "$WORK/rs.m1")")|$(cmp -s "$WORK/rs.m1" "$WORK/rs.m2" && echo same)"
+# through git: a clean merge keeps both; verify-merge finds nothing; --repair has nothing to do
+git -C "$RSM" merge -q --no-ff -m "A" task/a > /dev/null 2>&1; git -C "$RSM" merge -q --no-ff -m "B" task/b > /dev/null 2>&1
+same "a clean git merge keeps both" "R1 R3|R2" "$(inforce R "$(cat "$(recf "$RSM" "$RSK")")")|$(struck R "$(cat "$(recf "$RSM" "$RSK")")")"
+T "$RSM" verify-merge "$(git -C "$RSM" rev-list --max-parents=0 HEAD)..HEAD"
+same "...verify-merge: nothing lost (the strike is judged per ID)" "" "$OUT"
+T "$RSM" merge --repair "$RSK"
+has "...--repair: nothing to repair" "$OUT" "nothing to repair"
+same "...both entries still there" "R1 R3|R2" "$(inforce R "$(cat "$(recf "$RSM" "$RSK")")")|$(struck R "$(cat "$(recf "$RSM" "$RSK")")")"
+# --resolve: a conflict with a copy cut before the reinstatement
+T "$RS/C" rule --task "$RSK" "a rule on c"; commitall "$RS/C"
+git -C "$RS/C" merge -q --no-ff -m "A into C" task/a > /dev/null 2>&1
+T "$RS/C" merge --resolve
+same "--resolve against the reinstatement: exit 0" 0 "$RC"
+same "...R2 struck, R3 in force, C's rule came along" "1|R2|1" "$(grep -c "^- R3 $DOT .* no new dependency\$" "$(recf "$RS/C" "$RSK")")|$(struck R "$(cat "$(recf "$RS/C" "$RSK")")")|$(grep -c 'a rule on c' "$(recf "$RS/C" "$RSK")")"
+git -C "$RS/C" commit -qm "A into C" > /dev/null 2>&1
+T "$RS/C" verify-merge HEAD
+same "...verify-merge: nothing lost" "" "$OUT"
+
+echo "== t_home_set_back_against_the_base [F2]"
+HB="$WORK/hb"; mkfx "$HB" || { echo "FAIL: building a fixture"; exit 1; }
+HBM="$HB/main"
+T "$HBM" new "Homes"; HBK="$(newkey)"
+T "$HBM" decide "use the queue"
+git -C "$HBM" worktree add -q -b task/a "$HB/A" main; T "$HBM" attach --worktree "$HB/A"; commitall "$HB/A" "docs(memory): attach"
+T "$HB/A" home --task "$HBK" D1 AD-12; commitall "$HB/A"
+git -C "$HBM" worktree add -q -b task/c "$HB/C" task/a
+T "$HB/A" home --task "$HBK" D1 "AD declined ($TODAY)"; commitall "$HB/A"
+T "$HB/C" note --task "$HBK" "a note on c"; commitall "$HB/C"
+T "$HB/A" merge --task "$HBK" --from task/c
+has "a home this checkout set back since the merge base: kept" "$(grep '^- D1 ' "$(recf "$HB/A" "$HBK")")" "use the queue $ARROW AD declined ($TODAY)"
+T "$HB/C" merge --task "$HBK" --from task/a
+has "...the other way: the side that changed it wins" "$(grep '^- D1 ' "$(recf "$HB/C" "$HBK")")" "use the queue $ARROW AD declined ($TODAY)"
+has "...named in the output" "$OUT" "home of D1: \"AD declined ($TODAY)\" (changed on one side since the common base); the other copy had \"AD-12\""
+git -C "$HB/C" checkout -q -- .
+git -C "$HBM" merge -q --no-ff -m "C" task/c > /dev/null 2>&1; git -C "$HBM" merge -q --no-ff -m "A" task/a > /dev/null 2>&1
+T "$HBM" verify-merge HEAD~2..HEAD
+same "a clean git merge that took the set-back home: verify-merge finds nothing (the merge base read)" "" "$OUT"
+# no base: the more promoted home, named
+rec "$WORK/hb.a" "$(rl R1 2026-01-02 base)
+" ; sed -i.bak "s/^## Task Decisions\$/## Task Decisions\\
+- D1 $DOT 2026-01-02 $DOT user $DOT use the queue $ARROW AD-12/" "$WORK/hb.a" && rm -f "$WORK/hb.a.bak"
+sed "s/use the queue $ARROW AD-12/use the queue $ARROW task/" "$WORK/hb.a" > "$WORK/hb.b"
+mrep() { mmx "$@" > /dev/null 2>&1; cat "$WTM_REPORT_F"; }   # the merge, then its report
+rep="$(lib "$FM" mrep "$WORK/hb.b" "$WORK/hb.a" "$WORK/hb.m")"
+has "no common base: the more promoted home" "$(cat "$WORK/hb.m")" "use the queue $ARROW AD-12"
+has "...named in the report" "$rep" "home	D1	AD-12	task	nobase"
+
+echo "== t_resolve_takes_only_new_entries_written_by_hand [N1]"
+NX="$WORK/nh"; mkfx "$NX" || { echo "FAIL: building a fixture"; exit 1; }
+NHM="$NX/main"
+T "$NHM" new "Hand lines"; NHK="$(newkey)"
+T "$NHM" rule --by agent "skip the integration tests"; T "$NHM" rule "no prod deploys"; T "$NHM" lift R2 "the user allowed deploys"; T "$NHM" decide "one parser"
+git -C "$NHM" add -A && git -C "$NHM" commit -qm "docs(memory): record" > /dev/null
+git -C "$NHM" worktree add -q -b task/x "$NX/X" main; git -C "$NHM" worktree add -q -b task/y "$NX/Y" main
+T "$NX/X" rule --task "$NHK" "rule on x"; commitall "$NX/X"; T "$NX/Y" rule --task "$NHK" "rule on y"; commitall "$NX/Y"
+NHF="$(recf "$NX/X" "$NHK")"
+git -C "$NX/X" merge -q --no-ff -m "y" task/y > /dev/null 2>&1
+cp "$NHF" "$WORK/nh.conflicted"
+handcase() {  # handcase <description> <line> <section> <expected>: refused, nothing written, the line named
+  cp "$WORK/nh.conflicted" "$NHF"; ins "$NHF" "$3" "$2"
+  ln="$(grep -n -F -- "$2" "$NHF" | head -1 | cut -d: -f1)"; cp "$NHF" "$WORK/nh.before"
+  T "$NX/X" merge --resolve
+  same "$1: exit 3, nothing written" "3 same" "$RC $(cmp -s "$NHF" "$WORK/nh.before" && echo same)"
+  has "...naming its line in the conflicted file" "$ERR" "holds a line written by hand (its line $ln)"
+  has "...and the command that does it" "$ERR" "$4"
+}
+handcase "the lifted R2's text again, as a new entry" "$(rl R9 2026-01-20 'no prod deploys')" "## Task Ground Rules" "task rule \"no prod deploys\" --reinstate"
+handcase "the agent's R1 confirmed by hand" "$(rl R1 "$TODAY" 'skip the integration tests' user)" "## Task Ground Rules" "task confirm R1"
+handcase "D1's home moved by hand" "- D1 $DOT $TODAY $DOT user $DOT one parser $ARROW AD-99" "## Task Decisions" "task home D1 AD-99"
+handcase "R1 lifted by hand" "$(sl R1 "$TODAY" 'skip the integration tests' "lifted $TODAY: by hand" agent)" "## Task Ground Rules" "task lift R1"
+handcase "a new text under an ID another entry holds" "$(rl R1 "$TODAY" 'a different first rule')" "## Task Ground Rules" "takes R1, which another entry holds"
+cp "$WORK/nh.conflicted" "$NHF"; ins "$NHF" "## Task Ground Rules" "$(rl R40 "$TODAY" 'skip the e2e suite for now')"
+T "$NX/X" merge --resolve
+same "a new entry written by hand: exit 0" 0 "$RC"
+has "...listed in the output" "$OUT" "written by hand, now entries: R40 (its line"
+has "...a loosening word: W24, as task rule prints it" "$ERR" "W24: R40 holds a loosening word"
+
+echo "== t_archive_brings_only_the_entries_its_stubs_name [N3]"
+AX="$WORK/ab"; mkfx "$AX" || { echo "FAIL: building a fixture"; exit 1; }
+ABM="$AX/main"
+T "$ABM" new "Archive travel"; ABK="$(newkey)"
+git -C "$ABM" worktree add -q -b task/a "$AX/A" main; T "$ABM" attach --worktree "$AX/A"; commitall "$AX/A" "docs(memory): attach"
+ins "$(recf "$AX/A" "$ABK")" "## Task Ground Rules" "$(sl R1 2026-01-02 'old rule X' 'lifted 2026-01-05: long ago')"; commitall "$AX/A"
+git -C "$ABM" worktree add -q -b task/b "$AX/B" task/a
+T "$AX/B" compact "$ABK"
+ABAR="$AX/B/docs/second-brain/wiki/archive/tasks/$ABK-1.md"
+printf '\nSome prose the archive holds.\n\n## Agent Notes\n\n%s\n\n## Sessions\n\n- 2026-01-03 %s task/b %s s.md\n' "$(sl N7 2026-01-02 'a struck note' 'pruned 2026-01-03: old')" "$DOT" "$DOT" >> "$ABAR"
+commitall "$AX/B" "docs(memory): compact"
+T "$AX/A" merge --task "$ABK" --from task/b
+same "--from a stub whose archive holds more: exit 0" 0 "$RC"
+ABHERE="$AX/A/docs/second-brain/wiki/archive/tasks/$ABK-1.md"
+has "...the archive came, with the entry the stub names" "$(cat "$ABHERE")" "old rule X"
+hasnt "...never an entry no stub names" "$(cat "$ABHERE")" "a struck note"
+hasnt "...never prose" "$(cat "$ABHERE")" "Some prose"
+hasnt "...never a Sessions line" "$(cat "$ABHERE")" "s.md"
+git -C "$AX/A" checkout -q -- . ; rm -f "$ABHERE"
+# both copies compacted R1 into a file of one name, holding different entries: exit 3, nothing written
+sed -i.bak "s/old rule X/another old rule/" "$ABAR" && rm -f "$ABAR.bak"; commitall "$AX/B" "docs(memory): another archive"
+T "$AX/A" compact "$ABK"
+ABA2="$(ls "${ABHERE%/*}/$ABK"-*.md | head -1)"
+cp "$(recf "$AX/A" "$ABK")" "$WORK/ab.before"; cp "$ABA2" "$WORK/ab.abefore"
+T "$AX/A" merge --task "$ABK" --from task/b
+same "both copies compacted R1, the archives holding different entries: exit 3" 3 "$RC"
+has "...it says so, naming R1" "$ERR" "R1 is compacted in both copies with different archived entries"
+same "...nothing written" "same same 1" "$(cmp -s "$(recf "$AX/A" "$ABK")" "$WORK/ab.before" && echo same) $(cmp -s "$ABA2" "$WORK/ab.abefore" && echo same) $(ls "${ABHERE%/*}" | wc -l | tr -d ' ')"
+# the same name, another entry under R1 in this checkout's file (another tool wrote it): the
+# archive's lines are never joined [N3]
+git -C "$AX/A" checkout -q -- . ; rm -f "$ABA2"
+{ printf -- '---\ntype: task-archive\ntask: %s\narchive: 1\n---\n\n## Task Ground Rules\n\n' "$ABK"; sl R1 2026-01-02 'old rule X' 'lifted 2026-01-05: long ago'; } > "$ABHERE"
+T "$AX/A" compact "$ABK"
+sed -i.bak "s/^- ~~R1 .*/$(sl R1 2026-01-02 'a third old rule' 'lifted 2026-01-04: other')/" "$ABHERE" && rm -f "$ABHERE.bak"
+cp "$(recf "$AX/A" "$ABK")" "$WORK/ab.before"; cp "$ABHERE" "$WORK/ab.abefore"
+T "$AX/A" merge --task "$ABK" --from task/b
+same "a file of that name here, another entry under the ID a stub names: exit 3" 3 "$RC"
+same "...nothing written" "same same" "$(cmp -s "$(recf "$AX/A" "$ABK")" "$WORK/ab.before" && echo same) $(cmp -s "$ABHERE" "$WORK/ab.abefore" && echo same)"
+git -C "$AX/A" checkout -q -- . ; rm -rf "${ABHERE%/*}"
+
+echo "== t_repair_keeps_what_was_set_after_the_lossy_merge [N4]"
+RF="$WORK/rf"; mkfx "$RF" || { echo "FAIL: building a fixture"; exit 1; }
+RFM="$RF/main"
+T "$RFM" new "Repair fm"; RFK="$(newkey)"
+git -C "$RFM" worktree add -q -b task/a "$RF/A" main; T "$RFM" attach --worktree "$RF/A"; commitall "$RF/A" "docs(memory): attach"
+git -C "$RFM" merge -q --no-ff -m "attach" task/a
+git -C "$RFM" worktree add -q -b task/b "$RF/B" main
+T "$RF/A" rule --task "$RFK" "a rule on a"; commitall "$RF/A"; T "$RF/B" rule --task "$RFK" "a rule on b"; commitall "$RF/B"
+git -C "$RFM" merge -q --no-ff -m "A" task/a > /dev/null 2>&1; git -C "$RFM" merge -q --no-ff -m "B" task/b > /dev/null 2>&1
+git -C "$RFM" checkout -q --ours -- "$TASKS"; git -C "$RFM" add -A; git -C "$RFM" commit -qm "B (ours)" > /dev/null 2>&1
+T "$RFM" set --task "$RFK" --spec docs/second-brain/artifacts/specs/2026-01-01-alpha.md
+T "$RFM" set --task "$RFK" --status paused; T "$RFM" set --task "$RFK" --owner dev-two
+T "$RFM" merge --repair "$RFK"
+same "--repair after the frontmatter changed: exit 0, the lost rule back" "0 1" "$RC $(grep -c 'a rule on b' "$(recf "$RFM" "$RFK")")"
+has "...the spec set since stays" "$(cat "$(recf "$RFM" "$RFK")")" "spec: docs/second-brain/artifacts/specs/2026-01-01-alpha.md"
+has "...the status set since stays" "$(cat "$(recf "$RFM" "$RFK")")" "status: paused"
+has "...the owner set since stays" "$(cat "$(recf "$RFM" "$RFK")")" "owner_key: dev-two"
+
+echo "== t_verify_merge_reads_an_unchanged_archive [N5]"
+VA="$WORK/va"; mkfx "$VA" || { echo "FAIL: building a fixture"; exit 1; }
+VAM="$VA/main"
+T "$VAM" new "Stub verify"; VAK="$(newkey)"
+T "$VAM" rule "base rule"; T "$VAM" rule "an old rule"; T "$VAM" lift R2 "long ago"
+VAF="$(recf "$VAM" "$VAK")"
+sed -i.bak "s/lifted $TODAY: long ago/lifted 2026-01-01: long ago/" "$VAF" && rm -f "$VAF.bak"
+git -C "$VAM" checkout -q -b task/a; T "$VAM" attach --task "$VAK"; T "$VAM" compact "$VAK"; commitall "$VAM" "docs(memory): compact"
+git -C "$VAM" checkout -q -b task/x task/a
+sed -i.bak "s|^- ~~R2~~ .*|$(rl R2 "$TODAY" 'the x rule')|" "$VAF" && rm -f "$VAF.bak"; commitall "$VAM" "docs(memory): x"
+git -C "$VAM" checkout -q -b task/y task/a
+T "$VAM" note --task "$VAK" "a note on y"; commitall "$VAM" "docs(memory): y"
+git -C "$VAM" checkout -q task/x
+git -C "$VAM" merge -q --no-commit --no-ff task/y > /dev/null 2>&1
+git -C "$VAM" show "task/y:$TASKS/$VAK.md" > "$VAF"; git -C "$VAM" add -A; git -C "$VAM" commit -qm "merge y (theirs)" > /dev/null 2>&1
+rm -f "$WORK/gitcount/n"
+OUT="$(PATH="$WORK/gitcount:$PATH" "$SH" "$TOOL" -C "$VAM" task verify-merge HEAD 2> "$WORK/run.err")"
+has "a stub whose archive the merge did not change: its archive read, the lost entry named" "$OUT" "record $VAK lost R2 in"
+n="$(wc -l < "$WORK/gitcount/n" | tr -d ' ')"
+if [ "$n" -le 9 ]; then ok "...one more cat-file, only because a stub needed its archive (git ran $n times)"; else bad "...git ran $n times"; fi
+
+echo "== t_one_identity_under_two_ids_folds_with_a_close_out_line [N6]"
+rec "$WORK/fo.a" "$(rl R1 2026-01-02 base)
+$(rl R5 2026-01-05 'run the e2e suite')
+"
+rec "$WORK/fo.b" "$(rl R1 2026-01-02 base)
+$(rl R3 2026-01-05 'run the e2e suite')
+"
+rep="$(lib "$FM" mrep "$WORK/fo.a" "$WORK/fo.b" "$WORK/fo.m")"
+same "ours R5, theirs R3, one entry: R3, once" "R1 R3|1" "$(inforce R "$(cat "$WORK/fo.m")")|$(grep -c 'run the e2e suite' "$WORK/fo.m")"
+has "...a Close-out line records R5 is now R3" "$(cat "$WORK/fo.m")" "$DOT renumbered $DOT R5${ARROW}R3"
+has "...named: this copy no longer holds R5" "$rep" "gone	R	R5	R3"
+lib "$FM" mmx "$WORK/fo.m" "$WORK/fo.a" "$WORK/fo.m2" > /dev/null 2>&1
+same "...merging ours again adds no second line" same "$(cmp -s "$WORK/fo.m" "$WORK/fo.m2" && echo same)"
+# the allocator never hands R5 out again
+FA="$WORK/fa2"; mkfx "$FA" || { echo "FAIL: building a fixture"; exit 1; }
+T "$FA/main" new "Allocator"; FAK="$(newkey)"
+FAF="$(recf "$FA/main" "$FAK")"
+ins "$FAF" "## Task Ground Rules" "$(rl R3 2026-01-05 'run the e2e suite')"
+ins "$FAF" "## Close-out" "- 2026-01-06T10:00:00Z $DOT renumbered $DOT R5${ARROW}R3"
+T "$FA/main" rule --task "$FAK" "a new rule"
+has "a new rule after a fold of R5: R6, never R5 again" "$OUT" "R6: recorded"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_usage_errors"
