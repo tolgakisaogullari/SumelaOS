@@ -50,9 +50,12 @@
 #       <key>: [a-z0-9-], a letter or digit first, at most 40 (else exit 2). Sets git config --local
 #       sumela.devKey and reads it back. --confirm also CLAIMS it for this clone (sumela.devKey
 #       Claimed, below). Without --confirm it looks for evidence of the key (CLAIMS): none, and it
-#       claims the key too (so the developer's own task records, written next, never count against
-#       them); some, and it sets the key and prints the guide: the first focus write here will ask
-#       for --confirm.
+#       claims the key PROVISIONALLY (sumela.devKeyClaimed "provisional:<key>"), so the developer's
+#       own task records, written next, never count against them, and says to fetch first if
+#       teammates may use the key; the first focus write here looks at the focus files again (a
+#       fetch since may have brought some) and then makes the claim final, or prints the guide;
+#       some evidence, and it sets the key and prints the guide: the first focus write here will
+#       ask for --confirm. A --confirm claim is final at once.
 #   focus "<text>" ["<second line>"]
 #       Only on the developer's request (an agent never sets a focus on its own). Each text: one
 #       line of plain text, checked as lib/wiki-task.sh checks a record's text (TEXT SAFETY): a
@@ -110,7 +113,10 @@
 # remotes' refs the view considers (THE TEAM VIEW: Sources; all of them, not only the window's)
 # and on every local branch; and task records on the bases whose owner_key is the key (the bases'
 # rows, so a key whose focus files were cleared still counts). None: this first write claims the
-# key, and says so; some: exit 3, naming where, with the guide: "Ask the user whether they are
+# key, and says so ("none found in this clone's bases, fetched branches and worktrees; fetch first
+# if teammates may use this key": what a clone has not fetched it cannot see); after a
+# provisional claim of team key --write, the focus files only are looked at again; some: exit 3,
+# naming where, with the guide: "Ask the user whether they are
 # theirs (another clone of theirs, a squash merge): --confirm states that the key is the user's. If
 # they are: team key --write <key> --confirm; if not, choose another key with the user (team key
 # --detect)". A malformed file (another developer_key) is no evidence and never blocks.
@@ -243,7 +249,7 @@ if ! command -v wiki_task_main > /dev/null 2>&1; then
   . "$WIKI_TOOL_DIR/lib/wiki-task.sh" || internal_error "lib/wiki-task.sh cannot be read"
 fi
 
-WTM_ME="" WTM_ME_RAW="" WTM_CLAIMED="" WTM_CFG_DONE=false WTM_TEAMREMOTES="" WTM_PULLREFS=false
+WTM_ME="" WTM_ME_RAW="" WTM_CLAIMED="" WTM_PROV="" WTM_CFG_DONE=false WTM_TEAMREMOTES="" WTM_PULLREFS=false
 WTM_EPOCH="" WTM_C14="" WTM_C30="" WTM_FETCH="" WTM_HDR="" WTM_SHDR="" WTM_CAP=8 WTM_WROTE=false
 WTM_COMMON="${WTM_COMMON:-}" WTM_GITPATH="${WTM_GITPATH:-}" WTM_IN_REFS="${WTM_IN_REFS:-}" WTM_IN_WORKTREES="${WTM_IN_WORKTREES:-}"
 WTM_PFILE="" WTM_P_KEY="" WTM_P_UPD="" WTM_P_L1="" WTM_P_L2="" WTM_FEEDS="" WTM_SLUG="" WTM_STATFL=""
@@ -310,7 +316,8 @@ _wtm_say() {
 }
 
 # _wtm_cfg: one git config call: WTM_ME (sumela.devKey, local scope, when it is a key; WTM_ME_RAW as
-# set), WTM_CLAIMED (sumela.devKeyClaimed, local), WTM_TEAMREMOTES and WTM_PULLREFS (any scope)
+# set), WTM_CLAIMED (sumela.devKeyClaimed, local; WTM_PROV instead when it reads
+# "provisional:<key>"), WTM_TEAMREMOTES and WTM_PULLREFS (any scope)
 _wtm_cfg() {
   local out rc
   [ "$WTM_CFG_DONE" = true ] && return 0
@@ -325,6 +332,8 @@ _wtm_cfg() {
     END { printf "%s\001%s\001%s\001%s", me, cl, tr, pr }')" || internal_error "reading the sumela settings failed"
   WTM_ME_RAW="${out%%$'\001'*}"; out="${out#*$'\001'}"
   WTM_CLAIMED="${out%%$'\001'*}"; out="${out#*$'\001'}"
+  WTM_PROV=""
+  case "$WTM_CLAIMED" in provisional:*) WTM_PROV="${WTM_CLAIMED#provisional:}"; WTM_CLAIMED="" ;; esac
   WTM_TEAMREMOTES="${out%%$'\001'*}"
   case "${out#*$'\001'}" in true|yes|on|1) WTM_PULLREFS=true ;; *) WTM_PULLREFS=false ;; esac
   WTM_ME="$WTM_ME_RAW"; _wtm_key_ok "$WTM_ME" || WTM_ME=""
@@ -491,14 +500,15 @@ _wtm_cmd_key() {
       echo "(it was $(_wtm_say 80 "$cur"): records keep their owner_key; task set --owner $val --task <key> hands one over)"
     fi
   fi
-  # unclaimed: the guide when evidence of the key exists; none: this clone claims it now (a
-  # developer's own task records, written after this, are no evidence against them)
+  # unclaimed: the guide when evidence of the key exists; none: a PROVISIONAL claim, which the
+  # first focus write here makes final after looking at the focus files again (the developer's
+  # own task records, written after this, are no evidence against them)
   if [ "$confirm" = false ] && [ "$WTM_CLAIMED" != "$val" ] && [ -n "$WIKI_TOP_REL" ]; then
     wiki_rt; _wtm_clock
     _wtm_key_files "$val"
     if [ "$WTM_KF_N" -eq 0 ]; then
-      wiki_git config --local sumela.devKeyClaimed "$val" || internal_error "git config --local sumela.devKeyClaimed failed"
-      echo "(this clone now claims the key $val: no focus file or task record of it existed)"
+      wiki_git config --local sumela.devKeyClaimed "provisional:$val" || internal_error "git config --local sumela.devKeyClaimed failed"
+      echo "(this clone claims the key $val provisionally: no focus file or task record of it found in this clone's bases, fetched branches and worktrees; fetch first if teammates may use this key: the first focus write here looks at the focus files again)"
     else
       echo "$(_wtm_claim_guide "$val")"
     fi
@@ -514,8 +524,8 @@ _wtm_cmd_key() {
 # focus files of <key> and their task records whose owner_key is <key>: the base cache's rows, no
 # other read); the feeding remotes' refs the view considers (all of them, not only the window) and
 # every local branch, for focus files of <key> (one diff-tree, one cat-file)
-_wtm_key_files() {
-  local key="$1" wt br f e trees
+_wtm_key_files() {  # <key> [focus]: focus: focus files only (no task records)
+  local key="$1" only="${2:-}" wt br f e trees
   WTM_KF_N=0 WTM_KF_WHERE=""
   _wt_worktrees
   : > "$RT/kf.files"
@@ -535,8 +545,8 @@ _wtm_key_files() {
   _wtm_paths; _wtm_feeds
   [ -e "$RT/oversize" ] || : > "$RT/oversize"
   _wtm_base
-  WTM_KEY="$key" LC_ALL=C awk -F '\t' '
-    ($1 == "T" && NF == 21 && $9 == ENVIRON["WTM_KEY"]) || ($1 == "F" && NF == 13 && $8 == ENVIRON["WTM_KEY"] && index($4, ENVIRON["WTM_KEY"] "/") == 1) {
+  WTM_KEY="$key" WTM_ONLY="$only" LC_ALL=C awk -F '\t' '
+    ($1 == "T" && NF == 21 && ENVIRON["WTM_ONLY"] != "focus" && $9 == ENVIRON["WTM_KEY"]) || ($1 == "F" && NF == 13 && $8 == ENVIRON["WTM_KEY"] && index($4, ENVIRON["WTM_KEY"] "/") == 1) {
       n++; if (w == "") { w = $3; sub(/^refs\/remotes\//, "", w); sub(/^refs\/heads\//, "", w) } }
     END { printf "%d\t%s", n, w }' "$RT/rows.base" > "$RT/kf.base" || internal_error "reading the bases' rows failed"
   IFS= read -r f < "$RT/kf.base" || :
@@ -587,14 +597,17 @@ _wtm_claim_guide() {  # <key>
     "$1" "$(_wtm_say 400 "$WTM_KF_WHERE")" "$1"
 }
 # _wtm_claim_gate <command>: CLAIMS (header): 0 when this clone may write under WTM_ME (claiming
-# it when no file of the key exists); exit 3 with the guide otherwise
+# it when no evidence of the key is found; a provisional claim of team key --write looks at the
+# focus files only, then becomes final); exit 3 with the guide otherwise
 _wtm_claim_gate() {
+  local what="focus file or task record"
   [ "$WTM_CLAIMED" = "$WTM_ME" ] && return 0
-  _wtm_key_files "$WTM_ME"
+  if [ "$WTM_PROV" = "$WTM_ME" ]; then _wtm_key_files "$WTM_ME" focus; what="focus file"
+  else _wtm_key_files "$WTM_ME"; fi
   [ "$WTM_KF_N" -eq 0 ] || refuse "team $1: $(_wtm_claim_guide "$WTM_ME"). Nothing was written."
   wiki_git config --local sumela.devKeyClaimed "$WTM_ME" || internal_error "git config --local sumela.devKeyClaimed failed"
-  WTM_CLAIMED="$WTM_ME"
-  echo "(this clone now claims the key $WTM_ME: no focus file or task record of it existed)"
+  WTM_CLAIMED="$WTM_ME" WTM_PROV=""
+  echo "(this clone now claims the key $WTM_ME: no $what of it found in this clone's bases, fetched branches and worktrees; fetch first if teammates may use this key)"
 }
 
 # --- The lock (lib/wiki-task.sh's, with the team's message) ------------------------------------------
