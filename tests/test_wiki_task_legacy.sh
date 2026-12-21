@@ -1,0 +1,328 @@
+#!/usr/bin/env bash
+# -----------------------------------------------------------------------------
+# tests/test_wiki_task_legacy.sh - sumela-wiki task import-legacy and task list --legacy-pending
+# (R1-19b): the bridge for v0.19 tasks in flight [RQ-06][RT-10][RU-I4]. lib/wiki-task-legacy.sh's
+# header is the contract.
+#
+#   t_import_newest_list_in_force_older_only_struck  a rule in summaries 1-3 and absent from 4 is
+#                                         struck "retired before import"; a lifted line imports
+#                                         struck; the plan block counts as a list [RQ-06][RT-10]
+#   t_import_decisions_grouped_by_session_markers_always
+#   t_import_writes_into_branch_worktree_and_verifies_visibility [RU-I4]
+#   t_import_legacy_idempotent
+# and the decisions R1-19b made where the plan is silent:
+#   t_consent_two_steps                   the proposal writes nothing; --apply takes the set ID it
+#                                         printed and refuses another; --commit commits
+#   t_temporary_worktree_needs_commit     a branch with no worktree: --apply needs --commit; the
+#                                         temporary worktree is gone afterwards
+#   t_imported_text_passes_text_safety    a secret or an invisible character in a summary: exit 3
+#                                         naming file and line, never the text; imported text never
+#                                         prints as ? or [redacted]
+#   t_scan_and_legacy_pending_and_decline
+#   t_usage_errors
+#
+# Run from anywhere:  bash tests/test_wiki_task_legacy.sh
+# Exit 0 = all assertions passed, 1 = a failure (printed above).
+# -----------------------------------------------------------------------------
+set -uo pipefail
+unset CDPATH
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+TOOL_DIR="$REPO_ROOT/.sumela/skills/using-second-brain/scripts"
+TOOL="$TOOL_DIR/sumela-wiki.sh"
+for f in "$TOOL" "$TOOL_DIR/lib/wiki-task.sh" "$TOOL_DIR/lib/wiki-task-legacy.sh"; do
+  [ -f "$f" ] || { echo "FAIL: $f missing"; exit 1; }
+done
+# shellcheck source=lib/wiki-fixture.sh
+. "$REPO_ROOT/tests/lib/wiki-fixture.sh"
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/wiki-task-legacy.XXXXXX")" && [ -n "$WORK" ] && [ -d "$WORK" ] || { echo "FAIL: cannot create a temporary directory (mktemp -d)" >&2; exit 1; }
+trap 'rm -rf "$WORK"' EXIT
+WORK="$(cd "$WORK" && pwd -P)" && [ -n "$WORK" ] || { echo "FAIL: cannot enter the temporary directory" >&2; exit 1; }
+mkdir -p "$WORK/tmp"
+export TMPDIR="$WORK/tmp"
+wf_hermetic_git "$WORK" || { echo "FAIL: wf_hermetic_git"; exit 1; }
+
+PASS=0 FAIL=0
+ok()   { echo "  PASS  $1"; PASS=$((PASS + 1)); }
+bad()  { echo "  FAIL  $1"; FAIL=$((FAIL + 1)); }
+same() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (expected '$2', got '$3')"; fi; }
+has()  { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 (wanted '$3' in '$2')" ;; esac; }
+hasnt() { case "$2" in *"$3"*) bad "$1 ('$3' found in '$2')" ;; *) ok "$1" ;; esac; }
+
+case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) ON_WINDOWS=true ;; *) ON_WINDOWS=false ;; esac
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_PREFIX WIKI_PATH SUMELA_SUMMARIES_DIR GIT_LITERAL_PATHSPECS
+export XDG_STATE_HOME="$WORK/state"
+if [ "$ON_WINDOWS" = true ]; then
+  mkdir -p "$WORK/localappdata"; LOCALAPPDATA="$(cygpath -w "$WORK/localappdata")"; export LOCALAPPDATA
+fi
+SH="${BASH:-bash}"
+gp() { if [ "$ON_WINDOWS" = true ]; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
+DOT="$(printf '\302\267')"; MDASH="$(printf '\342\200\224')"; ARROW="$(printf '\342\206\222')"
+TODAY="$(date -u +%Y-%m-%d)"
+T() { local d="$1"; shift; OUT="$("$SH" "$TOOL" -C "$d" task "$@" 2> "$WORK/run.err")"; RC=$?; ERR="$(cat "$WORK/run.err")"; }
+setid() { printf '%s\n' "$OUT" | sed -n 's/^  set: //p'; }
+
+# mkfx <dir>: a v0.19-shaped install (summaries and plans directories), origin/HEAD the one base
+mkfx() {
+  local d="$1" m="$1/main"
+  mkdir -p "$d" && git init -q --bare -b main "$d/origin.git" && git init -q -b main "$m" &&
+    git -C "$m" config user.name "Fixture Dev" && git -C "$m" config user.email fixture.dev@example.com &&
+    git -C "$m" config sumela.devKey dev-one && git -C "$m" config commit.gpgsign false &&
+    mkdir -p "$m/.git/fx-no-hooks" && git -C "$m" config core.hooksPath "$m/.git/fx-no-hooks" &&
+    git -C "$m" remote add origin "$d/origin.git" &&
+    mkdir -p "$m/.sumela" "$m/docs/second-brain/wiki/session-summaries" "$m/docs/second-brain/artifacts/plans" &&
+    printf '0.19.0\n' > "$m/.sumela/VERSION" && printf '.sumela/.wiki/\n' > "$m/.gitignore" &&
+    printf '# Log\n' > "$m/docs/second-brain/wiki/_LOG.md" && : > "$m/docs/second-brain/wiki/session-summaries/.keep" &&
+    : > "$m/docs/second-brain/artifacts/plans/.keep" &&
+    git -C "$m" add -A && git -C "$m" commit -qm init && git -C "$m" push -q origin main &&
+    git -C "$m" fetch -q origin && git -C "$m" remote set-head origin main > /dev/null
+}
+S=docs/second-brain/wiki/session-summaries
+P=docs/second-brain/artifacts/plans
+TASKS=docs/second-brain/wiki/_tasks
+# summ <worktree> <name> <session date> <rule>...: a v0.19 summary (DEC: its decision lines)
+summ() {
+  local d="$1" f="$2" date="$3"; shift 3
+  { printf -- '---\ntype: session-summary\nsession_date: %s\ndeveloper: Fixture Dev\nplan_artifact: ../../artifacts/plans/2026-11-01-feature.md\n---\n\n# Session Summary %s %s\n\n## Decisions Made\n' "$date" "$MDASH" "$date"
+    printf '%s\n' "${DEC:-- none}"
+    printf '\n## Task Ground Rules\n<!-- Constraints that hold for the WHOLE task. -->\n'
+    for r in "$@"; do printf -- '- %s\n' "$r"; done
+    printf '\n## Notes for the Next Session\n- a note that is not imported\n'; } > "$d/$S/$f"
+}
+# at <n> <git args>: a commit n minutes after a fixed start, so the adding times are distinct
+at() { local n="$1"; shift; GIT_COMMITTER_DATE="2026-11-0${n}T10:00:00Z" GIT_AUTHOR_DATE="2026-11-0${n}T10:00:00Z" git "$@"; }
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_import_newest_list_in_force_older_only_struck"
+mkfx "$WORK/a" || { echo "FAIL: building the fixture"; exit 1; }
+M="$WORK/a/main"
+git -C "$M" worktree add -q -b feature/one "$WORK/a/X" main
+X="$WORK/a/X"
+printf '# Feature one\n\n## Task Ground Rules\n- Do not touch the billing module %s out of scope\n\n> **[CHECKPOINT 2026-11-02]:** step 1 done.\n' "$MDASH" > "$X/$P/2026-11-01-feature.md"
+git -C "$X" add -A && at 1 -C "$X" commit -qm "plan"
+DEC="- **Use one parser** $MDASH simpler. $ARROW \`AD candidate (deferred)\`
+- Keep the old API $MDASH callers. $ARROW session-scoped
+- Cache per tenant $MDASH load." summ "$X" 2026-11-02-s1.md 2026-11-02 "Do not touch the billing module $MDASH out of scope" "No new dependency $MDASH policy" "Old rule A $MDASH gone in s4"
+git -C "$X" add -A && at 2 -C "$X" commit -qm s1
+DEC="- Retry three times $MDASH flaky upstream" summ "$X" 2026-11-03-s2.md 2026-11-03 "Do not touch the billing module $MDASH out of scope" "No new dependency $MDASH policy" "Old rule A $MDASH gone in s4"
+git -C "$X" add -A && at 3 -C "$X" commit -qm s2
+DEC="- none" summ "$X" 2026-11-04-s3.md 2026-11-04 "Do not touch the billing module $MDASH out of scope" "No new dependency $MDASH policy" "Old rule A $MDASH gone in s4"
+git -C "$X" add -A && at 4 -C "$X" commit -qm s3
+DEC="- Use the queue $MDASH decouple. $ARROW AD declined (2026-11-05)
+- Log misses $MDASH ops asked" summ "$X" 2026-11-05-s4.md 2026-11-05 "Do not touch the billing module $MDASH out of scope" "~~No new dependency~~ $MDASH lifted 2026-11-05: the user allowed one" "A rule added in s4 $MDASH why"
+git -C "$X" add -A && at 5 -C "$X" commit -qm s4
+T "$M" import-legacy --branch feature/one
+same "the proposal: exit 0" 0 "$RC"
+has "...the newest list is the newest summary's" "$OUT" "the newest ground-rules list (in force): $S/2026-11-05-s4.md"
+has "...a rule in every list: in force, dated where it first appeared (the plan)" "$OUT" "- R1 $DOT 2026-11-01 $DOT user $DOT Do not touch the billing module $MDASH out of scope"
+has "...a rule in summaries 1-3 and absent from 4: struck, retired before import" "$OUT" "- ~~R3 $DOT 2026-11-02 $DOT user $DOT Old rule A $MDASH gone in s4~~ $MDASH retired before import $TODAY: absent from the newest list"
+has "...a line the newest list lifts: struck, with its lift" "$OUT" "~~ $MDASH lifted 2026-11-05: the user allowed one"
+has "...a rule only in the newest list: in force" "$OUT" "$DOT user $DOT A rule added in s4 $MDASH why"
+hasnt "...the older wording of the lifted rule is never in force" "$(printf '%s\n' "$OUT" | grep '^    - R')" "No new dependency"
+hasnt "...HTML comments are no rules" "$OUT" "Constraints that hold"
+hasnt "...nor the notes" "$OUT" "a note that is not imported"
+same "...nothing written" "" "$(ls "$X/$TASKS" 2>/dev/null)"
+# the plan newer than every summary: its block is the newest list
+printf '# Feature one\n\n## Task Ground Rules\n- Do not touch the billing module %s out of scope\n- A rule the plan added last %s why\n' "$MDASH" "$MDASH" > "$X/$P/2026-11-01-feature.md"
+git -C "$X" add -A && at 6 -C "$X" commit -qm "plan again"
+T "$M" import-legacy --branch feature/one
+has "the plan block newer than every summary is the newest list" "$OUT" "the newest ground-rules list (in force): $P/2026-11-01-feature.md"
+has "...then a rule only in summaries is struck" "$OUT" "A rule added in s4 $MDASH why~~ $MDASH retired before import"
+git -C "$X" reset -q --hard HEAD~1
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_import_decisions_grouped_by_session_markers_always"
+T "$M" import-legacy --branch feature/one --decisions
+same "--decisions: exit 0" 0 "$RC"
+has "...grouped by session, oldest first" "$OUT" "## session 2026-11-02 ($S/2026-11-02-s1.md)"
+has "...an AD candidate (deferred): always imported" "$OUT" "always d1 **Use one parser** $MDASH simpler. $ARROW AD candidate (deferred)"
+has "...a session-scoped line stays in its summary" "$OUT" "stays  d2 Keep the old API $MDASH callers. $ARROW session"
+has "...an older session's line: not picked" "$OUT" "[ ]    d3 Cache per tenant $MDASH load. $ARROW task"
+has "...an AD declined line: always" "$OUT" "always d5 Use the queue $MDASH decouple. $ARROW AD declined (2026-11-05)"
+has "...the newest session's: picked" "$OUT" "[x]    d6 Log misses $MDASH ops asked $ARROW task"
+T "$M" import-legacy --branch feature/one
+has "the proposal's decisions: the always ones and the newest session's" "$(printf '%s\n' "$OUT" | grep '^    - D' | tr '\n' '|')" "**Use one parser** $MDASH simpler. $ARROW AD candidate (deferred)|"
+has "..." "$OUT" "Use the queue $MDASH decouple. $ARROW AD declined (2026-11-05)"
+has "..." "$OUT" "Log misses $MDASH ops asked $ARROW task"
+hasnt "...not the session-scoped one" "$OUT" "Keep the old API"
+hasnt "...nor an older session's unpicked one" "$OUT" "Cache per tenant"
+T "$M" import-legacy --branch feature/one --pick d3
+has "--pick d3: the user's pick, with the always ones" "$OUT" "Cache per tenant $MDASH load. $ARROW task"
+hasnt "...and not the newest session's" "$OUT" "Log misses"
+T "$M" import-legacy --branch feature/one --pick d9
+same "--pick of a decision that is not there: exit 2" 2 "$RC"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_consent_two_steps"
+T "$M" import-legacy --branch feature/one
+SET="$(setid)"
+case "$SET" in [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ok "the proposal prints a set ID ($SET)" ;; *) bad "the proposal prints a set ID ($SET)" ;; esac
+has "...and the command that applies exactly that set" "$OUT" "task import-legacy --branch feature/one --apply $SET"
+T "$M" import-legacy --branch feature/one --apply 0123456789ab
+same "--apply with another set ID: exit 3" 3 "$RC"
+has "...it says the set changed and to show it again" "$ERR" "the set changed since it was shown"
+same "...nothing written" "" "$(ls "$X/$TASKS" 2>/dev/null)"
+T "$M" import-legacy --branch feature/one --pick d3 --apply "$SET"
+same "--apply of the shown set with another pick: exit 3 (the set differs)" 3 "$RC"
+T "$M" import-legacy --branch feature/one --commit
+same "--commit without --apply: exit 2" 2 "$RC"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_import_writes_into_branch_worktree_and_verifies_visibility"
+T "$M" import-legacy --branch feature/one --apply "$SET"
+same "--apply <the set ID>: exit 0" 0 "$RC"
+K="$(ls "$X/$TASKS" | sed 's/\.md$//')"
+F="$X/$TASKS/$K.md"
+[ -f "$F" ] && ok "...the record is in the branch's worktree ($K)" || bad "...the record is in the branch's worktree"
+has "...it verified that task show -C <that worktree> --task <key> finds it" "$OUT" "verified: sumela-wiki.sh -C $(gp "$X") task show --task $K finds it"
+has "...and printed the memory commit, not run" "$OUT" "commit -m 'docs(memory): import legacy task ground rules into $K'"
+same "...the record is untracked: nothing committed" "?? $TASKS/" "$(git -C "$X" status --porcelain -- "$TASKS")"
+has "...a Continue Point block for the branch, at the plan's checkpoint" "$(cat "$F")" "### feature/one"
+has "..." "$(cat "$F")" "checkpoint: $P/2026-11-01-feature.md [CHECKPOINT 2026-11-02]"
+has "...plan: names the plan" "$(cat "$F")" "plan: $P/2026-11-01-feature.md"
+same "...a Sessions line per summary" 4 "$(grep -c "^- 2026-11-0[2-5] $DOT feature/one $DOT $S/" "$F")"
+T "$X" show --rules
+same "from the worktree, show --rules finds it by its block (rule 1)" 0 "$RC"
+has "...R1 in force" "$OUT" "Do not touch the billing module"
+has "...the retired rule counts among the lifted" "$OUT" "lifted earlier"
+T "$X" show --decisions
+has "...the decisions with their homes" "$OUT" "$ARROW AD candidate (deferred)"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_import_legacy_idempotent"
+before="$(cat "$F")"
+T "$M" import-legacy --branch feature/one
+has "the proposal again: the record exists; nothing to add" "$OUT" "existing: what it holds is not imported again"
+has "..." "$OUT" "(none to add)"
+T "$M" import-legacy --branch feature/one --apply "$(setid)"
+has "--apply again: nothing to write" "$RC $OUT" "0 task import-legacy: nothing to write"
+same "...the record unchanged" "$before" "$(cat "$F")"
+# a new summary later adds one rule: only that is imported, under the next ID
+DEC="- none" summ "$X" 2026-11-07-s5.md 2026-11-07 "Do not touch the billing module $MDASH out of scope" "A rule added in s4 $MDASH why" "A rule added in s5 $MDASH why"
+git -C "$X" add -- "$S" && at 7 -C "$X" commit -qm s5 -- "$S"
+T "$M" import-legacy --branch feature/one
+same "a later summary: only its new rule is proposed" "- R6 $DOT 2026-11-07 $DOT user $DOT A rule added in s5 $MDASH why" "$(printf '%s\n' "$OUT" | sed -n 's/^    \(- R.*\)/\1/p')"
+T "$M" import-legacy --branch feature/one --apply "$(setid)" --commit
+same "...applied and committed: exit 0" 0 "$RC"
+has "...the record holds it" "$(cat "$F")" "A rule added in s5"
+same "...the docs(memory) commit holds the record only" "$TASKS/$K.md" "$(git -C "$X" show --name-only --format= HEAD)"
+same "...its message" "docs(memory): import legacy task ground rules into $K" "$(git -C "$X" log -1 --format=%s)"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_temporary_worktree_needs_commit"
+git -C "$M" branch feature/two main
+git -C "$M" worktree add -q "$WORK/a/Y" feature/two
+summ "$WORK/a/Y" 2026-11-06-y1.md 2026-11-06 "A rule of feature two $MDASH why"
+git -C "$WORK/a/Y" add -A && at 6 -C "$WORK/a/Y" commit -qm y1
+git -C "$M" worktree remove "$WORK/a/Y"
+T "$M" import-legacy --branch feature/two
+has "a branch with no worktree: the proposal says a temporary worktree and --commit" "$OUT" "in a temporary worktree of feature/two (removed after the commit)"
+has "..." "$OUT" "--apply $(setid) --commit"
+has "...the summaries' plan is not on that branch: a notice, not a refusal" "$ERR" "it is not read"
+T "$M" import-legacy --branch feature/two --apply "$(setid)"
+same "--apply without --commit there: exit 3" 3 "$RC"
+has "..." "$ERR" "--apply needs --commit"
+TIP="$(git -C "$M" rev-parse feature/two)"
+NWT="$(git -C "$M" worktree list | wc -l | tr -d ' ')"
+T "$M" import-legacy --branch feature/two
+T "$M" import-legacy --branch feature/two --apply "$(setid)" --commit
+same "--apply --commit: exit 0" 0 "$RC"
+has "...verified in the temporary worktree" "$OUT" "verified: sumela-wiki.sh -C"
+same "...one docs(memory) commit on the branch" "$TIP" "$(git -C "$M" rev-parse feature/two~1)"
+same "...the temporary worktree is gone (git worktree list as before)" "$NWT" "$(git -C "$M" worktree list | wc -l | tr -d ' ')"
+K2="$(git -C "$M" ls-tree --name-only feature/two -- "$TASKS/" | sed 's|.*/||; s|\.md$||')"
+T "$M" show --task "$K2" --rules
+has "...from the main checkout, show --task finds it on the branch" "$OUT" "A rule of feature two"
+same "...the temporary directory holds nothing" "" "$(ls -A "$TMPDIR" | grep -v '^wiki-\|^sh-' || true)"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_imported_text_passes_text_safety"
+git -C "$M" worktree add -q -b feature/three "$WORK/a/Z" main
+Z="$WORK/a/Z"
+summ "$Z" 2026-11-08-z1.md 2026-11-08 "use password=hunter2abc for the test database" "a fine rule $MDASH why"
+git -C "$Z" add -A && at 8 -C "$Z" commit -qm z1
+T "$M" import-legacy --branch feature/three
+same "a summary holding a secret shape: exit 3" 3 "$RC"
+has "...naming the file and its line" "$ERR" "$S/2026-11-08-z1.md:"
+has "...and what it is" "$ERR" "a secret (a password, token, secret or key value)"
+hasnt "...never the text" "$ERR" "hunter2abc"
+ZWS="$(printf '\342\200\213')"
+summ "$Z" 2026-11-08-z1.md 2026-11-08 "a rule with a zero${ZWS}width space" "a fine rule $MDASH why"
+git -C "$Z" add -A && at 9 -C "$Z" commit -qm z2
+T "$M" import-legacy --branch feature/three
+same "a summary holding an invisible character: exit 3" 3 "$RC"
+has "..." "$ERR" "an invisible character"
+summ "$Z" 2026-11-08-z1.md 2026-11-08 "a rule with Ünicode ü and İ $MDASH why" "a fine rule $MDASH why"
+git -C "$Z" add -A && GIT_COMMITTER_DATE="2026-11-10T10:00:00Z" git -C "$Z" commit -qm z3
+T "$M" import-legacy --branch feature/three
+T "$M" import-legacy --branch feature/three --apply "$(setid)"
+same "plain non-ASCII text imports" 0 "$RC"
+T "$Z" show --rules
+has "...and prints as it is, never ? or [redacted]" "$OUT" "a rule with Ünicode ü and İ $MDASH why"
+hasnt "..." "$OUT" "[redacted]"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_scan_and_legacy_pending_and_decline"
+mkfx "$WORK/s" || { echo "FAIL: building a fixture"; exit 1; }
+SM="$WORK/s/main"
+git -C "$SM" worktree add -q -b feature/scan "$WORK/s/X" main
+summ "$WORK/s/X" "$TODAY-s1.md" "$TODAY" "A scanned rule $MDASH why"
+git -C "$WORK/s/X" add -A && git -C "$WORK/s/X" commit -qm s1
+git -C "$SM" worktree add -q -b feature/quiet "$WORK/s/Q" main
+T "$SM" import-legacy --scan
+has "--scan: an unmerged branch with a legacy block and no record" "$OUT" "branch feature/scan $DOT 1 legacy source(s) with 1 rule line(s)"
+has "...with the command" "$OUT" "task import-legacy --branch feature/scan"
+hasnt "...not a branch without one" "$OUT" "feature/quiet"
+T "$SM" list --legacy-pending
+has "task list --legacy-pending: the same list" "$OUT" "branch feature/scan"
+# an untracked summary in a worktree of a branch with no commits of its own
+summ "$WORK/s/Q" "$TODAY-q1.md" "$TODAY" "An untracked rule $MDASH why"
+T "$SM" import-legacy --scan
+has "...an untracked summary in a worktree" "$OUT" "worktree summary $S/$TODAY-q1.md (worktree $(gp "$WORK/s/Q"))"
+# a plan on the base, dated today, that no record names
+printf '# Base plan\n\n## Task Ground Rules\n- A base rule %s why\n' "$MDASH" > "$SM/$P/$TODAY-base.md"
+git -C "$SM" add -A && git -C "$SM" commit -qm "base plan" && git -C "$SM" push -q origin main && git -C "$SM" fetch -q origin
+T "$SM" import-legacy --scan
+has "...an open plan on the base" "$OUT" "plan $P/$TODAY-base.md $DOT 1 rule line(s) $DOT task import-legacy --plan $P/$TODAY-base.md"
+T "$SM" import-legacy --scan --mine
+hasnt "--scan --mine leaves plans out (no owner)" "$OUT" "plan $P/"
+T "$SM" import-legacy --branch feature/scan --decline
+same "--decline: exit 0" 0 "$RC"
+T "$SM" import-legacy --scan
+hasnt "...a declined branch is no longer listed" "$OUT" "branch feature/scan"
+# the plan on the base: imported into this checkout as an untracked record, with the summaries of
+# this checkout that name it (plan_artifact:)
+printf -- '---\ntype: session-summary\nsession_date: %s\nplan_artifact: ../../artifacts/plans/%s-base.md\n---\n\n## Task Ground Rules\n- A base rule %s why\n- A rule from the base session %s why\n' "$TODAY" "$TODAY" "$MDASH" "$MDASH" > "$SM/$S/$TODAY-base-s.md"
+T "$SM" import-legacy --plan "$P/$TODAY-base.md"
+has "--plan alone: into this checkout, untracked" "$OUT" "in this checkout (untracked until the task has a branch)"
+has "...with the summary that names the plan" "$OUT" "summary $S/$TODAY-base-s.md"
+has "...its rule" "$OUT" "A rule from the base session"
+T "$SM" import-legacy --plan "$P/$TODAY-base.md" --apply "$(setid)"
+same "...applied: exit 0" 0 "$RC"
+T "$SM" import-legacy --scan
+hasnt "...a plan a record names is no longer listed" "$OUT" "plan $P/$TODAY-base.md"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_usage_errors"
+T "$SM" import-legacy
+same "no source named: exit 2" 2 "$RC"
+T "$SM" import-legacy --branch "../x"
+same "--branch with a bad name: exit 2" 2 "$RC"
+T "$SM" import-legacy --branch no-such-branch
+same "--branch that is no local branch: exit 3" 3 "$RC"
+T "$SM" import-legacy --branch main
+same "--branch on a base: exit 3" 3 "$RC"
+T "$SM" import-legacy --plan /etc/passwd
+same "--plan with an absolute path: exit 2" 2 "$RC"
+T "$SM" import-legacy --branch feature/scan --apply nothex
+same "--apply that is no set ID: exit 2" 2 "$RC"
+T "$SM" import-legacy --mine
+same "--mine without --scan: exit 2" 2 "$RC"
+T "$SM" import-legacy --plan "$P/$TODAY-base.md" --apply 0123456789ab --commit
+same "--commit without --branch: exit 2" 2 "$RC"
+
+echo ""
+echo "test_wiki_task_legacy.sh: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]
