@@ -9,7 +9,9 @@
 #                                   --since and --before; search with --deep, --type and --limit;
 #                                   entry --list (--grep, --open), <ID>, --next-id; task list
 #                                   (--mine) and task show with each flag, on records the bash twin
-#                                   wrote; the usage errors and refusals of each. From the main
+#                                   wrote; team show, --all, --mine and --section (R1-20) with a
+#                                   focus line written and one pending, with and without a dev key;
+#                                   the usage errors and refusals of each. From the main
 #                                   checkout, two linked worktrees, an install with WIKI_PATH and
 #                                   SUMELA_SUMMARIES_DIR set, a directory outside git, and the
 #                                   R1-18 review's page shapes (tests/lib/wiki-lookup-fixture.sh
@@ -232,6 +234,29 @@ if [ -f "$TOOL_DIR/lib/wiki-task.sh" ]; then
   twin "$F" task show --task 2026-01-07-export-queue --json
   twin "$F" task show --task no-such-key
   twin "$WORK/fx/wt-beta" task list
+fi
+
+# team: show (R1-20), after a focus line the bash twin writes on a task branch and one it keeps
+# pending on the base checkout. The twins are compared with each other only.
+if [ -f "$TOOL_DIR/lib/wiki-team.sh" ]; then
+  { "$SH" "$TOOL" -C "$WORK/fx/wt-gamma" team focus "the twins' focus line $(printf '\342\200\224 \304\260\303\247erik')" &&
+    "$SH" "$TOOL" -C "$F" team focus "a pending line from the base checkout"; } > "$WORK/team.log" 2>&1 ||
+    bad "writing the focus lines with the bash twin: $(tail -3 "$WORK/team.log")"
+  for d in "$F" "$WORK/fx/wt-beta" "$WORK/fx/wt-gamma"; do
+    for fl in "" --all --mine --section "--all --section"; do
+      # shellcheck disable=SC2086
+      twin "$d" team show $fl
+    done
+  done
+  twin "$NG" team show
+  for a in "show --bogus" "show --mine --section" "key" "nope"; do
+    # shellcheck disable=SC2086
+    twin "$F" team $a
+  done
+  git -C "$F" config --local --unset sumela.devKey
+  twin "$F" team show
+  twin "$F" team show --mine
+  git -C "$F" config sumela.devKey dev-one
 fi
 
 echo "== t_twins_cover_every_subcommand"

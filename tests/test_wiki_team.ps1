@@ -1,0 +1,373 @@
+# tests/test_wiki_team.ps1 - the PowerShell twin of sumela-wiki team (R1-20): show against the bash
+# twin, byte for byte (stdout, stderr and exit code), under any culture.
+#
+#   t_ps_show_equals_bash_show     show, --all, --mine and --section from a base checkout, a task
+#                                  branch with overlap flags, another developer's clone and a clone
+#                                  without a dev key, over: base records fresh, stale and hidden by
+#                                  age, my own old record, focus files (stale, hidden, mine, one
+#                                  whose developer_key is not its name), a closed record with an
+#                                  older pushed copy, a reopened one, copies stamped ahead of the
+#                                  clock, hostile text (controls, bidi, separators, secrets, a tab
+#                                  in an owner_key), my own uncommitted work in a worktree, a local
+#                                  branch, a pending focus line; the refusals (no base, --mine
+#                                  without a key, not a git work tree) and the usage errors (run by
+#                                  bash for both)
+#   t_ps_cache_shared              each twin reads the cache the other wrote, and both write the same
+#                                  bytes; a base whose tree changed rebuilds it in both
+#   t_ps_writes_run_through_bash   team key and team focus from PowerShell land, through Git Bash
+#   t_ps_scale_show                500 records x 20 pushed refs, the base cached: both twins agree,
+#                                  timed (SKIP_SCALE=1 skips)
+# The repositories come from a bash builder run with bash (Git Bash on Windows, Get-GitBash); the
+# records and focus files are written by hand and by the bash twin. Without bash the suite SKIPs.
+#
+# Run:  pwsh -NoProfile -File tests/test_wiki_team.ps1   (or: powershell -NoProfile -File ...)
+# Exit 0 = all assertions passed, 1 = a failure (printed above).
+# Keep this file ASCII-only: Windows PowerShell 5.1 reads a script without a BOM as ANSI.
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$toolDir = Join-Path $repoRoot '.sumela/skills/using-second-brain/scripts'
+$toolPs = Join-Path $toolDir 'sumela-wiki.ps1'
+$toolSh = Join-Path $toolDir 'sumela-wiki.sh'
+
+$script:WikiToolDir = $toolDir
+$script:WikiToolRoot = $repoRoot
+$script:WikiSub = 'test'
+. (Join-Path $toolDir 'lib/wiki-common.ps1')
+
+$script:pass = 0
+$script:fail = 0
+function Ok([string]$m) { Write-Host "  PASS  $m"; $script:pass++ }
+function Bad([string]$m) { Write-Host "  FAIL  $m"; $script:fail++ }
+function Skip([string]$m) { Write-Host "  SKIP  $m" }
+function Same([string]$label, $expected, $got) {
+    if ([string]::Equals([string]$expected, [string]$got, [StringComparison]::Ordinal)) { Ok $label } else { Bad "$label (expected '$expected', got '$got')" }
+}
+function Has([string]$label, [string]$text, [string]$want) {
+    if ($text.IndexOf($want, [StringComparison]::Ordinal) -ge 0) { Ok $label } else { Bad "$label (wanted '$want' in '$text')" }
+}
+$utf8 = New-Object System.Text.UTF8Encoding $false
+$onWindows = ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT)
+$LF = [string][char]10
+function Write-Text([string]$path, [string]$text) { [IO.File]::WriteAllText($path, $text, $utf8) }
+function tgit {
+    $ErrorActionPreference = 'Continue'
+    $out = & git @args 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "git $($args -join ' ') failed: $out" }
+    return (@($out | ForEach-Object { [string]$_ }) -join $LF)
+}
+
+if ($PSVersionTable.PSEdition -ceq 'Desktop') { $hostExe = Join-Path $PSHOME 'powershell.exe' }
+elseif ($onWindows) { $hostExe = Join-Path $PSHOME 'pwsh.exe' }
+else { $hostExe = Join-Path $PSHOME 'pwsh' }
+if (-not [IO.File]::Exists($hostExe)) { $hostExe = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName }
+$bash = Get-GitBash
+$bashPath = $script:WikiGitBashExtraPath
+if (-not $bash) {
+    Write-Host "  SKIP  no bash ($($script:WikiGitBashWhy)): the team twins are not compared"
+    Write-Host ''
+    Write-Host 'test_wiki_team.ps1: 0 passed, 0 failed (skipped)'
+    exit 0
+}
+
+function ConvertTo-ArgumentText([string]$Value) {
+    if ($Value.Length -gt 0 -and $Value.IndexOfAny([char[]]" `t`n`v`"") -lt 0) { return $Value }
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append([char]34)
+    $slashes = 0
+    foreach ($ch in $Value.ToCharArray()) {
+        if ([int]$ch -eq 92) { $slashes++; continue }
+        if ([int]$ch -eq 34) { [void]$sb.Append([char]92, 2 * $slashes + 1) }
+        elseif ($slashes -gt 0) { [void]$sb.Append([char]92, $slashes) }
+        $slashes = 0
+        [void]$sb.Append($ch)
+    }
+    [void]$sb.Append([char]92, 2 * $slashes)
+    [void]$sb.Append([char]34)
+    return $sb.ToString()
+}
+function Invoke-Child([string]$exe, [string[]]$argList, [string]$dir, [hashtable]$envs) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $exe
+    $psi.WorkingDirectory = $dir
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = $utf8
+    $psi.StandardErrorEncoding = $utf8
+    if ($onWindows -and [string]::Equals([IO.Path]::GetFileName($exe), 'bash.exe', [StringComparison]::OrdinalIgnoreCase)) {
+        $psi.Arguments = [string]::Join(' ', @($argList | ForEach-Object { '"' + $_.Replace('\', '/') + '"' }))
+        if ($bashPath) { $psi.EnvironmentVariables['PATH'] = $bashPath + ';' + $psi.EnvironmentVariables['PATH'] }
+    } else {
+        $psi.Arguments = [string]::Join(' ', @($argList | ForEach-Object { ConvertTo-ArgumentText $_ }))
+    }
+    if ($envs) { foreach ($k in $envs.Keys) { $psi.EnvironmentVariables[$k] = [string]$envs[$k] } }
+    $p = [Diagnostics.Process]::Start($psi)
+    try {
+        $p.StandardInput.Close()
+        $o = $p.StandardOutput.ReadToEndAsync(); $e = $p.StandardError.ReadToEndAsync()
+        $p.WaitForExit()
+        return [pscustomobject]@{ Out = $o.Result; Err = $e.Result; Code = $p.ExitCode }
+    } finally { $p.Dispose() }
+}
+function P([string]$path) { return $path.Replace('\', '/') }
+function Invoke-Ps([string[]]$argList) { return Invoke-Child $hostExe (@('-NoProfile', '-File', $toolPs) + $argList) $work $null }
+function Invoke-Sh([string[]]$argList) { return Invoke-Child $bash (@((P $toolSh)) + $argList) $work $null }
+function Invoke-BashText([string]$text) {
+    $f = Join-Path $work ('sh-' + [guid]::NewGuid().ToString('N') + '.sh')
+    Write-Text $f ('set -u' + $LF + $text + $LF)
+    return Invoke-Child $bash @((P $f)) $work $null
+}
+# Both twins with the same arguments: the same stdout, stderr and exit code.
+function Compare-Twins([string]$label, [string[]]$argList) {
+    $s = Invoke-Sh $argList
+    $p = Invoke-Ps $argList
+    if ([string]::Equals($s.Out, $p.Out, [StringComparison]::Ordinal) -and [string]::Equals($s.Err, $p.Err, [StringComparison]::Ordinal) -and ($s.Code -eq $p.Code)) {
+        Ok "$label (exit $($s.Code), $($utf8.GetByteCount($s.Out)) B)"
+    } else {
+        Bad "$label`n    bash exit $($s.Code):`n$($s.Out)$($s.Err)    pwsh exit $($p.Code):`n$($p.Out)$($p.Err)"
+    }
+    return $s
+}
+
+$work = Join-Path ([IO.Path]::GetTempPath()) ('wiki-team-ps-' + [guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($work)
+$work = Resolve-WikiPhysical ((Resolve-Path -LiteralPath $work).ProviderPath)
+$w = P $work
+$savedEnv = @{}
+$envNames = @('XDG_STATE_HOME', 'LOCALAPPDATA', 'GIT_DIR', 'GIT_WORK_TREE', 'WIKI_PATH', 'SUMELA_SUMMARIES_DIR', 'GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_GLOBAL', 'WF_GITCONFIG', 'TMPDIR', 'TMP', 'TEMP', 'GIT_AUTHOR_EMAIL')
+foreach ($n in $envNames) { $savedEnv[$n] = [Environment]::GetEnvironmentVariable($n) }
+try {
+    foreach ($n in @('GIT_DIR', 'GIT_WORK_TREE', 'WIKI_PATH', 'SUMELA_SUMMARIES_DIR', 'GIT_AUTHOR_EMAIL')) { [Environment]::SetEnvironmentVariable($n, [NullString]::Value) }
+    $workTmp = Join-Path $work 'tmp'
+    [void][IO.Directory]::CreateDirectory($workTmp)
+    foreach ($n in @('TMPDIR', 'TMP', 'TEMP')) { [Environment]::SetEnvironmentVariable($n, $workTmp) }
+    $env:GIT_CONFIG_NOSYSTEM = '1'
+    $gitconfig = Join-Path $work 'gitconfig'
+    $gitEmpty = Join-Path $work 'git-empty'
+    Write-Text $gitconfig ''; Write-Text $gitEmpty ''
+    [void](tgit config --file $gitconfig core.attributesFile $gitEmpty)
+    [void](tgit config --file $gitconfig core.excludesFile $gitEmpty)
+    $env:GIT_CONFIG_GLOBAL = $gitconfig
+    $env:WF_GITCONFIG = $gitconfig
+    if ($onWindows) { $env:LOCALAPPDATA = Join-Path $work 'localappdata'; [void][IO.Directory]::CreateDirectory($env:LOCALAPPDATA) }
+    else { $env:XDG_STATE_HOME = Join-Path $work 'state' }
+
+    $ci = [Globalization.CultureInfo]::CurrentCulture.Name
+    $r = Invoke-Child $hostExe @('-NoProfile', '-Command', '[Globalization.CultureInfo]::CurrentCulture.Name') $work $null
+    Write-Host ("  note  culture: this suite " + $ci + ", a child pwsh " + $r.Out.Trim())
+
+    # The repositories, from one bash run.
+    $b = @'
+W="__W__"; TOOL="__TOOL__"
+D="$(printf '\302\267')"; MD="$(printf '\342\200\224')"
+NOWS="$(date +%s)"
+iso() { LC_ALL=C awk -v e="$1" 'BEGIN { d = int(e / 86400); r = e - d * 86400; z = d + 719468; era = int(z / 146097); doe = z - era * 146097
+  yoe = int((doe - int(doe / 1460) + int(doe / 36524) - int(doe / 146096)) / 365); y = yoe + era * 400; doy = doe - (365 * yoe + int(yoe / 4) - int(yoe / 100))
+  mp = int((5 * doy + 2) / 153); dd = doy - int((153 * mp + 2) / 5) + 1; mm = (mp < 10) ? mp + 3 : mp - 9; if (mm <= 2) y++
+  printf "%04d-%02d-%02dT%02d:%02d:%02dZ\n", y, mm, dd, int(r / 3600), int((r % 3600) / 60), r % 60 }'; }
+ago() { iso $((NOWS - $1 * 86400)); }
+WK=docs/second-brain/wiki; TS="$WK/_tasks"; TM="$WK/_team"
+T() { local d="$1"; shift; bash "$TOOL" -C "$d" "$@" > /dev/null || { echo "$* failed in $d" >&2; exit 1; }; }
+rec() {
+  local f="$1" k="$2" o="$3" s="$4" c="$5" b="${6:-}" st="${7:-}" nx="${8:-}" ti="${9:-Task $2}"
+  mkdir -p "$(dirname "$f")"
+  { printf -- '---\ntype: task\ntask: %s\ntitle: %s\nowner: Some One\nowner_key: %s\nstatus: %s\ncreated: %s\nspec: -\nplan: -\n---\n\n# Task %s %s\n\n## Task Ground Rules\n\n## Task Decisions\n\n## Open Questions\n\n## Agent Notes\n\n## Continue Point\n' "$k" "$ti" "$o" "$s" "$c" "$MD" "$ti"
+    [ -z "$b" ] || printf '\n### %s\n- %s %s %s %s checkpoint: -\n' "$b" "$st" "$D" "$nx" "$D"
+    printf '\n## Sessions\n\n## Close-out\n'; } > "$f"
+}
+focusf() { mkdir -p "$(dirname "$1")"; printf -- '---\ntype: team-member\ndeveloper_key: %s\n---\n\n## Focus\n- %s\nupdated: %s\n' "$2" "$4" "$3" > "$1"; }
+mkdev() { local m="$1/$2"; git clone -q "$1/origin.git" "$m" && git -C "$m" config user.name "$2" && git -C "$m" config user.email "$3" &&
+  git -C "$m" config commit.gpgsign false && mkdir -p "$m/.git/fx-no-hooks" && git -C "$m" config core.hooksPath "$m/.git/fx-no-hooks" &&
+  { [ -z "$4" ] || git -C "$m" config sumela.devKey "$4"; }; }
+cp1() { git -C "$1" add -A && git -C "$1" commit -qm "$2" && git -C "$1" push -q -u origin HEAD 2> /dev/null; }
+fetchat() { git -C "$1" fetch -q origin && TZ=UTC touch -t 202601020304.05 "$(git -C "$1" rev-parse --path-format=absolute --git-common-dir)/FETCH_HEAD"; }
+F="$W/fx"; S="$F/seed"
+mkdir -p "$F" && git init -q --bare -b main "$F/origin.git" && git init -q -b main "$S" && git -C "$S" config user.name Seed && git -C "$S" config user.email seed@example.com || exit 1
+mkdir -p "$S/.sumela" "$S/$WK" "$S/src" && printf '0.20.1\n' > "$S/.sumela/VERSION" && printf '.sumela/.wiki/\n' > "$S/.gitignore" && printf 'one\n' > "$S/src/a.txt"
+rec "$S/$TS/2026-01-01-b-fresh.md" 2026-01-01-b-fresh dev-b active "$(ago 2)" task/b0 "$(ago 2)" "$(printf 'fresh next \303\226nbellek \304\260\303\247erik')"
+rec "$S/$TS/2026-01-01-b-stale.md" 2026-01-01-b-stale dev-b paused "$(ago 20)"
+rec "$S/$TS/2026-01-01-b-gone.md" 2026-01-01-b-gone dev-b active "$(ago 40)"
+rec "$S/$TS/2026-01-01-a-old.md" 2026-01-01-a-old dev-a paused "$(ago 90)"
+rec "$S/$TS/2026-01-01-closed.md" 2026-01-01-closed dev-b done "$(ago 5)" task/cl "$(ago 5)" "old next"
+printf -- '- %s %s done %s promoted: - %s retired: - %s carried: -\n' "$(ago 1)" "$D" "$D" "$D" "$D" >> "$S/$TS/2026-01-01-closed.md"
+rec "$S/$TS/2026-01-01-tab.md" 2026-01-01-tab "$(printf 'dev-b\tx')" active "$(ago 1)"
+focusf "$S/$TM/dev-b.md" dev-b "$(ago 20)" "$(printf 'b focus \342\200\256 rtl password=hunter22')"
+focusf "$S/$TM/dev-c.md" dev-c "$(ago 40)" "c's old focus"
+focusf "$S/$TM/dev-a.md" dev-a "$(ago 90)" "a's old focus"
+focusf "$S/$TM/dev-z.md" dev-y "$(ago 1)" "not z"
+git -C "$S" add -A && git -C "$S" commit -qm init && git -C "$S" remote add origin "$F/origin.git" && git -C "$S" push -q origin main || exit 1
+mkdev "$F" a dev-a@example.com dev-a && mkdev "$F" b dev-b@example.com dev-b && mkdev "$F" c dev-c@example.com "" || exit 1
+B="$F/b"
+git -C "$B" checkout -q -b task/old origin/main
+rec "$B/$TS/2026-01-01-closed.md" 2026-01-01-closed dev-b active "$(ago 5)" task/cl "$(ago 5)" "old next"
+cp1 "$B" "an older copy, still active"
+git -C "$B" checkout -q -b task/b1 origin/main
+T "$B" team key --write dev-b
+T "$B" task new "B one $(printf '\303\266l\303\247\303\274m')" --key 2026-02-01-b-one
+T "$B" task continue "b's next step"
+T "$B" team focus "b on the exporter" "and the importer"
+printf 'b\n' >> "$B/src/a.txt"; printf 'b\n' > "$B/src/b.txt"
+cp1 "$B" "b one"
+git -C "$B" checkout -q -b task/evil origin/main
+rec "$B/$TS/2026-02-02-evil.md" 2026-02-02-evil dev-b active "$(ago 1)" "$(printf 'task/x\342\200\256gnp')" "$(ago 1)" "$(printf 'next \342\200\250  2026-01-01-forged %s active\tcol \302\205 token: ghp_abc123 AKIAABCDEFGHIJKLMNOP' "$D")" "$(printf 'Title \342\200\256 \342\200\213 \302\205 \033[31m')"
+rec "$B/$TS/2026-02-02-badbytes.md" 2026-02-02-badbytes dev-b active "$(ago 1)" task/evil "$(ago 1)" "$(printf 'bytes \377 and \342\200 cut and \360\237\230\200 emoji')"
+cp1 "$B" "evil"
+git -C "$B" checkout -q -b task/near origin/main
+rec "$B/$TS/2026-02-03-future.md" 2026-02-03-future dev-b paused "$(ago 2)" task/near "$(iso $((NOWS + 7200)))" "near future"
+cp1 "$B" "near"
+git -C "$B" checkout -q -b task/real origin/main
+rec "$B/$TS/2026-02-03-future.md" 2026-02-03-future dev-b active "$(ago 2)" task/real "$(iso $((NOWS + 3600)))" "real, ahead too"
+cp1 "$B" "real"
+git -C "$B" checkout -q -b task/far origin/main
+rec "$B/$TS/2026-02-03-future.md" 2026-02-03-future dev-b done "$(ago 2)" task/far "2099-01-01T00:00:00Z" "far"
+cp1 "$B" "far"
+git -C "$B" checkout -q -b task/reopen origin/main
+rec "$B/$TS/2026-01-01-closed.md" 2026-01-01-closed dev-b active "$(ago 5)" task/cl "$(ago 5)" "reopened next"
+printf -- '- %s %s done %s promoted: - %s retired: - %s carried: -\n- %s %s reopened %s promoted: - %s retired: - %s carried: -\n' "$(ago 1)" "$D" "$D" "$D" "$D" "$(iso $((NOWS - 3600)))" "$D" "$D" "$D" "$D" >> "$B/$TS/2026-01-01-closed.md"
+cp1 "$B" "reopen"
+A="$F/a"
+fetchat "$A"; fetchat "$F/c"; fetchat "$B"
+git -C "$A" worktree add -q -b task/a1 "$F/a1" origin/main
+T "$F/a1" task new "A one" --key 2026-03-01-a-one
+T "$F/a1" task continue "a's next step"
+printf 'a\n' >> "$F/a1/src/a.txt"
+git -C "$F/a1" add -A && git -C "$F/a1" commit -qm "a one"
+T "$F/a1" task set --status paused
+T "$A" team focus "pending from the base checkout"
+git -C "$A" checkout -q -b task/local origin/main
+rec "$A/$TS/2026-03-02-local.md" 2026-03-02-local dev-a active "$(ago 1)"
+git -C "$A" add -A && git -C "$A" commit -qm local && git -C "$A" checkout -q main
+git -C "$A" worktree add -q -b task/a2 "$F/a2" origin/main
+rec "$F/a2/$TS/2026-03-03-untracked.md" 2026-03-03-untracked dev-a active "$(ago 1)"
+mkdir -p "$W/nogit/.sumela"
+NB="$W/nobase"; git init -q -b trunk "$NB" && mkdir -p "$NB/.sumela" "$NB/$WK" && printf '0.20.1\n' > "$NB/.sumela/VERSION" &&
+  git -C "$NB" -c user.name=n -c user.email=n@example.com commit -q --allow-empty -m x || exit 1
+'@
+    $b = $b.Replace('__W__', $w).Replace('__TOOL__', (P $toolSh))
+    $r = Invoke-BashText $b
+    if ($r.Code -ne 0) { Bad ('building the repositories: ' + $r.Out + $r.Err); throw 'no fixtures' }
+    Ok 'the repositories (records written by hand and by the bash twin)'
+    $A = Join-Path $work 'fx/a'; $A1 = Join-Path $work 'fx/a1'; $Bc = Join-Path $work 'fx/b'; $C = Join-Path $work 'fx/c'
+
+    # ------------------------------------------------------------------------------------------
+    Write-Host '== t_ps_show_equals_bash_show'
+    foreach ($d in @($A, $A1, $Bc, $C)) {
+        foreach ($fl in @(@(), @('--all'), @('--mine'), @('--section'), @('--all', '--section'))) {
+            [void](Compare-Twins ('show ' + ($fl -join ' ') + ' @ ' + $d.Substring($work.Length)) (@('-C', $d, 'team', 'show') + $fl))
+        }
+    }
+    $s = Invoke-Sh @('-C', $A1, 'team', 'show')
+    Has '...the task branch shows an overlap flag' $s.Out 'overlap: src/a.txt'
+    Has '...my uncommitted pause binds (this checkout)' $s.Out ('2026-03-01-a-one ' + [char]0xB7 + ' paused')
+    Has '...the pending focus' $s.Out 'pending (team focus --flush on a task branch writes it)'
+    Has '...hostile text sanitized' $s.Out 'token: [redacted]'
+    Has '...the malformed record named' $s.Err 'the record 2026-01-01-tab on origin/main has a tab'
+    foreach ($x in @(@('show', '--bogus'), @('show', '--mine', '--section'), @('show', '--all', '--all'), @('show', 'x'), @('nope'), @())) {
+        [void](Compare-Twins ('usage: team ' + ($x -join ' ')) (@('-C', $A, 'team') + $x))
+    }
+    [void](Compare-Twins 'no base' @('-C', (Join-Path $work 'nobase'), 'team', 'show'))
+    [void](Compare-Twins 'not a git work tree' @('-C', (Join-Path $work 'nogit'), 'team', 'show'))
+
+    # ------------------------------------------------------------------------------------------
+    Write-Host '== t_ps_cache_shared'
+    $cache = Join-Path $A1 '.sumela/.wiki/team-cache.tsv'
+    [IO.File]::Delete($cache)
+    $p = Invoke-Ps @('-C', $A1, 'team', 'show')
+    Same 'PowerShell writes the cache: exit 0' 0 $p.Code
+    $pc = [IO.File]::ReadAllBytes($cache)
+    [IO.File]::Delete($cache)
+    $s = Invoke-Sh @('-C', $A1, 'team', 'show')
+    $sc = [IO.File]::ReadAllBytes($cache)
+    Same '...the same bytes as the cache bash writes' ([Convert]::ToBase64String($sc)) ([Convert]::ToBase64String($pc))
+    Same '...and the same view' ($s.Out + $s.Err) ($p.Out + $p.Err)
+    $p2 = Invoke-Ps @('-C', $A1, 'team', 'show')
+    Same 'PowerShell reads the cache bash wrote: the same view' ($s.Out + $s.Err) ($p2.Out + $p2.Err)
+    Same '...and leaves it as it was' ([Convert]::ToBase64String($sc)) ([Convert]::ToBase64String([IO.File]::ReadAllBytes($cache)))
+    Same '...the cache ignores itself' ('*' + $LF) ([IO.File]::ReadAllText((Join-Path $A1 '.sumela/.wiki/.gitignore')))
+    $r = Invoke-BashText ('cd "' + (P (Join-Path $work 'fx/seed')) + '" && printf "x\n" > src/x.txt && git add -A && git commit -qm x && git push -q origin main && git -C "' + (P $A) + '" fetch -q origin && TZ=UTC touch -t 202601020304.05 "' + (P $A) + '/.git/FETCH_HEAD"')
+    Same '(a new base commit)' 0 $r.Code
+    [void](Compare-Twins 'a base whose tree changed: both rebuild' @('-C', $A1, 'team', 'show'))
+    [IO.File]::AppendAllText($cache, 'T' + [char]9 + 'damaged' + $LF)
+    [void](Compare-Twins 'a damaged cache: both rebuild' @('-C', $A1, 'team', 'show', '--section'))
+
+    # ------------------------------------------------------------------------------------------
+    Write-Host '== t_ps_writes_run_through_bash'
+    $p = Invoke-Ps @('-C', $C, 'team', 'key', '--detect')
+    Same 'team key --detect from PowerShell: exit 0' 0 $p.Code
+    Has '...through bash' $p.Out 'a hash of the whole address: suits a public repository'
+    $p = Invoke-Ps @('-C', $C, 'team', 'key', '--write', 'dev-c')
+    Same 'team key --write from PowerShell: exit 0' 0 $p.Code
+    Same '...set' 'dev-c' (tgit -C $C config --local --get sumela.devKey)
+    $r = Invoke-BashText ('git -C "' + (P $C) + '" worktree add -q -b task/c1 "' + (P (Join-Path $work 'fx/c1')) + '" origin/main')
+    $p = Invoke-Ps @('-C', (Join-Path $work 'fx/c1'), 'team', 'focus', 'c from PowerShell -- "quoted"')
+    Same 'team focus from PowerShell: exit 0' 0 $p.Code
+    Has '...it landed' ([IO.File]::ReadAllText((Join-Path $work 'fx/c1/docs/second-brain/wiki/_team/dev-c.md'), $utf8)) '- c from PowerShell -- "quoted"'
+    [void](Compare-Twins 'show --mine after it' @('-C', (Join-Path $work 'fx/c1'), 'team', 'show', '--mine'))
+    $p = Invoke-Ps @('-C', (Join-Path $work 'fx/c1'), 'team', 'focus', ('bad ' + [char]0x202E + ' text'))
+    Same 'a refused focus from PowerShell: exit 3' 3 $p.Code
+
+    # ------------------------------------------------------------------------------------------
+    Write-Host '== t_ps_scale_show'
+    if ($env:SKIP_SCALE) { Skip 'SKIP_SCALE is set' }
+    else {
+        $b2 = @'
+W="__W__"; D="$(printf '\302\267')"; MD="$(printf '\342\200\224')"; NOWS="$(date +%s)"; TODAY="$(date -u +%Y-%m-%d)"
+WK=docs/second-brain/wiki
+SC="$W/sc"; S="$SC/seed"
+mkdir -p "$SC" && git init -q --bare -b main "$SC/origin.git" && git init -q -b main "$S" && git -C "$S" config user.name Seed && git -C "$S" config user.email seed@example.com || exit 1
+mkdir -p "$S/.sumela" "$S/$WK/_tasks" "$S/$WK/_team" && printf '0.20.1\n' > "$S/.sumela/VERSION" && printf '.sumela/.wiki/\n' > "$S/.gitignore"
+LC_ALL=C awk -v w="$S/$WK" -v dot="$D" -v md="$MD" -v now="$NOWS" '
+  function iso(e,   d, r, z, era, doe, yoe, y, doy, mp, dd, mm) { d = int(e / 86400); r = e - d * 86400; z = d + 719468; era = int(z / 146097); doe = z - era * 146097
+    yoe = int((doe - int(doe / 1460) + int(doe / 36524) - int(doe / 146096)) / 365); y = yoe + era * 400; doy = doe - (365 * yoe + int(yoe / 4) - int(yoe / 100))
+    mp = int((5 * doy + 2) / 153); dd = doy - int((153 * mp + 2) / 5) + 1; mm = (mp < 10) ? mp + 3 : mp - 9; if (mm <= 2) y++
+    return sprintf("%04d-%02d-%02dT%02d:%02d:%02dZ", y, mm, dd, int(r / 3600), int((r % 3600) / 60), r % 60) }
+  BEGIN { split("active active active active paused done done done done abandoned", st, " ")
+    for (i = 1; i <= 500; i++) { k = sprintf("2026-%02d-%02d-task-%03d", 1 + (i % 12), 1 + (i % 28), i); f = w "/_tasks/" k ".md"; c = iso(now - (i % 40) * 86400)
+      printf "---\ntype: task\ntask: %s\ntitle: Generic task %03d\nowner: Dev %02d\nowner_key: dev-%02d\nstatus: %s\ncreated: %s\nspec: -\nplan: -\n---\n\n# Task %s Generic task %03d\n\n## Task Ground Rules\n\n- R1 %s %s %s user %s never call the network from a reader\n\n## Task Decisions\n\n- D1 %s %s %s user %s one fold table\n\n## Open Questions\n\n## Agent Notes\n\n## Continue Point\n\n### feature/t%03d\n- %s %s next step %03d %s checkpoint: -\n\n## Sessions\n\n## Close-out\n", k, i, 1 + (i % 12), 1 + (i % 12), st[1 + (i % 10)], c, md, i, dot, substr(c, 1, 10), dot, dot, dot, substr(c, 1, 10), dot, dot, i, c, dot, i, dot > f; close(f) }
+    for (i = 1; i <= 12; i++) { f = sprintf("%s/_team/dev-%02d.md", w, i); printf "---\ntype: team-member\ndeveloper_key: dev-%02d\n---\n\n## Focus\n- focus of developer %02d\nupdated: %s\n", i, i, iso(now - i * 86400) > f; close(f) } }' || exit 1
+git -C "$S" add -A && git -C "$S" commit -qm records && git -C "$S" remote add origin "$SC/origin.git" && git -C "$S" push -q origin main || exit 1
+i=1
+while [ $i -le 20 ]; do
+  n="$(printf '%02d' $i)"; git -C "$S" checkout -q -b "feature/open-$n" main
+  for r in $((i * 7 % 500 + 1)) $((i * 13 % 500 + 1)) $((i * 29 % 500 + 1)); do
+    f="$(ls "$S/$WK/_tasks" | sed -n "${r}p")"; printf -- '- D2 %s %s %s user %s decision on open branch %s\n' "$D" "$TODAY" "$D" "$D" "$n" >> "$S/$WK/_tasks/$f"
+  done
+  git -C "$S" add -A && git -C "$S" commit -qm "open $n" && git -C "$S" push -q origin "feature/open-$n" 2> /dev/null || exit 1
+  i=$((i + 1))
+done
+git clone -q "$SC/origin.git" "$SC/a" && git -C "$SC/a" config sumela.devKey dev-01 && git -C "$SC/a" config user.email dev-01@example.com && git -C "$SC/a" config user.name a || exit 1
+git -C "$SC/a" worktree add -q -b feature/mine "$SC/mine" origin/main
+TZ=UTC touch -t 202601020304.05 "$SC/a/.git/FETCH_HEAD"
+'@
+        $r = Invoke-BashText ($b2.Replace('__W__', $w))
+        if ($r.Code -ne 0) { Bad ('building the scale fixture: ' + $r.Out + $r.Err) }
+        else {
+            $sw = Join-Path $work 'sc/mine'
+            $t0 = [Diagnostics.Stopwatch]::StartNew(); $p = Invoke-Ps @('-C', $sw, 'team', 'show'); $tcold = $t0.ElapsedMilliseconds
+            $t0 = [Diagnostics.Stopwatch]::StartNew(); $p = Invoke-Ps @('-C', $sw, 'team', 'show'); $tp = $t0.ElapsedMilliseconds
+            $t0 = [Diagnostics.Stopwatch]::StartNew(); $s = Invoke-Sh @('-C', $sw, 'team', 'show'); $ts = $t0.ElapsedMilliseconds
+            if ([string]::Equals($s.Out, $p.Out, [StringComparison]::Ordinal) -and [string]::Equals($s.Err, $p.Err, [StringComparison]::Ordinal) -and ($s.Code -eq $p.Code)) { Ok "team show on the scale fixture: both twins agree (exit $($s.Code))" }
+            else { Bad "team show on the scale fixture differs`n    bash:`n$($s.Out)$($s.Err)    pwsh:`n$($p.Out)$($p.Err)" }
+            Write-Host "  time  team show, cached base: bash $ts ms, pwsh $tp ms (pwsh with its own cache cold: $tcold ms; each includes starting the process)"
+            $t0 = [Diagnostics.Stopwatch]::StartNew(); $e = Invoke-Child $hostExe @('-NoProfile', '-Command', 'exit 0') $work $null; $tstart = $t0.ElapsedMilliseconds
+            Write-Host "  time  starting pwsh alone: $tstart ms"
+            [void](Compare-Twins 'team show --section on the scale fixture' @('-C', $sw, 'team', 'show', '--section'))
+            [void](Compare-Twins 'team show --all on the scale fixture' @('-C', $sw, 'team', 'show', '--all'))
+        }
+    }
+} catch {
+    Bad ('the suite stopped: ' + $_.Exception.Message + ' ' + $_.InvocationInfo.PositionMessage)
+} finally {
+    foreach ($n in $envNames) {
+        if ($null -eq $savedEnv[$n]) { [Environment]::SetEnvironmentVariable($n, [NullString]::Value) } else { [Environment]::SetEnvironmentVariable($n, [string]$savedEnv[$n]) }
+    }
+    try { [IO.Directory]::Delete($work, $true) } catch { Write-Host "  note: could not remove $work" }
+}
+
+Write-Host ''
+Write-Host "test_wiki_team.ps1: $($script:pass) passed, $($script:fail) failed"
+if ($script:fail -gt 0) { exit 1 }
+exit 0
