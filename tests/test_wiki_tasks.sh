@@ -157,7 +157,8 @@ echo "== t_new_needs_dev_key"
 git -C "$M0" config --unset sumela.devKey
 T "$M0" new "Some task"
 same "no sumela.devKey: exit 3" 3 "$RC"
-has "...the one-line fix names git config --local sumela.devKey" "$ERR" "git config --local sumela.devKey <key>"
+has "...the fix names team key --detect, then team key --write <key>" "$ERR" "choose a key with the user (team key --detect proposes two), then run team key --write <key>"
+has "...and that it guides --confirm when files of that key exist" "$ERR" "it asks you to confirm with the user that they are theirs (team key --write <key> --confirm)"
 [ -d "$M0/$TASKS" ] && [ -n "$(ls -A "$M0/$TASKS" 2>/dev/null)" ] && bad "...nothing written" || ok "...nothing written"
 git -C "$M0" config sumela.devKey 'Not A Key'
 T "$M0" new "Some task"

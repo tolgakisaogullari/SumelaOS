@@ -14,8 +14,8 @@
 #                                  git work tree) and the usage errors (run by bash for both)
 #   t_ps_combining_marks           a combining mark (U+0301) right after the colon of a focus file's
 #                                  developer_key: and branch: lines, and of a record's status: and a
-#                                  repeated created: line (the review's M1: an ordinal IndexOf; the
-#                                  record case waits for lib/wiki-task.ps1's Get-WtFields, R1-19b)
+#                                  repeated created: line (the review's M1: an ordinal IndexOf, in
+#                                  this module and in lib/wiki-task.ps1's Get-WtFields)
 #   t_ps_cache_shared              each twin reads the caches the other wrote (team-cache.tsv,
 #                                  team-stat.tsv, in the worktree's git directory) and writes the same
 #                                  bytes; a run that finds them valid rewrites neither; a base whose
@@ -334,12 +334,7 @@ cp1 "$G" k2 && fetchat "$W/cr/a" || exit 1
     $s = Invoke-Sh @('-C', (Join-Path $work 'cm/a'), 'team', 'show')
     Has '...the one whose developer_key starts with the mark is nobody''s focus' $s.Err 'names developer_key '
     Has '...the other shows, its branch as recorded' $s.Out 'a mark after branch''s colon'
-    $wtSrc = [IO.File]::ReadAllText((Join-Path $toolDir 'lib/wiki-task.ps1'))
-    if ($wtSrc.Contains('$s.IndexOf('':'')')) {
-        Skip 'records with U+0301 after status: and a repeated created: wait for lib/wiki-task.ps1''s Get-WtFields (an ordinal IndexOf, R1-19b)'
-    } else {
-        [void](Compare-Twins 'records with U+0301 after status:, and a repeated created: whose first has it' @('-C', (Join-Path $work 'cr/a'), 'team', 'show'))
-    }
+    [void](Compare-Twins 'records with U+0301 after status:, and a repeated created: whose first has it' @('-C', (Join-Path $work 'cr/a'), 'team', 'show'))
 
     # ------------------------------------------------------------------------------------------
     Write-Host '== t_ps_cache_shared'
@@ -421,6 +416,15 @@ T "$G/x1" task new "Tiers" --key 2026-07-04-tier; T "$G/x1" task continue "the b
 sleep 1; T "$G/x1" task continue "the branch's newer next"; cp1 "$G/x1" newer || exit 1
 git -C "$G/x1" checkout -q --detach && git -C "$A" worktree remove --force "$G/x1"
 git -C "$A" worktree add -q -b task/view "$G/view" "$INIT"
+# a tie between two refs on date and committer time: the smaller full refname
+MD="$(printf '\342\200\224')"
+for b in zeta alpha; do
+  git -C "$A" worktree add -q -b "task/$b" "$G/t-$b" "$INIT" && mkdir -p "$G/t-$b/$TS" &&
+    printf -- '---\ntype: task\ntask: 2026-07-05-tie\ntitle: Tie\nowner: Some One\nowner_key: dev-a\nstatus: active\ncreated: %s\nspec: -\nplan: -\n---\n\n# Task %s Tie\n\n## Task Ground Rules\n\n## Task Decisions\n\n## Open Questions\n\n## Agent Notes\n\n## Continue Point\n\n### task/%s\n- %sT00:00:01Z %s next on %s %s checkpoint: -\n\n## Sessions\n\n## Close-out\n' \
+      "$(iso $((NOWS - 86400)))" "$MD" "$b" "$(date -u +%Y-%m-%d)" "$D" "$b" "$D" > "$G/t-$b/$TS/2026-07-05-tie.md" &&
+    git -C "$G/t-$b" add -A && GIT_COMMITTER_DATE="@$((NOWS - 60)) +0000" git -C "$G/t-$b" commit -qm "$b" && git -C "$G/t-$b" push -q -u origin "task/$b" 2> /dev/null || exit 1
+  git -C "$A" worktree remove --force "$G/t-$b" && git -C "$A" branch -q -D "task/$b" || exit 1
+done
 git -C "$A" fetch -q origin && TZ=UTC touch -t 202601020304.05 "$A/.git/FETCH_HEAD"
 # a renamed branch's orphan, cleared
 git -C "$A" worktree add -q -b task/old "$G/ren" origin/main
@@ -445,7 +449,7 @@ printf -- '---\ntype: team-member\ndeveloper_key: dev-a\nbranch: task/a3\n---\n\
         Same '...only the existing branch''s file is left' 'task-a3-' ([string]::Join(' ', $kept).Substring(0, [Math]::Min(8, [string]::Join(' ', $kept).Length)))
         Same '...one file' 1 $kept.Count
         [void](Compare-Twins 'a renamed branch''s orphan cleared: show --mine' @('-C', $rn, 'team', 'show', '--mine'))
-        $cases = @(@($oa, '2026-07-02-two', 'R2-P3b, the same clock', 'first half on a3'), @($oa, '2026-07-01-two', 'R2-P3, a clock ahead (its own line ahead, capped at now)', 'second half on b4'), @($ov, '2026-07-04-tier', 'a base before an unmerged branch', 'the base''s next'))
+        $cases = @(@($oa, '2026-07-02-two', 'R2-P3b, the same clock', 'first half on a3'), @($oa, '2026-07-01-two', 'R2-P3, a clock ahead (its own line ahead, capped at now)', 'second half on b4'), @($ov, '2026-07-04-tier', 'a base before an unmerged branch', 'the base''s next'), @($ov, '2026-07-05-tie', 'two refs tied on date and committer time (the smaller refname)', 'next on alpha'))
         foreach ($cs in $cases) {
             $t = Invoke-Ps @('-C', $cs[0], 'task', 'show', '--task', $cs[1])
             $m = Invoke-Ps @('-C', $cs[0], 'team', 'show', '--mine')
@@ -513,6 +517,9 @@ G="$W/kw"; mkorg "$G" && mkd "$G" n new@example.com "" || exit 1
         $r = Invoke-BashText ('G="' + $w + '/kw"; T() { local d="$1"; shift; bash "' + (P $toolSh) + '" -C "$d" "$@" > /dev/null; }' + $LF +
             'git -C "$G/n" worktree add -q -b task/n1 "$G/n1" origin/main && T "$G/n1" task new "First task" --key 2026-10-01-first && git -C "$G/n1" add -A && git -C "$G/n1" commit -qm rec && git -C "$G/n1" push -q origin HEAD:main && git -C "$G/n" fetch -q origin && git -C "$G/n" worktree add -q -b task/n2 "$G/n2" origin/main')
         Same '(its own task record merged)' 0 $r.Code
+        $p = Invoke-Ps @('-C', $kn, 'team', 'key', '--write', 'dev-new')
+        Has 'team key --write again from PowerShell while provisional: it stays provisional' $p.Out '(this clone''s claim of the key dev-new stays provisional'
+        Same '...no records guide' $false (($p.Out + $p.Err).Contains('already exist'))
         $p = Invoke-Ps @('-C', (Join-Path $work 'kw/n2'), 'team', 'focus', 'my first focus')
         Same '...then a first focus from PowerShell: exit 0' 0 $p.Code
         Same '...and no guide' $false (($p.Out + $p.Err).Contains('already exist'))
@@ -607,6 +614,17 @@ chmod +x "$W/shim/gnu/stat" "$W/shim/bsd/stat"
     Same 'a refused focus from PowerShell: exit 3' 3 $p.Code
     $p = Invoke-Ps @('-C', (Join-Path $work 'fx/c1'), 'team', 'focus', '--clear')
     Same 'team focus --clear from PowerShell: exit 0' 0 $p.Code
+    # task attach from PowerShell runs through Git Bash: the push offer reaches pwsh users the same way
+    [void](tgit -C $C config sumela.pushOnAttach offer)
+    $p = Invoke-Ps @('-C', $C, 'task', 'new', 'Attach me', '--key', '2026-05-02-att')
+    Same '(task new from PowerShell)' 0 $p.Code
+    $r = Invoke-BashText ('git -C "' + (P $C) + '" worktree add -q -b task/att "' + (P (Join-Path $work 'fx/att')) + '" origin/main')
+    $p = Invoke-Ps @('-C', $C, 'task', 'attach', '--task', '2026-05-02-att', '--worktree', (Join-Path $work 'fx/att'))
+    Same 'task attach from PowerShell, sumela.pushOnAttach offer: exit 0' 0 $p.Code
+    Has '...the offer, last: nothing was pushed, ask the user' $p.Out 'pushOnAttach: teammates see 2026-05-02-att in the team view only once task/att is pushed to origin. Nothing was pushed: nothing has left this machine. Ask the user; on a yes, run:'
+    Has '...and the command' $p.Out (' push -u origin task/att')
+    Same '...nothing left the machine' '' (tgit -C $C ls-remote origin refs/heads/task/att)
+    [void](tgit -C $C config --unset sumela.pushOnAttach)
     if ($mine.Count -eq 1) { Same '...the file is gone' $false ([IO.File]::Exists($mine[0])) }
 
     # ------------------------------------------------------------------------------------------

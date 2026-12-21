@@ -498,6 +498,7 @@ LC_ALL=C sed -e "s/^title: Accent\$/title:$(printf '\314\201') Accent/" -e "s/^c
     [void](tgit -C (Join-Path $work 'fx2/main') config --unset sumela.devKey)
     $s = Compare-Twins 'no dev key: nothing is mine (exit 3)' @('-C', (Join-Path $work 'fx2/main'), 'task', 'show')
     Has '...says sumela.devKey is not set' $s.Err 'sumela.devKey is not set'
+    Has '...and names team key --detect, then team key --write <key>' $s.Err 'choose a key with the user (team key --detect proposes two), then run team key --write <key>'
 
     # ------------------------------------------------------------------------------------------
     Write-Host '== t_ps_list_equals_bash_list'

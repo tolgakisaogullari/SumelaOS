@@ -24,8 +24,8 @@
 # t_sources_and_window (base remotes only, opt-in remotes and pull refs, future-dated refs, the
 # window of record refs), t_cache_in_git_dir_validated, t_oversize_blob_left_out,
 # t_devkey_with_path_characters, t_library_entry; the second review's: t_own_task_binds_as_task_show
-# (R2-P3b, a clock ahead R2-P3, the date before the mtime, tier 2 before tier 4, a refname tie from
-# R1-19b on; each a parity check against task show), t_stat_flavor_either_way (GNU and BSD stat
+# (R2-P3b, a clock ahead R2-P3, the date before the mtime, tier 2 before tier 4, a refname tie;
+# each a parity check against task show), t_stat_flavor_either_way (GNU and BSD stat
 # shims, a stat that fails), the claims' task-record evidence and non-feeding fork remotes, --clear
 # of a renamed branch's file; and t_template_file_equals_tool_text,
 # t_usage_errors, t_key_write, t_focus_text_checks, t_focus_lock, t_header_fetch_time,
@@ -223,6 +223,9 @@ has "a new developer's key --write, nothing of the key anywhere: a provisional c
 wt "$KN" task/n1 "$WORK/fkw/n1"
 TK "$WORK/fkw/n1" new "First task" --key 2026-10-01-first; git -C "$WORK/fkw/n1" add -A && git -C "$WORK/fkw/n1" commit -qm rec && git -C "$WORK/fkw/n1" push -q origin HEAD:main
 git -C "$KN" fetch -q origin; wt "$KN" task/n2 "$WORK/fkw/n2"
+TM "$KN" key --write dev-new
+has "key --write again while the claim is provisional, its own records merged meanwhile: it stays provisional" "$OUT" "(this clone's claim of the key dev-new stays provisional: no focus file of it found in this clone's bases, fetched branches and worktrees; fetch first if teammates may use this key: the first focus write here looks at the focus files again)"
+hasnt "...no records guide" "$OUT$ERR" "already exist"
 TM "$WORK/fkw/n2" focus "my first focus"
 same "...its own task records merged, then a first focus: exit 0" 0 "$RC"
 hasnt "...and no guide" "$OUT$ERR" "already exist"
@@ -776,20 +779,16 @@ git -C "$WORK/fq/x" checkout -q --detach && git -C "$QA" worktree remove --force
 git -C "$QA" worktree add -q -b task/view "$WORK/fq/view" "$INIT"
 fetchat "$QA"
 parity "$WORK/fq/view" "$K" "tier 2 (a base) before tier 4 (an unmerged branch)" "the base's next"
-# a tie between two refs on date and committer time: the smaller full refname (R1-19b)
-if grep -q 'smaller full refname' "$TOOL_DIR/lib/wiki-task.sh"; then
-  K=2026-07-05-tie
-  for b in zeta alpha; do
-    git -C "$QA" checkout -q -b "task/$b" "$INIT"
-    rec "$QA/$TASKS/$K.md" "$K" dev-a active "$(ago 1)" "task/$b" "$(ago 0 | cut -c1-10)T00:00:01Z" "next on $b" "Tie"
-    git -C "$QA" add -A && GIT_COMMITTER_DATE="@$((NOWS - 60)) +0000" git -C "$QA" commit -qm "$b" && git -C "$QA" push -q -u origin "task/$b" 2> /dev/null
-  done
-  git -C "$QA" checkout -q main; git -C "$QA" branch -q -D task/zeta task/alpha
-  fetchat "$QA"
-  parity "$WORK/fq/view" "$K" "two refs tied on date and committer time (the smaller refname)" "next on alpha"
-else
-  skip "two refs tied on date and committer time: lib/wiki-task.sh breaks the tie by refname from R1-19b on"
-fi
+# a tie between two refs on date and committer time: the smaller full refname (R1-19b's pick)
+K=2026-07-05-tie
+for b in zeta alpha; do
+  git -C "$QA" checkout -q -b "task/$b" "$INIT"
+  rec "$QA/$TASKS/$K.md" "$K" dev-a active "$(ago 1)" "task/$b" "$(ago 0 | cut -c1-10)T00:00:01Z" "next on $b" "Tie"
+  git -C "$QA" add -A && GIT_COMMITTER_DATE="@$((NOWS - 60)) +0000" git -C "$QA" commit -qm "$b" && git -C "$QA" push -q -u origin "task/$b" 2> /dev/null
+done
+git -C "$QA" checkout -q main; git -C "$QA" branch -q -D task/zeta task/alpha
+fetchat "$QA"
+parity "$WORK/fq/view" "$K" "two refs tied on date and committer time (the smaller refname)" "next on alpha"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_hostile_text_one_line_per_task"
@@ -1318,6 +1317,21 @@ git config --global --unset sumela.pushOnAttach
 same "task attach can source wiki-team.sh for the offer: wiki-task.sh is not sourced again (its lock state kept)" "held-by-attach wiki_team_push_offer" \
   "$( cd "$FB" && WIKI_TOOL_DIR="$TOOL_DIR" WIKI_TOOL_ROOT="$REPO_ROOT" WIKI_TOOL="$TOOL" WIKI_SUB=task && . "$TOOL_DIR/lib/wiki-common.sh" &&
       . "$TOOL_DIR/lib/wiki-task.sh" && WT_LOCK=held-by-attach && . "$TOOL_DIR/lib/wiki-team.sh" && printf '%s %s' "$WT_LOCK" "$(command -v wiki_team_push_offer)" )"
+# task attach itself (R1-19's _wt_cmd_attach) prints the offer, last, and pushes nothing
+TK "$FB" new "Attach me" --key 2026-05-02-att
+git -C "$FB" worktree add -q -b task/att "$WORK/fb/att" origin/main
+TK "$FB" attach --task 2026-05-02-att --worktree "$WORK/fb/att"
+same "task attach, sumela.pushOnAttach unset: exit 0, no offer" "0" "$RC$(printf '%s' "$OUT" | grep -c pushOnAttach | sed 's/^0$//')"
+git -C "$FB" config sumela.pushOnAttach offer
+TK "$FB" new "Attach me too" --key 2026-05-02-att2
+git -C "$FB" worktree add -q -b task/att2 "$WORK/fb/att2" origin/main
+TK "$FB" attach --task 2026-05-02-att2 --worktree "$WORK/fb/att2"
+same "task attach with sumela.pushOnAttach offer: exit 0" 0 "$RC"
+has "...the attach line first" "$OUT" "2026-05-02-att2: attached to task/att2"
+same "...then, last, the offer: it says nothing was pushed, asks the user first, and gives the command" \
+  "pushOnAttach: teammates see 2026-05-02-att2 in the team view only once task/att2 is pushed to origin. Nothing was pushed: nothing has left this machine. Ask the user; on a yes, run:$NL  git -C $WORK/fb/att2 push -u origin task/att2" \
+  "$(printf '%s\n' "$OUT" | tail -2)"
+same "...and nothing left the machine (origin has no task/att2)" "" "$(git -C "$FB" ls-remote origin refs/heads/task/att2)"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_scale_view_under_budget"
