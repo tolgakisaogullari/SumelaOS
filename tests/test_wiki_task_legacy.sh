@@ -25,7 +25,10 @@
 #   t_decisions_and_paths_print_through_san, t_temporary_worktree_hooks_and_others_worktrees;
 #   and fix round 2: a plan commit that only reformats (trailing spaces, "*" bullets, CRLF, a
 #   rewritten block) or moves the plan adds no line to the set in force [N2]; a kept worktree lives
-#   under the git directory [N7]
+#   under the git directory [N7]; and fix round 3: a plan moved with git mv is read at its path now,
+#   a deleted one named in a notice [I1]; a plan rewritten as a new file never brings back a rule an
+#   older list held and the newest summary dropped [I2]; a later run commits the record a failed
+#   --commit left in the kept worktree [I4]
 #   t_usage_errors
 #
 # Run from anywhere:  bash tests/test_wiki_task_legacy.sh
@@ -172,6 +175,27 @@ fmtcase "trailing spaces" '# Feature one\n\n## Task Ground Rules\n- Do not touch
 fmtcase "\"*\" bullets" '# Feature one\n\n## Task Ground Rules\n* Do not touch the billing module %s out of scope\n\n> **[CHECKPOINT 2026-11-02]:** step 1 done.\n' "$MDASH"
 fmtcase "CRLF line ends" '# Feature one\r\n\r\n## Task Ground Rules\r\n- Do not touch the billing module %s out of scope\r\n\r\n> **[CHECKPOINT 2026-11-02]:** step 1 done.\r\n' "$MDASH"
 fmtcase "the block rewritten (another heading level, blank lines, extra spaces)" '# Feature one\n\n### Task Ground Rules\n\n-   Do not touch the   billing module %s out of scope\n\n> **[CHECKPOINT 2026-11-02]:** step 1 done.\n' "$MDASH"
+# a plan moved with git mv, a rule added to it after the newest summary: found at its path now [I1]
+git -C "$X" mv "$P/2026-11-01-feature.md" "$P/2026-11-01-moved.md" && at 6 -C "$X" commit -qm "plan moved"
+printf -- '- Never edit the generated client %s regenerated nightly\n' "$MDASH" >> "$X/$P/2026-11-01-moved.md"; at 7 -C "$X" commit -qam "plan: a new rule"
+T "$M" import-legacy --branch feature/one
+has "a plan moved with git mv, no --plan: read at its path now, the sources line says so" "$OUT" "plan $P/2026-11-01-moved.md (2026-11-01), moved from $P/2026-11-01-feature.md (git mv): read at its path now"
+has "...the rule added after the newest summary is proposed" "$(printf '%s\n' "$OUT" | grep '^    - R')" "Never edit the generated client $MDASH regenerated nightly"
+git -C "$X" reset -q --hard HEAD~2
+# a plan deleted since: a notice names it and --plan, never a silent drop [I1]
+git -C "$X" rm -q "$P/2026-11-01-feature.md" && at 6 -C "$X" commit -qm "plan removed"
+T "$M" import-legacy --branch feature/one
+has "a plan deleted since: a notice names the missing plan and --plan" "$ERR" "$P/2026-11-01-feature.md"
+has "..." "$ERR" "--plan <path>"
+# a plan rewritten as a new file after the newest summary: a rule an older list held and the newest
+# summary dropped stays pruned [I2]
+printf '# Feature one, v2\n\nA rewritten plan.\n\n## Task Ground Rules\n- Do not touch the billing module %s out of scope\n- Old rule A %s gone in s4\n' "$MDASH" "$MDASH" > "$X/$P/2026-11-06-feature-v2.md"
+git -C "$X" add -A && at 7 -C "$X" commit -qm "plan v2"
+T "$M" import-legacy --branch feature/one
+has "a plan v2 added after the newest summary: it is the plan read" "$OUT" "plan $P/2026-11-06-feature-v2.md"
+hasnt "...a rule an earlier summary held and the newest dropped is not in force (pruned)" "$(printf '%s\n' "$OUT" | grep '^    - R')" "Old rule A"
+has "...it stays retired" "$OUT" "Old rule A $MDASH gone in s4~~ $MDASH retired before import"
+git -C "$X" reset -q --hard HEAD~2
 git -C "$X" mv "$P/2026-11-01-feature.md" "$P/2026-11-01-renamed.md" && at 6 -C "$X" commit -qm "plan moved"
 T "$M" import-legacy --branch feature/one --plan "$P/2026-11-01-renamed.md"
 hasnt "a git mv of the plan (named with --plan): no plan line counts as added" "$OUT" "line(s) of the plan's block added after it"
@@ -418,9 +442,14 @@ same "...the branch did not move" "$TIP5" "$(git -C "$M" rev-parse feature/five)
 same "...the other worktree's administrative directory is still there (no prune)" yes "$( [ -d "$EXTADM" ] && echo yes)"
 rm -f "$HOOKS/pre-commit"
 printf '#!/bin/sh\nprintf "\\nHook-Ran: yes\\n" >> "$1"\n' > "$HOOKS/commit-msg"; chmod +x "$HOOKS/commit-msg"
-[ -n "$KEPT" ] && git -C "$M" worktree remove --force "$KEPT"
+# a later run sees the record the failed --commit left there [I4]
+T "$M" import-legacy --branch feature/five
+has "the proposal again: it names the uncommitted record in the kept worktree" "$OUT" "the record a failed --commit left is in $(gp "$KEPT")"
+has "...and the command that commits it there" "$OUT" "git -C $(gp "$KEPT") add --"
 T "$M" import-legacy --branch feature/five --apply "$SET5" --commit
 same "--commit again, the hook fixed: exit 0" 0 "$RC"
+has "...it commits the record the failed --commit left" "$OUT" "committed on feature/five"
+same "...and removes the kept worktree" "no no" "$( [ -e "$KEPT" ] && echo yes || echo no) $(git -C "$M" worktree list | grep -c sumela-import | sed 's/^0$/no/')"
 has "...the commit-msg hook ran on the docs(memory) commit" "$(git -C "$M" log -1 --format=%B feature/five)" "Hook-Ran: yes"
 same "...no hook ran on the temporary worktree's checkout" no "$( [ -e "$WORK/post-checkout.ran" ] && echo yes || echo no)"
 rm -f "$HOOKS/post-checkout" "$HOOKS/commit-msg"
