@@ -27,7 +27,9 @@
 #      post-checkout hook must never re-index the wiki), then removed (git worktree remove; failing
 #      that, its files and its own administrative directory, never a repository-wide prune). A
 #      failed commit keeps it, moved (git worktree move, no hook) to <git common dir>/sumela-import/
-#      <id>, where no temporary-file cleanup reaches the only copy of the record, and names it. There,
+#      <id>, where no temporary-file cleanup reaches the only copy of the record, and names it. A
+#      later run of that branch says so; with --commit it commits the record there (the
+#      repository's hooks run) and removes the kept worktree (no hook, no prune) [I4]. There,
 #      --apply needs --commit (else exit 3: the record would vanish with the worktree).
 #   --decline records that the user declined a branch (the developer's state directory), so --scan
 #   and list --legacy-pending stop listing it; writes nothing else.
@@ -49,7 +51,9 @@
 # added in <merge-base with the first base>..<b> (one git log), and the untracked ones in b's
 # worktree; --plan and --summary add (or, for the plan, choose) more. The plan: --plan, else the one
 # plan added on the branch that holds a ground-rules block (two: exit 3, name one with --plan), else
-# the plan the summaries' plan_artifact: names. Without --branch: --plan, --summary, and the
+# the plan the summaries' plan_artifact: names; a plan moved since (git mv) is read at its path now,
+# which the sources line says, and one at no path is named in a notice with --plan [I1]: a source is
+# never dropped silently. Without --branch: --plan, --summary, and the
 # summaries of this checkout whose plan_artifact: names the plan. Each source's time: its adding
 # commit's committer time (for the plan, through renames; the file's mtime when it is untracked).
 # Read from b's worktree when it has one, else from b's tree.
@@ -62,9 +66,12 @@
 #       summary's adding commit (the plan read there with git show, its path followed through
 #       renames; a plan not there yet: every line of its block). An uncommitted newest summary is
 #       compared with the plan as the branch has it committed, so only uncommitted plan lines join
-#       it; an uncommitted plan is compared as it is on disk. With no summary list, the newest list.
-#       A [CHECKPOINT] appended, a reformatted block (trailing spaces, "*" bullets, CRLF, the same
-#       rules rewritten) or a git mv never makes old lines newer.
+#       it; an uncommitted plan is compared as it is on disk. A text any older list holds (an
+#       earlier summary's, or the plan's block at an earlier summary's commit) and the newest
+#       summary's does not was pruned: no plan line brings it back, however new the plan file [I2].
+#       With no summary list, the newest list. A [CHECKPOINT] appended, a reformatted block
+#       (trailing spaces, "*" bullets, CRLF, the same rules rewritten) or a git mv never makes old
+#       lines newer.
 #     - an item of the newest list written "~~<text>~~ — lifted <date>: <why>" is imported struck
 #       (lifted, with that date and why);
 #     - an item seen only in older lists was pruned by omission under v0.19's rules: imported
@@ -134,7 +141,7 @@ function check(where, t, max, inner,   w) {
   return 1 }
 function flush(   i, s, fm, k, v, sec, item, iln, d, nm, p, q) {
   if (src == "") return
-  OLDMODE = (kind == "planold")
+  OLDMODE = (kind == "planold" || kind == "planearly")
   fm = 0; sec = ""; inc = 0; item = ""; SD = ""; DEV = ""; nm = path; sub(/^.*\//, "", nm)
   for (i = 1; i <= nl; i++) { s = LN[i]
     if (i == 1 && s == "---") { fm = 1; continue }
@@ -177,7 +184,7 @@ function take(sec, t, ln, d,   inner, suf, key, p, q, h, home, txt) {
     if (t ~ /^~~/ && (p = lasttil2(t)) > 0) { inner = substr(t, 3, p - 3); suf = substr(t, p + 2) }
     inner = trim(inner); key = norm(inner)
     if (key == "") return
-    if (OLDMODE) { OLDK[key] = 1; return }
+    if (OLDMODE) { if (kind == "planold") OLDK[key] = 1; else EARLYK[key] = 1; return }
     n_ = ++NI; IL[n_] = NLIST; IK[n_] = key; IT[n_] = inner; IS[n_] = (suf != "" || t ~ /^~~/); ISUF[n_] = suf; IW[n_] = path ":" ln; ID_[n_] = d; ILN[n_] = ln
     return }
   # a decision: the home after the last arrow, when it is one
@@ -212,12 +219,15 @@ END { flush()
   # commit; with no summary list, the newest list. Of two such lines of one text, the plan'"'"'s decides.
   NS = 0; for (i = 1; i <= NLIST; i++) if (LK[i] == "summary") NS = i
   if (NS) SE = STIME[RL[NS]] + 0
+  # a text in an older list (an earlier summary'"'"'s, or the plan'"'"'s block at an earlier summary'"'"'s
+  # commit) and not in the newest summary'"'"'s was pruned: no plan line brings it back [I2]
+  for (n_ = 1; n_ <= NI; n_++) if (LK[IL[n_]] == "summary" && IL[n_] != NS) OLDSUM[IK[n_]] = 1
   for (n_ = 1; n_ <= NI; n_++) { k = IK[n_]
     if (!(k in FIRST)) { FIRST[k] = ++NK; KO[NK] = k; FD[k] = ID_[n_]; FW[k] = IW[n_]; TX[k] = IT[n_] }
     if (IS[n_]) { LS[k] = ISUF[n_]; LSD[k] = ID_[n_] }
     inn = 0; ot = 0
     if (NS) { if (IL[n_] == NS) { inn = 1; ot = SE }
-      else if (LK[IL[n_]] == "plan" && (PLANOLD == "absent" || (PLANOLD == "given" && !(k in OLDK)))) { inn = 1; ot = 9e15 } }
+      else if (LK[IL[n_]] == "plan" && (PLANOLD == "absent" || (PLANOLD == "given" && !(k in OLDK))) && !(k in OLDSUM) && !(k in EARLYK)) { inn = 1; ot = 9e15 } }
     else if (IL[n_] == NEWEST) inn = 1
     if (inn && (!(k in NOT) || ot >= NOT[k])) { if (NS && IL[n_] != NS && !(k in FROMPL)) { FROMPL[k] = 1; NPL++ }
       NOT[k] = ot; INNEW[k] = IS[n_] ? "lifted" : "in"; TX[k] = IT[n_]; NW[k] = IW[n_]; NSUF[k] = ISUF[n_]; NSD[k] = ID_[n_] } }
@@ -333,7 +343,7 @@ _wtl_read() {
 _wtl_gather() {
   local b="$WTL_BRANCH" n plans p t d k pa
   _wtl_paths
-  WTL_WT="" WTL_ROOT="" WTL_REV="" WTL_TARGET="" WTL_TEMP=false WTL_MUST=""
+  WTL_WT="" WTL_ROOT="" WTL_REV="" WTL_TARGET="" WTL_TEMP=false WTL_MUST="" WTL_PLANFROM=""
   : > "$RT/l.files"; : > "$RT/l.hash"
   if [ -n "$b" ]; then
     wiki_git rev-parse -q --verify "refs/heads/$b^{commit}" > /dev/null ||
@@ -373,6 +383,17 @@ _wtl_gather() {
   done < "$RT/l.given"
   # the summaries keep only what they hold; plans are chosen below
   LC_ALL=C awk -F '\t' '$3 == "summary" && !s[$4]++' "$RT/l.files" > "$RT/l.sums"
+  # a plan added here and moved since (git mv): read at its path now, named so [I1]
+  : > "$RT/l.files2"
+  while IFS="$WIKI_TAB" read -r t d k p; do
+    if [ "$k" = plan ]; then
+      _wtl_plan_where "$p"
+      if [ -z "$WTL_PLANAT" ]; then wiki_err "notice: the plan $(_wt_san_str "$p"), added on $(_wt_san_str "${b:-this checkout}"), is not there at any path now (deleted?); it is not read (name a plan with --plan <path>)"; continue; fi
+      [ "$WTL_PLANAT" = "$p" ] || { WTL_PLANFROM="$p"; p="$WTL_PLANAT"; }
+    fi
+    printf '%s\t%s\t%s\t%s\n' "$t" "$d" "$k" "$p" >> "$RT/l.files2"
+  done < "$RT/l.files"
+  mv -f -- "$RT/l.files2" "$RT/l.files" || internal_error "reading the sources failed"
   plans="$(LC_ALL=C awk -F '\t' '$3 == "plan" && !s[$4]++ { print $4 }' "$RT/l.files")"
   WTL_PLANUSED=""
   if [ -n "$WTL_PLAN" ]; then
@@ -396,10 +417,14 @@ _wtl_gather() {
         n = split(d "/" v, a, "/"); m = 0; for (i = 1; i <= n; i++) { if (a[i] == "" || a[i] == ".") continue; if (a[i] == "..") { if (m > 0) m--; continue }; o[++m] = a[i] }
         r = ""; for (i = 1; i <= m; i++) r = r (i > 1 ? "/" : "") o[i]; if (!(r in s_)) { s_[r] = 1; print r } }' "$RT/l.sm")"
     case "$pa" in *"$WIKI_NL"*) pa="" ;; esac
-    WTL_PLANUSED="$pa"
-    if [ -n "$pa" ] && [ -z "$(_wtl_time_of "$WTL_REV" "$pa" "$WTL_ROOT")" ] && ! wiki_git cat-file -e "$WTL_REV:$WIKI_PREFIX$pa" 2>/dev/null; then
-      wiki_err "notice: the summaries name the plan $(_wt_san_str "$pa") (plan_artifact:), which is not on $(_wt_san_str "${b:-this checkout}"); it is not read (name it with --plan when it is elsewhere)"
-      WTL_PLANUSED=""
+    WTL_PLANUSED=""
+    if [ -n "$pa" ]; then
+      _wtl_plan_where "$pa"
+      if [ -z "$WTL_PLANAT" ]; then
+        wiki_err "notice: the summaries name the plan $(_wt_san_str "$pa") (plan_artifact:), which is not on $(_wt_san_str "${b:-this checkout}") at any path (deleted, or never committed there?); it is not read: name it with --plan <path>"
+      else
+        WTL_PLANUSED="$WTL_PLANAT"; [ "$WTL_PLANAT" = "$pa" ] || WTL_PLANFROM="$pa"
+      fi
     fi
   fi
   # every source, oldest first (ties: the date, then the path)
@@ -425,6 +450,9 @@ _wtl_gather() {
       printf '%s' "$WTL_MUST" | LC_ALL=C grep -qxF -- "$p" &&
         refuse "task import-legacy: $(_wt_san_str "$p") is not on $(_wt_san_str "${b:-this checkout}") (removed since it was added?). Nothing was written."
     done < "$RT/l.missing"
+    while IFS= read -r p; do
+      [ -n "$p" ] && wiki_err "notice: $(_wt_san_str "$p") is not on $(_wt_san_str "${b:-this checkout}") (removed since it was added?); it is not read$( [ "$p" = "$WTL_PLANUSED" ] && printf ' (name the plan with --plan <path>)')"
+    done < "$RT/l.missing"
     LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { m[$0] = 1; next } !($4 in m)' "$RT/l.missing" "$RT/l.sel" > "$RT/l.sel2" && mv -f -- "$RT/l.sel2" "$RT/l.sel" || internal_error "ordering the sources failed"
     [ -s "$RT/l.sel" ] || refuse "task import-legacy: no legacy source is left on $(_wt_san_str "${b:-this checkout}"). Nothing was written."
   fi
@@ -440,29 +468,56 @@ _wtl_gather() {
   fi
 }
 
+# _wtl_plan_where <install path>: sets WTL_PLANAT, the plan's path on the branch now (WTL_REV's tree,
+# or the worktree's disk): the path itself when it is there, else where git mv took it (the renames
+# of the plans directory in WTL_REV's history, followed in order) [I1]; "" when it is at no path
+_wtl_plan_where() {
+  local p="$1" q
+  WTL_PLANAT=""
+  if { [ -n "$WTL_ROOT" ] && wiki_regular_file "$WTL_ROOT/$WIKI_PREFIX$p"; } || wiki_git cat-file -e "$WTL_REV:$WIKI_PREFIX$p" 2>/dev/null; then WTL_PLANAT="$p"; return 0; fi
+  q="$(wiki_git log -M --diff-filter=R --name-status --format= --reverse --end-of-options "$WTL_REV" -- "$WTL_PLANG/" 2>/dev/null |
+    WIKI_P="$WIKI_PREFIX$p" LC_ALL=C awk -F '\t' 'BEGIN { p = ENVIRON["WIKI_P"] } $1 ~ /^R[0-9]*$/ && $2 == p { p = $3 } END { print p }')" || q=""
+  q="${q#"$WIKI_PREFIX"}"
+  [ -n "$q" ] && [ "$q" != "$p" ] || return 0
+  if { [ -n "$WTL_ROOT" ] && wiki_regular_file "$WTL_ROOT/$WIKI_PREFIX$q"; } || wiki_git cat-file -e "$WTL_REV:$WIKI_PREFIX$q" 2>/dev/null; then WTL_PLANAT="$q"; fi
+}
+
 # _wtl_plan_before: after a first parse, the plan's text as it was at the newest summary's commit
 # [N2]: that summary's adding commit (an uncommitted summary: the branch as committed, WTL_REV), the
 # plan's path there followed through renames (git log --follow); framed as a "planold" source into
 # $RT/l.old, and WTL_PLANOLD set (given, absent, or "" when the newest list is no summary or there is
 # no plan)
 _wtl_plan_before() {
-  local w c path old
+  local w c path t n
   WTL_PLANOLD=""; : > "$RT/l.old"
   [ -n "$WTL_PLANUSED" ] || return 0
   w="$(LC_ALL=C awk -F '\t' '$1 == "W" { print $2; exit }' "$RT/l.ent")"
   [ -n "$w" ] || return 0
   LC_ALL=C awk -F '\t' -v p="$w" '$3 == "summary" && $4 == p { f = 1 } END { exit !f }' "$RT/l.sel" || return 0
-  c="$(LC_ALL=C awk -F '\t' -v p="$w" '$1 == p { print $2; exit }' "$RT/l.hash" 2>/dev/null)"
-  [ -n "$c" ] || c="$WTL_REV"
-  path="$WIKI_PREFIX$WTL_PLANUSED"
-  old="$(wiki_git log --follow --name-status --format=@%H "$c..$WTL_REV" -- "$path" 2>/dev/null | LC_ALL=C awk -F '\t' '$1 ~ /^R[0-9]*$/ { o = $2 } END { print o }')" || old=""
-  [ -z "$old" ] || path="$old"
+  # the plan's paths through its history (git log --follow): "<time><TAB><path after that commit>"
+  wiki_git log --follow --name-status --format='@%ct' --end-of-options "$WTL_REV" -- "$WIKI_PREFIX$WTL_PLANUSED" 2>/dev/null |
+    LC_ALL=C awk -F '\t' '/^@/ { t = substr($0, 2); next } $1 ~ /^R[0-9]*$/ { print t "\t" $3; next } NF >= 2 && $1 != "D" { print t "\t" $2 }' > "$RT/l.phist" || : > "$RT/l.phist"
+  # each summary's commit (an uncommitted newest summary: the branch as committed), the plan's
+  # path then: the newest by time; the newest summary's -> planold, every other one -> planearly
+  : > "$RT/l.pq"; : > "$RT/l.pk"
+  while IFS="$WIKI_TAB" read -r t d k p; do
+    [ "$k" = summary ] || continue
+    c="$(LC_ALL=C awk -F '\t' -v p="$p" '$1 == p { print $2; exit }' "$RT/l.hash" 2>/dev/null)"
+    if [ -z "$c" ]; then [ "$p" = "$w" ] || continue; c="$WTL_REV"; t=9999999999; fi
+    path="$(LC_ALL=C awk -F '\t' -v t="$t" '$1 + 0 <= t + 0 { print $2; exit }' "$RT/l.phist")"
+    [ -n "$path" ] || continue
+    printf '%s:%s\n' "$c" "$path" >> "$RT/l.pq"; printf '%s\n' "$( [ "$p" = "$w" ] && echo planold || echo planearly)" >> "$RT/l.pk"
+  done < "$RT/l.sel"
   WTL_PLANOLD=absent
-  if wiki_git cat-file -e "$c:$path" 2>/dev/null; then
-    { printf '@\tplanold\t-\t%s\n' "$WTL_PLANUSED"; wiki_git cat-file blob "$c:$path" | strip_cr | LC_ALL=C tr '\000' '\001' | LC_ALL=C sed 's/^/|/'; } > "$RT/l.old" ||
-      internal_error "reading the plan at $(_wt_san_str "$c") failed"
-    WTL_PLANOLD=given
-  fi
+  [ -s "$RT/l.pq" ] || return 0
+  : > "$RT/l.given"
+  wiki_git cat-file --batch < "$RT/l.pq" | LC_ALL=C tr '\000' '\001' | WTL_PK="$RT/l.pk" WTL_PLAN="$WTL_PLANUSED" WTL_G="$RT/l.given" LC_ALL=C awk '
+    BEGIN { while ((getline k < ENVIRON["WTL_PK"]) > 0) K[++nk] = k; need = -1 }
+    need < 0 { if ($0 ~ /^[0-9a-f]+ blob [0-9]+$/) { i++; split($0, h, " "); need = h[3] + 1; printf "@\t%s\t-\t%s\n", K[i], ENVIRON["WTL_PLAN"]; if (K[i] == "planold") print "GIVEN" > ENVIRON["WTL_G"] } else if ($0 ~ / missing$/) i++; next }
+    { need -= length($0) + 1; s = $0; sub(/\r$/, "", s); if (need > 0 || $0 != "") print "|" s; if (need <= 0) need = -1 }' > "$RT/l.old" ||
+    internal_error "reading the plan at the summaries' commits failed"
+  LC_ALL=C grep -q GIVEN "$RT/l.given" && WTL_PLANOLD=given
+  return 0
 }
 
 # _wtl_target: the record: WTL_KEY, WTL_TITLE, WTL_EXISTS (the file in the target, or ""), WTL_DIR
@@ -595,7 +650,7 @@ _wtl_proposal() {
   if [ -n "$WTL_EXISTS" ]; then echo "  record: $rel (key $WTL_KEY, existing: what it holds is not imported again) in $WTL_TARGET_LABEL"
   else echo "  record: $rel (key $WTL_KEY, new; title: $WTL_TITLE) in $WTL_TARGET_LABEL"; fi
   echo "  sources, oldest first:"
-  LC_ALL=C awk -F '\t' '{ print "    " $3 " " $4 " (" $2 ")" }' "$RT/l.sel" | LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN"'{ print san(u8fix($0)) }'
+  WTL_FROM="$WTL_PLANFROM" LC_ALL=C awk -F '\t' '{ print "    " $3 " " $4 " (" $2 ")" ($3 == "plan" && ENVIRON["WTL_FROM"] != "" ? ", moved from " ENVIRON["WTL_FROM"] " (git mv): read at its path now" : "") }' "$RT/l.sel" | LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN"'{ print san(u8fix($0)) }'
   n="$(LC_ALL=C awk -F '\t' '$1 == "W" { print $2 ($3 + 0 > 0 ? ", and " $3 " line(s) of the plan'"'"'s block added after it" : ""); exit }' "$RT/l.ent")"
   echo "  the set in force: the newest ground-rules list, $(_wt_san_str "${n:-none (no source has a ground-rules block)}")"
   echo "  rules, as they would be written:"
@@ -761,6 +816,36 @@ _wtl_apply() {
     _wtl_tmpwt_drop
     trap '_wt_on_exit' EXIT
   fi
+  return 0
+}
+
+# _wtl_kept: the branch's worktree is one a failed --commit kept (<git common dir>/sumela-import/<id>)
+# and it holds this record uncommitted [I4]: says so; with --commit, commits it there (the
+# repository's hooks run) and removes the kept worktree (no hook, no repository-wide prune), returning
+# 0 (done); without, prints the command that commits it and returns 1 (go on)
+_wtl_kept() {
+  local cd rel kept
+  [ -n "$WTL_WT" ] || return 1
+  cd="$(wiki_git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+  case "$WTL_WT" in "$cd"/sumela-import/*) ;; *) return 1 ;; esac
+  rel="$(_wt_rel "$WTL_KEY")"; kept="$WTL_WT"
+  [ -n "$(_wt_git_in "$kept" status --porcelain --untracked-files=all -- "$rel" 2>/dev/null)" ] || return 1
+  echo "task import-legacy: the record a failed --commit left is in $(_wt_q "$kept") (the kept worktree of $(_wt_san_str "$WTL_BRANCH")), uncommitted"
+  if [ "$WTL_COMMIT" != true ]; then
+    echo "  commit it there: git -C $(_wt_q "$kept") add -- $(_wt_q "$rel") && git -C $(_wt_q "$kept") commit -m $(_wt_q "docs(memory): import legacy task ground rules into $WTL_KEY") -- $(_wt_q "$rel")"
+    echo "  (or run task import-legacy --branch $(_wt_q "$WTL_BRANCH") --apply <the set ID> --commit), then git worktree remove $(_wt_q "$kept")"
+    return 1
+  fi
+  _wt_git_in "$kept" add -- "$rel" || internal_error "git add failed in $(_wt_san_str "$kept") (git's message is above)"
+  if ! _wtl_git_hooks "$kept" commit -q -m "docs(memory): import legacy task ground rules into $WTL_KEY" -- "$rel"; then
+    wiki_err "task import-legacy: the docs(memory) commit failed again (a hook, or signing: git's message is above); the record stays in $(_wt_q "$kept"), uncommitted"
+    internal_error "the docs(memory) commit failed; the record is written, uncommitted (above)"
+  fi
+  echo "committed on $(_wt_san_str "$WTL_BRANCH"): docs(memory): import legacy task ground rules into $WTL_KEY"
+  if ! wiki_git worktree remove --force -- "$kept" > /dev/null 2>&1; then
+    wiki_err "notice: the kept worktree $(_wt_q "$kept") could not be removed (git worktree remove); remove it by hand"
+  fi
+  rmdir -- "$cd/sumela-import" 2>/dev/null
   return 0
 }
 
@@ -943,6 +1028,7 @@ wiki_task_legacy_main() {
   elif [ -n "$WTL_BRANCH" ]; then WTL_TARGET_LABEL="worktree $WTL_TARGET (branch $WTL_BRANCH)"
   else WTL_TARGET_LABEL="this checkout (untracked until the task has a branch)"; fi
   WTL_TARGET_LABEL="$(_wt_san_str "$WTL_TARGET_LABEL")"
+  _wtl_kept && return 0
   _wtl_lines
   if [ -n "$WTL_EXISTS" ] && ! LC_ALL=C grep -q '^[RDS]	' "$RT/l.lines"; then
     echo "task import-legacy: $(_wt_rel "$WTL_KEY") holds everything the legacy sources hold (in $WTL_TARGET_LABEL); nothing to import"
