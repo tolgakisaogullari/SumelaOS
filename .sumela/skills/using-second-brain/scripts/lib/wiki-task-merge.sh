@@ -32,7 +32,8 @@
 #                    per-field representative: struck when any of its lines is struck or stubbed
 #                    (a strike only ever adds: no lifted rule comes back), the user's when any
 #                    line is. Its home [F2]: the side that changed it since the common base (both
-#                    changed: the more promoted; no base: the more promoted, named); R1-19's task
+#                    changed: the more promoted; no base: the more promoted, named: "kept <home>;
+#                    the other copy had ..." or "took <home>; this checkout had ..."); R1-19's task
 #                    home may move a home back (AD declined), which a merge keeps. Two different
 #                    strike texts: the first in byte order is the strike, every other one a
 #                    Close-out line "- <UTC> · also struck · <ID>: <strike text>" (named) [D3].
@@ -125,9 +126,11 @@
 #       written [D6]. Refused: a record or archive deleted on one side; a line written by hand
 #       into the conflicted file (in neither stage) that is not a new entry [N1]: not a
 #       well-formed entry line in its own section, a stub, a line R1-19's input rules refuse,
-#       one whose identity or text the stages or the archives hold (a struck one: the refusal
-#       names task rule "<text>" --reinstate; a strike, a confirmation or a home changed by hand:
-#       task lift, task confirm, task home), or one under an ID another entry holds. The message
+#       one whose identity or text (R1-19's own normalization, lib/wiki-task.sh's ftbody: the
+#       backlink " (from <key> <ID>)" aside) the stages or the archives hold (a struck one: the
+#       refusal names task rule "<text>" --reinstate; a strike, a confirmation or a home changed
+#       by hand: task lift, task confirm, task home), one under an ID another entry holds, or one
+#       under an ID a renumbering took away (idsof, as R1-19's next ID reads them). The message
 #       names the line's number in the conflicted file. A new entry written by hand is merged as
 #       a third side and listed in the output (a rule with a loosening word: W24, as task rule
 #       prints it). Add/add of two tasks (created differs): ours stays, theirs is
@@ -138,7 +141,8 @@
 #       Joins into this checkout's copy, newest first, the parents' copies of every merge in
 #       HEAD's history that verify-merge reports for <key> and that this copy has not repaired
 #       yet (a loss this copy still lacks) [D5], each against that merge's own copy as the base:
-#       what this checkout changed since (a home, any frontmatter value) stands [N4, F2]; then
+#       this checkout's frontmatter and homes stand [N4, F2], but the home a reported loss names,
+#       restored from the parent that holds it (one output line, naming that base) [M2, M4]; then
 #       dedupes it (one row per identity in force; different entries under one ID renumbered).
 #       The output names every home change and every ID that leaves the record. Writes the
 #       working tree, for a docs(memory) commit (printed, never run). Every reported loss held
@@ -152,7 +156,9 @@
 #       stub by its archived line); its strike is lost when its paired row is in force (judged
 #       per ID: a reinstated entry beside the struck one is no loss); its confirmation when the
 #       user's row is the agent's there; its home when it is less promoted there, unless the
-#       merge took it from another parent that changed it since the merge base [F2]. A record
+#       merge took it from another parent that changed it since the merge base [F2], or when it
+#       is more promoted there, as another parent has it, while this parent moved it back since
+#       the merge base (a move back a host UI dropped) [M2]. A record
 #       the merge deleted loses every entry; an add/add of two tasks is followed to the
 #       <key>-<...>.md the merge added. Prints, on stdout, per merge and record:
 #         record <key> lost <IDs> in <merge>
@@ -168,8 +174,8 @@
 #       git fails. Cost: one git log, one git diff-tree --stdin and one git cat-file --batch,
 #       however many merges (the archives a merge changed come in the same diff-tree and
 #       cat-file); only when a row needs it, a second read [N5]: an archive the merge did not
-#       change (a stub's identity) and the merge base of a home in question (one git
-#       merge-base per such merge, one more cat-file in all).
+#       change (a stub's identity) and the merge base of a home in question (the parents' homes
+#       differ; one git merge-base per such merge, one more cat-file in all).
 #   compact [<key>] [--task <key>]
 #       Moves, verbatim, every struck entry whose strike is older than 7 days (the rules lifted in
 #       the last 7 days stay: show --rules and --handoff-block print them) and the Sessions lines
@@ -385,6 +391,12 @@ function basehomes(   j, i, s, L) {
 # a decision'"'"'s home [F2]: a side that changed it since the common base wins (both changed: the more
 # promoted); no base: the more promoted; --repair: this checkout'"'"'s change since the lossy merge wins
 function ghome(g,   hn, ho, bh, i, k, kept, why) {
+  # --repair: the home a reported loss names is restored (from the copy that holds it); any other
+  # stays as this checkout has it
+  if (REPAIR) { for (i = 1; i <= GNID[g]; i++) if ((GIDL[g, i] in HOMEFIX) && ((g, OTH) in GSHM) && GSHM[g, OTH] == HOMEFIX[GIDL[g, i]]) { kept = HOMEFIX[GIDL[g, i]]
+      if (!((g, LOC) in GSHM) || GSHM[g, LOC] != kept) { GHWHY[g] = "repair"; GHOTHER[g] = ((g, LOC) in GSHM) ? GSHM[g, LOC] : "-" }
+      return kept }
+    if ((g, LOC) in GSHM) return GSHM[g, LOC] }
   if (!((g, "N") in GSHM)) return GSHM[g, "O"]
   if (!((g, "O") in GSHM)) return GSHM[g, "N"]
   hn = GSHM[g, "N"]; ho = GSHM[g, "O"]; if (hn == ho) return hn
@@ -471,7 +483,7 @@ function glines(g,   L, st, keep, best, s, i, q, id, out, kept, h) { L = GL[g]
   if (GBY[g] == "user") s = setby(s, st)
   out = GOUT[g]
   if (L == "D") { h = ghome(g); parse(s, L); if (h != "" && h != P_HOME) s = sethome(s, st, h)
-    if (g in GHWHY) print "home\t" out "\t" h "\t" GHOTHER[g] "\t" GHWHY[g] > REPORT }
+    if (g in GHWHY) print "home\t" out "\t" h "\t" GHOTHER[g] "\t" GHWHY[g] "\t" (((g, LOC) in GSHM) ? GSHM[g, LOC] : "-") > REPORT }
   if (GFRESH[g] != "") s = setren(setid(s, out), st, " (renumbered from " GFRESH[g] " on " TODAY ")")
   else s = setren(setid(s, out), st, ((g, out) in GREN) ? GRENSUF[g, out] : "")
   addout(L, out, s)
@@ -551,6 +563,7 @@ function fmpick(k,   vn, vo, b, s, kept) {
   print "fm\t" k "\t" vn "\t" vn "\t" vo "\t" (TIE ? "tie" : "newer") > REPORT; return fmline("N", k) }
 BEGIN { entinit(); TODAY = ENVIRON["WTM_TODAY"]; NOW = ENVIRON["WTM_NOW"]; REPORT = ENVIRON["WTM_REPORT"]; LOC = ENVIRON["WTM_LOC"]; if (LOC == "") LOC = "N"
   OTH = (LOC == "N") ? "O" : "N"; TIE = (ENVIRON["WTM_TIE"] == "1"); REPAIR = (ENVIRON["WTM_REPAIR"] == "1")
+  nf_ = split(ENVIRON["WTM_HOMEFIX"], hf_, "\n"); for (i = 1; i <= nf_; i++) if (index(hf_[i], "=")) HOMEFIX[substr(hf_[i], 1, index(hf_[i], "=") - 1)] = substr(hf_[i], index(hf_[i], "=") + 1)
   split("R D Q N", LS, " "); for (i = 1; i <= 4; i++) MAXI[LS[i]] = ENVIRON["WTM_MAX_" LS[i]] + 0
   printf "" > REPORT
   load("N", ENVIRON["WTM_N"]); load("O", ENVIRON["WTM_O"]); load("X", ENVIRON["WTM_X"]); HASO = (ENVIRON["WTM_O"] != "")
@@ -751,7 +764,8 @@ _wtm_maxids() {
 
 # _wtm_merge <a> <b | ""> <out> [<archive lines>] [<common base>]: the merge (header) of two copies,
 # or of one copy alone (the dedupe), into <out>; then merge_postcheck. <a> is this checkout's side
-# (its task: is kept); WTM_REPAIR=1: --repair's rules (<a>'s changes since the base win). Sets WTM_REPORT_F and WTM_LOCAL_SIDE (N or O: which side <a> became).
+# (its task: is kept); WTM_REPAIR=1: --repair's rules (<a>'s frontmatter and homes stand, but the homes
+# WTM_HOMEFIX names: "<ID>=<home>" lines, the homes the reported losses name). Sets WTM_REPORT_F and WTM_LOCAL_SIDE (N or O: which side <a> became).
 # WTM_MAX_* are read (set them first); WTM_NAME_A and WTM_NAME_B name the sides in messages (san()
 # applied by the caller). 0 merged and checked; exits 3 on what cannot be merged, 1 on a loss.
 _wtm_merge() {
@@ -765,7 +779,7 @@ _wtm_merge() {
     WTM_NEWER="$a" WTM_OLDER=""
   fi
   if [ "$WTM_NEWER" = "$a" ]; then WTM_LOCAL_SIDE=N; else WTM_LOCAL_SIDE=O; fi
-  WTM_N="$WTM_NEWER" WTM_O="$WTM_OLDER" WTM_X="$x" WTM_B0="$b0" WTM_LOC="$WTM_LOCAL_SIDE" WTM_TIE="$WTM_TIE" WTM_REPAIR="${WTM_REPAIR:-0}" \
+  WTM_N="$WTM_NEWER" WTM_O="$WTM_OLDER" WTM_X="$x" WTM_B0="$b0" WTM_LOC="$WTM_LOCAL_SIDE" WTM_TIE="$WTM_TIE" WTM_REPAIR="${WTM_REPAIR:-0}" WTM_HOMEFIX="${WTM_HOMEFIX:-}" \
     WTM_TODAY="$WT_TODAY" WTM_NOW="$WT_NOW" WTM_REPORT="$WTM_REPORT_F" \
     WTM_MAX_R="${WTM_MAX_R:-0}" WTM_MAX_D="${WTM_MAX_D:-0}" WTM_MAX_Q="${WTM_MAX_Q:-0}" WTM_MAX_N="${WTM_MAX_N:-0}" \
     LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB$_WTM_AWK_MERGE" < /dev/null > "$out"
@@ -787,7 +801,7 @@ _wtm_merge() {
   [ "$rc" -eq 0 ] || internal_error "the task merge failed (awk exit $rc)"
   : > "$RT/m.empty"
   [ -n "$b" ] || b="$RT/m.empty"
-  lost="$(WTM_HASBASE="$( [ -n "$b0" ] && echo 1 || echo 0)" WTM_NA="${WTM_NAME_A:-$a}" WTM_NB="${WTM_NAME_B:-$b}" merge_postcheck "$a" "$b" "$out" "$x")"; rc=$?
+  lost="$(WTM_HASBASE="$( { [ -n "$b0" ] || [ "${WTM_REPAIR:-0}" = 1 ]; } && echo 1 || echo 0)" WTM_NA="${WTM_NAME_A:-$a}" WTM_NB="${WTM_NAME_B:-$b}" merge_postcheck "$a" "$b" "$out" "$x")"; rc=$?
   if [ "$rc" -ne 0 ]; then
     wiki_err "task merge would lose lines:"
     printf '%s\n' "$lost" | head -20 | while IFS= read -r l; do wiki_err "  $l"; done
@@ -855,8 +869,10 @@ _wtm_report() {
       else fm[++nf] = "  frontmatter " $2 ": took \"" oth "\" from the " ($6 == "tie" ? "other copy (the copies rank equal: the greater value is kept)" : "newer copy") "; this checkout had \"" loc "\" (task set changes it back if that one is right)"
       next }
     $1 == "fmonly" { fm[++nf] = "  frontmatter " $2 ": came in from the other copy (\"" $4 "\")"; next }
-    $1 == "home" { w = ($5 == "base") ? "changed on one side since the common base" : ($5 == "both") ? "changed on both sides since the common base: the more promoted" : ($5 == "since") ? "changed in this checkout since the lossy merge" : "no common base: the more promoted"
-      fm[++nf] = "  home of " $2 ": \"" $3 "\" (" w "); the other copy had \"" $4 "\" (task home changes it)"; next }
+    $1 == "home" { w = ($5 == "base") ? "changed on one side since the common base" : ($5 == "both") ? "changed on both sides since the common base: the more promoted" : ($5 == "repair") ? "restored: a merge lost it; the base was that merge'"'"'s own copy" : "no common base: the more promoted"
+      if ($3 == $6) fm[++nf] = "  home of " $2 ": kept \"" $3 "\" (" w "); the other copy had \"" $4 "\" (task home changes it)"
+      else fm[++nf] = "  home of " $2 ": took \"" $3 "\" (" w "); this checkout had \"" $6 "\" (task home changes it back)"
+      next }
     $1 == "fold" { fo = fo (fo == "" ? "" : ", ") $3 arw $4; next }
     $1 == "gone" { go = go (go == "" ? "" : ", ") $3 " (now " $4 ")"; next }
     $1 != "c" { next }
@@ -1240,20 +1256,20 @@ _wtm_hand_check() {
   local hand="$1" third="$2" list="$3" x="$4" st=""
   shift 4
   for a in "$@"; do [ -n "$a" ] && [ "$a" != - ] && st="$st$a$WIKI_NL"; done
-  WTM_THIRD="$third" WTM_HLIST="$list" WTM_X="$x" WTM_ST="$st" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB"'
-    function tnorm(s) { gsub(/[ \t]+/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s); return s }
+  WTM_THIRD="$third" WTM_HLIST="$list" WTM_X="$x" WTM_ST="$st" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WT_AWK_TEXT$_WTM_AWK_LIB"'
+    function ids_(s,   q, z, k) { for (q = 1; q <= 4; q++) { split("", z); idsof(s, substr("RDQN", q, 1), z); for (k in z) RETIRED[substr(k, 1, 1), k] = 1 } }
     function seen_(lt, s) { parse(s, lt); KID[lt, P_ID] = 1
       if (!((lt, P_IDENT) in KI)) KI[lt, P_IDENT] = P_ID
       if (P_ST) KST[lt, P_IDENT] = 1; if (P_BY == "user") KUS[lt, P_IDENT] = 1
       if (!((lt, P_IDENT) in KH) || hbetter(P_HOME, KH[lt, P_IDENT])) KH[lt, P_IDENT] = P_HOME
-      t = tnorm(P_TXT); if (!((lt, t) in TX)) TX[lt, t] = P_ID; if (P_ST) TXS[lt, t] = P_ID }
+      t = ftbody(s, lt); if (!((lt, t) in TX)) TX[lt, t] = P_ID; if (P_ST) TXS[lt, t] = P_ID }
     function cmd(L, w) { if (w == "add") return (L == "R") ? "task rule" : (L == "D") ? "task decide" : (L == "Q") ? "task question" : "task note"
       return (L == "R") ? "task lift" : (L == "D") ? "task supersede" : (L == "Q") ? "task resolve" : "task prune" }
     function no(n, w) { print n "\t" w; exit }
     BEGIN { entinit(); third = ENVIRON["WTM_THIRD"]; list = ENVIRON["WTM_HLIST"]; printf "" > third; printf "" > list
       c = split(ENVIRON["WTM_ST"], fs, "\n")
       for (i = 1; i <= c; i++) { if (fs[i] == "") continue; lt = ""
-        while ((getline s < fs[i]) > 0) { sub(/\r$/, "", s); if (s ~ /^## /) { lt = letter(s); continue }; if (isentry(s, lt) && !isstub(s)) seen_(lt, s); else if (isentry(s, lt)) KID[lt, idof(s)] = 1 }
+        while ((getline s < fs[i]) > 0) { sub(/\r$/, "", s); ids_(s); if (s ~ /^## /) { lt = letter(s); continue }; if (isentry(s, lt) && !isstub(s)) seen_(lt, s); else if (isentry(s, lt)) KID[lt, idof(s)] = 1 }
         close(fs[i]) }
       if (ENVIRON["WTM_X"] != "") { lt = ""
         while ((getline s < ENVIRON["WTM_X"]) > 0) { if (substr(s, 1, 3) == "\001F " || s ~ /^## /) { lt = (s ~ /^## /) ? letter(s) : ""; continue }; if (isentry(s, lt) && !isstub(s)) seen_(lt, s) }
@@ -1262,7 +1278,7 @@ _wtm_hand_check() {
       if (!(L != "" && isentry(s, L))) no(n, "is not an entry line" (sec == "" ? "" : " (in the section " substr(san(u8fix(sec)), 1, 120) ")"))
       if (isstub(s)) no(n, "is a compaction stub written by hand")
       w = linebad(s, sec, L); if (w != "") no(n, "holds " w " (entry " idof(s) ")")
-      parse(s, L); X = P_IDENT; id = P_ID; tx = tnorm(P_TXT)
+      parse(s, L); X = P_IDENT; id = P_ID; tx = ftbody(s, L)
       if ((L, X) in KI) { k = KI[L, X]
         if (P_ST && !((L, X) in KST)) no(n, "strikes " k " by hand: run " cmd(L, "strike") " " k " after resolving")
         if (!P_ST && ((L, X) in KST)) no(n, "brings back " k ", which is struck: a struck entry comes back only on the user'"'"'s word: after resolving, " cmd(L, "add") " \"" san(u8fix(tx)) "\" --reinstate")
@@ -1272,6 +1288,8 @@ _wtm_hand_check() {
       if (!P_ST && ((L, tx) in TXS)) no(n, "holds the text of " TXS[L, tx] ", which is struck: a struck entry comes back only on the user'"'"'s word: after resolving, " cmd(L, "add") " \"" san(u8fix(tx)) "\" --reinstate")
       if ((L, tx) in TX) no(n, "holds the text of " TX[L, tx] ", which is recorded already")
       if ((L, id) in KID) no(n, "takes " id ", which another entry holds: record it after resolving with " cmd(L, "add") " (it takes a free ID)")
+      # an ID a renumbering took away (R1-19'"'"'s next ID never hands it out again) [round 3]
+      if ((L, id) in RETIRED) no(n, "takes " id ", which a renumbering took away: record it after resolving with " cmd(L, "add") " (it takes a free ID)")
       print sec "\t" s > third; print n "\t" id "\t" tx > list }' < "$hand"
 }
 
@@ -1492,7 +1510,8 @@ BEGIN { entinit(); PHASE2 = (ENVIRON["WTM_RAW2"] != "")
   for (r = 1; r <= nr; r++) { c = MS[r]; mb = MBL[r]; key = keyof(MP[r]); np = split(PBL[r], pb, " ")
     print "par\t" c "\t" key "\t" MP[r] "\t" PBL[r] "\t" MC[r] "\t" PCL[r] "\t" mb
     # each parent against the merge'"'"'s copy (an add/add of two tasks: the <key>-<...>.md the merge added)
-    for (k = 1; k <= np; k++) { b = pb[k]; TG[r, k] = ""; if (zero(b) || b == mb) continue
+    # (a parent whose copy is the merge'"'"'s own is paired too: its homes say what the merge took)
+    for (k = 1; k <= np; k++) { b = pb[k]; TG[r, k] = ""; if (zero(b)) continue
       tgt = mb
       if (!zero(tgt) && CR[b] != CR[tgt]) {
         tgt = "0"; for (q = 1; q <= NBYM[c]; q++) { r2 = BYM[c, q]; if (r2 == r) continue
@@ -1500,7 +1519,7 @@ BEGIN { entinit(); PHASE2 = (ENVIRON["WTM_RAW2"] != "")
       TG[r, k] = tgt; tm = "m" r "_" tgt; tp = "p" r "_" k
       tload(tm, tgt, r, 0); tload(tp, b, r, k); ematch(tp, tm, tp "|" tm)
       for (n = 1; n <= EN[tp]; n++) if (!((tp, n) in EDEAD) && ((tp "|" tm, n) in PA)) { rowstate(tp, n); if (!RSTUB) PHOME[r, k, PA[tp "|" tm, n]] = RHM } }
-    for (k = 1; k <= np; k++) { b = pb[k]; tgt = TG[r, k]; if (tgt == "") continue
+    for (k = 1; k <= np; k++) { b = pb[k]; tgt = TG[r, k]; if (tgt == "" || b == mb) continue
       tm = "m" r "_" tgt; tp = "p" r "_" k; p = tp "|" tm
       for (n = 1; n <= EN[tp]; n++) { if ((tp, n) in EDEAD) continue; L = EL[tp, n]; id = EID[tp, n]; X = EX[tp, n]
         if (zero(tgt)) { xcount(tp, L, X); item(r, "lost", L, id, X, XC); continue }
@@ -1510,17 +1529,26 @@ BEGIN { entinit(); PHASE2 = (ENVIRON["WTM_RAW2"] != "")
             if (!held) item(r, "lost", L, id, "", 0); continue }
           xcount(tp, L, X); item(r, "lost", L, id, X, XC); continue }
         m = PA[p, n]
-        rowstate(tp, n); ist = RST; iuser = RUSER; ihr = RHR; istub = RSTUB
+        rowstate(tp, n); ist = RST; iuser = RUSER; ihr = RHR; ihm = RHM; istub = RSTUB
         rowstate(tm, m)
         if (ist && !RST) { xcount(tp, L, X); item(r, "strike", L, id, X, XL) }
         if (iuser && !RUSER && !RSTUB) item(r, "by", L, id, X, "")
-        if (L == "D" && !istub && !RSTUB && ihr > RHR) {
-          # taken from another parent that changed it since the merge base: no loss [F2]
-          mhm = RHM; took = 0; for (j = 1; j <= np; j++) if (j != k && ((r, j, m) in PHOME) && PHOME[r, j, m] == mhm) took = 1
-          if (took) { bh = basehome(r, tm, m)
-            if (bh == "\001") { if (!PHASE2 && np == 2) NEED["base\t" MC[r] "\t" MP[r] "\t" PCL[r]] = 1; if (!PHASE2) took = 0 }
-            else if (bh == mhm) took = 0 }
-          if (!took) item(r, "home", L, id, X, ihr) } } }
+        if (L == "D" && !istub && !RSTUB && ihm != RHM) { mhm = RHM
+          # the merge took another parent'"'"'s value: is either side'"'"'s change since the merge base lost? [F2, M2]
+          other = 0; for (j = 1; j <= np; j++) if (j != k && ((r, j, m) in PHOME) && PHOME[r, j, m] == mhm) other = 1
+          if (hbetter(ihm, mhm)) {
+            # less promoted in the merge: a loss, unless that parent changed it since the base
+            took = other
+            if (took) { bh = basehome(r, tm, m)
+              if (bh == "\001") { if (!PHASE2 && np == 2) NEED["base\t" MC[r] "\t" MP[r] "\t" PCL[r]] = 1; if (!PHASE2) took = 0 }
+              else if (bh == mhm) took = 0 }
+            if (!took) item(r, "home", L, id, X, ihr ":" ihm ":d") }
+          else if (other) {
+            # more promoted in the merge, as another parent has it: this parent'"'"'s move back is lost when
+            # it moved it since the base and the merge kept the base'"'"'s value (only parents that differ)
+            bh = basehome(r, tm, m)
+            if (bh == "\001") { if (!PHASE2 && np == 2) NEED["base\t" MC[r] "\t" MP[r] "\t" PCL[r]] = 1 }
+            else if (bh == mhm && ihm != bh) item(r, "home", L, id, X, ihr ":" ihm ":b") } } } }
     if (!zero(mb)) {
       # an ID twice that no parent had twice; one entry in force under two IDs that no parent had so
       for (q = 1; q <= NIDL[mb]; q++) { li = IDL[mb, q]; if (CNTI[mb, li] < 2) continue
@@ -1560,7 +1588,7 @@ $1 != "item" { print; next }
   if (kind == "lost") { if (X == "") rp = (CID[key, L ids] + 0 > 0); else if (n) rp = 1; else { xcount(key, L, X); rp = (XC >= x[8] + 0) } }
   else if (kind == "strike") { if (n) { rowstate(key, n); rp = RST } else { xcount(key, L, X); rp = (XC > 0 && XL <= x[8] + 0) } }
   else if (kind == "by") { if (n) { rowstate(key, n); rp = RUSER || RSTUB } }
-  else if (kind == "home") { if (n) { rowstate(key, n); rp = (RHR >= x[8] + 0) || RSTUB } }
+  else if (kind == "home") { split(x[8], hh, ":"); if (n) { rowstate(key, n); rp = (hh[3] == "b") ? (RHM == hh[2] || RSTUB) : (RHR >= hh[1] + 0 || RHM == hh[2] || RSTUB) } }
   else if (kind == "dup") rp = (CID[key, L ids] + 0 <= 1)
   else if (kind == "twice") { c = 0; for (m = 1; m <= EN[key]; m++) if (!((key, m) in EDEAD) && EL[key, m] == L && EX[key, m] == X) { rowstate(key, m); if (!RST) c += split(EIDS[key, m], zz, " ") }; rp = (c <= 1) }
   print $0 "\t" rp }'
@@ -1710,7 +1738,7 @@ _wtm_self_dups() {
 }
 
 _wtm_cmd_repair() {
-  local key="$1" rel merges m row pbl pcl mbl b pc i acc n dups skipped="" did="" cr
+  local key="$1" rel merges m row pbl pcl mbl b pc i acc n dups skipped="" did="" cr WTM_HOMEFIX=""
   _wt_need_git
   WT_KEY="$key"
   _wt_here_file WT_FILE "$key"
@@ -1726,6 +1754,8 @@ _wtm_cmd_repair() {
   # every merge with a loss this copy still lacks, newest first [D5]
   merges="$(LC_ALL=C awk -F '\t' -v k="$key" '$1 == "item" && $3 == k && $9 == 0 && ($4 == "lost" || $4 == "strike" || $4 == "by" || $4 == "home") && !s[$2]++ { print $2 }' "$RT/v.find")"
   dups="$(_wtm_self_dups "$RT/w.0")"
+  # the homes the reported losses name, restored as such (any other home stays as this copy has it) [M2]
+  WTM_HOMEFIX="$(LC_ALL=C awk -F '\t' -v k="$key" '$1 == "item" && $3 == k && $9 == 0 && $4 == "home" { split($8, h, ":"); print $6 "=" h[2] }' "$RT/v.find")"
   if [ -z "$merges" ] && [ -z "$dups" ]; then
     echo "task merge --repair: no merge in this branch's history lost an entry of $key that $rel lacks, and it holds no ID twice; nothing to repair"
     return 0
@@ -1758,7 +1788,7 @@ _wtm_cmd_repair() {
       _wtm_maxids "$RT/s.framed" "$acc" "$RT/p.$i" "$RT/p.arch.$i"
       WTM_REPAIR=1 WTM_NAME_A="this checkout's copy" WTM_NAME_B="parent $n's copy in $m" _wtm_merge "$acc" "$RT/p.$i" "$RT/p.out.$i" "$RT/p.arch.$i" "$( [ -s "$RT/p.base.$m" ] && printf '%s' "$RT/p.base.$m")"
       acc="$RT/p.out.$i"; cat "$RT/p.arch.$i" >> "$RT/p.archall"
-      LC_ALL=C awk -F '\t' '$1 == "ren" || $1 == "also" || $1 == "keptfull" || $1 == "fold" || ($1 == "home" && $5 != "since")' "$WTM_REPORT_F" >> "$RT/p.ren"
+      LC_ALL=C awk -F '\t' '$1 == "ren" || $1 == "also" || $1 == "keptfull" || $1 == "fold"' "$WTM_REPORT_F" >> "$RT/p.ren"
     done
     did="$did${did:+, }$m"
   done
