@@ -19,6 +19,10 @@
 #                                         naming file and line, never the text; imported text never
 #                                         prints as ? or [redacted]
 #   t_scan_and_legacy_pending_and_decline
+# and the review's fix round 1 (D9, D11), each reviewer repro as a case: the set in force is the
+# newest summary's list and the plan lines committed after it (a [CHECKPOINT] never changes it);
+#   t_reimport_after_compaction_holds_everything, t_numbered_under_the_lock,
+#   t_decisions_and_paths_print_through_san, t_temporary_worktree_hooks_and_others_worktrees
 #   t_usage_errors
 #
 # Run from anywhere:  bash tests/test_wiki_task_legacy.sh
@@ -115,7 +119,7 @@ DEC="- Use the queue $MDASH decouple. $ARROW AD declined (2026-11-05)
 git -C "$X" add -A && at 5 -C "$X" commit -qm s4
 T "$M" import-legacy --branch feature/one
 same "the proposal: exit 0" 0 "$RC"
-has "...the newest list is the newest summary's" "$OUT" "the newest ground-rules list (in force): $S/2026-11-05-s4.md"
+has "...the newest list is the newest summary's" "$OUT" "the set in force: the newest ground-rules list, $S/2026-11-05-s4.md"
 has "...a rule in every list: in force, dated where it first appeared (the plan)" "$OUT" "- R1 $DOT 2026-11-01 $DOT user $DOT Do not touch the billing module $MDASH out of scope"
 has "...a rule in summaries 1-3 and absent from 4: struck, retired before import" "$OUT" "- ~~R3 $DOT 2026-11-02 $DOT user $DOT Old rule A $MDASH gone in s4~~ $MDASH retired before import $TODAY: absent from the newest list"
 has "...a line the newest list lifts: struck, with its lift" "$OUT" "~~ $MDASH lifted 2026-11-05: the user allowed one"
@@ -124,13 +128,31 @@ hasnt "...the older wording of the lifted rule is never in force" "$(printf '%s\
 hasnt "...HTML comments are no rules" "$OUT" "Constraints that hold"
 hasnt "...nor the notes" "$OUT" "a note that is not imported"
 same "...nothing written" "" "$(ls "$X/$TASKS" 2>/dev/null)"
-# the plan newer than every summary: its block is the newest list
+# a line the plan's block gained in a commit after the newest summary is in force too; the newest
+# summary's list stays in force [R1-19b D11]
 printf '# Feature one\n\n## Task Ground Rules\n- Do not touch the billing module %s out of scope\n- A rule the plan added last %s why\n' "$MDASH" "$MDASH" > "$X/$P/2026-11-01-feature.md"
 git -C "$X" add -A && at 6 -C "$X" commit -qm "plan again"
 T "$M" import-legacy --branch feature/one
-has "the plan block newer than every summary is the newest list" "$OUT" "the newest ground-rules list (in force): $P/2026-11-01-feature.md"
-has "...then a rule only in summaries is struck" "$OUT" "A rule added in s4 $MDASH why~~ $MDASH retired before import"
+has "a plan line committed after the newest summary: counted in the set in force" "$OUT" "the set in force: the newest ground-rules list, $S/2026-11-05-s4.md, and 1 line(s) of the plan's block added after it"
+has "...that line in force" "$(printf '%s\n' "$OUT" | grep '^    - R')" "$DOT user $DOT A rule the plan added last $MDASH why"
+hasnt "...the newest summary's own rule is not retired by the plan" "$OUT" "A rule added in s4 $MDASH why~~"
+has "...it stays in force" "$(printf '%s\n' "$OUT" | grep '^    - R')" "$DOT user $DOT A rule added in s4 $MDASH why"
 git -C "$X" reset -q --hard HEAD~1
+# a [CHECKPOINT] appended to the plan (a newer commit) never makes the plan's old block the set
+# in force (the plan's file time is no rule's time: each line's adding commit is) [rb-p12]
+printf '\n> **[CHECKPOINT 2026-11-06]:** step 2 done.\n' >> "$X/$P/2026-11-01-feature.md"
+git -C "$X" add -A && at 6 -C "$X" commit -qm "plan checkpoint"
+T "$M" import-legacy --branch feature/one
+has "a checkpoint appended to the plan: the newest summary's list is still the set in force" "$OUT" "the set in force: the newest ground-rules list, $S/2026-11-05-s4.md"
+hasnt "...no plan line counts as newer" "$OUT" "line(s) of the plan's block added after it"
+has "...the summary's rule in force" "$(printf '%s\n' "$OUT" | grep '^    - R')" "$DOT user $DOT A rule added in s4 $MDASH why"
+has "...the rule s4 dropped is retired" "$OUT" "Old rule A $MDASH gone in s4~~ $MDASH retired before import"
+git -C "$X" reset -q --hard HEAD~1
+# an uncommitted line of the plan's block counts as newest
+printf '# Feature one\n\n## Task Ground Rules\n- Do not touch the billing module %s out of scope\n- An uncommitted plan rule %s why\n\n> **[CHECKPOINT 2026-11-02]:** step 1 done.\n' "$MDASH" "$MDASH" > "$X/$P/2026-11-01-feature.md"
+T "$M" import-legacy --branch feature/one
+has "an uncommitted plan line: in force" "$(printf '%s\n' "$OUT" | grep '^    - R')" "$DOT user $DOT An uncommitted plan rule $MDASH why"
+git -C "$X" checkout -q -- "$P/2026-11-01-feature.md"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_import_decisions_grouped_by_session_markers_always"
@@ -194,10 +216,10 @@ has "...the decisions with their homes" "$OUT" "$ARROW AD candidate (deferred)"
 echo "== t_import_legacy_idempotent"
 before="$(cat "$F")"
 T "$M" import-legacy --branch feature/one
-has "the proposal again: the record exists; nothing to add" "$OUT" "existing: what it holds is not imported again"
-has "..." "$OUT" "(none to add)"
-T "$M" import-legacy --branch feature/one --apply "$(setid)"
-has "--apply again: nothing to write" "$RC $OUT" "0 task import-legacy: nothing to write"
+has "the proposal again: the record holds everything; nothing to import, no set ID [contract #14]" "$RC $OUT" "0 task import-legacy: $TASKS/$K.md holds everything the legacy sources hold"
+hasnt "...no set" "$OUT" "set:"
+T "$M" import-legacy --branch feature/one --apply "$SET"
+has "--apply of the old set again: nothing to import" "$RC $OUT" "0 task import-legacy: $TASKS/$K.md holds everything the legacy sources hold"
 same "...the record unchanged" "$before" "$(cat "$F")"
 # a new summary later adds one rule: only that is imported, under the next ID
 DEC="- none" summ "$X" 2026-11-07-s5.md 2026-11-07 "Do not touch the billing module $MDASH out of scope" "A rule added in s4 $MDASH why" "A rule added in s5 $MDASH why"
@@ -303,6 +325,82 @@ T "$SM" import-legacy --plan "$P/$TODAY-base.md" --apply "$(setid)"
 same "...applied: exit 0" 0 "$RC"
 T "$SM" import-legacy --scan
 hasnt "...a plan a record names is no longer listed" "$OUT" "plan $P/$TODAY-base.md"
+
+# ---------------------------------------------------------------------------------------------
+# R1-19b review fix round 1 (D9, D11): each reviewer repro as a case
+echo "== t_reimport_after_compaction_holds_everything [D11: integrity I7]"
+T "$X" compact "$K"
+has "the fixture: compact moved the old lift out of the record" "$OUT" "task compact: moved"
+T "$M" import-legacy --branch feature/one
+has "an entry the archive holds is not proposed again: the record holds everything" "$RC $OUT" "0 task import-legacy: $TASKS/$K.md holds everything the legacy sources hold"
+
+echo "== t_numbered_under_the_lock [D11: integrity M2]"
+DEC="- none" summ "$X" 2026-11-11-s6.md 2026-11-11 "Do not touch the billing module $MDASH out of scope" "A rule added in s4 $MDASH why" "A rule added in s5 $MDASH why" "A rule added in s6 $MDASH why"
+git -C "$X" add -- "$S" && at 9 -C "$X" commit -qm s6 -- "$S"
+T "$M" import-legacy --branch feature/one; SET6="$(setid)"
+T "$X" rule "a rule another agent added meanwhile"
+T "$M" import-legacy --branch feature/one --apply "$SET6"
+same "a rule written between the proposal and --apply: the same set applies (exit 0)" 0 "$RC"
+same "...no ID twice" "" "$(LC_ALL=C sed -n 's/^- \(~~\)*\(R[0-9]*\)[ ~].*/\2/p' "$F" | sort | uniq -d)"
+has "...both rules in the record" "$(cat "$F")" "a rule another agent added meanwhile"
+has "..." "$(cat "$F")" "A rule added in s6 $MDASH why"
+
+echo "== t_decisions_and_paths_print_through_san [D9: integrity M6]"
+RLO="$(printf '\342\200\256')"
+git -C "$M" worktree add -q -b feature/four "$WORK/a/F4" main
+DEC="- Use the staging key password=hunter22 for now $ARROW session-scoped
+- Rename ${RLO}exe.txt file $ARROW session-scoped" summ "$WORK/a/F4" 2026-11-09-f1.md 2026-11-09 "a rule of four $MDASH why"
+git -C "$WORK/a/F4" add -A && at 9 -C "$WORK/a/F4" commit -qm f1
+T "$M" import-legacy --branch feature/four --decisions
+same "--decisions: exit 0" 0 "$RC"
+has "...a secret in a decision prints redacted" "$OUT" "password=[redacted]"
+hasnt "...never its value" "$OUT" "hunter22"
+hasnt "...a bidi control never prints raw" "$OUT" "$RLO"
+has "...it prints as ?" "$OUT" "Rename ?exe.txt file"
+ESC="$(printf '\033')"
+summ "$WORK/a/F4" "2026-11-10-${RLO}x.md" 2026-11-10 "a rule with an ${ESC}escape"
+git -C "$WORK/a/F4" add -A && at 9 -C "$WORK/a/F4" commit -qm f2
+T "$M" import-legacy --branch feature/four
+same "a refused line in a source whose name holds a bidi control: exit 3" 3 "$RC"
+hasnt "...the path never prints raw" "$ERR" "$RLO"
+has "...it names the file through san()" "$ERR" "2026-11-10-?x.md:"
+
+echo "== t_temporary_worktree_hooks_and_others_worktrees [D11: integrity I6]"
+git -C "$M" branch feature/five main
+git -C "$M" worktree add -q "$WORK/a/F5" feature/five
+summ "$WORK/a/F5" 2026-11-12-v1.md 2026-11-12 "A rule of feature five $MDASH why"
+git -C "$WORK/a/F5" add -A && at 9 -C "$WORK/a/F5" commit -qm v1
+git -C "$M" worktree remove "$WORK/a/F5"
+# another worktree whose directory is gone (an unmounted disk): prunable, never pruned by the tool
+git -C "$M" worktree add -q -b user/ext "$WORK/a/ext" main; rm -rf "$WORK/a/ext"
+EXTADM="$(git -C "$M" rev-parse --path-format=absolute --git-common-dir)/worktrees/ext"
+same "the fixture: the other worktree is prunable" yes "$( [ -d "$EXTADM" ] && git -C "$M" worktree list --porcelain | grep -q '^prunable' && echo yes)"
+HOOKS="$M/.git/fx-no-hooks"
+printf '#!/bin/sh\ntouch "%s"\n' "$WORK/post-checkout.ran" > "$HOOKS/post-checkout"
+printf '#!/bin/sh\ntouch "%s"\nexit 1\n' "$WORK/pre-commit.ran" > "$HOOKS/pre-commit"
+chmod +x "$HOOKS/post-checkout" "$HOOKS/pre-commit"
+TIP5="$(git -C "$M" rev-parse feature/five)"
+T "$M" import-legacy --branch feature/five; SET5="$(setid)"
+T "$M" import-legacy --branch feature/five --apply "$SET5" --commit
+same "--commit whose pre-commit hook fails: exit 1" 1 "$RC"
+has "...the repository's commit hook ran" "$( [ -e "$WORK/pre-commit.ran" ] && echo ran)" "ran"
+same "...the temporary worktree's checkout ran no hook (no post-checkout: no re-index)" no "$( [ -e "$WORK/post-checkout.ran" ] && echo yes || echo no)"
+has "...it says the record is written and uncommitted" "$ERR" "the record stays written and uncommitted"
+has "...and prints the commit command" "$ERR" "commit -m 'docs(memory): import legacy task ground rules into"
+KEPT="$(printf '%s\n' "$ERR" | sed -n 's/^sumela-wiki:   \(.*\) is the temporary worktree of feature\/five that holds it.*/\1/p')"
+same "...the temporary worktree is kept, with the record" yes "$( [ -n "$KEPT" ] && ls "$KEPT/$TASKS/"*.md > /dev/null 2>&1 && echo yes)"
+same "...the branch did not move" "$TIP5" "$(git -C "$M" rev-parse feature/five)"
+same "...the other worktree's administrative directory is still there (no prune)" yes "$( [ -d "$EXTADM" ] && echo yes)"
+rm -f "$HOOKS/pre-commit"
+printf '#!/bin/sh\nprintf "\\nHook-Ran: yes\\n" >> "$1"\n' > "$HOOKS/commit-msg"; chmod +x "$HOOKS/commit-msg"
+[ -n "$KEPT" ] && git -C "$M" worktree remove --force "$KEPT" && rmdir "$(dirname "$KEPT")"
+T "$M" import-legacy --branch feature/five --apply "$SET5" --commit
+same "--commit again, the hook fixed: exit 0" 0 "$RC"
+has "...the commit-msg hook ran on the docs(memory) commit" "$(git -C "$M" log -1 --format=%B feature/five)" "Hook-Ran: yes"
+same "...no hook ran on the temporary worktree's checkout" no "$( [ -e "$WORK/post-checkout.ran" ] && echo yes || echo no)"
+rm -f "$HOOKS/post-checkout" "$HOOKS/commit-msg"
+same "...the other worktree's administrative directory is still there" yes "$( [ -d "$EXTADM" ] && echo yes)"
+same "...no temporary worktree is left" "" "$(ls -A "$TMPDIR" | grep '^sumela-import' || true)"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_usage_errors"
