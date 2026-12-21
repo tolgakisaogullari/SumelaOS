@@ -29,7 +29,10 @@
 #      failed commit keeps it, moved (git worktree move, no hook) to <git common dir>/sumela-import/
 #      <id>, where no temporary-file cleanup reaches the only copy of the record, and names it. A
 #      later run of that branch says so; with --commit it commits the record there (the
-#      repository's hooks run) and removes the kept worktree (no hook, no prune) [I4]. There,
+#      repository's hooks run) and removes the kept worktree (no hook, no prune, never --force: one
+#      that holds other uncommitted files stays, named) [I4]. That record was confirmed and written
+#      under its own set ID, so this --commit finishes the earlier confirmed write and does not
+#      check the set ID the later --apply gives. There,
 #      --apply needs --commit (else exit 3: the record would vanish with the worktree).
 #   --decline records that the user declined a branch (the developer's state directory), so --scan
 #   and list --legacy-pending stop listing it; writes nothing else.
@@ -821,8 +824,12 @@ _wtl_apply() {
 
 # _wtl_kept: the branch's worktree is one a failed --commit kept (<git common dir>/sumela-import/<id>)
 # and it holds this record uncommitted [I4]: says so; with --commit, commits it there (the
-# repository's hooks run) and removes the kept worktree (no hook, no repository-wide prune), returning
-# 0 (done); without, prints the command that commits it and returns 1 (go on)
+# repository's hooks run) and removes the kept worktree (no hook, no repository-wide prune; never
+# with --force: a worktree holding other uncommitted files stays where it is, named, and only the
+# clean-up is skipped), returning 0 (done); without, prints the command that commits it and returns
+# 1 (go on). The kept record was confirmed and written under its own set ID (the --apply that
+# failed to commit it), so --commit here finishes that earlier confirmed write: the set ID the
+# later --apply gives is not checked against it.
 _wtl_kept() {
   local cd rel kept
   [ -n "$WTL_WT" ] || return 1
@@ -842,8 +849,8 @@ _wtl_kept() {
     internal_error "the docs(memory) commit failed; the record is written, uncommitted (above)"
   fi
   echo "committed on $(_wt_san_str "$WTL_BRANCH"): docs(memory): import legacy task ground rules into $WTL_KEY"
-  if ! wiki_git worktree remove --force -- "$kept" > /dev/null 2>&1; then
-    wiki_err "notice: the kept worktree $(_wt_q "$kept") could not be removed (git worktree remove); remove it by hand"
+  if ! wiki_git worktree remove -- "$kept" > /dev/null 2>&1; then
+    wiki_err "notice: the kept worktree $(_wt_q "$kept") stays where it is: it holds other uncommitted files, which git worktree remove keeps (check them, then: git worktree remove $(_wt_q "$kept"))"
   fi
   rmdir -- "$cd/sumela-import" 2>/dev/null
   return 0
