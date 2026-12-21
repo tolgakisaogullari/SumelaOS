@@ -207,7 +207,7 @@ function Get-WtFields([string[]]$Lines, [string]$Cur) {
         if (($ln -eq 1) -and ($s -ceq '---')) { $fm = $true; continue }
         if ($fm) {
             if ($s -ceq '---') { $fm = $false; continue }
-            $i = $s.IndexOf(':')
+            $i = $s.IndexOf([char]':')
             if ($i -ge 0) { $k = $s.Substring(0, $i); $v = $s.Substring($i + 1).TrimStart(' ', [char]9) } else { $k = $s; $v = '' }
             $v = $v.TrimEnd(' ', [char]9)
             if (-not $seen.Add($k)) { continue }
@@ -410,7 +410,7 @@ function Get-WtCreated([string[]]$Lines) {
         $s = $Lines[$i]
         if (($i -eq 0) -and ($s -ceq '---')) { $fm = $true; continue }
         if ((-not $fm) -or ($s -ceq '---')) { break }
-        $j = $s.IndexOf(':')
+        $j = $s.IndexOf([char]':')
         if ($j -ge 0) { $k = $s.Substring(0, $j) } else { $k = $s }
         if (-not $seen.Add($k)) { continue }
         if ($k -ceq 'created') {
@@ -714,7 +714,7 @@ function Get-WtTierPick($List) {
     }
     # a tip's committer time or a file's mtime ahead of the clock counts as now [R1-19 review 5: R1-19b]
     $nowE = [long][Math]::Floor(([DateTime]::UtcNow.Ticks - 621355968000000000) / 10000000.0)
-    $best = -1; $bt = 0; $bd = ''; $bx = [long]0
+    $best = -1; $bt = 0; $bd = ''; $bx = [long]0; $bw = ''
     for ($i = 0; $i -lt $List.Count; $i++) {
         $c = $List[$i]; $w = [string]$c.Where
         $u = [string]$c.Rank; $d = $u.Substring(0, [Math]::Min(10, $u.Length))
@@ -725,7 +725,10 @@ function Get-WtTierPick($List) {
         }
         if ($x -gt $nowE) { $x = $nowE }
         $dc = [string]::CompareOrdinal($d, $bd)
-        if (($best -lt 0) -or ($t -lt $bt) -or (($t -eq $bt) -and (($dc -gt 0) -or (($dc -eq 0) -and ($x -gt $bx))))) { $best = $i; $bt = $t; $bd = $d; $bx = $x }
+        # a tie between refs after the cap: the smaller full refname, never git's order [R1-19b D12]
+        $wc = [string]::CompareOrdinal($w, $bw)
+        $tie = ($x -eq $bx) -and ($t -ge 2) -and ($wc -lt 0)
+        if (($best -lt 0) -or ($t -lt $bt) -or (($t -eq $bt) -and (($dc -gt 0) -or (($dc -eq 0) -and (($x -gt $bx) -or $tie))))) { $best = $i; $bt = $t; $bd = $d; $bx = $x; $bw = $w }
     }
     return @($best, $bt)
 }
@@ -1101,7 +1104,7 @@ function Get-WtShowText([string[]]$Lines, [string]$Mode, [string]$Key, [string]$
         if (($ln -eq 1) -and ($s -ceq '---')) { $fm = $true; continue }
         if ($fm) {
             if ($s -ceq '---') { $fm = $false; continue }
-            $i = $s.IndexOf(':')
+            $i = $s.IndexOf([char]':')
             if ($i -ge 0) { $k = $s.Substring(0, $i); $v = $s.Substring($i + 1).TrimStart(' ', [char]9) } else { $k = $s; $v = '' }
             $v = $v.TrimEnd(' ', [char]9)
             if (-not $f.ContainsKey($k)) { $f[$k] = $v }
@@ -1339,7 +1342,7 @@ function Get-WtListSources([string[]]$Cands) {
             foreach ($q in $ord) {
                 if (-not $q.StartsWith($pre, $script:WikiOrd)) { continue }
                 $nm = $q.Substring($pre.Length)
-                if ($nm.IndexOf('/') -ge 0) { continue }
+                if ($nm.IndexOf([char]'/') -ge 0) { continue }
                 if ($hb.ContainsKey($q) -and -not $odd.Contains($q)) {
                     if ((($hm[$q] -ceq '100644') -or ($hm[$q] -ceq '100755')) -and $done.Add($nm + [char]28 + $hb[$q])) { $rows.Add([pscustomobject]@{ Name = $nm; Blob = $hb[$q]; File = ''; Where = ('worktree ' + $wt) }); $need.Add($hb[$q]) }
                 } else {
@@ -1378,7 +1381,7 @@ function Get-WtListSources([string[]]$Cands) {
                 $q = $l.Substring($tab + 1)
                 if (-not $q.StartsWith($pre, $script:WikiOrd)) { continue }
                 $nm = $q.Substring($pre.Length)
-                if ($nm.IndexOf('/') -ge 0) { continue }
+                if ($nm.IndexOf([char]'/') -ge 0) { continue }
                 $m = $l.Substring(0, $tab).Split(' ')
                 if (-not (($m[1] -ceq '100644') -or ($m[1] -ceq '100755'))) { continue }
                 if (-not $byTree.ContainsKey($t)) { $byTree[$t] = New-Object System.Collections.Generic.List[object] }

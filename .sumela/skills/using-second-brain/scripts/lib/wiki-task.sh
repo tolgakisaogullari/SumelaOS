@@ -289,7 +289,7 @@
 #       marker names the --skip that shows the rest. Nothing when there is none.
 #       --legacy-pending is lib/wiki-task-legacy.sh's (R1-19b: wiki_task_legacy_pending).
 #   merge --task <key> --from <where> | merge --resolve [--task <key>] | merge --repair <key>
-#   verify-merge <rev-range> | <rev>...        compact <key>
+#   verify-merge [--unrepaired] <rev-range> | <rev>...        compact <key>
 #       lib/wiki-task-merge.sh (wiki_task_merge_main <command> <args>), whose header is their
 #       contract (R1-19b): one merge of two copies of a task, checked by merge_postcheck before
 #       anything is written; --from takes <where> exactly as show --copies prints it.
@@ -351,9 +351,11 @@
 # under it; removed only if unchanged); a .break whose holder is stale, or that has had no owner
 # for 2 s of waiting, is removed with a notice. Each write reads the record once, refuses a record
 # holding a NUL byte (exit 1, naming the line) or a link anywhere on its path, from the install
-# root over the wiki directory (itself included) to the record (exit 3), builds the new text,
-# checks that every line of the record as read is still there bar the one it replaces (else exit
-# 1), writes it to an exclusive temporary file beside the record (LF) and checks its lines, then,
+# root over the wiki directory (itself included) to the record (exit 3), or one git left
+# conflicted (conflict markers, or unmerged index entries: exit 3, naming task merge --resolve;
+# R1-19b), builds the new text, checks that every line of the record as read is still there
+# bar the one it replaces (else exit 1), writes it to an exclusive temporary file beside the
+# record (LF) and checks its lines, then,
 # right before the rename, that the record still holds what was read and the lock is still this
 # run's (else exit 1, the temporary file removed), renames it over the record and reads the new
 # lines back [R1-19 review 2]. A write to a done or abandoned record reopens it
@@ -384,7 +386,7 @@ WT_BOOT="" WT_BREAK_EMPTY=0 WT_FILE_TOP="" WT_SCOPE_KEY="" WT_CP_REFS="" WT_AD="
 WT_VIEW_COPIES="" WT_VIEW_FILE="" WT_VIEW_LOCAL=false WT_PARENTS="" WT_OTHER_ROWS="" WT_CARRIED=""
 WT_VIEW_PICK="" WT_VIEW_TARGET="" WT_VIEW_TIER=0 WT_VIEW_LABEL="" WT_VIEW_DIFFN=0 WT_VIEW_DIFFERS=0 WT_PICKED="" WT_STAT=""
 WT_SRC="" WT_SRCT4="" WT_SRCPICK="" WT_SRCDIFF="" WT_DIFFON="" WT_DIFFAT=""
-AD_X="" AD_AW="" AD_AI="" AD_AL="" AD_SW="" AD_SI="" AD_SL="" AD_SO="" AD_SY=""
+AD_X="" AD_XI="" AD_AW="" AD_AI="" AD_AL="" AD_SW="" AD_SI="" AD_SL="" AD_SO="" AD_SY=""
 WT_MARK="$(printf '\001')"     # marks an argument given after "--": text, never an option
 
 _wt_usage="task takes: new attach rule lift confirm decide supersede home question resolve note prune continue session set show list close merge verify-merge compact import-legacy; lib/wiki-task.sh documents them (merge, verify-merge and compact: lib/wiki-task-merge.sh; import-legacy: lib/wiki-task-legacy.sh)"
@@ -596,6 +598,8 @@ function one(n,   s, ln, fm, sec, k, v, b, d, i, seen) {
   }
   ti = u8fix(ti); br = u8fix(br)
   gsub(/\t/, " ", ti); gsub(/\t/, " ", br)
+  # a tab in a value never shifts a column: \001, which san() prints as ? (as the twin) [R1-19b D12]
+  gsub(/\t/, "\001", key); gsub(/\t/, "\001", stv); gsub(/\t/, "\001", own)
   return (key == "" ? "-" : key) "\t" (stv == "" ? "-" : stv) "\t" (own == "" ? "-" : own) "\t" (br == "" ? "-" : br) "\t" (up == "" ? "-" : up) "\t" hasb "\t" nb "\t" ti "\t" (fut == "" ? "-" : fut) "\t" (up == "" ? "-" : (nowc != "" && up > nowc) ? nowc : up)
 }
 BEGIN {
@@ -830,7 +834,8 @@ function fmval(c, key,   i, s, fm, k, v, sn) {
     k = s; sub(/:.*$/, "", k); if (k in sn) continue; sn[k] = 1
     if (k == key) { v = s; if (index(v, ":")) sub(/^[^:]*:[ \t]*/, "", v); else v = ""; sub(/[ \t]+$/, "", v); return v } }
   return "" }
-function why(s,   p) { p = lasttilde(s); return p ? substr(s, p + 7) : "" }
+function why(s,   p) { if (s ~ /^- ~~[RDQN][0-9]+~~/) { p = s; sub(/^- ~~[RDQN][0-9]+~~ *(\342\206\222 *)?/, "", p); return "compacted into " p }
+  p = lasttilde(s); return p ? substr(s, p + 7) : "" }
 function where(c) { return san(u8fix(label(c))) }
 function conflict(id,   c, q, ni, i, f, x) { ni = 0; x = ""
   for (c = 1; c <= nc; c++) { if (!SAME[c] || !((c, id) in NCL)) continue
@@ -838,7 +843,7 @@ function conflict(id,   c, q, ni, i, f, x) { ni = 0; x = ""
       f = 0; for (i = 1; i <= ni; i++) if (ID_[i] == CI[c, id, q]) f = 1
       if (!f) { ID_[++ni] = CI[c, id, q]; x = x (x == "" ? "" : "; ") where(c) ": " quote(CT[c, id, q]) } } }
   split("", ID_)
-  if (ni > 1) { print "X\t" x; return 1 }
+  if (ni > 1) { print "X\t" id "\t" x; return 1 }
   return 0 }
 function notab(s) { gsub(/\t/, "\001", s); return s }
 function aline(c, id, k) { print "A\t" where(c) "\t" id "\t" notab(rep(k, LT[c, id])) }
@@ -1252,7 +1257,8 @@ _wt_tier_pick() {
     $1 == "C" { n = $2; d = $4
       if (kind[n] == "worktree") { t = 1; x = mt[wh[n]] + 0 }
       else { t = (wh[n] in base) ? 2 : (wh[n] in mg) ? 3 : 4; x = tm[wh[n]] + 0 }
-      if (best == "" || t < bt || (t == bt && (d > bd || (d == bd && x > bx)))) { best = n; bt = t; bd = d; bx = x } }
+      # a tie between refs after the cap: the smaller full refname, never git'"'"'s order [R1-19b D12]
+      if (best == "" || t < bt || (t == bt && (d > bd || (d == bd && (x > bx || (x == bx && t >= 2 && (wh[n] "") < (bw ""))))))) { best = n; bt = t; bd = d; bx = x; bw = wh[n] } }
     END { print best "\t" bt }' "$RT/v.mtime" "$RT/v.src" "$RT/v.pick")" || internal_error "choosing the copy failed"
 }
 
@@ -1307,16 +1313,16 @@ _wt_adopt_lookup() {
   done
 }
 
-# _wt_ad_parse: WT_AD's lines into AD_X (the copies give the ID different texts), AD_AW, AD_AI,
+# _wt_ad_parse: WT_AD's lines into AD_X and AD_XI (the copies give the ID AD_XI different texts), AD_AW, AD_AI,
 # AD_AL (where, ID and line of the first copy that holds it in force) and AD_SW, AD_SI, AD_SL, AD_SO,
 # AD_SY (where, ID, line, that copy's owner_key and the strike's why, for the first copy that holds
 # it struck)
 _wt_ad_parse() {
   local l r
-  AD_X="" AD_AW="" AD_AI="" AD_AL="" AD_SW="" AD_SI="" AD_SL="" AD_SO="" AD_SY=""
+  AD_X="" AD_XI="" AD_AW="" AD_AI="" AD_AL="" AD_SW="" AD_SI="" AD_SL="" AD_SO="" AD_SY=""
   while IFS= read -r l; do
     case "$l" in
-      X"$WIKI_TAB"*) AD_X="${l#X"$WIKI_TAB"}" ;;
+      X"$WIKI_TAB"*) r="${l#X"$WIKI_TAB"}"; AD_XI="${r%%"$WIKI_TAB"*}"; AD_X="${r#*"$WIKI_TAB"}" ;;
       A"$WIKI_TAB"*) r="${l#A"$WIKI_TAB"}"; AD_AW="${r%%"$WIKI_TAB"*}"; r="${r#*"$WIKI_TAB"}"; AD_AI="${r%%"$WIKI_TAB"*}"; AD_AL="${r#*"$WIKI_TAB"}" ;;
       S"$WIKI_TAB"*) r="${l#S"$WIKI_TAB"}"; AD_SW="${r%%"$WIKI_TAB"*}"; r="${r#*"$WIKI_TAB"}"; AD_SI="${r%%"$WIKI_TAB"*}"; r="${r#*"$WIKI_TAB"}"
                      AD_SL="${r%%"$WIKI_TAB"*}"; r="${r#*"$WIKI_TAB"}"; AD_SO="${r%%"$WIKI_TAB"*}"; AD_SY="${r#*"$WIKI_TAB"}" ;;
@@ -1723,9 +1729,11 @@ _wt_lock_break() {
   fi
   return 1
 }
-_wt_lock() {  # <key>: the key's lock (header); exit 3 after 5 s. Every pass that does not take the
-  # lock or break a stale one sleeps and counts toward the 5 s [R1-19 review 2].
-  local key="$1" lock o waited=0 empty=0 races=0 nonce held
+_wt_lock() {  # <key> [<subject>]: the key's lock (header); exit 3 after 5 s. Every pass that does not
+  # take the lock or break a stale one sleeps and counts toward the 5 s [R1-19 review 2]. <subject>
+  # opens the refusal (default "task: record <key>"), for another module that locks a key [R1-19b].
+  local key="$1" subj="${2:-}" lock o waited=0 empty=0 races=0 nonce held
+  [ -n "$subj" ] || subj="task: record $key"
   _wt_lock_dir
   lock="$WT_LOCKS/$key.lock"
   nonce="$$-$RANDOM$RANDOM-$(date +%s)"
@@ -1751,7 +1759,7 @@ _wt_lock() {  # <key>: the key's lock (header); exit 3 after 5 s. Every pass tha
     if [ "$waited" -ge 50 ]; then          # tenths of a second slept: 5 s
       held=""
       [ -d "$lock.break" ] && held="; $(wiki_safe "$lock.break") is held too ($(wiki_safe "$(_wt_owner "$lock.break")"))"
-      refuse "task: record $key is locked by another task write ($(wiki_safe "$lock"): $(wiki_safe "${o:-no owner yet}")$held); waited 5 s, nothing was written. If no task command is running, remove it: rm -r $(_wt_q "$lock")$( [ -d "$lock.break" ] && printf ' %s' "$(_wt_q "$lock.break")")"
+      refuse "$subj is locked by another task write ($(wiki_safe "$lock"): $(wiki_safe "${o:-no owner yet}")$held); waited 5 s, nothing was written. If no task command is running, remove it: rm -r $(_wt_q "$lock")$( [ -d "$lock.break" ] && printf ' %s' "$(_wt_q "$lock.break")")"
     fi
     if sleep 0.1 2>/dev/null; then waited=$((waited + 1)); else sleep 1; waited=$((waited + 10)); fi
   done
@@ -1936,8 +1944,9 @@ _wt_next_id() {  # sets WT_NEXT
 
 # _wt_begin_write: under the key's lock: reads WT_FILE once into $RT/w.raw (the bytes, for the
 # compare-and-swap and the loss guard) and $RT/w.0 (its text, CRs dropped); refuses a link on its
-# path (3), a NUL byte (1, naming the line) and a repeated frontmatter key (3), but in a file git
-# left conflicted (WTM_CONFLICTED set: task merge --resolve replaces it whole, from the stages).
+# path (3), a NUL byte (1, naming the line), a repeated frontmatter key (3) and a record git left
+# conflicted (conflict markers, or unmerged index entries: 3, naming task merge --resolve), but
+# when WTM_CONFLICTED is set (task merge --resolve replaces it whole, from the stages) [R1-19b D6].
 _wt_begin_write() {
   local n
   wiki_rt
@@ -1956,6 +1965,12 @@ _wt_begin_write() {
     END { print d }' < "$RT/w.raw")"
   [ -z "$n" ] || [ -n "${WTM_CONFLICTED:-}" ] || refuse "task: the frontmatter of $(wiki_safe "$(_wt_rel "$WT_KEY")") holds $(wiki_safe "$n") more than once; which one counts is unclear, so nothing was written. Keep one of each by hand."
   strip_cr "$RT/w.raw" > "$RT/w.0" || internal_error "cannot read $(wiki_safe "$WT_FILE")"
+  [ -z "${WTM_CONFLICTED:-}" ] || return 0
+  n="$(LC_ALL=C awk '/^(<<<<<<<|>>>>>>>)( |$)/ { print NR; exit }' "$RT/w.0")"
+  if [ -n "$n" ]; then n="conflict markers, line $n"
+  elif [ -n "$WIKI_TOP_REL" ] && [ -n "$(wiki_git ls-files -u -- "$WT_FILE" 2>/dev/null)" ]; then n="unmerged in git's index"
+  fi
+  [ -z "$n" ] || refuse "task: $(wiki_safe "$(_wt_rel "$WT_KEY")") is in conflict ($n); a write now would keep the conflict. Resolve it first: task merge --resolve --task $WT_KEY (or finish the file by hand and git add it). Nothing was written."
 }
 _wt_step() {  # <transform> <args>...: $RT/w.<n> -> $RT/w.<n+1>
   local fn="$1" a="$RT/w.$WT_STEP" b
@@ -2172,7 +2187,7 @@ _wt_add_locked() {
     # own ID [R1-19 review 2]; struck in any copy of R-2's scope, it comes back only on the user's
     # word: --reinstate records it anew [R1-19 review 3]
     _wt_adopt_lookup "$L" "$text"; _wt_ad_parse
-    _wt_ad_conflict "$cmd" "this text is $AD_AI elsewhere"
+    _wt_ad_conflict "$cmd" "this text is ${AD_AI:-$AD_XI} elsewhere"
     if [ -n "$AD_SI" ]; then
       if [ "$reinstate" = false ]; then
         case "$L" in
