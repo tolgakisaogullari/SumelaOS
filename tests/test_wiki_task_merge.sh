@@ -44,6 +44,8 @@
 # and fix round 3: hand lines with a backlink or under a retired ID refused (I3); the home line
 #   names the side (M1); a move back a host UI dropped is reported and restored, one line (M2, M4);
 #   the timed checks take the best of 3 runs (T)
+# and fix round 5: t_resolve_add_add_key_taken_meanwhile_writes_nothing (every key --resolve writes,
+#   an add/add's new key too, is locked in key order before its first write)
 # Every case builds its own throwaway repositories under one temporary directory.
 #
 # Run from anywhere:  bash tests/test_wiki_task_merge.sh
@@ -370,6 +372,53 @@ same "...both staged" "" "$(git -C "$AM" ls-files -u)"
 git -C "$AM" commit -qm "Merge two" > /dev/null 2>&1
 T "$AM" verify-merge HEAD
 same "verify-merge follows the add/add to the saved record: nothing lost" "" "$OUT"
+
+echo "== t_resolve_add_add_key_taken_meanwhile_writes_nothing [round 5]"
+# another write takes theirs' new key between --resolve's checks and its writes: --resolve has
+# chosen it, waits for its lock (taken in key order, after ours), finds it taken under that lock
+# and exits 3 with nothing written; run again, it chooses another key
+mkfx "$WORK/ar" || { echo "FAIL: building a fixture"; exit 1; }
+RM="$WORK/ar/main"
+git -C "$RM" worktree add -q -b task/one "$WORK/ar/O" main
+git -C "$RM" worktree add -q -b task/two "$WORK/ar/W" main
+mkdir -p "$WORK/ar/O/$TASKS" "$WORK/ar/W/$TASKS"
+for x in O W; do
+  { printf -- '---\ntype: task\ntask: 2026-02-01-same-key\ntitle: Same key\nowner: Dev %s\nowner_key: dev-%s\nstatus: active\ncreated: 2026-02-01T0%s:00:00Z\nspec: -\nplan: -\n---\n\n# Task %s Same key\n\n## Task Ground Rules\n- R1 %s 2026-02-01 %s user %s rule of %s\n\n## Task Decisions\n\n## Open Questions\n\n## Agent Notes\n\n## Continue Point\n\n## Sessions\n\n## Close-out\n' "$x" "$( [ $x = O ] && echo one || echo two)" "$( [ $x = O ] && echo 1 || echo 2)" "$MDASH" "$DOT" "$DOT" "$DOT" "$x"; } > "$WORK/ar/$x/$TASKS/2026-02-01-same-key.md"
+  commitall "$WORK/ar/$x" "docs(memory): new"
+done
+git -C "$RM" merge -q --no-ff -m "Merge one" task/one > /dev/null 2>&1
+git -C "$RM" merge -q --no-ff -m "Merge two" task/two > /dev/null 2>&1
+RNK=2026-02-01-same-key-dev-two
+RLOCKS="$(git -C "$RM" rev-parse --path-format=absolute --git-common-dir)/sumela-locks"
+RBEFORE="$(cat "$(recf "$RM" 2026-02-01-same-key)")"
+taker() {  # holds the new key's lock until --resolve holds ours, then writes that key's record
+  local n=0
+  _wt_lock "$RNK" || exit 1
+  : > "$WORK/ar.ready"
+  while [ ! -d "$RLOCKS/2026-02-01-same-key.lock" ] && [ $n -lt 200 ]; do sleep 0.1; n=$((n + 1)); done
+  printf -- '---\ntype: task\ntask: %s\ntitle: Taken meanwhile\nowner: Dev three\nowner_key: dev-three\nstatus: active\ncreated: 2026-02-03T00:00:00Z\nspec: -\nplan: -\n---\n\n# Task %s Taken meanwhile\n\n## Task Ground Rules\n\n## Close-out\n' "$RNK" "$MDASH" > "$WIKI_DIR/_tasks/$RNK.md"
+  _wt_unlock
+}
+rm -f "$WORK/ar.ready"
+lib "$RM" taker > "$WORK/ar.taker" 2>&1 &
+RTP=$!
+n=0; while [ ! -e "$WORK/ar.ready" ] && [ $n -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+T "$RM" merge --resolve
+wait "$RTP"
+same "theirs' new key taken between the checks and the writes: exit 3" 3 "$RC"
+has "...the message names the key and says nothing was written" "$ERR" "$RNK, the key chosen for the other task in $TASKS/2026-02-01-same-key.md (theirs: its created differs), was taken by another write while --resolve ran; nothing was written. Run it again"
+same "...ours was not written: the conflicted file is as it was" "$RBEFORE" "$(cat "$(recf "$RM" 2026-02-01-same-key)")"
+same "...nothing staged: the record is still unmerged in git's index" 2 "$(git -C "$RM" ls-files -u -- "$TASKS/2026-02-01-same-key.md" | wc -l | tr -d ' ')"
+has "...the key holds the other write's record, untouched" "$(cat "$(recf "$RM" "$RNK")")" "title: Taken meanwhile"
+same "...no other key written" "" "$(ls "$RM/$TASKS" | grep -v -e '^2026-02-01-same-key\.md$' -e "^$RNK\\.md\$")"
+same "...every lock let go" "" "$(ls -A "$RLOCKS" 2>/dev/null)"
+T "$RM" merge --resolve
+same "run again: exit 0" 0 "$RC"
+has "...theirs takes the next free key" "$OUT" "theirs is $TASKS/2026-02-01-same-key-2.md (task: 2026-02-01-same-key-2); both staged"
+has "...ours stays" "$(cat "$(recf "$RM" 2026-02-01-same-key)")" "rule of O"
+has "...theirs, whole" "$(cat "$(recf "$RM" 2026-02-01-same-key-2)")" "rule of W"
+same "...the other write's record untouched" "Taken meanwhile" "$(sed -n 's/^title: //p' "$(recf "$RM" "$RNK")")"
+same "...every lock let go" "" "$(ls -A "$RLOCKS" 2>/dev/null)"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_merge_from_works_as_r1_19_prints_it"
