@@ -20,41 +20,53 @@
 #                    Notes N): each entry line is read as R1-19's parse() reads it. Its identity
 #                    is its letter, its date and its text: the ID, a strike and its suffix, <by>,
 #                    a decision's trailing " → <home>" and a " (renumbered from <ID> on <date>)"
-#                    suffix aside; a stub's identity is its archived line's. Every line of one
-#                    identity, under any ID, on either side, is ONE entry [D1], written once as
-#                    R1-19's per-field representative: struck when any line is struck or stubbed
-#                    (a strike only ever adds), the user's when any line is, the most promoted home
-#                    (AD-<n> > AD declined > AD candidate > wiki candidate > IMP > session > task).
-#                    Two different strike texts: the first in byte order is the strike, every
-#                    other one a Close-out line "- <UTC> · also struck · <ID>: <strike text>"
-#                    (named in the output) [D3].
+#                    suffix aside; a stub's identity is its archived line's. Each copy's lines
+#                    are ROWS, one per (ID, identity) [F1]: two IDs one copy holds apart are two
+#                    entries (R1-19 made them so: a rule lifted, then reinstated the same day,
+#                    shares the struck one's identity), but for two rows of one identity both in
+#                    force (R1-19 never writes that: an entry in force is never restated), which
+#                    are one row under the lower ID. A row of one copy pairs with the other copy's
+#                    row of the same ID and identity; rows still unpaired pair with the other
+#                    copy's rows of their identity under other IDs, in ID order (a renumbering, an
+#                    ID another clone took): one entry [D1]. An entry is written once, as R1-19's
+#                    per-field representative: struck when any of its lines is struck or stubbed
+#                    (a strike only ever adds: no lifted rule comes back), the user's when any
+#                    line is. Its home [F2]: the side that changed it since the common base (both
+#                    changed: the more promoted; no base: the more promoted, named); R1-19's task
+#                    home may move a home back (AD declined), which a merge keeps. Two different
+#                    strike texts: the first in byte order is the strike, every other one a
+#                    Close-out line "- <UTC> · also struck · <ID>: <strike text>" (named) [D3].
 #                    Its ID: a compacted stub's (never renumbered: its archive names it); else the
 #                    highest ID a renumbering gave it; else its lowest ID. An entry first takes an
-#                    ID no other entry wants (so an identity held under another ID elsewhere joins
-#                    that one and displaces nothing); an ID two entries want: stubs first, then
-#                    renumbered ones, then the newer copy's; an identity left without an ID (one
-#                    ID carried two identities, and it is held under no other) is renumbered to
+#                    ID no other entry wants; an ID two entries want goes to stubs first, then to
+#                    renumbered ones, then to the entry of the earliest date (its allocation),
+#                    then of the smaller identity; an entry left without an ID is renumbered to
 #                    the next free ID of its letter (above the highest ID of every copy of the
-#                    task: R1-19's R-6 scope, stubs and the archives included) with " (renumbered
-#                    from <ID> on <date>)" at the end of its text (inside the strike), and one
-#                    Close-out line "- <UTC> · renumbered · <ID>→<new>" per renumbering (R1-21
-#                    shows it). A strike text naming a renumbered ID ("superseded by D2") is not
+#                    task: R1-19's R-6 scope, stubs, the archives and the Close-out lines below
+#                    included) with " (renumbered from <ID> on <date>)" at the end of its text
+#                    (inside the strike), and one Close-out line "- <UTC> · renumbered ·
+#                    <ID>→<new>" per renumbering (R1-21 shows it). An ID an entry leaves behind
+#                    (one entry under two IDs, now one) gets the same Close-out line, "R5→R3" [N6],
+#                    and the output names it; R1-19's next ID never hands out an ID such a line
+#                    names. A strike text naming a renumbered ID ("superseded by D2") is not
 #                    rewritten (a documented limit). Entries are written in ID order.
 #     Stubs          "- ~~R7~~ → archive/tasks/<key>-<n>.md" (task compact): struck, its ID
 #                    reserved, its identity the archived line's (archive/tasks/<key>-<n>.md of
 #                    this checkout, or of the other copy's worktree or tree). A full line of that
-#                    identity, struck or not, joins the stub: it is never written again (no
+#                    identity, struck or not, pairs with the stub: it is never written again (no
 #                    resurrection). One stub per ID: the lowest archive number when two copies
 #                    stubbed it into different archives (both files are kept) [D2]. The other
 #                    copy's stub whose archive cannot be read, while a full line holds that ID:
 #                    the full line is kept (named in the output); this checkout's own such stub:
 #                    exit 3, nothing written (whether they are one entry cannot be told). Two
-#                    different archived entries stubbed under one ID: exit 3.
+#                    different archived entries stubbed under one ID, or one archive name holding
+#                    different entries under a stub's ID in the two copies [N3]: exit 3.
 #     Frontmatter    every key either copy has, in the order of the copy with more keys; task:
 #                    always this checkout's (never the other copy's) [D8]; created: the earlier.
-#                    A value that differs: with a common base (--resolve's stage :1:) the side
-#                    that changed it; else the newer copy's (a tie: the greater value); the output
-#                    names each. A copy with a key twice: exit 3.
+#                    A value that differs: with a common base (--resolve's stage :1:, --from's
+#                    merge base) the side that changed it; else the newer copy's (a tie: the
+#                    greater value); --repair: this checkout's [N4]. The output names each. A copy
+#                    with a key twice: exit 3.
 #     Continue Point one "### <branch>" block per branch of either copy, sorted by branch. Each
 #                    side's line of a block is its newest stamped "- " line; the newest of the two
 #                    (a tie: the greater text) is the block's line and the older one goes (the
@@ -62,17 +74,19 @@
 #                    a second line) stays, after it [D3].
 #     Sessions and Close-out: every line of either copy, sorted by date (stamp), then by text; a
 #                    Sessions line this checkout's archive holds (task compact moved it) is not
-#                    written again [D10].
+#                    written again [D10]. Two exactly equal lines in one copy are one (R1-19 never
+#                    writes the same Sessions or Close-out line twice).
 #     Every other line (the title, prose, a section the template lacks): each region's lines in
 #                    the order of the copy with more of them, then the other copy's lines it
 #                    lacks, exact text. Sections in the template's order, then the others.
 #   merge_postcheck <a> <b> <merged> [<archive lines>] then checks, from the files alone, that the
-#   merged text holds every heading of a and b; every identity (a stub through its archive); no
-#   struck identity in force; no user's entry as the agent's; no home less promoted; every strike
-#   text (as a strike or an "also struck" line); every Continue Point line but a replaced older
-#   block line; every other non-blank line; every frontmatter key, task: a's, created the
-#   earlier, each value one copy's, no key twice; one line in force per identity; a Close-out line
-#   per new renumbering. A failure writes nothing and exits 1: "task merge would lose lines:" and
+#   merged text holds every heading of a and b; every row of a and of b, paired as above with a
+#   row of the merged text (a stub through its archive), whose strike it keeps, whose user's
+#   confirmation it keeps, whose home it does not demote (but to the other copy's, when there was
+#   a base), and whose strike texts it keeps (as a strike or an "also struck" line); every
+#   Continue Point line but a replaced older block line; every other non-blank line; every
+#   frontmatter key, task: a's, created the earlier, each value one copy's, no key twice; no
+#   identity in force under two IDs; a Close-out line per new renumbering. A failure writes nothing and exits 1: "task merge would lose lines:" and
 #   each line (san()). A merge whose text holds the same lines as this checkout's copy, section by
 #   section, writes nothing ("nothing to merge"): a record R1-19 wrote is a fixed point. entry_core
 #   prints each entry's identity ("<letter><TAB><date> · <text><TAB><ID>"; a stub:
@@ -93,9 +107,11 @@
 #   merge --task <key> --from <where>
 #       Merges the copy named <where> (exactly as `task show --task <key> --copies` prints it; a
 #       name of an unmerged ref outside that listing is found too) into this checkout's copy,
-#       under the key's lock (R1-19's _wt_lock, _wt_begin_write, _wt_finish). An archive file a
-#       stub taken from <where> names comes into this checkout's archive/tasks/ with it (a file of
-#       that name already here gets the lines it lacks) [D10]. Prints what came in, what was
+#       under the key's lock (R1-19's _wt_lock, _wt_begin_write, _wt_finish), against the copy at
+#       the merge base of HEAD and <where>'s commit as the common base [F2]. An archive file a
+#       stub taken from <where> names comes into this checkout's archive/tasks/ with it [D10]:
+#       only the entry lines the merged stubs name, with the frontmatter and the headings they
+#       need (a file of that name already here gets those it lacks) [N3]. Prints what came in, what was
 #       renumbered, and the memory commit (the record and those archives); commits nothing. This
 #       checkout's copy itself, or a copy that adds nothing: "nothing to merge" (exit 0). No copy
 #       here: exit 3 (task attach brings one). <where> holding another task (its created
@@ -106,31 +122,38 @@
 #       (or the one named), merges stages :2: and :3: as above (:1: the common base), writes the
 #       result over the conflicted file under the key's lock and stages it (git add). Every check
 #       runs before the first write, for every record and archive: exit 3 means nothing was
-#       written [D6]. Refused: a record or archive deleted on one side; a conflicted file holding
-#       a line in neither stage that is not a well-formed entry line in its section (finish such
-#       a file by hand: remove the conflict markers, keep the lines, git add). Entry lines in
-#       neither stage (written by hand into the conflicted file) are merged as a third side,
-#       after the text checks. Add/add of two tasks (created differs): ours stays, theirs is
+#       written [D6]. Refused: a record or archive deleted on one side; a line written by hand
+#       into the conflicted file (in neither stage) that is not a new entry [N1]: not a
+#       well-formed entry line in its own section, a stub, a line R1-19's input rules refuse,
+#       one whose identity or text the stages or the archives hold (a struck one: the refusal
+#       names task rule "<text>" --reinstate; a strike, a confirmation or a home changed by hand:
+#       task lift, task confirm, task home), or one under an ID another entry holds. The message
+#       names the line's number in the conflicted file. A new entry written by hand is merged as
+#       a third side and listed in the output (a rule with a loosening word: W24, as task rule
+#       prints it). Add/add of two tasks (created differs): ours stays, theirs is
 #       written as <key>-<owner_key>.md (as above), both staged. A conflicted archive file
 #       (archive/tasks/<key>-<n>.md, two compactions) is resolved to the union of its two
 #       stages. It commits nothing: git merge --continue (or git commit) is the user's.
 #   merge --repair <key>
 #       Joins into this checkout's copy, newest first, the parents' copies of every merge in
 #       HEAD's history that verify-merge reports for <key> and that this copy has not repaired
-#       yet (a loss this copy still lacks) [D5]; then dedupes it (one line per identity;
-#       different entries under one ID renumbered). Writes the working tree, for a docs(memory)
-#       commit (printed, never run). Every reported loss held already and no ID twice: "nothing
-#       to repair" (exit 0). A parent holding another task under the key (created differs) is
-#       skipped, and named.
+#       yet (a loss this copy still lacks) [D5], each against that merge's own copy as the base:
+#       what this checkout changed since (a home, any frontmatter value) stands [N4, F2]; then
+#       dedupes it (one row per identity in force; different entries under one ID renumbered).
+#       The output names every home change and every ID that leaves the record. Writes the
+#       working tree, for a docs(memory) commit (printed, never run). Every reported loss held
+#       already and no ID twice: "nothing to repair" (exit 0). A parent holding another task
+#       under the key (created differs) is skipped, and named.
 #   verify-merge [--unrepaired] <rev-range> | <rev>...
 #       A range (an argument holding "..") checks every merge commit in it; bare revisions check
 #       those commits only (post-commit's HEAD). For each merge that touched a record under
-#       _tasks/, against each parent's copy [D4]: an entry (R, D, Q or N) is lost when the merge's
-#       copy holds its identity under no ID (a stub counts by its archived line; a stub whose
-#       archive the merge did not change is matched by its ID); a strike is lost when an identity
-#       a parent struck (or stubbed) is in force in the merge's copy; a confirmation when the
-#       user's entry is the agent's there; a home when it is less promoted there. A record the
-#       merge deleted loses every entry; an add/add of two tasks is followed to the
+#       _tasks/, against each parent's copy, row by row (THE MERGE's rows and pairing) [D4, F1]:
+#       a parent's row (R, D, Q or N) is lost when no row of the merge's copy pairs with it (a
+#       stub by its archived line); its strike is lost when its paired row is in force (judged
+#       per ID: a reinstated entry beside the struck one is no loss); its confirmation when the
+#       user's row is the agent's there; its home when it is less promoted there, unless the
+#       merge took it from another parent that changed it since the merge base [F2]. A record
+#       the merge deleted loses every entry; an add/add of two tasks is followed to the
 #       <key>-<...>.md the merge added. Prints, on stdout, per merge and record:
 #         record <key> lost <IDs> in <merge>
 #         record <key> lost the strike of <IDs> in <merge>
@@ -144,7 +167,9 @@
 #       0 whenever it could read (it reports; lint and the hooks decide how to show it), 1 when
 #       git fails. Cost: one git log, one git diff-tree --stdin and one git cat-file --batch,
 #       however many merges (the archives a merge changed come in the same diff-tree and
-#       cat-file).
+#       cat-file); only when a row needs it, a second read [N5]: an archive the merge did not
+#       change (a stub's identity) and the merge base of a home in question (one git
+#       merge-base per such merge, one more cat-file in all).
 #   compact [<key>] [--task <key>]
 #       Moves, verbatim, every struck entry whose strike is older than 7 days (the rules lifted in
 #       the last 7 days stay: show --rules and --handoff-block print them) and the Sessions lines
@@ -217,8 +242,8 @@ function archives(sd,   i, s, lt, sec, af, ah, t) { af = ""; ah = "here"
 # stubident(L, id, stub line, strict): the archived identity the stub names ("" when it cannot be
 # told: the file holds two entries under that ID, or, strict, the file named is not among the
 # archives read; archive lines given without file frames hold every file)
-function stubident(L, id, s, strict,   f) { f = stubfile(s); STUBSUF = ""
-  if ((f, L, id) in ARAMB) return ""
+function stubident(L, id, s, strict,   f) { f = stubfile(s); STUBSUF = ""; STUBAMB = 0
+  if ((f, L, id) in ARAMB) { STUBAMB = 1; return "" }
   if ((f, L, id) in ARCH) { STUBSUF = ARSUF[f, L, id]; return ARCH[f, L, id] }
   if (strict && FRAMED && !(f in AFN)) return ""
   if (ARN[L, id] + 0 == 1) { STUBSUF = ARANYSUF[L, id]; return ARANY[L, id] }
@@ -239,7 +264,58 @@ function linebad(s, sec, lt,   w, v) {
     if (index(P_TXT, "~~")) return "\"~~\" inside an entry text"
     if (P_ST) { v = strikeof(s); if (length(v) > 340) return "a strike reason over 300 B"; if (index(v, "~~")) return "\"~~\" inside a strike reason" }
     else if (index(s, "~~")) return "\"~~\" inside an entry text" }
-  return "" }'
+  return "" }
+# THE ROWS [F1]: a copy'"'"'s entry lines as rows, one per (letter, ID, identity); a stub'"'"'s identity
+# is its archived line'"'"'s (sid; "" when it cannot be told). In-force rows of one identity under two
+# IDs in one copy are one row, under the lowest ID (R1-19 never writes that: an entry in force is
+# never restated); a struck row and an in-force row of one identity (a reinstatement: R1-19 made
+# them two entries) stay two.
+function etadd(t, L, s, sid,   ident, k, n) {
+  parse(s, L); ident = P_STUB ? sid : P_IDENT
+  k = t SUBSEP L SUBSEP P_ID SUBSEP (ident == "" ? "?" : "=" ident)
+  if (!(k in EIX)) { n = ++EN[t]; EIX[k] = n; EL[t, n] = L; EID[t, n] = P_ID; EX[t, n] = ident; EU[t, n] = (ident == ""); EIDS[t, n] = P_ID; ELIVE[t, n] = 1 }
+  n = EIX[k]; ELN[t, n, ++ENL[t, n]] = s
+  if (P_STUB || P_ST) ELIVE[t, n] = 0
+  return n }
+function etfold(t,   n, m, k) { EFOLDS[t] = 0
+  for (n = 1; n <= EN[t]; n++) { if (!ELIVE[t, n] || EU[t, n]) continue; k = t SUBSEP EL[t, n] SUBSEP EX[t, n]
+    if (!(k in EFIRST)) { EFIRST[k] = n; continue }
+    m = EFIRST[k]; EFOLDS[t]++
+    if (idnum(EID[t, n]) < idnum(EID[t, m])) { EFIRST[k] = n; efold(t, m, n) } else efold(t, n, m) } }
+function efold(t, from, to,   i) { EDEAD[t, from] = to; EIDS[t, to] = EIDS[t, to] " " EIDS[t, from]
+  for (i = 1; i <= ENL[t, from]; i++) ELN[t, to, ++ENL[t, to]] = ELN[t, from, i] }
+function etalive(t, n) { while ((t, n) in EDEAD) n = EDEAD[t, n]; return n }
+# ematch(a, b, p): pairs the rows of copy a with those of copy b: the same ID and identity first;
+# then, for the rows still unpaired on both sides, one identity under different IDs, in ID order.
+# PA[p, n] = m (a'"'"'s row n is b'"'"'s row m), PB[p, m] = n.
+function ematch(a, b, p,   n, m, k, i, c, ids, q, r, x, y) {
+  for (n = 1; n <= EN[a]; n++) { if ((a, n) in EDEAD) continue
+    c = split(EIDS[a, n], ids, " ")
+    for (i = 1; i <= c; i++) { k = b SUBSEP EL[a, n] SUBSEP ids[i] SUBSEP (EU[a, n] ? "?" : "=" EX[a, n])
+      if (!(k in EIX)) continue
+      m = etalive(b, EIX[k]); if ((p, m) in PB) continue
+      PA[p, n] = m; PB[p, m] = n; break } }
+  for (n = 1; n <= EN[a]; n++) if (!((a, n) in EDEAD) && !((p, n) in PA) && !EU[a, n]) { k = EL[a, n] SUBSEP EX[a, n]
+    if (!((p, k) in UKS)) { UKS[p, k] = 1; UKL[p, ++UKN[p]] = k }; UA[p, k, ++UAN[p, k]] = n }
+  for (m = 1; m <= EN[b]; m++) if (!((b, m) in EDEAD) && !((p, m) in PB) && !EU[b, m]) { k = EL[b, m] SUBSEP EX[b, m]
+    if (!((p, k) in UKS)) { UKS[p, k] = 1; UKL[p, ++UKN[p]] = k }; UB[p, k, ++UBN[p, k]] = m }
+  for (q = 1; q <= UKN[p]; q++) { k = UKL[p, q]; esort(a, p, k, 1); esort(b, p, k, 2)
+    for (r = 1; r <= UAN[p, k] && r <= UBN[p, k]; r++) { x = UA[p, k, r]; y = UB[p, k, r]; PA[p, x] = y; PB[p, y] = x } } }
+function esort(t, p, k, w,   i, j, v, n) { n = (w == 1) ? UAN[p, k] : UBN[p, k]
+  for (i = 2; i <= n; i++) { v = (w == 1) ? UA[p, k, i] : UB[p, k, i]
+    for (j = i - 1; j >= 1; j--) { if (idnum(EID[t, (w == 1) ? UA[p, k, j] : UB[p, k, j]]) <= idnum(EID[t, v])) break
+      if (w == 1) UA[p, k, j + 1] = UA[p, k, j]; else UB[p, k, j + 1] = UB[p, k, j] }
+    if (w == 1) UA[p, k, j + 1] = v; else UB[p, k, j + 1] = v } }
+# an identity'"'"'s rows in a copy: XC of them, XL in force
+function xcount(t, L, X,   n) { XC = 0; XL = 0; for (n = 1; n <= EN[t]; n++) { if (((t, n) in EDEAD) || EL[t, n] != L || EX[t, n] != X) continue; XC++; rowstate(t, n); if (!RST) XL++ } }
+function hbetter(a, b) { return hrank(a) > hrank(b) || (hrank(a) == hrank(b) && (a "") > (b "")) }
+# a row'"'"'s state: RST struck (a stub too), RSTUB, RUSER, RHR/RHM its most promoted home
+function rowstate(t, n,   i, s, L) { RST = 0; RSTUB = 0; RUSER = 0; RHR = -1; RHM = ""; L = EL[t, n]
+  for (i = 1; i <= ENL[t, n]; i++) { s = ELN[t, n, i]; parse(s, L)
+    if (P_STUB) { RSTUB = 1; RST = 1; continue }
+    if (P_ST) RST = 1
+    if (P_BY == "user") RUSER = 1
+    if (hrank(P_HOME) > RHR || (hrank(P_HOME) == RHR && (P_HOME "") > (RHM ""))) { RHR = hrank(P_HOME); RHM = P_HOME } } }'
 
 # THE MERGE (header). ENVIRON: WTM_N, WTM_O (the newer and the older copy; WTM_O "" for a copy alone),
 # WTM_X (archive lines), WTM_B0 (a common base, or ""), WTM_LOC (N or O: this checkout's side),
@@ -256,14 +332,29 @@ function setren(s, st, suf,   p, a, t) { a = s; t = ""
   sub(/ \(renumbered from [RDQN][0-9]+ on [0-9-]+\)$/, "", a)
   return a suf t }
 function addid(g, id) { if (!((g, id) in GIDS)) { GIDS[g, id] = 1; GIDL[g, ++GNID[g]] = id } }
-function addent(sd, L, s,   id, st, stub, ident, g, k, suf, ren, rs, f) {
+function rows(sd,   j, i, s, L, sid) {
+  for (j = 1; j <= NSEC[sd]; j++) { L = letter(SECH[sd, j]); if (L == "") continue
+    for (i = 1; i <= SECN[sd, j]; i++) { s = SECL[sd, j, i]; if (!isentry(s, L)) continue
+      sid = isstub(s) ? stubident(L, idof(s), s, sd != LOC) : ""; SSUF[sd, s] = STUBSUF
+      # two archive files of one name holding different entries under the ID a stub names [N3]
+      if (isstub(s) && STUBAMB) ERR = ERR "archclash\t" L "\t" idof(s) "\t" stubfile(s) "\n"
+      etadd(sd, L, s, sid) } }
+  etfold(sd) }
+function newgroup(sd, n,   g) { g = ++NG; GL[g] = EL[sd, n]; GU[g] = EU[sd, n]; GI[g] = EX[sd, n]; return g }
+function addrow(g, sd, n,   i) { GROW[g, sd] = n; for (i = 1; i <= ENL[sd, n]; i++) addline(g, sd, EL[sd, n], ELN[sd, n, i]) }
+# one entry per row of this copy, with the other copy'"'"'s row it pairs with [F1]
+function groups(   n, m, g) {
+  if (HASO) ematch("N", "O", "NO")
+  for (n = 1; n <= EN["N"]; n++) { if (("N", n) in EDEAD) continue
+    g = newgroup("N", n); addrow(g, "N", n); if (("NO", n) in PA) addrow(g, "O", PA["NO", n]) }
+  for (m = 1; m <= EN["O"]; m++) { if ((("O", m) in EDEAD) || (("NO", m) in PB)) continue
+    g = newgroup("O", m); addrow(g, "O", m) } }
+function addline(g, sd, L, s,   id, st, stub, suf, ren, rs, f, h) {
   parse(s, L); id = P_ID; st = P_ST; stub = P_STUB
   if (idnum(id) > MAXI[L] + 0) MAXI[L] = idnum(id)
   rs = ""; ren = ""
   if (!stub) { rs = rsufof(s, st); if (rs != "") { ren = renof(s, st); if (idnum(ren) > MAXI[L] + 0) MAXI[L] = idnum(ren) } }
-  ident = stub ? stubident(L, id, s, sd != LOC) : P_IDENT
-  k = L SUBSEP ((ident == "") ? "?" id : "=" ident)
-  if (k in GK) g = GK[k]; else { g = ++NG; GK[k] = g; GL[g] = L; GU[g] = (ident == "") }
+  STUBSUF = SSUF[sd, s]
   addid(g, id)
   GN[g]++; GLN[g, GN[g]] = s
   if (index(GSD[g], sd) == 0) GSD[g] = GSD[g] sd
@@ -275,17 +366,40 @@ function addent(sd, L, s,   id, st, stub, ident, g, k, suf, ren, rs, f) {
   if (st) { GST[g] = 1; GSTX[g, sd] = 1; suf = strikeof(s); if (!((g, suf) in GSUF)) { GSUF[g, suf] = 1; GSUFL[g, ++GNSUF[g]] = suf } }
   if (P_BY == "user") GBY[g] = "user"; else if (P_BY == "agent" && GBY[g] == "") GBY[g] = "agent"
   if (hrank(P_HOME) > GHR[g] + 0) { GHR[g] = hrank(P_HOME); GHM[g] = P_HOME }
+  h = P_HOME; if (!((g, sd) in GSHM) || hbetter(h, GSHM[g, sd])) GSHM[g, sd] = h
   if (ren != "") { GREN[g, id] = 1; if (!((g, id) in GRENSUF) || (rs "") < (GRENSUF[g, id] "")) GRENSUF[g, id] = rs }
   else GPLAIN[g, id] = 1
   return g }
-function clusterize(sd,   j, i, s, L) {
-  for (j = 1; j <= NSEC[sd]; j++) { L = letter(SECH[sd, j]); if (L == "") continue
-    for (i = 1; i <= SECN[sd, j]; i++) { s = SECL[sd, j, i]; if (isentry(s, L)) addent(sd, L, s) } } }
-function alsoscan(sd,   j, i) { if (!((sd, "## Close-out") in SIDX)) return; j = SIDX[sd, "## Close-out"]
-  for (i = 1; i <= SECN[sd, j]; i++) if (alsoparse(SECL[sd, j, i])) ALSOREC[A_ID, A_SUF] = 1 }
+function alsoscan(sd,   j, i, s) { if (!((sd, "## Close-out") in SIDX)) return; j = SIDX[sd, "## Close-out"]
+  for (i = 1; i <= SECN[sd, j]; i++) { s = SECL[sd, j, i]; if (alsoparse(s)) ALSOREC[A_ID, A_SUF] = 1
+    # a renumbering or fold recorded: its IDs are never handed out again [N6]
+    if (renparse(s)) { RENREC[R_FROM, R_TO] = 1
+      if (idnum(R_FROM) > MAXI[substr(R_FROM, 1, 1)] + 0) MAXI[substr(R_FROM, 1, 1)] = idnum(R_FROM)
+      if (idnum(R_TO) > MAXI[substr(R_TO, 1, 1)] + 0) MAXI[substr(R_TO, 1, 1)] = idnum(R_TO) } } }
+# the common base'"'"'s homes (F2): of an (ID, identity), else of the identity
+function basehomes(   j, i, s, L) {
+  for (j = 1; j <= NSEC["B0"]; j++) { L = letter(SECH["B0", j]); if (L != "D") continue
+    for (i = 1; i <= SECN["B0", j]; i++) { s = SECL["B0", j, i]; if (!isentry(s, L) || isstub(s)) continue; parse(s, L)
+      if (!(("D", P_ID, P_IDENT) in BHOME)) BHOME["D", P_ID, P_IDENT] = P_HOME
+      if (!(("D", P_IDENT) in BHOMEX)) BHOMEX["D", P_IDENT] = P_HOME } } }
+# a decision'"'"'s home [F2]: a side that changed it since the common base wins (both changed: the more
+# promoted); no base: the more promoted; --repair: this checkout'"'"'s change since the lossy merge wins
+function ghome(g,   hn, ho, bh, i, k, kept, why) {
+  if (!((g, "N") in GSHM)) return GSHM[g, "O"]
+  if (!((g, "O") in GSHM)) return GSHM[g, "N"]
+  hn = GSHM[g, "N"]; ho = GSHM[g, "O"]; if (hn == ho) return hn
+  bh = "\001"
+  for (i = 1; i <= GNID[g]; i++) { k = "D" SUBSEP GIDL[g, i] SUBSEP GI[g]; if (k in BHOME) { bh = BHOME[k]; break } }
+  if (bh == "\001" && (("D" SUBSEP GI[g]) in BHOMEX)) bh = BHOMEX["D", GI[g]]
+  if (bh != "\001" && REPAIR && GSHM[g, LOC] != bh) { kept = GSHM[g, LOC]; why = "since" }
+  else if (bh != "\001" && !REPAIR && hn != bh && ho == bh) { kept = hn; why = "base" }
+  else if (bh != "\001" && !REPAIR && ho != bh && hn == bh) { kept = ho; why = "base" }
+  else { kept = hbetter(hn, ho) ? hn : ho; why = (bh == "\001") ? "nobase" : (REPAIR ? "max" : "both") }
+  GHWHY[g] = why; GHOTHER[g] = (kept == hn) ? ho : hn
+  return kept }
 function dsort(a, n,   i, j, t) { for (i = 2; i <= n; i++) { t = a[i]; for (j = i - 1; j >= 1 && (idnum(a[j]) < idnum(t)); j--) a[j + 1] = a[j]; a[j + 1] = t } }
 function usort(a, n,   i, j, t) { for (i = 2; i <= n; i++) { t = a[i]; for (j = i - 1; j >= 1 && (idnum(a[j]) > idnum(t)); j--) a[j + 1] = a[j]; a[j + 1] = t } }
-function assign(   g, d, L, id, q, pass, hasren, n, nb, i, a, b) {
+function assign(   g, d, L, id, q, pass, hasren, n, nb, i, a, b, no, oi) {
   # the other copy'"'"'s stub whose archive is not readable: dropped when a full line holds that ID (the
   # full line is kept, named); this checkout'"'"'s own such stub: refused [D10]
   for (g = 1; g <= NG; g++) { if (!GU[g]) continue; L = GL[g]; id = GSTUBIDL[g, 1]
@@ -304,7 +418,10 @@ function assign(   g, d, L, id, q, pass, hasren, n, nb, i, a, b) {
   # (so an identity another copy holds under another ID joins that one, never displacing the
   # entry that has no other) [D1]; then the lowest free one; else it is renumbered
   for (g = 1; g <= NG; g++) if (!DROP[g] && !GHASSTUB[g]) for (i = 1; i <= GNID[g]; i++) CLAIM[GL[g], GIDL[g, i]]++
-  for (pass = 2; pass <= 3; pass++) for (sub_ = 1; sub_ <= 2; sub_++) for (g = 1; g <= NG; g++) {
+  # an ID two entries want: the earliest entry date (its allocation), then the smaller identity
+  no = 0; for (g = 1; g <= NG; g++) if (!DROP[g] && !GHASSTUB[g]) GORD[++no] = g
+  for (i = 2; i <= no; i++) { g = GORD[i]; for (q = i - 1; q >= 1 && (GI[GORD[q]] "") > (GI[g] ""); q--) GORD[q + 1] = GORD[q]; GORD[q + 1] = g }
+  for (pass = 2; pass <= 3; pass++) for (sub_ = 1; sub_ <= 2; sub_++) for (oi = 1; oi <= no; oi++) { g = GORD[oi]
     if (DROP[g] || GHASSTUB[g] || GOUT[g] != "") continue
     L = GL[g]; hasren = 0
     for (i = 1; i <= GNID[g]; i++) if ((g, GIDL[g, i]) in GREN) hasren = 1
@@ -324,8 +441,18 @@ function also(g, out, t,   i) { if (t == "") return
   if ((out, t) in ALSOREC) return
   ALSOREC[out, t] = 1; NEWCO[++NNEWCO] = "- " NOW " \302\267 also struck \302\267 " out ": " t
   print "also\t" out "\t" t > REPORT }
-function addout(L, id, s) { OUTID[L, ++OUTN[L]] = id; OUTS[L, OUTN[L]] = s }
-function glines(g,   L, st, keep, best, s, i, q, id, out, kept) { L = GL[g]
+function addout(L, id, s) { OUTID[L, ++OUTN[L]] = id; OUTS[L, OUTN[L]] = s; OUTSET[L, id] = 1; OUTLINE[L, id] = s }
+function folds(   g, x, sd, n, c, ids, i, id, out, L, doc) {
+  for (g = 1; g <= NG; g++) { if (DROP[g] || GOUT[g] == "") continue; L = GL[g]; out = GOUT[g]
+    for (x = 1; x <= 2; x++) { sd = (x == 1) ? "N" : "O"; if (!((g, sd) in GROW)) continue; n = GROW[g, sd]
+      c = split(EIDS[sd, n], ids, " ")
+      for (i = 1; i <= c; i++) { id = ids[i]; if (GHASSTUB[g] && ((g, id) in GSTUB)) continue
+        if (id == out || id == GFRESH[g]) continue
+        doc = OUTLINE[L, out]; parse(doc, L); if (renof(doc, P_ST) == id) continue
+        if (sd == LOC && !((L, id) in OUTSET)) print "gone\t" L "\t" id "\t" out > REPORT
+        if (!((id, out) in RENREC)) { RENREC[id, out] = 1; NEWCO[++NNEWCO] = "- " NOW " \302\267 renumbered \302\267 " id "\342\206\222" out
+          print "fold\t" L "\t" id "\t" out "\t" sd > REPORT } } } } }
+function glines(g,   L, st, keep, best, s, i, q, id, out, kept, h) { L = GL[g]
   if (DROP[g]) return
   if (GHASSTUB[g]) {
     for (q = 1; q <= GNSTUB[g]; q++) { id = GSTUBIDL[g, q]; addout(L, id, GSTUB[g, id]); print "stub\t" L "\t" id "\t" stubfile(GSTUB[g, id]) > REPORT }
@@ -342,8 +469,9 @@ function glines(g,   L, st, keep, best, s, i, q, id, out, kept) { L = GL[g]
     if (best == "" || (s "") < (best "")) best = s }
   s = best
   if (GBY[g] == "user") s = setby(s, st)
-  if (L == "D" && GHR[g] + 0 > 0) { parse(s, L); if (GHR[g] > hrank(P_HOME)) s = sethome(s, st, GHM[g]) }
   out = GOUT[g]
+  if (L == "D") { h = ghome(g); parse(s, L); if (h != "" && h != P_HOME) s = sethome(s, st, h)
+    if (g in GHWHY) print "home\t" out "\t" h "\t" GHOTHER[g] "\t" GHWHY[g] > REPORT }
   if (GFRESH[g] != "") s = setren(setid(s, out), st, " (renumbered from " GFRESH[g] " on " TODAY ")")
   else s = setren(setid(s, out), st, ((g, out) in GREN) ? GRENSUF[g, out] : "")
   addout(L, out, s)
@@ -414,13 +542,15 @@ function fmpick(k,   vn, vo, b, s, kept) {
   if (!(fmhas("N", k) && fmhas("O", k))) { s = fmhas("N", k) ? fmline("N", k) : fmline("O", k); if (!fmhas(LOC, k)) print "fmonly\t" k "\t" OTH "\t" fmval(s) > REPORT; return s }
   vn = fmget("N", k); vo = fmget("O", k)
   if (vn == vo) return fmline("N", k)
+  # --repair: this checkout'"'"'s value stands (set after the lossy merge, or the merge'"'"'s own choice) [N4]
+  if (REPAIR) { print "fm\t" k "\t" fmget(LOC, k) "\t" vn "\t" vo "\tlocal" > REPORT; return fmline(LOC, k) }
   if (HASB && fmhas("B0", k)) { b = fmget("B0", k)
     if (vn == b) { print "fm\t" k "\t" vo "\t" vn "\t" vo "\tbase" > REPORT; return fmline("O", k) }
     if (vo == b) { print "fm\t" k "\t" vn "\t" vn "\t" vo "\tbase" > REPORT; return fmline("N", k) } }
   if (TIE && (vo "") > (vn "")) { print "fm\t" k "\t" vo "\t" vn "\t" vo "\ttie" > REPORT; return fmline("O", k) }
   print "fm\t" k "\t" vn "\t" vn "\t" vo "\t" (TIE ? "tie" : "newer") > REPORT; return fmline("N", k) }
 BEGIN { entinit(); TODAY = ENVIRON["WTM_TODAY"]; NOW = ENVIRON["WTM_NOW"]; REPORT = ENVIRON["WTM_REPORT"]; LOC = ENVIRON["WTM_LOC"]; if (LOC == "") LOC = "N"
-  OTH = (LOC == "N") ? "O" : "N"; TIE = (ENVIRON["WTM_TIE"] == "1")
+  OTH = (LOC == "N") ? "O" : "N"; TIE = (ENVIRON["WTM_TIE"] == "1"); REPAIR = (ENVIRON["WTM_REPAIR"] == "1")
   split("R D Q N", LS, " "); for (i = 1; i <= 4; i++) MAXI[LS[i]] = ENVIRON["WTM_MAX_" LS[i]] + 0
   printf "" > REPORT
   load("N", ENVIRON["WTM_N"]); load("O", ENVIRON["WTM_O"]); load("X", ENVIRON["WTM_X"]); HASO = (ENVIRON["WTM_O"] != "")
@@ -428,9 +558,10 @@ BEGIN { entinit(); TODAY = ENVIRON["WTM_TODAY"]; NOW = ENVIRON["WTM_NOW"]; REPOR
   side("N"); side("O"); side("B0"); archives("X")
   if (FMDUP["N"] != "") ERR = ERR "fmdup\tN\t" FMDUP["N"] "\n"
   if (FMDUP["O"] != "") ERR = ERR "fmdup\tO\t" FMDUP["O"] "\n"
-  clusterize("N"); clusterize("O"); alsoscan("N"); alsoscan("O"); assign()
+  rows("N"); rows("O"); groups(); alsoscan("N"); alsoscan("O"); if (HASB) basehomes(); assign()
   if (ERR != "") { printf "%s", ERR > REPORT; exit 4 }
   for (g = 1; g <= NG; g++) glines(g)
+  folds()
   # the frontmatter [D8]: the keys of the copy with more keys (a tie: the smaller key sequence) in
   # its order, then the other copy'"'"'s keys it lacks; each value by fmpick
   if (HASFM["N"] || HASFM["O"]) {
@@ -469,18 +600,22 @@ BEGIN { entinit(); TODAY = ENVIRON["WTM_TODAY"]; NOW = ENVIRON["WTM_NOW"]; REPOR
 # exit 1 then.
 _WTM_AWK_POST='
 function lost(f, what) { print "lost: " san(u8fix(NAME[f] ": " what)); BAD = 1 }
-function walkm(   j, L, h, i, s, id, ident, br, hr, rs) {
+function prows(sd, strict,   j, L, i, s, sid) {
+  for (j = 1; j <= NSEC[sd]; j++) { L = letter(SECH[sd, j]); if (L == "") continue
+    for (i = 1; i <= SECN[sd, j]; i++) { s = SECL[sd, j, i]; if (!isentry(s, L)) continue
+      sid = isstub(s) ? stubident(L, idof(s), s, strict) : ""; PSUF[sd, s] = STUBSUF; etadd(sd, L, s, sid)
+      if (sd == "M") { MID[L, idof(s)] = 1; MLN[s] = 1 } else if (!isstub(s)) { parse(s, L); INRS[L, P_ID, rsufof(s, P_ST)] = 1 } } }
+  etfold(sd) }
+# the strike texts of a row (a stub: its archived line'"'"'s)
+function rsufs(t, n, arr,   i, s) { split("", arr)
+  for (i = 1; i <= ENL[t, n]; i++) { s = ELN[t, n, i]; if (isstub(s)) { if (PSUF[t, s] != "") arr[PSUF[t, s]] = 1 } else if (strikeof(s) != "") arr[strikeof(s)] = 1 } }
+function alsocov(t, n, m, x,   c, ids, i) {
+  c = split(EIDS[t, n] " " EIDS["M", m], ids, " "); for (i = 1; i <= c; i++) if ((ids[i], x) in MALSO) return 1
+  return 0 }
+function walkm(   j, L, h, i, s, br) {
   for (j = 0; j <= NSEC["M"]; j++) { h = SECH["M", j]; L = letter(h); br = ""
     for (i = 1; i <= SECN["M", j]; i++) { s = SECL["M", j, i]
-      if (L != "" && isentry(s, L)) { parse(s, L); id = P_ID; MID[L, id] = 1; MLN[s] = 1
-        if (P_STUB) { ident = stubident(L, id, s, 0); if (ident == "") continue
-          MH[L, ident] = 1; MSTUB[L, ident] = 1; MSUF[L, ident, STUBSUF] = 1; MIDL[L, ident] = MIDL[L, ident] " " id; continue }
-        ident = P_IDENT; MH[L, ident] = 1; MIDL[L, ident] = MIDL[L, ident] " " id
-        if (P_ST) MSUF[L, ident, strikeof(s)] = 1; else { MLIVE[L, ident]++; MLIVEL[L, ident] = s }
-        if (P_BY != "user") MAGENT[L, ident] = 1
-        hr = hrank(P_HOME); if (!((L, ident) in MHRMIN) || hr < MHRMIN[L, ident]) MHRMIN[L, ident] = hr
-        rs = rsufof(s, P_ST); if (rs != "") { NMR++; MRL[NMR] = L; MRID[NMR] = id; MRS[NMR] = rs; MRF[NMR] = renof(s, P_ST) }
-        continue }
+      if (L != "" && isentry(s, L)) { if (!isstub(s)) { parse(s, L); if (rsufof(s, P_ST) != "") { NMR++; MRL[NMR] = L; MRID[NMR] = P_ID; MRS[NMR] = rsufof(s, P_ST); MRF[NMR] = renof(s, P_ST) } }; continue }
       if (h == "## Continue Point") {
         if (s ~ /^### /) { br = substr(s, 5); MCPB[br] = 1; continue }
         if (blank(s)) { br = ""; continue }
@@ -489,31 +624,31 @@ function walkm(   j, L, h, i, s, id, ident, br, hr, rs) {
           continue } }
       if (h == "## Close-out") { if (alsoparse(s)) MALSO[A_ID, A_SUF] = 1; if (renparse(s)) MREN[R_FROM, R_TO] = 1 }
       if (!blank(s)) MLINE[h, s] = 1 } } }
-function covered(L, ident, id, t,   n, a, i) { if ((L, ident, t) in MSUF) return 1
-  if ((id, t) in MALSO) return 1
-  n = split(MIDL[L, ident], a, " "); for (i = 1; i <= n; i++) if ((a[i], t) in MALSO) return 1
-  return 0 }
+# the entries [F1]: each row of a copy pairs with a row of the merged text (the same ID and identity,
+# else one identity under another ID); its strike, its confirmation, its home (a home the merged
+# text took from either copy, when there was a common base [F2]) and every strike text are there
+function wrows(sd,   n, m, x, isuf, msuf, ist, iuser, ihr, ihm, istub, l) {
+  for (n = 1; n <= EN[sd]; n++) { if ((sd, n) in EDEAD) continue; l = ELN[sd, n, 1]
+    if (!((sd "M", n) in PA)) {
+      if (EU[sd, n] && ((l in MLN) || ((EL[sd, n], EID[sd, n]) in MID))) continue
+      lost(sd, l); continue }
+    m = PA[sd "M", n]
+    rowstate(sd, n); ist = RST; iuser = RUSER; ihr = RHR; ihm = RHM; istub = RSTUB
+    rowstate("M", m)
+    if (ist && !RST) lost(sd, "its strike: " l)
+    if (iuser && !RUSER && !RSTUB) lost(sd, "its confirmation (by user): " l)
+    if (EL[sd, n] == "D" && !istub && !RSTUB && ihr > RHR && !(HASBASE && ((m, RHM) in HOMESRC))) lost(sd, "its home " ihm ": " l)
+    rsufs(sd, n, isuf); rsufs("M", m, msuf)
+    for (x in isuf) if (!(x in msuf) && !alsocov(sd, n, m, x)) lost(sd, "its strike text: " l) } }
+function homesrc(sd,   n, m) { for (n = 1; n <= EN[sd]; n++) { if ((sd, n) in EDEAD || !((sd "M", n) in PA)) continue
+    m = PA[sd "M", n]; rowstate(sd, n); if (!RSTUB) HOMESRC[m, RHM] = 1 } }
 function cpin(sd,   j, i, s, br) { if (!((sd, "## Continue Point") in SIDX)) return; j = SIDX[sd, "## Continue Point"]; br = ""
   for (i = 1; i <= SECN[sd, j]; i++) { s = SECL[sd, j, i]; if (s ~ /^### /) { br = substr(s, 5); continue }; if (blank(s)) { br = ""; continue }; if (br != "") INCP[br, s] = 1 } }
-function walkin(sd, strict,   j, L, h, i, s, id, ident, br, ml) {
+function walkin(sd,   j, L, h, i, s, br, ml) {
   for (j = 0; j <= NSEC[sd]; j++) { h = SECH[sd, j]; L = letter(h); br = ""
     if (j > 0 && !(("M", h) in SIDX)) lost(sd, "the heading " h)
     for (i = 1; i <= SECN[sd, j]; i++) { s = SECL[sd, j, i]
-      if (L != "" && isentry(s, L)) { parse(s, L); id = P_ID
-        if (P_STUB) { ident = stubident(L, id, s, strict)
-          if (ident == "") { if (!(s in MLN) && !((L, id) in MID)) lost(sd, s); continue }
-          if (!((L, ident) in MH)) { lost(sd, s); continue }
-          if (MLIVE[L, ident] + 0 > 0) lost(sd, "its strike: " s)
-          if (STUBSUF != "" && !covered(L, ident, id, STUBSUF)) lost(sd, "its strike text: " s)
-          continue }
-        ident = P_IDENT
-        if (!((L, ident) in MH)) { lost(sd, s); continue }
-        INRS[L, id, rsufof(s, P_ST)] = 1
-        if (P_ST && MLIVE[L, ident] + 0 > 0) lost(sd, "its strike: " s)
-        if (P_BY == "user" && ((L, ident) in MAGENT) && !((L, ident) in MSTUB)) lost(sd, "its confirmation (by user): " s)
-        if (L == "D" && ((L, ident) in MHRMIN) && hrank(P_HOME) > MHRMIN[L, ident] && !((L, ident) in MSTUB)) lost(sd, "its home " P_HOME ": " s)
-        if (P_ST && !covered(L, ident, id, strikeof(s))) lost(sd, "its strike text: " s)
-        continue }
+      if (L != "" && isentry(s, L)) continue
       if (h == "## Continue Point") {
         if (s ~ /^### /) { br = substr(s, 5); if (!(br in MCPB)) lost(sd, "the Continue Point block " s); continue }
         if (blank(s)) { br = ""; continue }
@@ -524,10 +659,14 @@ function walkin(sd, strict,   j, L, h, i, s, id, ident, br, ml) {
       if (blank(s) || ((h, s) in MLINE)) continue
       if (h == "## Sessions" && (s in ARSESS)) continue
       lost(sd, s) } } }
-BEGIN { entinit(); NAME["A"] = ENVIRON["WTM_NA"]; NAME["B"] = ENVIRON["WTM_NB"]; NAME["M"] = "the merged text"
+BEGIN { entinit(); NAME["A"] = ENVIRON["WTM_NA"]; NAME["B"] = ENVIRON["WTM_NB"]; NAME["M"] = "the merged text"; HASBASE = (ENVIRON["WTM_HASBASE"] == "1")
   load("X", ENVIRON["WTM_X"]); load("M", ENVIRON["WTM_M"]); load("A", ENVIRON["WTM_A"]); load("B", ENVIRON["WTM_B"])
   archives("X"); side("M"); side("A"); side("B")
-  walkm(); cpin("A"); cpin("B"); walkin("A", 0); walkin("B", 1)
+  walkm(); prows("M", 0); prows("A", 0); prows("B", 1)
+  if (EFOLDS["M"] > 0) lost("M", "one entry in force under two IDs")
+  ematch("A", "M", "AM"); ematch("B", "M", "BM"); homesrc("A"); homesrc("B")
+  wrows("A"); wrows("B")
+  cpin("A"); cpin("B"); walkin("A"); walkin("B")
   # the frontmatter [D8]: every key either copy has, no key twice; task: this checkout'"'"'s; created
   # the earlier; each other value one copy'"'"'s
   if (FMDUP["M"] != "") lost("M", "a frontmatter key twice (" FMDUP["M"] ")")
@@ -536,8 +675,7 @@ BEGIN { entinit(); NAME["A"] = ENVIRON["WTM_NA"]; NAME["B"] = ENVIRON["WTM_NB"];
     if (k == "task" && fmhas("A", k)) { if (v != a) lost("M", "task: " v " is not this checkout" "'"'"'" "s " a); continue }
     if (k == "created") { e = a; if (e == "" || (b != "" && (b "") < (e ""))) e = b; if (e != "" && v != e) lost("M", "created: " v " is not the earlier of " a " and " b); continue }
     if (!((fmhas("A", k) && v == a) || (fmhas("B", k) && v == b))) lost("M", "the frontmatter value " k ": " v " is in neither copy") }
-  # one line in force per identity; a renumbering this merge made has its Close-out line
-  for (k in MLIVE) if (MLIVE[k] > 1) lost("M", "one entry in force twice: " MLIVEL[k])
+  # a renumbering this merge made has its Close-out line
   for (i = 1; i <= NMR; i++) if (!((MRL[i], MRID[i], MRS[i]) in INRS) && !((MRF[i], MRID[i]) in MREN)) lost("M", "the Close-out line of the renumbering " MRF[i] "\342\206\222" MRID[i])
   exit BAD }'
 
@@ -603,6 +741,9 @@ _wtm_maxids() {
     match(s, /^- (~~)?[RDQN][0-9]+([ ~]|$)/) { t = substr(s, RSTART, RLENGTH); sub(/^- (~~)?/, "", t); sub(/[ ~]$/, "", t)
       l = substr(t, 1, 1); n = substr(t, 2) + 0; if (n > m[l]) m[l] = n
       while (match(s, / \(renumbered from [RDQN][0-9]+ on /)) { t = substr(s, RSTART + 18, RLENGTH - 22); l = substr(t, 1, 1); n = substr(t, 2) + 0; if (n > m[l]) m[l] = n; s = substr(s, RSTART + RLENGTH) } }
+    # a renumbering or a fold a Close-out line records: neither ID is handed out again [N6]
+    match(s, / \302\267 renumbered \302\267 [RDQN][0-9]+\342\206\222[RDQN][0-9]+$/) { t = substr(s, RSTART + 17); sub(/\342\206\222/, " ", t); split(t, z, " ")
+      for (i = 1; i <= 2; i++) { l = substr(z[i], 1, 1); n = substr(z[i], 2) + 0; if (n > m[l]) m[l] = n } }
     END { print m["R"] + 0, m["D"] + 0, m["Q"] + 0, m["N"] + 0 }' "$@" < /dev/null)" || internal_error "reading the IDs of every copy failed"
   set -- $out
   WTM_MAX_R="$1" WTM_MAX_D="$2" WTM_MAX_Q="$3" WTM_MAX_N="$4"
@@ -610,7 +751,7 @@ _wtm_maxids() {
 
 # _wtm_merge <a> <b | ""> <out> [<archive lines>] [<common base>]: the merge (header) of two copies,
 # or of one copy alone (the dedupe), into <out>; then merge_postcheck. <a> is this checkout's side
-# (its task: is kept). Sets WTM_REPORT_F and WTM_LOCAL_SIDE (N or O: which side <a> became).
+# (its task: is kept); WTM_REPAIR=1: --repair's rules (<a>'s changes since the base win). Sets WTM_REPORT_F and WTM_LOCAL_SIDE (N or O: which side <a> became).
 # WTM_MAX_* are read (set them first); WTM_NAME_A and WTM_NAME_B name the sides in messages (san()
 # applied by the caller). 0 merged and checked; exits 3 on what cannot be merged, 1 on a loss.
 _wtm_merge() {
@@ -624,7 +765,7 @@ _wtm_merge() {
     WTM_NEWER="$a" WTM_OLDER=""
   fi
   if [ "$WTM_NEWER" = "$a" ]; then WTM_LOCAL_SIDE=N; else WTM_LOCAL_SIDE=O; fi
-  WTM_N="$WTM_NEWER" WTM_O="$WTM_OLDER" WTM_X="$x" WTM_B0="$b0" WTM_LOC="$WTM_LOCAL_SIDE" WTM_TIE="$WTM_TIE" \
+  WTM_N="$WTM_NEWER" WTM_O="$WTM_OLDER" WTM_X="$x" WTM_B0="$b0" WTM_LOC="$WTM_LOCAL_SIDE" WTM_TIE="$WTM_TIE" WTM_REPAIR="${WTM_REPAIR:-0}" \
     WTM_TODAY="$WT_TODAY" WTM_NOW="$WT_NOW" WTM_REPORT="$WTM_REPORT_F" \
     WTM_MAX_R="${WTM_MAX_R:-0}" WTM_MAX_D="${WTM_MAX_D:-0}" WTM_MAX_Q="${WTM_MAX_Q:-0}" WTM_MAX_N="${WTM_MAX_N:-0}" \
     LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB$_WTM_AWK_MERGE" < /dev/null > "$out"
@@ -635,6 +776,8 @@ _wtm_merge() {
       if [ "${w%%"$WIKI_TAB"*}" = A ]; then who="${WTM_NAME_A:-}"; [ -n "$who" ] || who="this checkout's copy"; else who="${WTM_NAME_B:-the other copy}"; fi
       refuse "task merge: $who holds the frontmatter key $(_wt_san_str "${w#*"$WIKI_TAB"}") more than once; which one counts is unclear. Keep one of each there, then run again. Nothing was written."
     fi
+    w="$(LC_ALL=C awk -F '\t' '$1 == "archclash" { print $3 "\t" $4; exit }' "$WTM_REPORT_F")"
+    [ -z "$w" ] || refuse "task merge: archive/tasks/$(_wt_san_str "${w#*"$WIKI_TAB"}") holds another entry under ${w%%"$WIKI_TAB"*} here than in the other copy, and a stub names it; the two archives cannot be joined. Rename one of them (and its stubs) by hand. Nothing was written."
     lost="$(LC_ALL=C awk -F '\t' '$1 == "stubunknown" || $1 == "stubclash" { o = o (o == "" ? "" : ", ") $3 } END { print o }' "$WTM_REPORT_F")"
     if LC_ALL=C grep -q '^stubclash' "$WTM_REPORT_F"; then
       refuse "task merge: $lost is compacted in both copies with different archived entries; which one the ID names cannot be told. Nothing was written."
@@ -644,7 +787,7 @@ _wtm_merge() {
   [ "$rc" -eq 0 ] || internal_error "the task merge failed (awk exit $rc)"
   : > "$RT/m.empty"
   [ -n "$b" ] || b="$RT/m.empty"
-  lost="$(WTM_NA="${WTM_NAME_A:-$a}" WTM_NB="${WTM_NAME_B:-$b}" merge_postcheck "$a" "$b" "$out" "$x")"; rc=$?
+  lost="$(WTM_HASBASE="$( [ -n "$b0" ] && echo 1 || echo 0)" WTM_NA="${WTM_NAME_A:-$a}" WTM_NB="${WTM_NAME_B:-$b}" merge_postcheck "$a" "$b" "$out" "$x")"; rc=$?
   if [ "$rc" -ne 0 ]; then
     wiki_err "task merge would lose lines:"
     printf '%s\n' "$lost" | head -20 | while IFS= read -r l; do wiki_err "  $l"; done
@@ -712,6 +855,10 @@ _wtm_report() {
       else fm[++nf] = "  frontmatter " $2 ": took \"" oth "\" from the " ($6 == "tie" ? "other copy (the copies rank equal: the greater value is kept)" : "newer copy") "; this checkout had \"" loc "\" (task set changes it back if that one is right)"
       next }
     $1 == "fmonly" { fm[++nf] = "  frontmatter " $2 ": came in from the other copy (\"" $4 "\")"; next }
+    $1 == "home" { w = ($5 == "base") ? "changed on one side since the common base" : ($5 == "both") ? "changed on both sides since the common base: the more promoted" : ($5 == "since") ? "changed in this checkout since the lossy merge" : "no common base: the more promoted"
+      fm[++nf] = "  home of " $2 ": \"" $3 "\" (" w "); the other copy had \"" $4 "\" (task home changes it)"; next }
+    $1 == "fold" { fo = fo (fo == "" ? "" : ", ") $3 arw $4; next }
+    $1 == "gone" { go = go (go == "" ? "" : ", ") $3 " (now " $4 ")"; next }
     $1 != "c" { next }
     { if (index($4, me) == 0) add = add (add == "" ? "" : ", ") $3
       else if ($7 == 1 && $(me == "N" ? 5 : 6) == 0) st = st (st == "" ? "" : ", ") $3 }
@@ -720,6 +867,8 @@ _wtm_report() {
           if (ren != "") print "  renumbered (another entry held the ID; a Close-out line records each): " ren
           if (al != "") print "  struck twice with different reasons (the first is the strike, each other an \"also struck\" Close-out line): " al
           if (kf != "") print "  kept in full (the other copy compacted it, and its archive is not readable here): " kf
+          if (fo != "") print "  one entry under two IDs, now one (a Close-out line records each; the ID is never handed out again): " fo
+          if (go != "") print "  IDs this record no longer holds: " go
           for (i = 1; i <= nf; i++) print fm[i] }' "$1" | LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN"'{ print san(u8fix($0)) }'
 }
 
@@ -804,52 +953,82 @@ _wtm_union() {
   _wtm_insert_lines "$3.pend" "$1" "$3"
 }
 
-# _wtm_arch_bring <merged text> <archive file list> <plan>: the archive files the merged stubs name
-# that this checkout lacks, or holds with fewer lines, and another copy holds: "<name><TAB><source
-# file><TAB>new|union" [D10]
+# _wtm_arch_bring <merged text> <archive file list> <plan>: for each archive the merged stubs name
+# that another copy holds: the entry lines of the IDs those stubs name that this checkout's file of
+# that name lacks (the frontmatter and the section headings they need; never prose, Sessions lines
+# or an entry no stub names) [N3]. A file of that name here holding another entry under such an
+# ID: exit 3, nothing written. Plan lines: "<name><TAB><source><TAB>new|union<TAB><the new text>".
 _wtm_arch_bring() {
-  local name src here
-  : > "$3"
-  LC_ALL=C awk '/^- ~~[RDQN][0-9]+~~ / { s = $0; sub(/^.*archive\/tasks\//, "", s); if (!seen[s]++) print s }' "$1" > "$RT/m.anames"
+  local name src here k out why
+  : > "$3"; k=0
+  LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT"'BEGIN { entinit() }
+    /^## / { lt = letter($0); next }
+    isentry($0, lt) && $0 ~ /^- ~~[RDQN][0-9]+~~ / { s = $0; sub(/^.*archive\/tasks\//, "", s); print s "\t" lt "\t" idof($0) }' "$1" > "$RT/m.anames" ||
+    internal_error "reading the merged stubs failed"
+  LC_ALL=C awk -F '\t' '!s[$1]++ { print $1 }' "$RT/m.anames" > "$RT/m.afiles"
   while IFS= read -r name; do
     src="$(LC_ALL=C awk -F '\t' -v n="$name" '$1 == n { print $2; exit }' "$2")"
     [ -n "$src" ] || continue
     here="$(_wtm_arch_dir)/$name"
     if [ -e "$here" ] || [ -L "$here" ]; then
       wiki_regular_file "$here" || refuse "task merge: $(wiki_safe "$(_wtm_arch_rel "$name")") is not a regular file (a link?); nothing was written"
-      if LC_ALL=C awk 'FILENAME == ARGV[1] { sub(/\r$/, ""); h[$0] = 1; next } { sub(/\r$/, "") } /^## / { sec = 1; next } sec && $0 !~ /^[ \t]*$/ && !($0 in h) { f = 1; exit } END { exit !f }' "$(_wtm_abs "$here")" "$(_wtm_abs "$src")"; then
-        printf '%s\t%s\tunion\n' "$name" "$src" >> "$3"
-      fi
-    else
-      printf '%s\t%s\tnew\n' "$name" "$src" >> "$3"
-    fi
-  done < "$RT/m.anames"
+    else here=""; fi
+    k=$((k + 1)); out="$RT/m.apiece.$k"
+    why="$(WTM_NAME="$name" WTM_IDS="$RT/m.anames" WTM_HERE="$here" WTM_OUT="$out" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT"'
+      function rd(f, w,   s, fm, ln, lt, sec) { ln = 0; fm = 0; lt = ""; sec = ""
+        while ((getline s < f) > 0) { sub(/\r$/, "", s); ln++
+          if (w == "S") SL[++SN] = s
+          if (ln == 1 && s == "---") { fm = 1; if (w == "S") FM[++FMN_] = s; continue }
+          if (fm) { if (w == "S") FM[++FMN_] = s; if (s == "---") fm = 0; continue }
+          if (s ~ /^## /) { sec = s; lt = letter(s); continue }
+          if (!isentry(s, lt) || s ~ /^- ~~[RDQN][0-9]+~~/) continue
+          parse(s, lt)
+          if (w == "H") { HX[lt, P_ID] = P_IDENT; HL[s] = 1 } else if (!((lt, P_ID) in SX)) { SX[lt, P_ID] = P_IDENT; SLN[lt, P_ID] = s; SSEC[lt, P_ID] = sec } }
+        close(f) }
+      BEGIN { entinit(); while ((getline l < ENVIRON["WTM_IDS"]) > 0) { split(l, a, "\t"); if (a[1] == ENVIRON["WTM_NAME"]) WANT[a[2], a[3]] = 1 }
+        here = ENVIRON["WTM_HERE"]; if (here != "") rd(here, "H"); rd(ARGV[1], "S"); ARGV[1] = ""
+        out = ENVIRON["WTM_OUT"]; printf "" > out; n = 0
+        for (k in WANT) { split(k, z, SUBSEP); if (!((z[1], z[2]) in SX)) continue
+          if (((z[1], z[2]) in HX) && HX[z[1], z[2]] != SX[z[1], z[2]]) { print "conflict\t" z[2]; exit }
+          if ((z[1], z[2]) in HX) continue
+          ADD[SSEC[z[1], z[2]]] = ADD[SSEC[z[1], z[2]]] SLN[z[1], z[2]] "\n"; if (!(SSEC[z[1], z[2]] in SEEN)) { SEEN[SSEC[z[1], z[2]]] = 1; ORD[++NO] = SSEC[z[1], z[2]] }; n++ }
+        if (!n) { print "none"; exit }
+        if (here == "") { for (i = 1; i <= FMN_; i++) print FM[i] > out
+          for (i = 1; i <= NO; i++) { printf "\n%s\n\n%s", ORD[i], ADD[ORD[i]] > out }
+          print "new"; exit }
+        for (i = 1; i <= NO; i++) { m = split(ADD[ORD[i]], ls, "\n"); for (j = 1; j <= m; j++) if (ls[j] != "") print ORD[i] "\t" ls[j] > out }
+        print "union" }' "$src")" || internal_error "reading the archive $(wiki_safe "$name") failed"
+    case "$why" in
+      conflict*) refuse "task merge: $(wiki_safe "$(_wtm_arch_rel "$name")") here holds another entry under ${why#*"$WIKI_TAB"} than the other copy's file of that name, which a stub names; the two archives cannot be joined. Rename one of them (and its stubs) by hand. Nothing was written." ;;
+      none) continue ;;
+      union) _wtm_insert_lines "$out" "$here" "$out.full"; printf '%s\t%s\tunion\t%s\n' "$name" "$src" "$out.full" >> "$3" ;;
+      new) printf '%s\t%s\tnew\t%s\n' "$name" "$src" "$out" >> "$3" ;;
+    esac
+  done < "$RT/m.afiles"
 }
 
-# _wtm_arch_write <plan>: the planned archives written, each read back (a new file, or this
-# checkout's file with the lines it lacks); WTM_ARCH_NEW lists the new files (the EXIT trap removes
-# one while the record does not name it), WTM_ARCH_RELS their paths for the commit line
+# _wtm_arch_write <plan>: the planned archives written (each plan line'"'"'s new text: a new file, or
+# this checkout'"'"'s file with the entry lines it lacked), each read back; WTM_ARCH_NEW lists the new
+# files (the EXIT trap removes one while the record does not name it), WTM_ARCH_RELS their paths
 _wtm_arch_write() {
-  local name src how here l
+  local name src how text here l
   WTM_ARCH_RELS=""
-  while IFS="$WIKI_TAB" read -r name src how; do
+  while IFS="$WIKI_TAB" read -r name src how text; do
     [ -n "$name" ] || continue
     here="$(_wtm_arch_dir)/$name"
     if _wiki_abs "$WIKI_REL"; then _wt_no_links "$WIKI_DIR" "archive/tasks/$name"; else _wt_no_links "$WIKI_ROOT" "$WIKI_REL/archive/tasks/$name"; fi
     mkdir -p -- "$(_wtm_arch_dir)" || internal_error "cannot create $(wiki_safe "$(_wtm_arch_dir)")"
     if [ "$how" = new ]; then
-      strip_cr "$src" > "$RT/m.anew" || internal_error "reading the archive $(wiki_safe "$name") failed"
       [ ! -e "$here" ] && [ ! -L "$here" ] || internal_error "$(wiki_safe "$(_wtm_arch_rel "$name")") appeared meanwhile"
-      _wiki_write_tmp "$here" < "$RT/m.anew" || internal_error "writing $(wiki_safe "$(_wtm_arch_rel "$name")") failed"
+      _wiki_write_tmp "$here" < "$text" || internal_error "writing $(wiki_safe "$(_wtm_arch_rel "$name")") failed"
       [ ! -e "$here" ] || { _wt_tmp_drop; internal_error "$(wiki_safe "$(_wtm_arch_rel "$name")") appeared meanwhile"; }
       WTM_ARCH_NEW="$WTM_ARCH_NEW$here$WIKI_NL"
       _wiki_rename_tmp "$here" || internal_error "writing $(wiki_safe "$(_wtm_arch_rel "$name")") failed"
     else
-      _wtm_union "$here" "$src" "$RT/m.anew"
-      _wiki_write_tmp "$here" < "$RT/m.anew" && _wiki_rename_tmp "$here" || internal_error "writing $(wiki_safe "$(_wtm_arch_rel "$name")") failed"
+      _wiki_write_tmp "$here" < "$text" && _wiki_rename_tmp "$here" || internal_error "writing $(wiki_safe "$(_wtm_arch_rel "$name")") failed"
     fi
     set --
-    while IFS= read -r l; do [ -n "$l" ] && set -- "$@" "$l"; done < "$RT/m.anew"
+    while IFS= read -r l; do [ -n "$l" ] && set -- "$@" "$l"; done < "$text"
     wiki_reread_check "$here" "$@" || internal_error "$(wiki_safe "$(_wtm_arch_rel "$name")") was written, but reading it back misses a line (above)"
     WTM_ARCH_RELS="$WTM_ARCH_RELS$(_wtm_arch_rel "$name")$WIKI_NL"
   done < "$1"
@@ -938,7 +1117,7 @@ _wtm_save_other() {
 }
 
 _wtm_cmd_from() {
-  local key="$1" where="$2" pick kind src cr1 cr2 rel wn name asrc how held paths="" p changed=true
+  local key="$1" where="$2" pick kind src cr1 cr2 rel wn name asrc how atext held paths="" p changed=true mb wtop
   _wt_need_git
   _wt_secret "--from where" "$where"
   WT_KEY="$key"
@@ -972,12 +1151,23 @@ _wtm_cmd_from() {
   elif [ "$kind" = worktree ]; then _wtm_archives_of "$key" "$RT/m.arch" "dir:${src%/_tasks/"$key".md}/archive/tasks"
   else _wtm_archives_of "$key" "$RT/m.arch" "$src"; fi
   _wtm_maxids "$RT/s.framed" "$RT/w.0" "$RT/m.arch"
-  WTM_NAME_A="this checkout's copy" WTM_NAME_B="$wn" _wtm_merge "$RT/w.0" "$RT/m.b" "$RT/m.out" "$RT/m.arch"
+  # the common base [F2]: this copy at the merge base of HEAD and the other copy's commit (its
+  # branch, or its worktree's HEAD); none when git cannot tell
+  : > "$RT/m.base"; mb=""
+  if [ -n "$WIKI_TOP_REL" ] && wiki_git rev-parse -q --verify HEAD^{commit} > /dev/null; then
+    if [ "$kind" = worktree ]; then wtop="${src%/"$WIKI_TOP_REL"/_tasks/"$key".md}"; mb="$(_wt_git_in "$wtop" rev-parse -q --verify HEAD^{commit} 2>/dev/null)" || mb=""
+    else mb="$src"; fi
+    [ -z "$mb" ] || mb="$(wiki_git merge-base HEAD "$mb" 2>/dev/null)" || mb=""
+    if [ -n "$mb" ] && wiki_git cat-file -e "$mb:$WIKI_TOP_REL/_tasks/$key.md" 2>/dev/null; then
+      wiki_git cat-file blob "$mb:$WIKI_TOP_REL/_tasks/$key.md" | strip_cr > "$RT/m.base" || : > "$RT/m.base"
+    fi
+  fi
+  WTM_NAME_A="this checkout's copy" WTM_NAME_B="$wn" _wtm_merge "$RT/w.0" "$RT/m.b" "$RT/m.out" "$RT/m.arch" "$( [ -s "$RT/m.base" ] && printf '%s' "$RT/m.base")"
   # the archives the merged stubs name come with them [D10], each checked first
   _wtm_arch_bring "$RT/m.out" "$RT/m.arch.files" "$RT/m.aplan"
-  while IFS="$WIKI_TAB" read -r name asrc how; do
+  while IFS="$WIKI_TAB" read -r name asrc how atext; do
     held=""; [ "$how" = union ] && held="$(_wtm_arch_dir)/$name"
-    _wtm_text_ok merge "the archive $(_wt_san_str "$name") on $(_wt_san_str "$where")" "$asrc" ${held:+"$held"}
+    _wtm_text_ok merge "the archive $(_wt_san_str "$name") on $(_wt_san_str "$where")" "$atext" ${held:+"$held"}
   done < "$RT/m.aplan"
   _wtm_same "$RT/m.out" "$RT/w.0" && changed=false
   if [ "$changed" = false ] && [ ! -s "$RT/m.aplan" ]; then
@@ -1040,13 +1230,49 @@ _wtm_hand_lines() {
     internal_error "reading the conflicted file failed"
 }
 
-# _wtm_third <hand lines> <out>: a hand-written entry line in its own section goes to <out> as
-# "<heading><TAB><line>" (the third side) [D6]; the first other line is printed "<n><TAB><where>"
-_wtm_third() {
-  WTM_THIRD="$2" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT"'BEGIN { entinit(); printf "" > ENVIRON["WTM_THIRD"] }
+# _wtm_hand_check <hand lines> <third out> <list out> <archive lines> <stage file>...: the lines written
+# by hand into a conflicted record [N1]. Each must be a well-formed entry line in its own entry
+# section that passes R1-19's input rules and whose identity and text are new to the stages and the
+# archives: such a line goes to <third out> ("<heading><TAB><line>", the third side) and to <list out>
+# ("<line number><TAB><ID><TAB><text>"). Any other line prints "<line number><TAB><what>" (the
+# first one, its line number in the conflicted file) and the rest is not read.
+_wtm_hand_check() {
+  local hand="$1" third="$2" list="$3" x="$4" st=""
+  shift 4
+  for a in "$@"; do [ -n "$a" ] && [ "$a" != - ] && st="$st$a$WIKI_NL"; done
+  WTM_THIRD="$third" WTM_HLIST="$list" WTM_X="$x" WTM_ST="$st" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB"'
+    function tnorm(s) { gsub(/[ \t]+/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s); return s }
+    function seen_(lt, s) { parse(s, lt); KID[lt, P_ID] = 1
+      if (!((lt, P_IDENT) in KI)) KI[lt, P_IDENT] = P_ID
+      if (P_ST) KST[lt, P_IDENT] = 1; if (P_BY == "user") KUS[lt, P_IDENT] = 1
+      if (!((lt, P_IDENT) in KH) || hbetter(P_HOME, KH[lt, P_IDENT])) KH[lt, P_IDENT] = P_HOME
+      t = tnorm(P_TXT); if (!((lt, t) in TX)) TX[lt, t] = P_ID; if (P_ST) TXS[lt, t] = P_ID }
+    function cmd(L, w) { if (w == "add") return (L == "R") ? "task rule" : (L == "D") ? "task decide" : (L == "Q") ? "task question" : "task note"
+      return (L == "R") ? "task lift" : (L == "D") ? "task supersede" : (L == "Q") ? "task resolve" : "task prune" }
+    function no(n, w) { print n "\t" w; exit }
+    BEGIN { entinit(); third = ENVIRON["WTM_THIRD"]; list = ENVIRON["WTM_HLIST"]; printf "" > third; printf "" > list
+      c = split(ENVIRON["WTM_ST"], fs, "\n")
+      for (i = 1; i <= c; i++) { if (fs[i] == "") continue; lt = ""
+        while ((getline s < fs[i]) > 0) { sub(/\r$/, "", s); if (s ~ /^## /) { lt = letter(s); continue }; if (isentry(s, lt) && !isstub(s)) seen_(lt, s); else if (isentry(s, lt)) KID[lt, idof(s)] = 1 }
+        close(fs[i]) }
+      if (ENVIRON["WTM_X"] != "") { lt = ""
+        while ((getline s < ENVIRON["WTM_X"]) > 0) { if (substr(s, 1, 3) == "\001F " || s ~ /^## /) { lt = (s ~ /^## /) ? letter(s) : ""; continue }; if (isentry(s, lt) && !isstub(s)) seen_(lt, s) }
+        close(ENVIRON["WTM_X"]) } }
     { n = $0; sub(/\t.*$/, "", n); r = substr($0, length(n) + 2); sec = r; sub(/\t.*$/, "", sec); s = substr(r, length(sec) + 2); L = letter(sec)
-      if (L != "" && isentry(s, L)) { print sec "\t" s > ENVIRON["WTM_THIRD"]; next }
-      print n "\t" (s ~ /^## / ? "a heading" : sec == "" ? "the frontmatter and title" : "the section " substr(san(u8fix(sec)), 1, 120)); exit }' < "$1"
+      if (!(L != "" && isentry(s, L))) no(n, "is not an entry line" (sec == "" ? "" : " (in the section " substr(san(u8fix(sec)), 1, 120) ")"))
+      if (isstub(s)) no(n, "is a compaction stub written by hand")
+      w = linebad(s, sec, L); if (w != "") no(n, "holds " w " (entry " idof(s) ")")
+      parse(s, L); X = P_IDENT; id = P_ID; tx = tnorm(P_TXT)
+      if ((L, X) in KI) { k = KI[L, X]
+        if (P_ST && !((L, X) in KST)) no(n, "strikes " k " by hand: run " cmd(L, "strike") " " k " after resolving")
+        if (!P_ST && ((L, X) in KST)) no(n, "brings back " k ", which is struck: a struck entry comes back only on the user'"'"'s word: after resolving, " cmd(L, "add") " \"" san(u8fix(tx)) "\" --reinstate")
+        if (P_BY == "user" && !((L, X) in KUS)) no(n, "confirms " k " by hand: run task confirm " k " after resolving")
+        if (L == "D" && P_HOME != KH[L, X]) no(n, "moves the home of " k " by hand: run task home " k " " san(u8fix(P_HOME)) " after resolving")
+        no(n, "restates " k ", which is recorded already") }
+      if (!P_ST && ((L, tx) in TXS)) no(n, "holds the text of " TXS[L, tx] ", which is struck: a struck entry comes back only on the user'"'"'s word: after resolving, " cmd(L, "add") " \"" san(u8fix(tx)) "\" --reinstate")
+      if ((L, tx) in TX) no(n, "holds the text of " TX[L, tx] ", which is recorded already")
+      if ((L, id) in KID) no(n, "takes " id ", which another entry holds: record it after resolving with " cmd(L, "add") " (it takes a free ID)")
+      print sec "\t" s > third; print n "\t" id "\t" tx > list }' < "$hand"
 }
 
 _wtm_cmd_resolve() {
@@ -1111,16 +1337,17 @@ _wtm_cmd_resolve() {
       continue
     fi
     ours="$s2"
-    if [ -s "$RT/r.hand.$i" ]; then
-      bad="$(_wtm_third "$RT/r.hand.$i" "$RT/r.third.$i")" || internal_error "reading the lines written by hand failed"
-      [ -z "$bad" ] || refuse "task merge --resolve: $nm holds a line in neither side that is not an entry line (its line ${bad%%"$WIKI_TAB"*}, in ${bad#*"$WIKI_TAB"}); --resolve would drop it. Finish the file by hand (remove the conflict markers, keep the lines you want, git add), or remove that line and run again. Nothing was written."
-      _wtm_insert_lines "$RT/r.third.$i" "$s2" "$RT/r.o.$i"
-      _wtm_text_ok "merge --resolve" "the lines written by hand into $nm" "$RT/r.o.$i" "$s2"
-      ours="$RT/r.o.$i"
-    fi
     WT_KEY="$k"
     _wtm_archives_of "$k" "$RT/r.arch.$i"
     cat "$RT/r.archx" >> "$RT/r.arch.$i"
+    : > "$RT/r.hlist.$i"
+    if [ -s "$RT/r.hand.$i" ]; then
+      # the lines written by hand: a new entry each, under task rule's rules, or refused [N1]
+      bad="$(_wtm_hand_check "$RT/r.hand.$i" "$RT/r.third.$i" "$RT/r.hlist.$i" "$RT/r.arch.$i" "$s1" "$s2" "$s3")" || internal_error "reading the lines written by hand failed"
+      [ -z "$bad" ] || refuse "task merge --resolve: $nm holds a line written by hand (its line ${bad%%"$WIKI_TAB"*}) that ${bad#*"$WIKI_TAB"}; --resolve takes only a new entry line written by hand. Remove that line (then run again), or finish the file by hand (remove the conflict markers, git add). Nothing was written."
+      _wtm_insert_lines "$RT/r.third.$i" "$s2" "$RT/r.o.$i"
+      ours="$RT/r.o.$i"
+    fi
     WT_SCOPE_KEY=""
     _wt_write_scope "$k" "$s2"
     _wtm_maxids "$RT/s.framed" "$ours" "$s3" "$RT/r.arch.$i"
@@ -1128,7 +1355,7 @@ _wtm_cmd_resolve() {
     WTM_NAME_A="ours ($nm :2$( [ "$ours" = "$s2" ] || printf ' and the lines written by hand'))" WTM_NAME_B="theirs ($nm :3)" \
       _wtm_merge "$ours" "$s3" "$RT/r.out.$i" "$RT/r.arch.$i" "$( [ -n "$s1" ] && [ -s "$s1" ] && printf '%s' "$s1")"
     cp -- "$WTM_REPORT_F" "$RT/r.rep.$i" || internal_error "keeping the merge report failed"
-    printf 'rec\t%s\t%s\t%s\t%s\t%s\t%s\n' "$k" "$p" "$RT/r.out.$i" "$RT/r.cur.$i" "$WTM_LOCAL_SIDE:$RT/r.rep.$i" "$( [ "$ours" = "$s2" ] && printf '-' || printf 'third')" >> "$RT/r.todo"
+    printf 'rec\t%s\t%s\t%s\t%s\t%s\t%s\n' "$k" "$p" "$RT/r.out.$i" "$RT/r.cur.$i" "$WTM_LOCAL_SIDE:$RT/r.rep.$i" "$( [ "$ours" = "$s2" ] && printf '-' || printf '%s' "$RT/r.hlist.$i")" >> "$RT/r.todo"
   done < "$RT/r.list"
   # 2. every conflicted file still holds what was read; else nothing is written
   while IFS="$WIKI_TAB" read -r kind k p f4 f5 f6 f7; do
@@ -1158,7 +1385,10 @@ _wtm_cmd_resolve() {
         wiki_git add -- "$p" || internal_error "git add $nm failed"
         _wt_unlock
         done_list="$done_list$p$WIKI_NL"
-        if [ "$f7" = third ]; then echo "resolved $nm: both sides merged, with the entry lines written by hand into the conflicted file; staged"
+        if [ "$f7" != - ]; then
+          echo "resolved $nm: both sides merged, with the entry lines written by hand into the conflicted file; staged"
+          echo "  written by hand, now entries: $(LC_ALL=C awk -F '\t' '{ o = o (o == "" ? "" : ", ") $2 " (its line " $1 ")" } END { print o }' "$f7")"
+          while IFS="$WIKI_TAB" read -r l id x; do case "$id" in R*) _wt_w24 "$id" "$x" ;; esac; done < "$f7"
         else echo "resolved $nm: both sides merged; staged"; fi
         _wtm_report "${f6#*:}" "${f6%%:*}" ;;
       addadd)
@@ -1184,99 +1414,135 @@ _wtm_cmd_resolve() {
 
 # --- verify-merge and the scan -------------------------------------------------------------------
 
-# The scan's test [D4], over the blobs of one cat-file: per (merge, record) row, the merge's copy
-# against each parent's. Archive blobs (a stub's identity) are those of the archives the merge
-# changed against a parent (the same diff-tree); a stub whose archive is not among them is matched
-# by its ID. Prints "item<TAB><merge><TAB><key><TAB><kind><TAB><letter><TAB><IDs><TAB><identity>
-# <TAB><home rank>" (kind: lost, strike, by, home, dup, twice) and "par<TAB><merge><TAB><key><TAB>
-# <path><TAB><parent blobs><TAB><merge commit><TAB><parent commits>".
+# The scan's test [D4, F1], over the blobs of one cat-file: per (merge, record) row, the merge's
+# copy against each parent's, row by row (the rows and their pairing of THE MERGE: the same ID and
+# identity, else one identity under another ID). A parent's row no row of the merge pairs with is
+# lost; a struck (or stubbed) row the merge holds in force lost its strike; the user's row the
+# merge holds as the agent's lost its confirmation; a decision's home less promoted in the merge
+# lost its home, unless the merge took it from another parent that changed it since the merge base
+# [F2]. A stub's identity comes from the archive blob of its own commit: the archives the merge
+# changed against a parent come in the same diff-tree; any other one, and the merge base of a home
+# in question, in a second read (one git merge-base per such merge, one cat-file in all), only when
+# some row needs them [N5]. Prints "item<TAB><merge><TAB><key><TAB><kind><TAB><letter><TAB><IDs>
+# <TAB><identity><TAB><count or rank>" (kind: lost, strike, by, home, dup, twice), "par<TAB><merge>
+# <TAB><key><TAB><path><TAB><parent blobs><TAB><merge commit><TAB><parent commits><TAB><merge
+# blob>", and, on the first read, "need<TAB>..." lines for the second.
 _WTM_AWK_SCAN='
 function keyof(p,   n) { n = p; sub(/^.*\//, "", n); sub(/\.md$/, "", n); return n }
 function nameof(p,   n) { n = p; sub(/^.*\//, "", n); return n }
 function zero(b) { return b == "" || b ~ /^0+$/ }
-function blobline(id, s,   k, L, n) {
+function blobline(id, s,   k, L) {
   NL_[id]++
   if (NL_[id] == 1 && s == "---") { FMO[id] = 1; return }
   if (FMO[id]) { if (s == "---") { FMO[id] = 0; return }
     k = fmkey(s); if (k == "created" && !(id in CRS)) { CRS[id] = 1; CR[id] = fmval(s) }; return }
   if (s ~ /^## /) { LT_[id] = letter(s); return }
   L = LT_[id]; if (!isentry(s, L)) return
-  parse(s, L); n = ++NE[id]
-  EL[id, n] = L; EID[id, n] = P_ID; ESTUB[id, n] = P_STUB; EST[id, n] = P_ST; EBY[id, n] = P_BY; EHR[id, n] = hrank(P_HOME); ELINE[id, n] = s
-  EIDENT[id, n] = P_STUB ? "" : P_IDENT; EF[id, n] = P_STUB ? stubfile(s) : ""; HASLN[id, s] = 1
-  if (!P_STUB) { if (!((id, L, P_ID) in ARB)) ARB[id, L, P_ID] = P_IDENT; if (!P_ST) LVC[id, L, P_IDENT]++ }
+  BE[id, ++BEN[id]] = L; BES[id, BEN[id]] = s
+  parse(s, L)
+  if (!P_STUB && !((id, L, P_ID) in ARB)) ARB[id, L, P_ID] = P_IDENT
   CNTI[id, L P_ID]++; if (!((id, L P_ID) in SEENI)) { SEENI[id, L P_ID] = 1; IDL[id, ++NIDL[id]] = L P_ID } }
-# the identity a stub names: the archive blob of that commit (role 0: the merge, k: parent k)
-function sident(r, role, b, e,   ab) { ab = (role == 0) ? MAB[MC[r], EF[b, e]] : PAB[MC[r], role, EF[b, e]]
-  if (zero(ab) || !((ab, EL[b, e], EID[b, e]) in ARB)) return ""; return ARB[ab, EL[b, e], EID[b, e]] }
-function mload(r, b,   e, L, id, ident) {
-  split("", MH); split("", MLV); split("", MU); split("", MHR); split("", MSTB); split("", MSTID); split("", MFULL); split("", MANYID); split("", MLVID)
-  if (zero(b)) return
-  for (e = 1; e <= NE[b]; e++) { L = EL[b, e]; id = EID[b, e]; MANYID[L, id] = 1
-    if (ESTUB[b, e]) { ident = sident(r, 0, b, e); if (ident == "") MSTID[L, id] = 1; else { MH[L, ident] = 1; MSTB[L, ident] = 1 }; continue }
-    ident = EIDENT[b, e]; MH[L, ident] = 1; MFULL[L, ident] = 1
-    if (!EST[b, e]) { MLV[L, ident]++; MLVID[L, ident] = MLVID[L, ident] " " id }
-    if (EBY[b, e] == "user") MU[L, ident] = 1
-    if (EHR[b, e] > MHR[L, ident] + 0) MHR[L, ident] = EHR[b, e] } }
-function item(r, kind, L, ids, ident, x,   k) { k = MS[r] SUBSEP keyof(MP[r]) SUBSEP kind SUBSEP L ids
-  if (k in DONE_) return; DONE_[k] = 1
-  print "item\t" MS[r] "\t" keyof(MP[r]) "\t" kind "\t" L "\t" ids "\t" ident "\t" x }
-BEGIN { entinit(); RAW = ENVIRON["WTM_RAW"]; need = -1
-  while ((getline s < RAW) > 0) {
+function readraw(f,   s, need, id, h, first) { need = -1
+  while ((getline s < f) > 0) {
     if (need < 0) {
-      if (s ~ /^[0-9a-f]+ blob [0-9]+$/) { split(s, h, " "); id = h[1]; need = h[3] + 1; CR[id] = CR[id]; first = 1 }
-      else if (s ~ / missing$/) { print "missing\t" s; exit 2 }
+      if (s ~ /^[0-9a-f]+ blob [0-9]+$/) { split(s, h, " "); id = h[1]; need = h[3] + 1; CR[id] = CR[id]; first = 1; RESP[++NRESP] = id }
+      else if (s ~ / missing$/) { if (f == ENVIRON["WTM_RAW"]) { print "missing\t" s; exit 2 }; RESP[++NRESP] = "0" }
       continue }
     need -= length(s) + 1
     if (need > 0 || s != "") { if (first) { first = 0; if (sub(/^\357\273\277/, "", s) && s ~ /^\r?$/) { if (need <= 0) need = -1; continue } }
       sub(/\r$/, "", s); blobline(id, s) }
     if (need <= 0) need = -1 }
-  close(RAW)
+  close(f) }
+# the identity a stub names: the archive blob of its commit (role 0: the merge, k: parent k)
+function sident(r, role, L, s,   f, ab, c) { f = stubfile(s); parse(s, L)
+  ab = (role == 0) ? MAB[MC[r], f] : PAB[MC[r], role, f]
+  if (zero(ab)) { c = (role == 0) ? MC[r] : PCOM[r, role]
+    if (!PHASE2 && c != "") NEED["arch\t" MC[r] "\t" role "\t" c "\t" f] = 1
+    return "" }
+  return ((ab, L, P_ID) in ARB) ? ARB[ab, L, P_ID] : "" }
+function tload(t, b, r, role,   i, L, s) { if (t in TLOADED) return; TLOADED[t] = 1
+  if (zero(b)) { EN[t] = 0; return }
+  for (i = 1; i <= BEN[b]; i++) { L = BE[b, i]; s = BES[b, i]; etadd(t, L, s, isstub(s) ? sident(r, role, L, s) : "") }
+  etfold(t) }
+function item(r, kind, L, ids, ident, x,   k) { k = MS[r] SUBSEP keyof(MP[r]) SUBSEP kind SUBSEP L ids
+  if (k in DONE_) return; DONE_[k] = 1
+  print "item\t" MS[r] "\t" keyof(MP[r]) "\t" kind "\t" L "\t" ids "\t" ident "\t" x }
+# the merge base'"'"'s home of a merge row (its ID and identity, else its identity); "\001" unknown
+function basehome(r, tm, m,   tb, n, c, ids, i, h) { if (!((MC[r], MP[r]) in BASEB)) return "\001"
+  tb = "b" r; tload(tb, BASEB[MC[r], MP[r]], r, -1); h = "\001"
+  c = split(EIDS[tm, m], ids, " ")
+  for (n = 1; n <= EN[tb]; n++) { if ((tb, n) in EDEAD || EL[tb, n] != EL[tm, m] || EX[tb, n] != EX[tm, m]) continue
+    rowstate(tb, n); if (h == "\001") h = RHM
+    for (i = 1; i <= c; i++) if (index(" " EIDS[tb, n] " ", " " ids[i] " ")) return RHM }
+  return h }
+BEGIN { entinit(); PHASE2 = (ENVIRON["WTM_RAW2"] != "")
+  readraw(ENVIRON["WTM_RAW"]); NRESP = 0
   nr = 0
   while ((getline row < ENVIRON["WTM_TAB"]) > 0) { split(row, f, "\t")
     if (f[1] == "arch") { np = split(f[5], pb, " "); MAB[f[6], nameof(f[3])] = f[4]; for (k = 1; k <= np; k++) PAB[f[6], k, nameof(f[3])] = pb[k]; continue }
-    nr++; MS[nr] = f[2]; MP[nr] = f[3]; MBL[nr] = f[4]; PBL[nr] = f[5]; MC[nr] = f[6]; PCL[nr] = f[7]; BYM[f[2], ++NBYM[f[2]]] = nr }
+    nr++; MS[nr] = f[2]; MP[nr] = f[3]; MBL[nr] = f[4]; PBL[nr] = f[5]; MC[nr] = f[6]; PCL[nr] = f[7]; BYM[f[2], ++NBYM[f[2]]] = nr
+    q = split(f[7], pc, " "); for (k = 1; k <= q; k++) PCOM[nr, k] = pc[k] }
+  close(ENVIRON["WTM_TAB"])
+  # the second read: "arch<TAB><merge><TAB><role><TAB><name>" or "base<TAB><merge><TAB><path>", one per
+  # response, in order
+  if (PHASE2) { readraw(ENVIRON["WTM_RAW2"]); i = 0
+    while ((getline l < ENVIRON["WTM_MAP2"]) > 0) { i++; split(l, f, "\t"); b = RESP[i]
+      if (f[1] == "arch") { if (f[3] == 0) MAB[f[2], f[4]] = b; else PAB[f[2], f[3], f[4]] = b }
+      else if (f[1] == "base") BASEB[f[2], f[3]] = b } }
   for (r = 1; r <= nr; r++) { c = MS[r]; mb = MBL[r]; key = keyof(MP[r]); np = split(PBL[r], pb, " ")
-    print "par\t" c "\t" key "\t" MP[r] "\t" PBL[r] "\t" MC[r] "\t" PCL[r]
-    loaded = "-"
-    for (k = 1; k <= np; k++) { b = pb[k]; if (zero(b) || b == mb) continue
+    print "par\t" c "\t" key "\t" MP[r] "\t" PBL[r] "\t" MC[r] "\t" PCL[r] "\t" mb
+    # each parent against the merge'"'"'s copy (an add/add of two tasks: the <key>-<...>.md the merge added)
+    for (k = 1; k <= np; k++) { b = pb[k]; TG[r, k] = ""; if (zero(b) || b == mb) continue
       tgt = mb
-      if (!zero(tgt) && CR[b] != CR[tgt]) {           # another task under this key: the merge saved it as <key>-<...>.md
+      if (!zero(tgt) && CR[b] != CR[tgt]) {
         tgt = "0"; for (q = 1; q <= NBYM[c]; q++) { r2 = BYM[c, q]; if (r2 == r) continue
           if (substr(keyof(MP[r2]), 1, length(key) + 1) == key "-" && !zero(MBL[r2]) && CR[MBL[r2]] == CR[b]) { tgt = MBL[r2]; break } } }
-      if (tgt != loaded) { mload(r, tgt); loaded = tgt }
-      for (e = 1; e <= NE[b]; e++) { L = EL[b, e]; id = EID[b, e]
-        if (ESTUB[b, e]) { ident = sident(r, k, b, e)
-          if (zero(tgt)) { item(r, "lost", L, id, ident, ""); continue }
-          if (HASLN[tgt, ELINE[b, e]]) continue
-          if (ident == "") { if (!((L, id) in MANYID)) item(r, "lost", L, id, "", ""); continue }
-          if (!((L, ident) in MH)) { if (!((L, id) in MSTID)) item(r, "lost", L, id, ident, ""); continue }
-          if (MLV[L, ident] + 0 > 0) item(r, "strike", L, id, ident, "")
-          continue }
-        ident = EIDENT[b, e]
-        if (zero(tgt)) { item(r, "lost", L, id, ident, ""); continue }
-        if (!((L, ident) in MH)) { if (!((L, id) in MSTID)) item(r, "lost", L, id, ident, ""); continue }
-        if (EST[b, e] && MLV[L, ident] + 0 > 0) item(r, "strike", L, id, ident, "")
-        if (EBY[b, e] == "user" && ((L, ident) in MFULL) && !((L, ident) in MU) && !((L, ident) in MSTB)) item(r, "by", L, id, ident, "")
-        if (L == "D" && ((L, ident) in MFULL) && !((L, ident) in MSTB) && EHR[b, e] > MHR[L, ident] + 0) item(r, "home", L, id, ident, EHR[b, e]) } }
+      TG[r, k] = tgt; tm = "m" r "_" tgt; tp = "p" r "_" k
+      tload(tm, tgt, r, 0); tload(tp, b, r, k); ematch(tp, tm, tp "|" tm)
+      for (n = 1; n <= EN[tp]; n++) if (!((tp, n) in EDEAD) && ((tp "|" tm, n) in PA)) { rowstate(tp, n); if (!RSTUB) PHOME[r, k, PA[tp "|" tm, n]] = RHM } }
+    for (k = 1; k <= np; k++) { b = pb[k]; tgt = TG[r, k]; if (tgt == "") continue
+      tm = "m" r "_" tgt; tp = "p" r "_" k; p = tp "|" tm
+      for (n = 1; n <= EN[tp]; n++) { if ((tp, n) in EDEAD) continue; L = EL[tp, n]; id = EID[tp, n]; X = EX[tp, n]
+        if (zero(tgt)) { xcount(tp, L, X); item(r, "lost", L, id, X, XC); continue }
+        if (!((p, n) in PA)) {
+          # a stub whose archive cannot be told: held when the merge holds that line or that ID
+          if (EU[tp, n]) { held = 0; for (m = 1; m <= EN[tm]; m++) if (!((tm, m) in EDEAD) && index(" " EIDS[tm, m] " ", " " id " ")) held = 1
+            if (!held) item(r, "lost", L, id, "", 0); continue }
+          xcount(tp, L, X); item(r, "lost", L, id, X, XC); continue }
+        m = PA[p, n]
+        rowstate(tp, n); ist = RST; iuser = RUSER; ihr = RHR; istub = RSTUB
+        rowstate(tm, m)
+        if (ist && !RST) { xcount(tp, L, X); item(r, "strike", L, id, X, XL) }
+        if (iuser && !RUSER && !RSTUB) item(r, "by", L, id, X, "")
+        if (L == "D" && !istub && !RSTUB && ihr > RHR) {
+          # taken from another parent that changed it since the merge base: no loss [F2]
+          mhm = RHM; took = 0; for (j = 1; j <= np; j++) if (j != k && ((r, j, m) in PHOME) && PHOME[r, j, m] == mhm) took = 1
+          if (took) { bh = basehome(r, tm, m)
+            if (bh == "\001") { if (!PHASE2 && np == 2) NEED["base\t" MC[r] "\t" MP[r] "\t" PCL[r]] = 1; if (!PHASE2) took = 0 }
+            else if (bh == mhm) took = 0 }
+          if (!took) item(r, "home", L, id, X, ihr) } } }
     if (!zero(mb)) {
-      # an ID twice that no parent had twice; one identity in force under two IDs that no parent had so
+      # an ID twice that no parent had twice; one entry in force under two IDs that no parent had so
       for (q = 1; q <= NIDL[mb]; q++) { li = IDL[mb, q]; if (CNTI[mb, li] < 2) continue
         mx = 0; for (k = 1; k <= np; k++) if (!zero(pb[k]) && CNTI[pb[k], li] > mx) mx = CNTI[pb[k], li]
         if (CNTI[mb, li] > mx) item(r, "dup", substr(li, 1, 1), substr(li, 2), "", "") }
-      if (loaded != mb) { mload(r, mb); loaded = mb }
-      for (z in MLV) { if (MLV[z] < 2) continue; split(z, zz, SUBSEP)
-        mx = 0; for (k = 1; k <= np; k++) if (!zero(pb[k]) && LVC[pb[k], zz[1], zz[2]] > mx) mx = LVC[pb[k], zz[1], zz[2]]
-        if (MLV[z] > mx) { ids = MLVID[z]; sub(/^ /, "", ids); item(r, "twice", zz[1], ids, zz[2], "") } } } }
+      tm = "m" r "_" mb; tload(tm, mb, r, 0)
+      for (m = 1; m <= EN[tm]; m++) { if ((tm, m) in EDEAD) continue; cm = split(EIDS[tm, m], z, " "); if (cm < 2) continue
+        mx = 1; for (k = 1; k <= np; k++) { if (zero(pb[k])) continue; tp = "p" r "_" k; tload(tp, pb[k], r, k)
+          for (n = 1; n <= EN[tp]; n++) if (!((tp, n) in EDEAD) && EL[tp, n] == EL[tm, m] && EX[tp, n] == EX[tm, m] && split(EIDS[tp, n], zz, " ") > mx) mx = split(EIDS[tp, n], zz, " ") }
+        if (cm > mx) { ids = EIDS[tm, m]; item(r, "twice", EL[tm, m], ids, EX[tm, m], "") } } } }
+  if (!PHASE2) for (k in NEED) print "need\t" k
   exit 0 }'
 
 # Which findings this checkout's working copy repaired already [D4]: stdin, the findings; WTM_CUR, per
 # key "\001K <key>", that key's archives (framed as _wtm_archives_of frames them), "\001R", its
-# record. Prints each finding with a last field: 1 repaired, 0 not.
+# record. Prints each finding with a last field: 1 repaired, 0 not. Row by row [F1]: the row of the
+# finding'"'"'s ID and identity when the copy holds it, else the identity'"'"'s rows.
 _WTM_AWK_REPAIRED='
+function flush_(   n, t) { if (key == "") return; etfold(key) }
 BEGIN { entinit(); f = ENVIRON["WTM_CUR"]
   while ((getline s < f) > 0) {
-    if (substr(s, 1, 3) == "\001K ") { key = substr(s, 4); mode = "a"; lt = ""; af = ""; continue }
+    if (substr(s, 1, 3) == "\001K ") { flush_(); key = substr(s, 4); mode = "a"; lt = ""; af = ""; continue }
     if (substr(s, 1, 3) == "\001F ") { af = substr(s, 4); sub(/ [^ ]*$/, "", af); lt = ""; continue }
     if (s == "\001R") { mode = "r"; lt = ""; continue }
     if (s ~ /^## /) { lt = letter(s); continue }
@@ -1284,20 +1550,19 @@ BEGIN { entinit(); f = ENVIRON["WTM_CUR"]
     parse(s, lt)
     if (mode == "a") { if (!P_STUB && !((key, af, lt, P_ID) in CA)) CA[key, af, lt, P_ID] = P_IDENT; continue }
     CID[key, lt P_ID]++
-    if (P_STUB) { ff = stubfile(s); if ((key, ff, lt, P_ID) in CA) { ident = CA[key, ff, lt, P_ID]; CH[key, lt, ident] = 1; CSTB[key, lt, ident] = 1 }; continue }
-    ident = P_IDENT; CH[key, lt, ident] = 1
-    if (!P_ST) CLV[key, lt, ident]++
-    if (P_BY == "user") CU[key, lt, ident] = 1
-    if (hrank(P_HOME) > CHR[key, lt, ident] + 0) CHR[key, lt, ident] = hrank(P_HOME) }
-  close(f) }
+    sid = ""; if (P_STUB) { ff = stubfile(s); if ((key, ff, lt, P_ID) in CA) sid = CA[key, ff, lt, P_ID] }
+    etadd(key, lt, s, sid) }
+  flush_(); close(f) }
+function exact(t, L, id, X,   n) { for (n = 1; n <= EN[t]; n++) if (!((t, n) in EDEAD) && EL[t, n] == L && EX[t, n] == X && index(" " EIDS[t, n] " ", " " id " ")) return n; return 0 }
 $1 != "item" { print; next }
-{ split($0, x, "\t"); key = x[3]; kind = x[4]; L = x[5]; ids = x[6]; ident = x[7]; rp = 0
-  if (kind == "lost") rp = (ident != "") ? ((key, L, ident) in CH) : (CID[key, L ids] + 0 > 0)
-  else if (kind == "strike") rp = ((key, L, ident) in CH) && !(CLV[key, L, ident] + 0)
-  else if (kind == "by") rp = ((key, L, ident) in CU) || ((key, L, ident) in CSTB)
-  else if (kind == "home") rp = (CHR[key, L, ident] + 0 >= x[8] + 0) || ((key, L, ident) in CSTB)
+{ split($0, x, "\t"); key = x[3]; kind = x[4]; L = x[5]; ids = x[6]; X = x[7]; rp = 0
+  n = (X != "") ? exact(key, L, ids, X) : 0
+  if (kind == "lost") { if (X == "") rp = (CID[key, L ids] + 0 > 0); else if (n) rp = 1; else { xcount(key, L, X); rp = (XC >= x[8] + 0) } }
+  else if (kind == "strike") { if (n) { rowstate(key, n); rp = RST } else { xcount(key, L, X); rp = (XC > 0 && XL <= x[8] + 0) } }
+  else if (kind == "by") { if (n) { rowstate(key, n); rp = RUSER || RSTUB } }
+  else if (kind == "home") { if (n) { rowstate(key, n); rp = (RHR >= x[8] + 0) || RSTUB } }
   else if (kind == "dup") rp = (CID[key, L ids] + 0 <= 1)
-  else if (kind == "twice") rp = (CLV[key, L, ident] + 0 <= 1)
+  else if (kind == "twice") { c = 0; for (m = 1; m <= EN[key]; m++) if (!((key, m) in EDEAD) && EL[key, m] == L && EX[key, m] == X) { rowstate(key, m); if (!RST) c += split(EIDS[key, m], zz, " ") }; rp = (c <= 1) }
   print $0 "\t" rp }'
 
 # _wtm_scan <mode: range|nowalk> <rev>...: every merge commit that touched a record (header), into
@@ -1339,8 +1604,32 @@ _wtm_scan() {
     LC_ALL=C awk '$0 !~ /^0+$/ && !s[$0]++' > "$RT/v.blobs"
   wiki_git cat-file --batch < "$RT/v.blobs" | LC_ALL=C tr '\000' '\001' > "$RT/v.raw" ||
     internal_error "git cat-file failed (the merges' records)"
-  WTM_RAW="$RT/v.raw" WTM_TAB="$RT/v.tab" \
+  WTM_RAW="$RT/v.raw" WTM_TAB="$RT/v.tab" WTM_RAW2="" \
     LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB$_WTM_AWK_SCAN" < /dev/null > "$RT/v.items" || return $?
+  # the second read [N5, F2], only when a row needs it: the archives no diff-tree line named and
+  # the merge base of a home in question (one git merge-base per such merge, one cat-file in all)
+  if LC_ALL=C grep -q '^need' "$RT/v.items"; then
+    : > "$RT/v.q2"; : > "$RT/v.map2"
+    LC_ALL=C awk -F '\t' '$1 == "need"' "$RT/v.items" | LC_ALL=C sort > "$RT/v.need"
+    WTM_MAP2="$RT/v.map2" LC_ALL=C awk -F '\t' -v ad="$adir" '$2 == "arch" { print $5 ":" ad $6; print "arch\t" $3 "\t" $4 "\t" $6 > ENVIRON["WTM_MAP2"] }' "$RT/v.need" > "$RT/v.q2" ||
+      internal_error "reading what the second read needs failed"
+    while IFS="$WIKI_TAB" read -r k kind mc path pcs; do
+      [ "$kind" = base ] || continue
+      set -- $pcs
+      [ $# -eq 2 ] || continue
+      k="$(wiki_git merge-base "$1" "$2" 2>/dev/null)" || continue
+      [ -n "$k" ] || continue
+      printf '%s:%s\n' "$k" "$path" >> "$RT/v.q2"; printf 'base\t%s\t%s\n' "$mc" "$path" >> "$RT/v.map2"
+    done < "$RT/v.need"
+    if [ -s "$RT/v.q2" ]; then
+      wiki_git cat-file --batch < "$RT/v.q2" | LC_ALL=C tr '\000' '\001' > "$RT/v.raw2" ||
+        internal_error "git cat-file failed (the archives and merge bases a row needs)"
+      WTM_RAW="$RT/v.raw" WTM_TAB="$RT/v.tab" WTM_RAW2="$RT/v.raw2" WTM_MAP2="$RT/v.map2" \
+        LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB$_WTM_AWK_SCAN" < /dev/null > "$RT/v.items" || return $?
+    else
+      LC_ALL=C grep -v '^need' "$RT/v.items" > "$RT/v.items2"; mv -f -- "$RT/v.items2" "$RT/v.items"
+    fi
+  fi
   # what this checkout's copy holds already: each key's record and archives, as they are here
   : > "$RT/v.cur"
   LC_ALL=C awk -F '\t' '$1 == "item" && !s[$3]++ { print $3 }' "$RT/v.items" > "$RT/v.keys"
@@ -1421,7 +1710,7 @@ _wtm_self_dups() {
 }
 
 _wtm_cmd_repair() {
-  local key="$1" rel merges m row pbl pcl b pc i acc n dups skipped="" did="" cr
+  local key="$1" rel merges m row pbl pcl mbl b pc i acc n dups skipped="" did="" cr
   _wt_need_git
   WT_KEY="$key"
   _wt_here_file WT_FILE "$key"
@@ -1446,7 +1735,13 @@ _wtm_cmd_repair() {
   acc="$RT/w.0"; i=0
   for m in $merges; do
     row="$(LC_ALL=C awk -F '\t' -v m="$m" -v k="$key" '$1 == "par" && $2 == m && $3 == k { print; exit }' "$RT/v.find")"
-    pbl="$(printf '%s' "$row" | cut -f5)"; pcl="$(printf '%s' "$row" | cut -f7)"
+    pbl="$(printf '%s' "$row" | cut -f5)"; pcl="$(printf '%s' "$row" | cut -f7)"; mbl="$(printf '%s' "$row" | cut -f8)"
+    # the lossy merge's own copy is the base: what this checkout changed since then stands [N4, F2]
+    : > "$RT/p.base.$m"
+    case "$mbl" in *[!0]*)
+      _wiki_frame_blobs "b$WIKI_TAB$mbl" > "$RT/p.framed" || internal_error "cannot read the copy of $key in $m"
+      LC_ALL=C awk -v f="$RT/p.base.$m" '/^@\t/ { printf "" > f; next } /^\|/ { print substr($0, 2) > f }' < "$RT/p.framed" || internal_error "reading the copy of $key in $m failed" ;;
+    esac
     n=0
     set -- $pcl
     for b in $pbl; do
@@ -1461,9 +1756,9 @@ _wtm_cmd_repair() {
       _wtm_text_ok "merge --repair" "parent $n's copy in $m" "$RT/p.$i" "$RT/w.0"
       if _wtm_has_stub "$acc" "$RT/p.$i"; then _wtm_archives_of "$key" "$RT/p.arch.$i" ${pc:+"$pc"}; else _wtm_archives_of "$key" "$RT/p.arch.$i"; fi
       _wtm_maxids "$RT/s.framed" "$acc" "$RT/p.$i" "$RT/p.arch.$i"
-      WTM_NAME_A="this checkout's copy" WTM_NAME_B="parent $n's copy in $m" _wtm_merge "$acc" "$RT/p.$i" "$RT/p.out.$i" "$RT/p.arch.$i"
+      WTM_REPAIR=1 WTM_NAME_A="this checkout's copy" WTM_NAME_B="parent $n's copy in $m" _wtm_merge "$acc" "$RT/p.$i" "$RT/p.out.$i" "$RT/p.arch.$i" "$( [ -s "$RT/p.base.$m" ] && printf '%s' "$RT/p.base.$m")"
       acc="$RT/p.out.$i"; cat "$RT/p.arch.$i" >> "$RT/p.archall"
-      LC_ALL=C awk -F '\t' '$1 == "ren" || $1 == "also" || $1 == "keptfull"' "$WTM_REPORT_F" >> "$RT/p.ren"
+      LC_ALL=C awk -F '\t' '$1 == "ren" || $1 == "also" || $1 == "keptfull" || $1 == "fold" || ($1 == "home" && $5 != "since")' "$WTM_REPORT_F" >> "$RT/p.ren"
     done
     did="$did${did:+, }$m"
   done
@@ -1472,11 +1767,11 @@ _wtm_cmd_repair() {
   if [ "$acc" = "$RT/w.0" ]; then
     _wtm_archives_of "$key" "$RT/p.archall"
     _wtm_maxids "$RT/s.framed" "$RT/w.0" "$RT/p.archall"
-    WTM_NAME_A="this checkout's copy" _wtm_merge "$RT/w.0" "" "$RT/m.out" "$RT/p.archall"
+    WTM_REPAIR=1 WTM_NAME_A="this checkout's copy" _wtm_merge "$RT/w.0" "" "$RT/m.out" "$RT/p.archall"
   else
     _wtm_archives_of "$key" "$RT/p.archl"; cat "$RT/p.archl" >> "$RT/p.archall"
     _wtm_maxids "$RT/s.framed" "$RT/w.0" "$acc" "$RT/p.archall"
-    WTM_NAME_A="this checkout's copy" WTM_NAME_B="the parents' copies joined" _wtm_merge "$RT/w.0" "$acc" "$RT/m.out" "$RT/p.archall"
+    WTM_REPAIR=1 WTM_NAME_A="this checkout's copy" WTM_NAME_B="the parents' copies joined" _wtm_merge "$RT/w.0" "$acc" "$RT/m.out" "$RT/p.archall"
   fi
   if _wtm_same "$RT/m.out" "$RT/w.0"; then
     echo "task merge --repair: joining the parents' copies again changed nothing in $rel${skipped:+ (skipped: $skipped)}; nothing to repair"
