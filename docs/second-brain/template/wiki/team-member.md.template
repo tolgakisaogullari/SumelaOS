@@ -3,6 +3,7 @@ type: team-member
 developer_key: <dev-key>
 branch: <branch>
 ---
+<!-- Privacy: branch: and this file's name publish the branch's name in the repository's history for good, also after the branch is deleted and after team focus --clear; name a branch neutrally (no ticket IDs, no customer names) before setting a focus on it. This line is not written into a focus file. -->
 
 ## Focus
 - <focus>

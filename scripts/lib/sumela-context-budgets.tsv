@@ -60,4 +60,4 @@ wiki-page	active-project-context.md	3000	-	-	no	current state: the digest shows 
 wiki-record	task	12000	-	-	yes	one task record, _tasks/<key>.md: the STEP 2 fallback reads it whole; lint W22 above it
 wiki-record	rules-in-force	2000	-	-	no	a record's Task Ground Rules in force: the digest prints them verbatim and never cuts them
 wiki-record	rules-in-force-info	1500	-	-	yes	lint W22 reports the rules in force from this size on (info)
-wiki-record	focus	600	-	-	yes	one developer's focus file, _team/<dev-key>.md (lint W21)
+wiki-record	focus	600	-	-	yes	one focus file per developer and branch, _team/<dev-key>/<branch slug>.md (lint W21)
