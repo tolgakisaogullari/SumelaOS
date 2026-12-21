@@ -4,19 +4,34 @@
 #   t_ps_show_equals_bash_show     show, --all, --mine and --section from a base checkout, a task
 #                                  branch with overlap flags, another developer's clone and a clone
 #                                  without a dev key, over: base records fresh, stale and hidden by
-#                                  age, my own old record, focus files (stale, hidden, mine, one
-#                                  whose developer_key is not its name), a closed record with an
-#                                  older pushed copy, a reopened one, copies stamped ahead of the
-#                                  clock, hostile text (controls, bidi, separators, secrets, a tab
-#                                  in an owner_key), my own uncommitted work in a worktree, a local
-#                                  branch, a pending focus line; the refusals (no base, --mine
-#                                  without a key, not a git work tree) and the usage errors (run by
-#                                  bash for both)
-#   t_ps_cache_shared              each twin reads the cache the other wrote, and both write the same
-#                                  bytes; a base whose tree changed rebuilds it in both
-#   t_ps_writes_run_through_bash   team key and team focus from PowerShell land, through Git Bash
+#                                  age, my own old record, focus files (one per developer and
+#                                  branch: stale, hidden, mine, one whose developer_key is not its
+#                                  directory's), a closed record with an older pushed copy, a
+#                                  reopened one, copies stamped ahead of the clock, hostile text
+#                                  (controls, bidi, separators, secrets, a tab in an owner_key), my
+#                                  own uncommitted work in a worktree, a local branch, a pending
+#                                  focus line; the refusals (no base, --mine without a key, not a
+#                                  git work tree) and the usage errors (run by bash for both)
+#   t_ps_combining_marks           a combining mark (U+0301) right after the colon of a focus file's
+#                                  developer_key: and branch: lines, and of a record's status: and a
+#                                  repeated created: line (the review's M1: an ordinal IndexOf; the
+#                                  record case waits for lib/wiki-task.ps1's Get-WtFields, R1-19b)
+#   t_ps_cache_shared              each twin reads the caches the other wrote (team-cache.tsv,
+#                                  team-stat.tsv, in the worktree's git directory) and writes the same
+#                                  bytes; a run that finds them valid rewrites neither; a base whose
+#                                  tree changed rebuilds it in both
+#   t_ps_tracked_cache_and_links   a branch that tracks a forged .sumela/.wiki/team-cache.tsv and a
+#                                  dangling .sumela/.wiki/.gitignore link: neither twin reads the one
+#                                  nor writes through the other
+#   t_ps_writes_run_through_bash   team key (--detect, --write, --confirm) and team focus (a text,
+#                                  --clear) from PowerShell land, through Git Bash
 #   t_ps_scale_show                500 records x 20 pushed refs, the base cached: both twins agree,
 #                                  timed (SKIP_SCALE=1 skips)
+#   t_ps_scale_wsf_build           R1-21's scale fixture (tests/lib/wiki-scale-fixture.sh): both
+#                                  twins agree; the CLI timed in both shells (cold, cached), git
+#                                  spawns counted, and the library entry (Get-WikiTeamText with the
+#                                  caller's for-each-ref, worktree list and paths) timed in process
+#                                  (SKIP_SCALE=1 skips)
 # The repositories come from a bash builder run with bash (Git Bash on Windows, Get-GitBash); the
 # records and focus files are written by hand and by the bash twin. Without bash the suite SKIPs.
 #
@@ -178,7 +193,7 @@ rec() {
     [ -z "$b" ] || printf '\n### %s\n- %s %s %s %s checkpoint: -\n' "$b" "$st" "$D" "$nx" "$D"
     printf '\n## Sessions\n\n## Close-out\n'; } > "$f"
 }
-focusf() { mkdir -p "$(dirname "$1")"; printf -- '---\ntype: team-member\ndeveloper_key: %s\n---\n\n## Focus\n- %s\nupdated: %s\n' "$2" "$4" "$3" > "$1"; }
+focusf() { mkdir -p "$(dirname "$1")"; printf -- '---\ntype: team-member\ndeveloper_key: %s\nbranch: %s\n---\n\n## Focus\n- %s\nupdated: %s\n' "$2" "$3" "$5" "$4" > "$1"; }
 mkdev() { local m="$1/$2"; git clone -q "$1/origin.git" "$m" && git -C "$m" config user.name "$2" && git -C "$m" config user.email "$3" &&
   git -C "$m" config commit.gpgsign false && mkdir -p "$m/.git/fx-no-hooks" && git -C "$m" config core.hooksPath "$m/.git/fx-no-hooks" &&
   { [ -z "$4" ] || git -C "$m" config sumela.devKey "$4"; }; }
@@ -194,10 +209,10 @@ rec "$S/$TS/2026-01-01-a-old.md" 2026-01-01-a-old dev-a paused "$(ago 90)"
 rec "$S/$TS/2026-01-01-closed.md" 2026-01-01-closed dev-b done "$(ago 5)" task/cl "$(ago 5)" "old next"
 printf -- '- %s %s done %s promoted: - %s retired: - %s carried: -\n' "$(ago 1)" "$D" "$D" "$D" "$D" >> "$S/$TS/2026-01-01-closed.md"
 rec "$S/$TS/2026-01-01-tab.md" 2026-01-01-tab "$(printf 'dev-b\tx')" active "$(ago 1)"
-focusf "$S/$TM/dev-b.md" dev-b "$(ago 20)" "$(printf 'b focus \342\200\256 rtl password=hunter22')"
-focusf "$S/$TM/dev-c.md" dev-c "$(ago 40)" "c's old focus"
-focusf "$S/$TM/dev-a.md" dev-a "$(ago 90)" "a's old focus"
-focusf "$S/$TM/dev-z.md" dev-y "$(ago 1)" "not z"
+focusf "$S/$TM/dev-b/old-00000000.md" dev-b task/old "$(ago 20)" "$(printf 'b focus \342\200\256 rtl password=hunter22')"
+focusf "$S/$TM/dev-c/old-00000000.md" dev-c task/old "$(ago 40)" "c's old focus"
+focusf "$S/$TM/dev-a/old-00000000.md" dev-a task/old "$(ago 90)" "a's old focus"
+focusf "$S/$TM/dev-z/x-00000000.md" dev-y "$(printf 'task/\342\200\250x')" "$(ago 1)" "not z"
 git -C "$S" add -A && git -C "$S" commit -qm init && git -C "$S" remote add origin "$F/origin.git" && git -C "$S" push -q origin main || exit 1
 mkdev "$F" a dev-a@example.com dev-a && mkdev "$F" b dev-b@example.com dev-b && mkdev "$F" c dev-c@example.com "" || exit 1
 B="$F/b"
@@ -205,7 +220,7 @@ git -C "$B" checkout -q -b task/old origin/main
 rec "$B/$TS/2026-01-01-closed.md" 2026-01-01-closed dev-b active "$(ago 5)" task/cl "$(ago 5)" "old next"
 cp1 "$B" "an older copy, still active"
 git -C "$B" checkout -q -b task/b1 origin/main
-T "$B" team key --write dev-b
+T "$B" team key --write dev-b --confirm
 T "$B" task new "B one $(printf '\303\266l\303\247\303\274m')" --key 2026-02-01-b-one
 T "$B" task continue "b's next step"
 T "$B" team focus "b on the exporter" "and the importer"
@@ -245,6 +260,33 @@ rec "$F/a2/$TS/2026-03-03-untracked.md" 2026-03-03-untracked dev-a active "$(ago
 mkdir -p "$W/nogit/.sumela"
 NB="$W/nobase"; git init -q -b trunk "$NB" && mkdir -p "$NB/.sumela" "$NB/$WK" && printf '0.20.1\n' > "$NB/.sumela/VERSION" &&
   git -C "$NB" -c user.name=n -c user.email=n@example.com commit -q --allow-empty -m x || exit 1
+# a branch that tracks a forged cache and a dangling .gitignore link under .sumela/.wiki/
+git -C "$B" checkout -q -b review-me origin/main && mkdir -p "$B/.sumela/.wiki" &&
+  printf 'sumela-wiki team cache\t2\t0.20.1\tdocs/second-brain/wiki\trefs/remotes/origin/main=%s\t1\nF\tbase\trefs/remotes/origin/main\tdev-q/x\t0000000000000000000000000000000000000001\t0\t2\tdev-q\tx\t%s\tTRACKED CACHE ROW\t\t-\n' "$(git -C "$B" rev-parse 'origin/main^{tree}')" "$(ago 0)" > "$B/.sumela/.wiki/team-cache.tsv" &&
+  ln -s "$W/outside/planted" "$B/.sumela/.wiki/.gitignore" && git -C "$B" add -f .sumela/.wiki && git -C "$B" commit -qm notes && git -C "$B" push -q origin review-me 2> /dev/null || exit 1
+mkdir -p "$W/outside"
+fetchat "$A" && git -C "$A" worktree add -q --detach "$F/rv" origin/review-me || exit 1
+# combining marks right after a colon: focus files (this module's parse) and records (R1-19's)
+CMK="$(printf '\314\201')"
+for o in cm cr; do
+  G="$W/$o"; mkdir -p "$G" && git init -q --bare -b main "$G/origin.git" && git init -q -b main "$G/seed" && git -C "$G/seed" config user.name s && git -C "$G/seed" config user.email s@example.com &&
+    mkdir -p "$G/seed/.sumela" "$G/seed/$WK" && printf '0.20.1\n' > "$G/seed/.sumela/VERSION" && printf '# Log\n' > "$G/seed/$WK/_LOG.md" &&
+    git -C "$G/seed" add -A && git -C "$G/seed" commit -qm init && git -C "$G/seed" remote add origin "$G/origin.git" && git -C "$G/seed" push -q origin main &&
+    mkdev "$G" a dev-a@example.com dev-a && mkdev "$G" c dev-c@example.com dev-c || exit 1
+done
+G="$W/cm/c"; git -C "$G" checkout -q -b task/c1 origin/main
+focusf "$G/$TM/dev-c/c1-00000000.md" "$CMK dev-c" task/c1 "$(ago 1)" "a mark after developer_key's colon"
+focusf "$G/$TM/dev-c/c2-00000000.md" dev-c "$CMK x" "$(ago 0)" "a mark after branch's colon"
+cp1 "$G" "marks" && fetchat "$W/cm/a" || exit 1
+G="$W/cr/c"; git -C "$G" checkout -q -b task/k1 origin/main
+rec "$G/$TS/2026-03-09-comb.md" 2026-03-09-comb dev-c active "$(ago 1)" task/k1 "$(ago 1)" "comb next"
+sed "s/^status: active/status:$CMK paused/" "$G/$TS/2026-03-09-comb.md" > "$G/x.tmp" && mv "$G/x.tmp" "$G/$TS/2026-03-09-comb.md"
+rec "$G/$TS/2026-03-10-two.md" 2026-03-10-two dev-c active "$(ago 3)" task/k1 "$(ago 2)" "older next on k1"
+cp1 "$G" k1 || exit 1
+git -C "$G" checkout -q -b task/k2 origin/main
+rec "$G/$TS/2026-03-10-two.md" 2026-03-10-two dev-c active "$(ago 3)" task/k2 "$(ago 1)" "newer next on k2"
+awk -v m="$CMK" '/^created: / && !d { print "created:" m " x"; d = 1 } { print }' "$G/$TS/2026-03-10-two.md" > "$G/x.tmp" && mv "$G/x.tmp" "$G/$TS/2026-03-10-two.md"
+cp1 "$G" k2 && fetchat "$W/cr/a" || exit 1
 '@
     $b = $b.Replace('__W__', $w).Replace('__TOOL__', (P $toolSh))
     $r = Invoke-BashText $b
@@ -272,42 +314,90 @@ NB="$W/nobase"; git init -q -b trunk "$NB" && mkdir -p "$NB/.sumela" "$NB/$WK" &
     [void](Compare-Twins 'not a git work tree' @('-C', (Join-Path $work 'nogit'), 'team', 'show'))
 
     # ------------------------------------------------------------------------------------------
+    Write-Host '== t_ps_combining_marks'
+    [void](Compare-Twins 'focus files with U+0301 after the colon of developer_key: and branch:' @('-C', (Join-Path $work 'cm/a'), 'team', 'show'))
+    $s = Invoke-Sh @('-C', (Join-Path $work 'cm/a'), 'team', 'show')
+    Has '...the one whose developer_key starts with the mark is nobody''s focus' $s.Err 'names developer_key '
+    Has '...the other shows, its branch as recorded' $s.Out 'a mark after branch''s colon'
+    $wtSrc = [IO.File]::ReadAllText((Join-Path $toolDir 'lib/wiki-task.ps1'))
+    if ($wtSrc.Contains('$s.IndexOf('':'')')) {
+        Skip 'records with U+0301 after status: and a repeated created: wait for lib/wiki-task.ps1''s Get-WtFields (an ordinal IndexOf, R1-19b)'
+    } else {
+        [void](Compare-Twins 'records with U+0301 after status:, and a repeated created: whose first has it' @('-C', (Join-Path $work 'cr/a'), 'team', 'show'))
+    }
+
+    # ------------------------------------------------------------------------------------------
     Write-Host '== t_ps_cache_shared'
-    $cache = Join-Path $A1 '.sumela/.wiki/team-cache.tsv'
-    [IO.File]::Delete($cache)
+    $gp = tgit -C $A1 rev-parse --path-format=absolute --git-path sumela-wiki
+    $cache = Join-Path $gp 'team-cache.tsv'
+    $stat = Join-Path $gp 'team-stat.tsv'
+    Same 'the caches live in the worktree''s git directory, not in .sumela/.wiki' $false ([IO.File]::Exists((Join-Path $A1 '.sumela/.wiki/team-cache.tsv')))
+    foreach ($f in @($cache, $stat)) { if ([IO.File]::Exists($f)) { [IO.File]::Delete($f) } }
+    $old = New-Object DateTime 2020, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc)
+    $years = { '' + [IO.File]::GetLastWriteTimeUtc($cache).Year + ' ' + [IO.File]::GetLastWriteTimeUtc($stat).Year }
     $p = Invoke-Ps @('-C', $A1, 'team', 'show')
-    Same 'PowerShell writes the cache: exit 0' 0 $p.Code
+    Same 'PowerShell writes both caches: exit 0' '0 True True' ('' + $p.Code + ' ' + [IO.File]::Exists($cache) + ' ' + [IO.File]::Exists($stat))
+    Has '...its stat cache names no stat flavor' ([IO.File]::ReadAllLines($stat)[0]) ([string][char]9 + '-' + [char]9)
     $pc = [IO.File]::ReadAllBytes($cache)
-    [IO.File]::Delete($cache)
+    foreach ($f in @($cache, $stat)) { [IO.File]::SetLastWriteTimeUtc($f, $old) }
     $s = Invoke-Sh @('-C', $A1, 'team', 'show')
-    $sc = [IO.File]::ReadAllBytes($cache)
-    Same '...the same bytes as the cache bash writes' ([Convert]::ToBase64String($sc)) ([Convert]::ToBase64String($pc))
-    Same '...and the same view' ($s.Out + $s.Err) ($p.Out + $p.Err)
+    Same 'bash reads the caches PowerShell wrote: the same view' ($p.Out + $p.Err) ($s.Out + $s.Err)
+    Same '...and rewrites neither (both valid, no file changed)' '2020 2020' (& $years)
+    foreach ($f in @($cache, $stat)) { [IO.File]::Delete($f) }
+    $s = Invoke-Sh @('-C', $A1, 'team', 'show')
+    Same 'bash writes the base cache with the same bytes' ([Convert]::ToBase64String($pc)) ([Convert]::ToBase64String([IO.File]::ReadAllBytes($cache)))
+    foreach ($f in @($cache, $stat)) { [IO.File]::SetLastWriteTimeUtc($f, $old) }
     $p2 = Invoke-Ps @('-C', $A1, 'team', 'show')
-    Same 'PowerShell reads the cache bash wrote: the same view' ($s.Out + $s.Err) ($p2.Out + $p2.Err)
-    Same '...and leaves it as it was' ([Convert]::ToBase64String($sc)) ([Convert]::ToBase64String([IO.File]::ReadAllBytes($cache)))
-    Same '...the cache ignores itself' ('*' + $LF) ([IO.File]::ReadAllText((Join-Path $A1 '.sumela/.wiki/.gitignore')))
+    Same 'PowerShell reads the caches bash wrote: the same view' ($s.Out + $s.Err) ($p2.Out + $p2.Err)
+    Same '...and rewrites neither' '2020 2020' (& $years)
+    $sd = Join-Path $gp 'state-dir'
+    Same '...the state directory is remembered' $true ([IO.File]::Exists($sd))
+    $p3 = Invoke-Ps @('-C', $A1, 'team', 'show')
+    [IO.File]::SetLastWriteTimeUtc($sd, $old)
+    $p3 = Invoke-Ps @('-C', $A1, 'team', 'show')
+    Same '...and read back by PowerShell, not looked up again' 2020 ([IO.File]::GetLastWriteTimeUtc($sd).Year)
+    Write-Text (Join-Path $A1 'docs/second-brain/wiki/_tasks/2026-03-01-a-one.md') ([IO.File]::ReadAllText((Join-Path $A1 'docs/second-brain/wiki/_tasks/2026-03-01-a-one.md'), $utf8).Replace('status: paused', 'status: active'))
+    [void](Compare-Twins 'a worktree file changed: both see it through the stat cache' @('-C', $A1, 'team', 'show', '--mine'))
     $r = Invoke-BashText ('cd "' + (P (Join-Path $work 'fx/seed')) + '" && printf "x\n" > src/x.txt && git add -A && git commit -qm x && git push -q origin main && git -C "' + (P $A) + '" fetch -q origin && TZ=UTC touch -t 202601020304.05 "' + (P $A) + '/.git/FETCH_HEAD"')
     Same '(a new base commit)' 0 $r.Code
     [void](Compare-Twins 'a base whose tree changed: both rebuild' @('-C', $A1, 'team', 'show'))
     [IO.File]::AppendAllText($cache, 'T' + [char]9 + 'damaged' + $LF)
     [void](Compare-Twins 'a damaged cache: both rebuild' @('-C', $A1, 'team', 'show', '--section'))
+    $ls = [IO.File]::ReadAllLines($cache)
+    [IO.File]::WriteAllText($cache, ($ls[0] + $LF + $ls[1] + $LF), $utf8)
+    [void](Compare-Twins 'a truncated cache (the row count disagrees): both rebuild' @('-C', $A1, 'team', 'show'))
+
+    # ------------------------------------------------------------------------------------------
+    Write-Host '== t_ps_tracked_cache_and_links'
+    $rv = Join-Path $work 'fx/rv'
+    $s = Compare-Twins 'a worktree whose branch tracks a forged cache and a dangling .gitignore link' @('-C', $rv, 'team', 'show')
+    Same '...the tracked cache is never read' $false ($s.Out.Contains('TRACKED CACHE ROW'))
+    Same '...nothing written through the link' $false ([IO.File]::Exists((Join-Path $work 'outside/planted')))
 
     # ------------------------------------------------------------------------------------------
     Write-Host '== t_ps_writes_run_through_bash'
     $p = Invoke-Ps @('-C', $C, 'team', 'key', '--detect')
     Same 'team key --detect from PowerShell: exit 0' 0 $p.Code
-    Has '...through bash' $p.Out 'a hash of the whole address: suits a public repository'
+    Has '...through bash' $p.Out 'a hash of user.email: suits a public repository'
     $p = Invoke-Ps @('-C', $C, 'team', 'key', '--write', 'dev-c')
     Same 'team key --write from PowerShell: exit 0' 0 $p.Code
+    Has '...files of the key exist: the guide' $p.Out 'focus files for dev-c already exist'
     Same '...set' 'dev-c' (tgit -C $C config --local --get sumela.devKey)
+    $p = Invoke-Ps @('-C', $C, 'team', 'key', '--write', 'dev-c', '--confirm')
+    Same '--confirm from PowerShell: claimed' 'dev-c' (tgit -C $C config --local --get sumela.devKeyClaimed)
     $r = Invoke-BashText ('git -C "' + (P $C) + '" worktree add -q -b task/c1 "' + (P (Join-Path $work 'fx/c1')) + '" origin/main')
     $p = Invoke-Ps @('-C', (Join-Path $work 'fx/c1'), 'team', 'focus', 'c from PowerShell -- "quoted"')
     Same 'team focus from PowerShell: exit 0' 0 $p.Code
-    Has '...it landed' ([IO.File]::ReadAllText((Join-Path $work 'fx/c1/docs/second-brain/wiki/_team/dev-c.md'), $utf8)) '- c from PowerShell -- "quoted"'
+    $cd = Join-Path $work 'fx/c1/docs/second-brain/wiki/_team/dev-c'
+    $mine = @([IO.Directory]::GetFiles($cd) | Where-Object { [IO.Path]::GetFileName($_).StartsWith('task-c1-', [StringComparison]::Ordinal) })
+    Same '...one file for this branch' 1 $mine.Count
+    if ($mine.Count -eq 1) { Has '...it landed' ([IO.File]::ReadAllText($mine[0], $utf8)) '- c from PowerShell -- "quoted"' }
     [void](Compare-Twins 'show --mine after it' @('-C', (Join-Path $work 'fx/c1'), 'team', 'show', '--mine'))
     $p = Invoke-Ps @('-C', (Join-Path $work 'fx/c1'), 'team', 'focus', ('bad ' + [char]0x202E + ' text'))
     Same 'a refused focus from PowerShell: exit 3' 3 $p.Code
+    $p = Invoke-Ps @('-C', (Join-Path $work 'fx/c1'), 'team', 'focus', '--clear')
+    Same 'team focus --clear from PowerShell: exit 0' 0 $p.Code
+    if ($mine.Count -eq 1) { Same '...the file is gone' $false ([IO.File]::Exists($mine[0])) }
 
     # ------------------------------------------------------------------------------------------
     Write-Host '== t_ps_scale_show'
@@ -327,7 +417,7 @@ LC_ALL=C awk -v w="$S/$WK" -v dot="$D" -v md="$MD" -v now="$NOWS" '
   BEGIN { split("active active active active paused done done done done abandoned", st, " ")
     for (i = 1; i <= 500; i++) { k = sprintf("2026-%02d-%02d-task-%03d", 1 + (i % 12), 1 + (i % 28), i); f = w "/_tasks/" k ".md"; c = iso(now - (i % 40) * 86400)
       printf "---\ntype: task\ntask: %s\ntitle: Generic task %03d\nowner: Dev %02d\nowner_key: dev-%02d\nstatus: %s\ncreated: %s\nspec: -\nplan: -\n---\n\n# Task %s Generic task %03d\n\n## Task Ground Rules\n\n- R1 %s %s %s user %s never call the network from a reader\n\n## Task Decisions\n\n- D1 %s %s %s user %s one fold table\n\n## Open Questions\n\n## Agent Notes\n\n## Continue Point\n\n### feature/t%03d\n- %s %s next step %03d %s checkpoint: -\n\n## Sessions\n\n## Close-out\n", k, i, 1 + (i % 12), 1 + (i % 12), st[1 + (i % 10)], c, md, i, dot, substr(c, 1, 10), dot, dot, dot, substr(c, 1, 10), dot, dot, i, c, dot, i, dot > f; close(f) }
-    for (i = 1; i <= 12; i++) { f = sprintf("%s/_team/dev-%02d.md", w, i); printf "---\ntype: team-member\ndeveloper_key: dev-%02d\n---\n\n## Focus\n- focus of developer %02d\nupdated: %s\n", i, i, iso(now - i * 86400) > f; close(f) } }' || exit 1
+    for (i = 1; i <= 12; i++) { system("mkdir -p " w "/_team/dev-" sprintf("%02d", i)); f = sprintf("%s/_team/dev-%02d/feature-t%03d-0000000%d.md", w, i, i, i % 10); printf "---\ntype: team-member\ndeveloper_key: dev-%02d\nbranch: feature/t%03d\n---\n\n## Focus\n- focus of developer %02d\nupdated: %s\n", i, i, i, iso(now - i * 86400) > f; close(f) } }' || exit 1
 git -C "$S" add -A && git -C "$S" commit -qm records && git -C "$S" remote add origin "$SC/origin.git" && git -C "$S" push -q origin main || exit 1
 i=1
 while [ $i -le 20 ]; do
@@ -356,6 +446,79 @@ TZ=UTC touch -t 202601020304.05 "$SC/a/.git/FETCH_HEAD"
             Write-Host "  time  starting pwsh alone: $tstart ms"
             [void](Compare-Twins 'team show --section on the scale fixture' @('-C', $sw, 'team', 'show', '--section'))
             [void](Compare-Twins 'team show --all on the scale fixture' @('-C', $sw, 'team', 'show', '--all'))
+        }
+    }
+
+    # ------------------------------------------------------------------------------------------
+    Write-Host '== t_ps_scale_wsf_build'
+    if ($env:SKIP_SCALE) { Skip 'SKIP_SCALE is set' }
+    else {
+        $b3 = @'
+W="__W__"; . "__REPO__/tests/lib/wiki-scale-fixture.sh"
+D="$(printf '\302\267')"; TODAY="$(date -u +%Y-%m-%d)"
+wsf_build "$W/wsf" > "$W/wsf.log" 2>&1 || { tail -3 "$W/wsf.log"; exit 1; }
+git -C "$WSF_MAIN" config sumela.devKey dev-02 || exit 1
+i=1; while [ $i -le 14 ]; do T="$W/wsf/$(printf 'wt-%02d' $i)"; f="$(ls "$T/docs/second-brain/wiki/_tasks" | sed -n "$((i * 12))p")"; printf -- '\n- D3 %s %s %s user %s uncommitted\n' "$D" "$TODAY" "$D" "$D" >> "$T/docs/second-brain/wiki/_tasks/$f"; i=$((i + 1)); done
+mkdir -p "$W/gw" && printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "$GITLOG"\nexec %s "$@"\n' "$(command -v git)" > "$W/gw/git" && chmod +x "$W/gw/git"
+'@
+        $t0 = [Diagnostics.Stopwatch]::StartNew()
+        $r = Invoke-BashText ($b3.Replace('__W__', $w).Replace('__REPO__', (P $repoRoot)))
+        if ($r.Code -ne 0) { Bad ('building wsf_build: ' + $r.Out + $r.Err) }
+        else {
+            Ok "R1-21's scale fixture (wsf_build; $($t0.ElapsedMilliseconds) ms)"
+            $lib = Join-Path $work 'lib-entry.ps1'
+            Write-Text $lib (@'
+param([string]$Dir, [string]$ToolDir, [string]$Root)
+[Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::InvariantCulture
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$script:WikiToolDir = $ToolDir; $script:WikiTool = [IO.Path]::Combine($ToolDir, 'sumela-wiki.ps1'); $script:WikiToolRoot = $Root; $script:WikiSub = 'team'
+. ([IO.Path]::Combine($ToolDir, 'lib/wiki-common.ps1'))
+. ([IO.Path]::Combine($ToolDir, 'lib/wiki-team.ps1'))
+Initialize-WikiAnchor $Dir
+[void](Import-WikiBases)
+# what the digest holds already: its for-each-ref, the worktree list, the common dir and git path
+$a = @('-C', $Dir, 'for-each-ref', '--sort=-committerdate', '--format=%(refname)%09%(committerdate:unix)%09%(symref)%09%(tree)')
+foreach ($b in $script:WikiBaseRefs) { $a += ('--no-merged=' + $b) }
+$fer = [string[]]@(& git @a refs/heads refs/remotes)
+$wtl = [string[]]@(& git -C $Dir worktree list --porcelain)
+$cd = [string](& git -C $Dir rev-parse --path-format=absolute --git-common-dir)
+$gp = [string](& git -C $Dir rev-parse --path-format=absolute --git-path sumela-wiki)
+$sw = [Diagnostics.Stopwatch]::StartNew(); $t1 = Get-WikiTeamText 'section' $false $fer $wtl $cd $gp; $c = $sw.ElapsedMilliseconds
+$sw = [Diagnostics.Stopwatch]::StartNew(); $t2 = Get-WikiTeamText 'section' $false $fer $wtl $cd $gp; $h = $sw.ElapsedMilliseconds
+[Console]::Out.Write('TIMES ' + $c + ' ' + $h + "`n" + $t1)
+'@)
+            foreach ($d in @((Join-Path $work 'wsf/wt-01'), (Join-Path $work 'wsf/main'))) {
+                $nm = [IO.Path]::GetFileName($d)
+                [void](Invoke-Sh @('-C', $d, 'team', 'show'))
+                $bs = 999999; for ($k = 0; $k -lt 3; $k++) { $t0 = [Diagnostics.Stopwatch]::StartNew(); $s = Invoke-Sh @('-C', $d, 'team', 'show'); if ($t0.ElapsedMilliseconds -lt $bs) { $bs = $t0.ElapsedMilliseconds } }
+                $t0 = [Diagnostics.Stopwatch]::StartNew(); $p = Invoke-Ps @('-C', $d, 'team', 'show'); $pc = $t0.ElapsedMilliseconds
+                $pb = 999999; for ($k = 0; $k -lt 3; $k++) { $t0 = [Diagnostics.Stopwatch]::StartNew(); $p = Invoke-Ps @('-C', $d, 'team', 'show'); if ($t0.ElapsedMilliseconds -lt $pb) { $pb = $t0.ElapsedMilliseconds } }
+                if ([string]::Equals($s.Out, $p.Out, [StringComparison]::Ordinal) -and [string]::Equals($s.Err, $p.Err, [StringComparison]::Ordinal) -and ($s.Code -eq $p.Code)) { Ok "team show on wsf_build ($nm): both twins agree (exit $($s.Code))" }
+                else { Bad "team show on wsf_build ($nm) differs`n    bash:`n$($s.Out)$($s.Err)    pwsh:`n$($p.Out)$($p.Err)" }
+                $spawns = 'not counted on Windows'
+                if (-not $onWindows) {
+                    $gl = Join-Path $work 'git.log'
+                    foreach ($which in @('bash', 'pwsh')) {
+                        Write-Text $gl ''
+                        $envs = @{ PATH = (Join-Path $work 'gw') + [IO.Path]::PathSeparator + $env:PATH; GITLOG = $gl }
+                        if ($which -ceq 'bash') { [void](Invoke-Child $bash (@((P $toolSh)) + @('-C', $d, 'team', 'show')) $work $envs) }
+                        else { [void](Invoke-Child $hostExe (@('-NoProfile', '-File', $toolPs) + @('-C', $d, 'team', 'show')) $work $envs) }
+                        if ($which -ceq 'bash') { $nb = @([IO.File]::ReadAllLines($gl)).Count } else { $np = @([IO.File]::ReadAllLines($gl)).Count }
+                    }
+                    $spawns = "git spawns: bash $nb, pwsh $np"
+                }
+                $l = Invoke-Child $hostExe @('-NoProfile', '-File', $lib, $d, $toolDir, $repoRoot) $work $null
+                $lt = ''; $lc = -1; $lh = -1
+                if ($l.Code -eq 0 -and $l.Out.StartsWith('TIMES ', [StringComparison]::Ordinal)) {
+                    $nl = $l.Out.IndexOf([char]10); $tt = $l.Out.Substring(6, $nl - 6).Split(' '); $lc = [int]$tt[0]; $lh = [int]$tt[1]; $lt = $l.Out.Substring($nl + 1)
+                }
+                $ss = Invoke-Sh @('-C', $d, 'team', 'show', '--section')
+                Same "...the library entry (in process, the caller's for-each-ref, worktree list and paths) prints what show --section prints ($nm)" $ss.Out $lt
+                Write-Host "  time  team show on wsf_build ($nm): bash CLI cached best $bs ms; pwsh CLI first $pc ms, cached best $pb ms; pwsh library entry in process: first call $lc ms, second $lh ms; $spawns"
+                if (($lh -ge 0) -and ($lh -le 1000)) { Ok "...the library entry, in process, under half the 2 s gate ($lh ms)" } else { Bad "...the library entry, in process, under half the 2 s gate ($lh ms)" }
+                if ($pb -le 2000) { Ok "...the pwsh CLI, process start included, within the 2 s gate ($pb ms)" } else { Bad "...the pwsh CLI, process start included, within the 2 s gate ($pb ms)" }
+            }
         }
     }
 } catch {

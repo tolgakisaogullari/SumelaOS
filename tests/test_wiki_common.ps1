@@ -8,6 +8,8 @@
 #   t_git_bash_locator_never_uses_wsl         no bash in the layout: none, never bash from PATH, and the refusal
 #   t_crlf_input_lf_output                    ConvertTo-WikiLf, Read-WikiLines, Write-WikiLf [RU-C3]
 #   t_write_verified_fails_on_missing_heading Write-WikiChecked [RU-C3]
+#   t_state_mkdir_refuses_links               New-WikiStateDir = wiki_state_mkdir: links refused, nothing
+#                                             written; the .gitignore "*", the same bytes [R1-20 review]
 #   t_unknown_subcommand_exit2                the dispatcher's usage errors, as bash prints them
 #   t_dispatch_contract                       twin modules, delegation to bash, not built yet, missing
 #   t_budgets_from_tsv_and_local_override     the twin reads what bash reads
@@ -320,6 +322,46 @@ try {
         Write-Text (Join-Path $d 'ps.md') ('a' + $CR + $LF + 'b'); [void](Write-WikiLf (Join-Path $d 'ps.md') ('a' + $CR + $LF + 'b'))
         SameBytes 'write_lf and Write-WikiLf write the same bytes' ([IO.File]::ReadAllBytes((Join-Path $d 'sh.md'))) ([IO.File]::ReadAllBytes((Join-Path $d 'ps.md')))
     } else { Skip 'write_lf and Write-WikiLf write the same bytes (no bash)' }
+
+    # ------------------------------------------------------------------------------------------
+    Write-Host '== t_state_mkdir_refuses_links'
+    $sm = Join-Path $work 'statemk'
+    foreach ($x in @('a', 'b', 'c', 'd', 'sh')) { [void][IO.Directory]::CreateDirectory((Join-Path $sm ($x + '/.sumela'))) }
+    $out = Join-Path $work 'sm-outside'; [void][IO.Directory]::CreateDirectory($out)
+    $mk = { param([string]$d) return (Invoke-PsScript ('Initialize-WikiAnchor ''' + $d + '''' + $LF + 'if (New-WikiStateDir) { Write-WikiOut (''ok'' + [char]10) } else { Write-WikiOut (''refused'' + [char]10) }') $work) }
+    $r = & $mk (Join-Path $sm 'a')
+    Same 'a fresh install: created' ('ok' + $LF) $r.Out
+    $gi = Join-Path $sm 'a/.sumela/.wiki/.gitignore'
+    Same '...its .gitignore holds * and LF' '42,10' (([IO.File]::ReadAllBytes($gi)) -join ',')
+    Same '...no temporary file is left' '.gitignore' ([string]::Join(' ', @([IO.Directory]::GetFiles((Join-Path $sm 'a/.sumela/.wiki')) | ForEach-Object { [IO.Path]::GetFileName($_) })))
+    if ($bash) {
+        $r = Invoke-ShScript 'wiki_anchor ""; wiki_state_mkdir' (Join-Path $sm 'sh')
+        SameBytes '...the same bytes as wiki_state_mkdir writes' ([IO.File]::ReadAllBytes((Join-Path $sm 'sh/.sumela/.wiki/.gitignore'))) ([IO.File]::ReadAllBytes($gi))
+    } else { Skip '...the same bytes as wiki_state_mkdir writes (no bash)' }
+    $old = New-Object DateTime 2020, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc)
+    [IO.File]::SetLastWriteTimeUtc($gi, $old)
+    $r = & $mk (Join-Path $sm 'a')
+    Same 'a second call leaves a correct .gitignore as it is' 2020 ([IO.File]::GetLastWriteTimeUtc($gi).Year)
+    Write-Text $gi ('notes' + $LF + '!keep' + $LF)
+    $r = & $mk (Join-Path $sm 'a')
+    Same 'an edited .gitignore is written back to *' '42,10' (([IO.File]::ReadAllBytes($gi)) -join ',')
+    if ($onWindows) { Skip 'links (creating them needs a privilege on Windows)' }
+    else {
+        [void](New-Item -ItemType SymbolicLink -Path (Join-Path $sm 'b/.sumela/.wiki') -Target $out)
+        $r = & $mk (Join-Path $sm 'b')
+        Same '.sumela/.wiki a link to a directory outside: refused' ('refused' + $LF) $r.Out
+        Has '...saying why' $r.Err 'is a symbolic link; nothing is written there'
+        Same '...nothing written outside' 0 @([IO.Directory]::GetFileSystemEntries($out)).Count
+        [void](New-Item -ItemType Directory -Path (Join-Path $sm 'd/.sumela/.wiki'))
+        [void](New-Item -ItemType SymbolicLink -Path (Join-Path $sm 'd/.sumela/.wiki/.gitignore') -Target (Join-Path $out 'planted'))
+        $r = & $mk (Join-Path $sm 'd')
+        Same 'a dangling .gitignore link: refused, its target never created' ('refused' + $LF + '0') ($r.Out + @([IO.Directory]::GetFileSystemEntries($out)).Count)
+        [IO.Directory]::Delete((Join-Path $sm 'c/.sumela'))
+        [void](New-Item -ItemType SymbolicLink -Path (Join-Path $sm 'c/.sumela') -Target $out)
+        $r = & $mk (Join-Path $sm 'c')
+        Same '.sumela itself a link: refused or not anchored, nothing written outside' 0 @([IO.Directory]::GetFileSystemEntries($out)).Count
+        Same '...not created' $false ($r.Out -ceq ('ok' + $LF))
+    }
 
     # ------------------------------------------------------------------------------------------
     Write-Host '== t_write_verified_fails_on_missing_heading'

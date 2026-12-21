@@ -16,6 +16,9 @@
 #   t_anchor_work_tree_links_and_paths        the walk stays in its work tree; WIKI_TOP, WIKI_TOP_REL;
 #                                             links, backslashes, CDPATH [R1-16 review]
 #   t_write_temp_files                        exclusive temporary files, links never followed, TERM
+#   t_state_mkdir_refuses_links               wiki_state_mkdir: .sumela, .sumela/.wiki or its .gitignore
+#                                             a link: refused, nothing written; the .gitignore "*"
+#                                             written through a temporary file [R1-20 review]
 #   t_reader_edge_inputs                      k=v.md operands, BOMs, UTF-16, 0x01, devices, cap_section speed
 #   t_dispatcher_argv_file_and_unexpected_exit  --argv-file; bash stopping still ends with one line
 #   t_crlf_input_lf_output                    strip_cr, write_lf [RU-C3]
@@ -570,6 +573,38 @@ else
   same "a new file gets 0666 less the umask" "$(printf '%o' $((0666 & ~$(umask))))" "$(mode_of "$D/brand-new.md")"
 fi
 same "no temporary file is left in the directory" "" "$(cd "$D" && ls -A | grep 'sumela-tmp')"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_state_mkdir_refuses_links"
+SM0="$WORK/statemk"; mkdir -p "$SM0/a/.sumela" "$WORK/sm-outside"
+lib "$SM0/a" wiki_state_mkdir 2> "$WORK/s.err"; rc=$?
+same "a fresh install: exit 0" "0|" "$rc|$(cat "$WORK/s.err")"
+same "...its .gitignore holds * and LF" "$(printf '*\n' | od -An -tx1)" "$(od -An -tx1 < "$SM0/a/.sumela/.wiki/.gitignore")"
+same "...no temporary file is left" ".gitignore" "$(ls -A "$SM0/a/.sumela/.wiki" | tr '\n' ' ' | sed 's/ $//')"
+if [ "$ON_WINDOWS" = true ]; then skip "an unchanged .gitignore is not rewritten (inode numbers)"
+else
+  ino="$(ls -i "$SM0/a/.sumela/.wiki/.gitignore" | awk '{ print $1 }')"
+  lib "$SM0/a" wiki_state_mkdir
+  same "a second call leaves a correct .gitignore as it is" "$ino" "$(ls -i "$SM0/a/.sumela/.wiki/.gitignore" | awk '{ print $1 }')"
+fi
+printf 'notes\n!keep\n' > "$SM0/a/.sumela/.wiki/.gitignore"
+lib "$SM0/a" wiki_state_mkdir
+same "an edited .gitignore is written back to *" "*" "$(cat "$SM0/a/.sumela/.wiki/.gitignore")"
+if [ "$ON_WINDOWS" = true ]; then skip "links (Git Bash makes copies)"
+else
+  mkdir -p "$SM0/b/.sumela"; ln -s "$WORK/sm-outside" "$SM0/b/.sumela/.wiki"
+  lib "$SM0/b" wiki_state_mkdir 2> "$WORK/s.err"; rc=$?
+  same ".sumela/.wiki a link to a directory outside: exit 1" 1 "$rc"
+  has "...saying why" "$(cat "$WORK/s.err")" "is a symbolic link; nothing is written there"
+  same "...nothing written outside" "" "$(ls -A "$WORK/sm-outside")"
+  mkdir -p "$SM0/c"; ln -s "$WORK/sm-outside" "$SM0/c/.sumela"
+  lib "$SM0/c" wiki_state_mkdir 2> /dev/null; rc=$?
+  same ".sumela itself a link: refused, nothing written outside" "refused|" "$([ "$rc" -ne 0 ] && echo refused)|$(ls -A "$WORK/sm-outside")"
+  mkdir -p "$SM0/d/.sumela/.wiki"; ln -s "$WORK/sm-outside/planted" "$SM0/d/.sumela/.wiki/.gitignore"
+  lib "$SM0/d" wiki_state_mkdir 2> /dev/null; rc=$?
+  same "a dangling .gitignore link: exit 1, its target never created" "1|" "$rc|$(ls -A "$WORK/sm-outside")"
+  same "...the link left as it was" 1 "$([ -L "$SM0/d/.sumela/.wiki/.gitignore" ] && echo 1)"
+fi
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_reader_edge_inputs"
