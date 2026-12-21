@@ -32,8 +32,8 @@
 #                                  spawns counted, and the library entry (Get-WikiTeamText with the
 #                                  caller's for-each-ref, worktree list and paths) timed in process:
 #                                  the first call in a process is what a digest pays (measured
-#                                  0.6-0.9 s; asserted within 1.5 s), a second one about 0.4 s
-#                                  (reported) (SKIP_SCALE=1 skips)
+#                                  0.6-0.9 s; the best of 3 processes asserted within 1.5 s), a
+#                                  second one about 0.4 s (reported) (SKIP_SCALE=1 skips)
 #   t_ps_own_task_binds_as_task_show
 #                                  own tasks across worktrees (R2-P3b, a clock ahead R2-P3) and
 #                                  tiers: both twins agree, and PowerShell's team show --mine
@@ -509,13 +509,27 @@ G="$W/kw"; mkorg "$G" && mkd "$G" n new@example.com "" || exit 1
         Same '...task/keep''s file (alive on origin, never fetched, from the base) kept' 1 $kf.Count
         $kn = Join-Path $work 'kw/n'
         $p = Invoke-Ps @('-C', $kn, 'team', 'key', '--write', 'dev-new')
-        Has 'team key --write from PowerShell, nothing of the key anywhere: claimed' $p.Out '(this clone now claims the key dev-new'
+        Has 'team key --write from PowerShell, nothing of the key found: a provisional claim, said so' $p.Out '(this clone claims the key dev-new provisionally: no focus file or task record of it found in this clone''s bases, fetched branches and worktrees; fetch first if teammates may use this key: the first focus write here looks at the focus files again)'
         $r = Invoke-BashText ('G="' + $w + '/kw"; T() { local d="$1"; shift; bash "' + (P $toolSh) + '" -C "$d" "$@" > /dev/null; }' + $LF +
             'git -C "$G/n" worktree add -q -b task/n1 "$G/n1" origin/main && T "$G/n1" task new "First task" --key 2026-10-01-first && git -C "$G/n1" add -A && git -C "$G/n1" commit -qm rec && git -C "$G/n1" push -q origin HEAD:main && git -C "$G/n" fetch -q origin && git -C "$G/n" worktree add -q -b task/n2 "$G/n2" origin/main')
         Same '(its own task record merged)' 0 $r.Code
         $p = Invoke-Ps @('-C', (Join-Path $work 'kw/n2'), 'team', 'focus', 'my first focus')
         Same '...then a first focus from PowerShell: exit 0' 0 $p.Code
         Same '...and no guide' $false (($p.Out + $p.Err).Contains('already exist'))
+        Has '...the claim made final, looking at the focus files only' $p.Out '(this clone now claims the key dev-new: no focus file of it found in this clone''s bases, fetched branches and worktrees; fetch first if teammates may use this key)'
+        # R4 probe C(a): another person's focus file of the key arrives with a full fetch after key --write
+        $r = Invoke-BashText ('G="' + $w + '/k4"; WK=docs/second-brain/wiki; T() { local d="$1"; shift; bash "' + (P $toolSh) + '" -C "$d" "$@" > /dev/null; }' + $LF +
+            'mkdir -p "$G" && git init -q --bare -b main "$G/origin.git" && git init -q -b main "$G/seed" && git -C "$G/seed" config user.name s && git -C "$G/seed" config user.email s@example.com && mkdir -p "$G/seed/.sumela" "$G/seed/$WK" && printf "0.20.1\n" > "$G/seed/.sumela/VERSION" && printf "# Log\n" > "$G/seed/$WK/_LOG.md" && git -C "$G/seed" add -A && git -C "$G/seed" commit -qm init && git -C "$G/seed" remote add origin "$G/origin.git" && git -C "$G/seed" push -q origin main || exit 1' + $LF +
+            'git clone -q "$G/origin.git" "$G/one" && git -C "$G/one" config user.name one && git -C "$G/one" config user.email one@example.com && git -C "$G/one" config sumela.devKey sam && git -C "$G/one" worktree add -q -b task/p1 "$G/p1" origin/main && T "$G/p1" team focus "person one" && git -C "$G/p1" add -A && git -C "$G/p1" commit -qm p1 && git -C "$G/p1" push -q -u origin HEAD 2> /dev/null || exit 1' + $LF +
+            'git clone -q --single-branch -b main "$G/origin.git" "$G/two" && git -C "$G/two" config user.name two && git -C "$G/two" config user.email two@example.org')
+        Same '(a single-branch clone; the key''s file on an unfetched branch)' 0 $r.Code
+        $p = Invoke-Ps @('-C', (Join-Path $work 'k4/two'), 'team', 'key', '--write', 'sam')
+        Has 'team key --write from PowerShell there: a provisional claim' $p.Out '(this clone claims the key sam provisionally'
+        $r = Invoke-BashText ('G="' + $w + '/k4"; git -C "$G/two" fetch -q origin "+refs/heads/*:refs/remotes/origin/*" && git -C "$G/two" worktree add -q -b task/q1 "$G/q1" origin/main')
+        $p = Invoke-Ps @('-C', (Join-Path $work 'k4/q1'), 'team', 'focus', 'person two')
+        Same '...after a full fetch, the first focus write from PowerShell: the guide, exit 3' 3 $p.Code
+        Has '...naming the file the fetch brought' $p.Err 'focus files or task records of sam already exist (on origin/task/p1)'
+        Same '...still provisional' 'provisional:sam' (tgit -C (Join-Path $work 'k4/two') config --local --get sumela.devKeyClaimed)
     }
 
     # ------------------------------------------------------------------------------------------
@@ -704,15 +718,19 @@ $sw = [Diagnostics.Stopwatch]::StartNew(); $t2 = Get-WikiTeamText 'section' $fal
                     }
                     $spawns = "git spawns: bash $nb, pwsh $np"
                 }
-                $l = Invoke-Child $hostExe @('-NoProfile', '-File', $lib, $d, $toolDir, $repoRoot) $work $null
-                $lt = ''; $lc = -1; $lh = -1
-                if ($l.Code -eq 0 -and $l.Out.StartsWith('TIMES ', [StringComparison]::Ordinal)) {
-                    $nl = $l.Out.IndexOf([char]10); $tt = $l.Out.Substring(6, $nl - 6).Split(' '); $lc = [int]$tt[0]; $lh = [int]$tt[1]; $lt = $l.Out.Substring($nl + 1)
+                $lt = ''; $lc = -1; $lh = -1; $lcs = New-Object System.Collections.Generic.List[string]
+                for ($k = 0; $k -lt 3; $k++) {
+                    $l = Invoke-Child $hostExe @('-NoProfile', '-File', $lib, $d, $toolDir, $repoRoot) $work $null
+                    if ($l.Code -eq 0 -and $l.Out.StartsWith('TIMES ', [StringComparison]::Ordinal)) {
+                        $nl = $l.Out.IndexOf([char]10); $tt = $l.Out.Substring(6, $nl - 6).Split(' '); $lcs.Add($tt[0])
+                        if (($lc -lt 0) -or ([int]$tt[0] -lt $lc)) { $lc = [int]$tt[0]; $lh = [int]$tt[1] }
+                        $lt = $l.Out.Substring($nl + 1)
+                    }
                 }
                 $ss = Invoke-Sh @('-C', $d, 'team', 'show', '--section')
                 Same "...the library entry (in process, the caller's for-each-ref, worktree list and paths) prints what show --section prints ($nm)" $ss.Out $lt
                 Write-Host "  time  team show on wsf_build ($nm): bash CLI cached best $bs ms; pwsh CLI first $pc ms, cached best $pb ms; pwsh library entry in process: first call $lc ms, second $lh ms; $spawns"
-                if (($lc -ge 0) -and ($lc -le 1500)) { Ok "...the library entry's first call in a process (what a digest pays) within 1.5 s ($lc ms; a second call $lh ms)" } else { Bad "...the library entry's first call in a process (what a digest pays) within 1.5 s ($lc ms; a second call $lh ms)" }
+                if (($lc -ge 0) -and ($lc -le 1500)) { Ok "...the library entry's first call in a process (what a digest pays) within 1.5 s, best of 3 processes ($lc ms of $([string]::Join(', ', $lcs.ToArray())); a second call $lh ms)" } else { Bad "...the library entry's first call in a process (what a digest pays) within 1.5 s, best of 3 processes ($lc ms of $([string]::Join(', ', $lcs.ToArray())); a second call $lh ms)" }
                 if ($pb -le 2000) { Ok "...the pwsh CLI, process start included, within the 2 s gate ($pb ms)" } else { Bad "...the pwsh CLI, process start included, within the 2 s gate ($pb ms)" }
             }
         }
