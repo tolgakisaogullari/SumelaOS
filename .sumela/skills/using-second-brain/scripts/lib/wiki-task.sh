@@ -182,10 +182,13 @@
 #   note "<text>" [--by user|agent] [--reinstate]      prune N<n> "<why>"
 #       Append an entry or strike one in place, within its own section only (a stray copy of the
 #       line elsewhere is left as it is); a strike is read back by ID. A write edits only this
-#       checkout's copy. The new ID is the highest of its letter across every copy (R-6: the bases,
-#       every ref merged into no base, the worktrees, the refs the copies' Continue Point headings
-#       name; compacted stubs such as "- ~~R7~~ → ..." included), plus 1, under the key's lock, so
-#       two worktrees never take one ID. Defaults: rule, decide and question --by user; note --by
+#       checkout's copy. The new ID is one more than the highest ID of its letter any copy names
+#       (R-6: the bases, every ref merged into no base, the worktrees, the refs the copies'
+#       Continue Point headings name; compacted stubs such as "- ~~R7~~ → ..." included; and
+#       R1-19b's renumberings: a " (renumbered from R5 on <date>)" suffix and a Close-out
+#       "· renumbered · R5→R3" line name IDs a merge took away, so IDs may skip numbers and one
+#       taken away is never handed out again), under the key's lock, so two worktrees never take
+#       one ID. Defaults: rule, decide and question --by user; note --by
 #       agent; --home task; --reinstate --by agent (unless --by user is given). Idempotent by
 #       normalized text (outer spaces trimmed, runs of spaces as one; a backlink and a home aside)
 #       against this copy: a text already in force is reported and not written again; a --by user
@@ -1867,28 +1870,40 @@ _wt_section_of() {  # <letter>: its section heading
 # whose text, normalized, equals it: "<in|struck><TAB><id><TAB><by><TAB><line>"; nothing when
 # none. The text is what follows "<ID> · <date> · <by> · ", a strike's suffix, a trailing backlink
 # "(from <key> <ID>)" and a decision's home (the text after the last " → " when it is a home) aside.
+# R1-19's text of an entry line and the IDs a line names, shared by the readers and R1-19b's
+# merge (lib/wiki-task-merge.sh's hand-line check uses them, never a copy) [R1-19b round 3]:
+#   ftbody(s, L): the entry's text as a restatement compares it: the ID, date, <by> (FTBY), a strike
+#     and its suffix, a renumbering suffix, a decision's home and a " (from <key> <ID>)" backlink
+#     aside; outer spaces trimmed, runs of spaces as one
+#   idsof(s, L, arr): arr[ID] = 1 for each ID of letter L the line names: an entry line's own, a
+#     " (renumbered from <ID> on <date>)" suffix's, a Close-out "· renumbered · <ID>→<ID>" line's two
+_WT_AWK_TEXT='
+function ftnorm(t) { gsub(/ +/, " ", t); sub(/^ /, "", t); sub(/ $/, "", t); return t }
+function ftnobl(t) { sub(/ \(from [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[a-z0-9-]+ [RDQN][0-9]+\)$/, "", t); return t }
+function ftbody(s, L,   t, i, p) {
+  if (FTHOMERE == "") FTHOMERE = "^(task|session|AD-[0-9]+|AD candidate \\(deferred\\)|AD declined \\([0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\\)|wiki candidate \\(deferred\\)|IMP-[A-Za-z0-9._-]+)$"
+  t = s; sub(/^- (~~)?[RDQN][0-9]+ \302\267 [^ ]+ \302\267 /, "", t)
+  FTBY = ""; if (t ~ /^(user|agent) \302\267 /) { FTBY = substr(t, 1, index(t, " ") - 1); sub(/^(user|agent) \302\267 /, "", t) }
+  if (s ~ /^- ~~/) { p = 0; for (i = length(t) - 6; i > 0; i--) if (substr(t, i, 7) == "~~ \342\200\224 ") { p = i; break }
+                     if (p) t = substr(t, 1, p - 1) }
+  sub(/ \(renumbered from [RDQN][0-9]+ on [0-9-]+\)$/, "", t)
+  if (L == "D") { p = 0; for (i = length(t) - 4; i > 0; i--) if (substr(t, i, 5) == " \342\206\222 ") { p = i; break }
+                  if (p && substr(t, p + 5) ~ FTHOMERE) t = substr(t, 1, p - 1) }
+  return ftnorm(ftnobl(t)) }
+function idsof(s, L, arr,   t, z) {
+  if (match(s, "^- (~~)?" L "[0-9]+([ ~]|$)")) { t = substr(s, RSTART, RLENGTH); gsub(/[^0-9]/, "", t); arr[L (t + 0)] = 1 }
+  if (match(s, / \(renumbered from [RDQN][0-9]+ on /)) { t = substr(s, RSTART + 18, RLENGTH - 22); if (substr(t, 1, 1) == L) arr[t] = 1 }
+  if (match(s, / \302\267 renumbered \302\267 [RDQN][0-9]+\342\206\222[RDQN][0-9]+$/)) { t = substr(s, RSTART + 17); sub(/\342\206\222/, " ", t); split(t, z, " ")
+    if (substr(z[1], 1, 1) == L) arr[z[1]] = 1; if (substr(z[2], 1, 1) == L) arr[z[2]] = 1 } }'
 _wt_find_text() {
-  WIKI_S="$(_wt_section_of "$2")" WIKI_X="$3" LC_ALL=C awk -v L="$2" '
-    function norm(t) { gsub(/ +/, " ", t); sub(/^ /, "", t); sub(/ $/, "", t); return t }
-    function body(s,   t, i, p) {
-      t = s; sub(/^- (~~)?[RDQN][0-9]+ \302\267 [^ ]+ \302\267 /, "", t)
-      by = ""; if (t ~ /^(user|agent) \302\267 /) { by = substr(t, 1, index(t, " ") - 1); sub(/^(user|agent) \302\267 /, "", t) }
-      if (s ~ /^- ~~/) { p = 0; for (i = length(t) - 6; i > 0; i--) if (substr(t, i, 7) == "~~ \342\200\224 ") { p = i; break }
-                         if (p) t = substr(t, 1, p - 1) }
-      sub(/ \(renumbered from [RDQN][0-9]+ on [0-9-]+\)$/, "", t)
-      if (L == "D") { p = 0; for (i = length(t) - 4; i > 0; i--) if (substr(t, i, 5) == " \342\206\222 ") { p = i; break }
-                      if (p && substr(t, p + 5) ~ HOMERE) t = substr(t, 1, p - 1) }
-      sub(/ \(from [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[a-z0-9-]+ [RDQN][0-9]+\)$/, "", t)
-      return norm(t) }
-    BEGIN { h = ENVIRON["WIKI_S"]; x = ENVIRON["WIKI_X"]
-      HOMERE = "^(task|session|AD-[0-9]+|AD candidate \\(deferred\\)|AD declined \\([0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\\)|wiki candidate \\(deferred\\)|IMP-[A-Za-z0-9._-]+)$"
-      sub(/ \(from [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[a-z0-9-]+ [RDQN][0-9]+\)$/, "", x) }
+  WIKI_S="$(_wt_section_of "$2")" WIKI_X="$3" LC_ALL=C awk -v L="$2" "$_WT_AWK_TEXT"'
+    BEGIN { h = ENVIRON["WIKI_S"]; x = ftnobl(ENVIRON["WIKI_X"]) }
     NR == 1 && sub(/^\357\273\277/, "") && /^\r?$/ { next }
     { sub(/\r$/, "") }
     /^## / { sec = ($0 == h); next }
     sec && $0 ~ ("^- (~~)?" L "[0-9]+ \302\267 ") {
-      if (body($0) == x) { id = $0; sub(/^- (~~)?/, "", id); sub(/ .*$/, "", id)
-                           print (($0 ~ /^- ~~/) ? "struck" : "in") "\t" id "\t" by "\t" $0; exit } }' < "$1"
+      if (ftbody($0, L) == x) { id = $0; sub(/^- (~~)?/, "", id); sub(/ .*$/, "", id)
+                                print (($0 ~ /^- ~~/) ? "struck" : "in") "\t" id "\t" FTBY "\t" $0; exit } }' < "$1"
 }
 
 # _wt_find_archived <letter> <normalized text>: _wt_find_text over this checkout's archives of the
@@ -1937,11 +1952,8 @@ _wt_next_id() {  # sets WT_NEXT
     internal_error "cannot read every copy of $2 to number the entry"
   # an ID a renumbering or a fold took away (R1-19b: the Close-out line "· renumbered · R5→R3",
   # the suffix "(renumbered from R5 on <date>)") is never handed out again
-  WT_NEXT="$(LC_ALL=C awk -v L="$1" '
-    function see(id) { if (substr(id, 1, 1) == L && substr(id, 2) + 0 > m) m = substr(id, 2) + 0 }
-    match($0, "^- (~~)?" L "[0-9]+([ ~]|$)") { s = substr($0, RSTART, RLENGTH); gsub(/[^0-9]/, "", s); if (s + 0 > m) m = s + 0 }
-    match($0, / \(renumbered from [RDQN][0-9]+ on /) { see(substr($0, RSTART + 18, RLENGTH - 22)) }
-    match($0, / \302\267 renumbered \302\267 [RDQN][0-9]+\342\206\222[RDQN][0-9]+$/) { t = substr($0, RSTART + 17); sub(/\342\206\222/, " ", t); split(t, z, " "); see(z[1]); see(z[2]) }
+  WT_NEXT="$(LC_ALL=C awk -v L="$1" "$_WT_AWK_TEXT"'
+    { split("", z); idsof($0, L, z); for (k in z) if (substr(k, 2) + 0 > m) m = substr(k, 2) + 0 }
     END { print m + 1 }' < "$RT/ids.all")" || internal_error "numbering the entry failed"
 }
 
