@@ -122,8 +122,10 @@
 #       During a git merge (or rebase, cherry-pick) that left task records conflicted: for each
 #       (or the one named), merges stages :2: and :3: as above (:1: the common base), writes the
 #       result over the conflicted file under the key's lock and stages it (git add). Every check
-#       runs before the first write, for every record and archive: exit 3 means nothing was
-#       written [D6]. Refused: a record or archive deleted on one side; a line written by hand
+#       runs before the first write, for every record and archive, and the lock of every key the
+#       run writes (an add/add's new key too: chosen, then found free again under its lock) is
+#       taken first, in key order, and held to the end: exit 3 means nothing was written [D6].
+#       Refused: a record or archive deleted on one side; a line written by hand
 #       into the conflicted file (in neither stage) that is not a new entry [N1]: not a
 #       well-formed entry line in its own section, a stub, a line R1-19's input rules refuse,
 #       one whose identity or text (R1-19's own normalization, lib/wiki-task.sh's ftbody: the
@@ -134,9 +136,11 @@
 #       names the line's number in the conflicted file. A new entry written by hand is merged as
 #       a third side and listed in the output (a rule with a loosening word: W24, as task rule
 #       prints it). Add/add of two tasks (created differs): ours stays, theirs is
-#       written as <key>-<owner_key>.md (as above), both staged. A conflicted archive file
-#       (archive/tasks/<key>-<n>.md, two compactions) is resolved to the union of its two
-#       stages. It commits nothing: git merge --continue (or git commit) is the user's.
+#       written as <key>-<owner_key>.md (as above), both staged; another write that takes that
+#       key while --resolve runs makes it exit 3 before anything is written ("run it again"). A
+#       conflicted archive file (archive/tasks/<key>-<n>.md, two compactions) is resolved to the
+#       union of its two stages. It commits nothing: git merge --continue (or git commit) is the
+#       user's.
 #   merge --repair <key>
 #       Joins into this checkout's copy, newest first, the parents' copies of every merge in
 #       HEAD's history that verify-merge reports for <key> and that this copy has not repaired
@@ -169,13 +173,13 @@
 #         record <key> holds one entry as <IDs> after <merge>       (one identity in force twice)
 #       with " (repaired)" at the end when this checkout's working copy of the record (and its
 #       archives) already holds what the line names; --unrepaired prints only the lines without
-#       it (what R1-21's digest and R1-22b's lint show). <merge> is git's abbreviated hash. Exit
-#       0 whenever it could read (it reports; lint and the hooks decide how to show it), 1 when
-#       git fails. Cost: one git log, one git diff-tree --stdin and one git cat-file --batch,
-#       however many merges (the archives a merge changed come in the same diff-tree and
-#       cat-file); only when a row needs it, a second read [N5]: an archive the merge did not
-#       change (a stub's identity) and the merge base of a home in question (the parents' homes
-#       differ; one git merge-base per such merge, one more cat-file in all).
+#       it (what R1-21's digest, R1-22's lint and R1-22b's hooks show). <merge> is git's
+#       abbreviated hash. Exit 0 whenever it could read (it reports; lint and the hooks decide
+#       how to show it), 1 when git fails. Cost: one git log, one git diff-tree --stdin and one
+#       git cat-file --batch, however many merges (the archives a merge changed come in the same
+#       diff-tree and cat-file); only when a row needs it, a second read [N5]: an archive the
+#       merge did not change (a stub's identity) and the merge base of a home in question (the
+#       parents' homes differ; one git merge-base per such merge, one more cat-file in all).
 #   compact [<key>] [--task <key>]
 #       Moves, verbatim, every struck entry whose strike is older than 7 days (the rules lifted in
 #       the last 7 days stay: show --rules and --handoff-block print them) and the Sessions lines
@@ -1094,32 +1098,89 @@ _wtm_pick() {
 
 # _wtm_newkey <key> <owner_key>: sets WTM_NEWKEY, the key another task with this key is saved
 # under (add/add): <key>-<owner_key> when that is a key no copy has, else <key>-<n>, the first free n
-# from 2. In the main shell: a git failure exits 1, never "free".
+# from 2. A key WTM_NEWKEY_SKIP lists (one per line: chosen already in this run) is not free. In
+# the main shell: a git failure exits 1, never "free".
+_wtm_key_free() {
+  _wt_key_ok "$1" || return 1
+  case "$WIKI_NL${WTM_NEWKEY_SKIP:-}" in *"$WIKI_NL$1$WIKI_NL"*) return 1 ;; esac
+  ! _wt_taken "$1"
+}
 _wtm_newkey() {
   local key="$1" own="$2" k n
   k="$key-$own"
-  if [ -n "$own" ] && [ "$own" != - ] && _wt_key_ok "$k" && ! _wt_taken "$k"; then WTM_NEWKEY="$k"; return 0; fi
+  if [ -n "$own" ] && [ "$own" != - ] && _wtm_key_free "$k"; then WTM_NEWKEY="$k"; return 0; fi
   n=2
   while [ $n -lt 100 ]; do
     k="$key-$n"
-    if _wt_key_ok "$k" && ! _wt_taken "$k"; then WTM_NEWKEY="$k"; return 0; fi
+    if _wtm_key_free "$k"; then WTM_NEWKEY="$k"; return 0; fi
     n=$((n + 1))
   done
   refuse "task merge: no free key for the other task with key $key (tried $key-$own and $key-2..$key-99). Nothing was written."
 }
 
-# _wtm_save_other <text file> <key> <which copy, san() applied> <command>: another task's copy (its
-# created differs) written as a record of its own in this checkout (header: two tasks, both kept)
+# The locks of every key one run writes, taken before its first write and in key order (two runs
+# never wait on each other in a circle), held until the run ends: --resolve writes several records
+# (and, for an add/add, a record under a new key), and exit 3 must mean nothing was written.
+# WTM_HELD: "<key><TAB><lock dir><TAB><owner line>" per line. R1-19's write path checks the one lock
+# in WT_LOCK (_wt_lock_mine), so _wtm_held_use puts a held key's lock there for its write.
+WTM_HELD=""
+_wtm_lock_all() {  # <file: one key per line> <subject>: takes each lock, in key order
+  local k
+  LC_ALL=C sort -u -- "$1" > "$1.sorted" || internal_error "ordering the keys to lock failed"
+  while IFS= read -r k; do
+    [ -n "$k" ] || continue
+    _wt_lock "$k" "$2 $k"
+    WTM_HELD="$WTM_HELD$k$WIKI_TAB$WT_LOCK$WIKI_TAB$WT_LOCK_ME$WIKI_NL"
+    WT_LOCK="" WT_LOCK_ME=""
+  done < "$1.sorted"
+}
+_wtm_held_use() {  # <key>: its held lock becomes R1-19's current lock (WT_LOCK, WT_LOCK_ME)
+  local k d o
+  while IFS="$WIKI_TAB" read -r k d o; do
+    [ "$k" = "$1" ] && { WT_LOCK="$d" WT_LOCK_ME="$o"; return 0; }
+  done <<EOF
+$WTM_HELD
+EOF
+  internal_error "the lock of $1 was not taken before the writes"
+}
+_wtm_unlock_held() {  # releases every held lock that is still this run's
+  local k d o
+  while IFS="$WIKI_TAB" read -r k d o; do
+    [ -n "$d" ] || continue
+    [ "$(_wt_owner "$d")" = "$o" ] && rm -rf -- "$d"
+  done <<EOF
+$WTM_HELD
+EOF
+  WTM_HELD="" WT_LOCK="" WT_LOCK_ME=""
+}
+_wtm_held_exit() {  # the EXIT trap while the locks are held
+  local rc=$?
+  _wtm_unlock_held
+  (exit "$rc"); _wt_on_exit
+}
+
+# _wtm_save_other <text file> <key> <which copy, san() applied> <command> [<reserved key>]: another
+# task's copy (its created differs) written as a record of its own in this checkout (header: two
+# tasks, both kept). With <reserved key> (--resolve), the key was chosen, found free and locked
+# before the run's first write (_wtm_lock_all), and its lock stays held.
 _wtm_save_other() {
-  local f="$1" key="$2" where="$3" cmd="$4" own nk l
+  local f="$1" key="$2" where="$3" cmd="$4" nk="${5:-}" own l
   own="$(_wt_fm_get "$f" owner_key)"
   _wtm_text_ok "$cmd" "$where" "$f"
-  _wt_unlock
-  _wtm_newkey "$key" "$own"
-  nk="$WTM_NEWKEY"
-  WT_KEY="$nk"
-  _wt_lock "$nk"
-  if _wt_taken "$nk"; then refuse "task merge: $nk was taken meanwhile; run again. Nothing was written."; fi
+  if [ -n "$nk" ]; then
+    WT_KEY="$nk"
+    _wtm_held_use "$nk"
+    # only a write that bypasses the lock can get here: say exactly what holds
+    [ ! -e "$WIKI_DIR/_tasks/$nk.md" ] && [ ! -L "$WIKI_DIR/_tasks/$nk.md" ] ||
+      internal_error "task $cmd: $(wiki_safe "$(_wt_rel "$nk")") appeared while this run held its lock (a write outside the tool?): ours is written and staged, and $where was not written; it is still in the commit being merged (git show MERGE_HEAD:<its path>; in a rebase REBASE_HEAD, in a cherry-pick CHERRY_PICK_HEAD)"
+  else
+    _wt_unlock
+    _wtm_newkey "$key" "$own"
+    nk="$WTM_NEWKEY"
+    WT_KEY="$nk"
+    _wt_lock "$nk"
+    if _wt_taken "$nk"; then refuse "task merge: $nk was taken meanwhile; run again. Nothing was written."; fi
+  fi
   _wt_x_fm "$f" "$RT/m.other" task "$nk" || internal_error "rewriting the other task's key failed"
   WT_FILE="$WIKI_DIR/_tasks/$nk.md" WT_STEP=0 WT_CHECKS="" WT_ALLOWS=""
   rm -f -- "$RT/w.raw"
@@ -1128,7 +1189,7 @@ _wtm_save_other() {
   mkdir -p -- "$WIKI_DIR/_tasks" || internal_error "cannot create $(wiki_safe "$WIKI_DIR/_tasks")"
   _wt_no_links_here "$nk"
   _wt_finish
-  _wt_unlock
+  if [ -n "${5:-}" ]; then WT_LOCK="" WT_LOCK_ME=""; else _wt_unlock; fi
   WTM_SAVED="$nk"
 }
 
@@ -1294,7 +1355,7 @@ _wtm_hand_check() {
 }
 
 _wtm_cmd_resolve() {
-  local key="$1" kind k p b1 b2 b3 s1 s2 s3 i=0 created2 created3 f4 f5 f6 f7 done_list="" l bad ours nm
+  local key="$1" kind k p b1 b2 b3 s1 s2 s3 i=0 created2 created3 f4 f5 f6 f7 done_list="" l bad ours nm nks=""
   _wt_need_git
   [ -n "$WIKI_TOP_REL" ] || refuse "task merge --resolve: the wiki is not inside this work tree, so git holds no conflict in it. Nothing was written."
   wiki_budgets_load; wiki_rt; _wt_clock
@@ -1351,7 +1412,13 @@ _wtm_cmd_resolve() {
     created2="$(_wt_fm_get "$s2" created)"; created3="$(_wt_fm_get "$s3" created)"
     if [ "$created2" != "$created3" ]; then
       [ ! -s "$RT/r.hand.$i" ] || refuse "task merge --resolve: $nm holds two tasks (their created differ) and a line in neither side (its line $(LC_ALL=C awk -F '\t' 'NR == 1 { print $1 }' "$RT/r.hand.$i")) that belongs to neither for sure; finish the file by hand, then run again. Nothing was written."
-      printf 'addadd\t%s\t%s\t%s\t%s\t%s\t-\n' "$k" "$p" "$s2" "$RT/r.cur.$i" "$s3" >> "$RT/r.todo"
+      # theirs becomes a record of its own: every line of it is checked, and its key is chosen
+      # now (locked, and found free again under that lock, before the first write)
+      _wtm_text_ok "merge --resolve" "stage :3: (theirs) of $nm" "$s3"
+      WTM_NEWKEY_SKIP="$nks" _wtm_newkey "$k" "$(_wt_fm_get "$s3" owner_key)"
+      nks="$nks$WTM_NEWKEY$WIKI_NL"
+      _wt_no_links_here "$WTM_NEWKEY"
+      printf 'addadd\t%s\t%s\t%s\t%s\t%s\t%s\n' "$k" "$p" "$s2" "$RT/r.cur.$i" "$s3" "$WTM_NEWKEY" >> "$RT/r.todo"
       continue
     fi
     ours="$s2"
@@ -1375,33 +1442,43 @@ _wtm_cmd_resolve() {
     cp -- "$WTM_REPORT_F" "$RT/r.rep.$i" || internal_error "keeping the merge report failed"
     printf 'rec\t%s\t%s\t%s\t%s\t%s\t%s\n' "$k" "$p" "$RT/r.out.$i" "$RT/r.cur.$i" "$WTM_LOCAL_SIDE:$RT/r.rep.$i" "$( [ "$ours" = "$s2" ] && printf '-' || printf '%s' "$RT/r.hlist.$i")" >> "$RT/r.todo"
   done < "$RT/r.list"
-  # 2. every conflicted file still holds what was read; else nothing is written
+  # 2. the lock of every key this run writes (an add/add's new key too), in key order, before the
+  # first write; under them, every new key is still free and every conflicted file still holds
+  # what was read: else exit 3, and nothing was written [D6]
+  LC_ALL=C awk -F '\t' '{ print $2; if ($1 == "addadd") print $7 }' "$RT/r.todo" > "$RT/r.keys" ||
+    internal_error "listing the keys to lock failed"
+  trap '_wtm_held_exit' EXIT
+  _wtm_lock_all "$RT/r.keys" "task merge --resolve: record"
+  while IFS="$WIKI_TAB" read -r kind k p f4 f5 f6 f7; do
+    [ "$kind" = addadd ] || continue
+    _wt_taken "$f7" && refuse "task merge --resolve: $f7, the key chosen for the other task in $(_wt_san_str "$p") (theirs: its created differs), was taken by another write while --resolve ran; nothing was written. Run it again: it chooses another key."
+  done < "$RT/r.todo"
   while IFS="$WIKI_TAB" read -r kind k p f4 f5 f6 f7; do
     strip_cr "$WIKI_TOP/$p" 2>/dev/null | cmp -s - "$f5" ||
       refuse "task merge --resolve: $(_wt_san_str "$p") changed while --resolve ran; nothing was written. Run it again."
   done < "$RT/r.todo"
-  # 3. the writes, one key's lock at a time
+  # 3. the writes, under the locks taken above (released when the run ends)
   while IFS="$WIKI_TAB" read -r kind k p f4 f5 f6 f7; do
     WT_KEY="$k" WT_FILE="$WIKI_TOP/$p"; nm="$(_wt_san_str "$p")"
     case "$kind" in
       arch)
-        _wt_lock "$k"
+        _wtm_held_use "$k"
         _wt_no_links "$WIKI_TOP" "$p"
         strip_cr "$WT_FILE" | cmp -s - "$f5" || internal_error "$nm changed while --resolve ran; resolved so far: $(printf '%s' "$done_list" | tr '\n' ' ')"
         _wiki_write_tmp "$WT_FILE" < "$f4" && _wiki_rename_tmp "$WT_FILE" || internal_error "writing $nm failed"
         set --; while IFS= read -r l; do [ -n "$l" ] && set -- "$@" "$l"; done < "$f4"
         wiki_reread_check "$WT_FILE" "$@" || internal_error "$nm was written, but reading it back misses a line (above)"
         wiki_git add -- "$p" || internal_error "git add $nm failed"
-        _wt_unlock
+        WT_LOCK="" WT_LOCK_ME=""
         done_list="$done_list$p$WIKI_NL"
         echo "resolved $nm: the archive holds both sides' lines; staged" ;;
       rec)
-        _wt_lock "$k"
+        _wtm_held_use "$k"
         WTM_CONFLICTED=1 _wt_begin_write
         cmp -s -- "$RT/w.0" "$f5" || internal_error "$nm changed while --resolve ran; resolved so far: $(printf '%s' "$done_list" | tr '\n' ' ')"
         _wtm_put_record "$f4"
         wiki_git add -- "$p" || internal_error "git add $nm failed"
-        _wt_unlock
+        WT_LOCK="" WT_LOCK_ME=""
         done_list="$done_list$p$WIKI_NL"
         if [ "$f7" != - ]; then
           echo "resolved $nm: both sides merged, with the entry lines written by hand into the conflicted file; staged"
@@ -1410,17 +1487,20 @@ _wtm_cmd_resolve() {
         else echo "resolved $nm: both sides merged; staged"; fi
         _wtm_report "${f6#*:}" "${f6%%:*}" ;;
       addadd)
-        _wt_lock "$k"
+        _wtm_held_use "$k"
         WTM_CONFLICTED=1 _wt_begin_write
         cmp -s -- "$RT/w.0" "$f5" || internal_error "$nm changed while --resolve ran; resolved so far: $(printf '%s' "$done_list" | tr '\n' ' ')"
         _wtm_put_record "$f4"
         wiki_git add -- "$p" || internal_error "git add $nm failed"
-        _wtm_save_other "$f6" "$k" "stage :3: (theirs) of $nm" "merge --resolve"
+        WT_LOCK="" WT_LOCK_ME=""
+        _wtm_save_other "$f6" "$k" "stage :3: (theirs) of $nm" "merge --resolve" "$f7"
         wiki_git add -- "$(_wt_rel "$WTM_SAVED")" || internal_error "git add $(wiki_safe "$(_wt_rel "$WTM_SAVED")") failed"
         done_list="$done_list$p$WIKI_NL"
         echo "resolved $nm: two tasks share the key (their created differ): ours stays, theirs is $(_wt_rel "$WTM_SAVED") (task: $WTM_SAVED); both staged" ;;
     esac
   done < "$RT/r.todo"
+  _wtm_unlock_held
+  trap '_wt_on_exit' EXIT
   printf '%s' "$done_list" > "$RT/r.done"
   while IFS= read -r p; do
     [ -n "$p" ] || continue
