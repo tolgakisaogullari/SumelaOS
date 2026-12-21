@@ -42,6 +42,11 @@
 #   (I2), t_lock_from_an_earlier_boot (pid reuse), t_old_git_refused (I3),
 #   t_cas_after_the_temporary_file (I4), t_secret_shapes_table, t_symlinked_wiki_dir_refused,
 #   t_reinstate_is_the_agents; Q6's S4b and the read view's cases revised for R-1..R-3
+# and R1-19b's (the round-5 minors it absorbed; Q6's final step, the merge of A and B in either
+# order, is real since R1-19b: tests/test_wiki_task_merge.sh tests the merge itself):
+#   t_future_mtime_capped_at_now (a worktree file's mtime and a ref tip's committer time ahead of
+#   the clock count as now in the tier pick), t_confirm_of_a_rule_lifted_elsewhere_prints_w24,
+#   t_decisions_copies_line, t_default_ignorable_refused_and_shown_as_question_marks
 # Checks that need later tasks print "PENDING <what> (<owning task>)" and are counted apart; they
 # never pass or fail.
 #
@@ -594,18 +599,34 @@ T "$B2" show --rules
 same "S4b: without --task, B's block finds the record (rule 1)" "R2 R3 R4|R1" "$(inforce R "$OUT")|$(struck R "$OUT")"
 pending "S4b: digest --branch in B holds the same exact sets (R1-21: digest)"
 pending "S4c: after a simulated compaction, digest --branch restores the same sets (R1-21: digest)"
-# merging A and B into the base, in either order
+# merging A and B into the base, in either order: the record is new on both branches, so the second
+# merge is git's add/add conflict, which R1-19b's task merge --resolve settles
+QPRE="$(git -C "$QM" rev-parse HEAD)"
+QF="$(recf "$QM" "$QK")"
 git -C "$QM" merge -q --no-ff -m "Merge task/a" task/a > "$WORK/q6.merge" 2>&1
 same "merging A into the base first: clean" 0 "$?"
-same "...the base's record holds A's version (R2, R3 in force; R1 struck; D1, D2)" "R2 R3|R1|D1 D2" "$(inforce R "$(cat "$(recf "$QM" "$QK")")")|$(struck R "$(cat "$(recf "$QM" "$QK")")")|$(inforce D "$(cat "$(recf "$QM" "$QK")")")"
+same "...the base's record holds A's version (R2, R3 in force; R1 struck; D1, D2)" "R2 R3|R1|D1 D2" "$(inforce R "$(cat "$QF")")|$(struck R "$(cat "$QF")")|$(inforce D "$(cat "$QF")")"
 if git -C "$QM" merge -q --no-ff -m "Merge task/b" task/b > "$WORK/q6.merge" 2>&1; then
   ok "merging B too: clean"
-  same "...R1-R4 and D1-D3 in their final states" "R2 R3 R4|R1|D2 D3|D1" "$(inforce R "$(cat "$(recf "$QM" "$QK")")")|$(struck R "$(cat "$(recf "$QM" "$QK")")")|$(inforce D "$(cat "$(recf "$QM" "$QK")")")|$(struck D "$(cat "$(recf "$QM" "$QK")")")"
 else
   same "merging B then conflicts (add/add: the record is new on both branches), as the plan expects" 1 "$(grep -c 'CONFLICT (add/add)' "$WORK/q6.merge")"
-  git -C "$QM" merge --abort
-  pending "merging A and B in either order: task merge --resolve gives R1-R4 and D1-D3 in their final states and both Continue Point blocks (R1-19b)"
+  T "$QM" merge --resolve
+  same "...task merge --resolve settles it (R1-19b)" 0 "$RC"
+  git -C "$QM" commit -qm "Merge task/b" > /dev/null 2>&1
+  same "...the user commits the merge" 0 "$?"
 fi
+same "A then B: R1-R4 and D1-D3 in their final states" "R2 R3 R4|R1|D2 D3|D1" "$(inforce R "$(cat "$QF")")|$(struck R "$(cat "$QF")")|$(inforce D "$(cat "$QF")")|$(struck D "$(cat "$QF")")"
+same "...and both branches' Continue Point blocks" "### task/a|### task/b" "$(grep '^### ' "$QF" | tr '\n' '|' | sed 's/|$//')"
+T "$QM" verify-merge "$QPRE..HEAD"
+same "...verify-merge over both merges: nothing lost" "0|" "$RC|$OUT"
+cp "$QF" "$WORK/q6.ab"
+git -C "$QM" reset -q --hard "$QPRE"
+git -C "$QM" merge -q --no-ff -m "Merge task/b" task/b > "$WORK/q6.merge" 2>&1
+same "B into the base first: clean" 0 "$?"
+if git -C "$QM" merge -q --no-ff -m "Merge task/a" task/a > "$WORK/q6.merge" 2>&1; then ok "merging A too: clean"
+else T "$QM" merge --resolve; same "...then A: task merge --resolve settles it" 0 "$RC"; git -C "$QM" commit -qm "Merge task/a" > /dev/null 2>&1; fi
+same "B then A: the same final states" "R2 R3 R4|R1|D2 D3|D1" "$(inforce R "$(cat "$QF")")|$(struck R "$(cat "$QF")")|$(inforce D "$(cat "$QF")")|$(struck D "$(cat "$QF")")"
+same "...the same entry lines and blocks, line for line, as A then B" "$(grep '^- \|^### ' "$WORK/q6.ab")" "$(grep '^- \|^### ' "$QF")"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_two_prs_one_task"
@@ -1928,14 +1949,90 @@ same "two show modes: exit 2" 2 "$RC"
 T "$M0" rule --task "$K" -- "--no-verify is never used here"
 same "-- lets a text start with a dash" 0 "$RC"
 T "$M0" merge
-if [ -f "$TOOL_DIR/lib/wiki-task-merge.sh" ]; then skip "task merge ships (R1-19b): its own suite tests it"
-else same "task merge without lib/wiki-task-merge.sh: exit 3" 3 "$RC"; has "..." "$ERR" "lib/wiki-task-merge.sh is missing"; fi
+same "task merge naming no form (R1-19b: lib/wiki-task-merge.sh): exit 2, the forms named" "2" "$RC"
+has "..." "$ERR" "task merge --task <key> --from <where> | --resolve [--task <key>] | --repair <key>"
 T "$M0" list --legacy-pending
-if [ -f "$TOOL_DIR/lib/wiki-task-legacy.sh" ]; then skip "list --legacy-pending ships with R1-19b"
-else same "list --legacy-pending without lib/wiki-task-legacy.sh: exit 3" 3 "$RC"; fi
+same "list --legacy-pending (R1-19b: lib/wiki-task-legacy.sh): exit 0" 0 "$RC"
 N="$WORK/nogit"; mkdir -p "$N/.sumela"
 T "$N" show
 same "not a git work tree: exit 3" 3 "$RC"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_future_mtime_capped_at_now"
+mkfx "$WORK/fu" || { echo "FAIL: building a fixture"; exit 1; }
+FUM="$WORK/fu/main"
+T "$FUM" new "Future mtimes" --key 2026-01-20-future
+git -C "$FUM" worktree add -q -b task/f1 "$WORK/fu/W1" main
+git -C "$FUM" worktree add -q -b task/f2 "$WORK/fu/W2" main
+mkdir -p "$WORK/fu/W1/$TASKS" "$WORK/fu/W2/$TASKS"
+cp "$(recf "$FUM" 2026-01-20-future)" "$WORK/fu/W1/$TASKS/"; cp "$(recf "$FUM" 2026-01-20-future)" "$WORK/fu/W2/$TASKS/"
+rm -f "$(recf "$FUM" 2026-01-20-future)"
+T "$WORK/fu/W1" rule --task 2026-01-20-future "only in W1"
+T "$WORK/fu/W2" rule --task 2026-01-20-future "only in W2"
+# the first worktree in git's order gets 2098, the second 2099: without the cap, the second wins
+FIRST="$(git -C "$FUM" worktree list --porcelain | sed -n 's/^worktree //p' | sed -n 2p)"
+SECOND="$(git -C "$FUM" worktree list --porcelain | sed -n 's/^worktree //p' | sed -n 3p)"
+touch -t 209801010000 "$FIRST/$TASKS/2026-01-20-future.md"; touch -t 209901010000 "$SECOND/$TASKS/2026-01-20-future.md"
+T "$FUM" show --task 2026-01-20-future --payload
+has "two worktree copies of one date, mtimes in 2098 and 2099: both count as now, so git's order decides" "$OUT" "TASK_SOURCE: worktree $(gp "$FIRST") (this checkout has no copy"
+rm -rf "$WORK/fu"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_confirm_of_a_rule_lifted_elsewhere_prints_w24"
+mkfx "$WORK/cw" || { echo "FAIL: building a fixture"; exit 1; }
+CWM="$WORK/cw/main"
+T "$CWM" new "Confirm loosening" --key 2026-01-21-confirm
+T "$CWM" rule --by agent "skip the flaky suite on CI"
+git -C "$CWM" worktree add -q -b task/c1 "$WORK/cw/C1" main
+T "$CWM" attach --task 2026-01-21-confirm --worktree "$WORK/cw/C1"
+git -C "$WORK/cw/C1" add -A && git -C "$WORK/cw/C1" commit -qm attach
+git -C "$CWM" worktree add -q -b task/c2 "$WORK/cw/C2" task/c1
+T "$WORK/cw/C2" lift --task 2026-01-21-confirm R1 "the user said no"
+T "$WORK/cw/C1" confirm R1
+same "confirm of an agent's loosening rule another copy lifted: it writes" 0 "$RC"
+has "...the task-state notice names the lift" "$ERR" "R1 is struck on worktree $(gp "$WORK/cw/C2")"
+has "...and W24 asks for the user's fresh confirmation" "$ERR" "W24: R1 holds a loosening word ('skip')"
+T "$CWM" new "Confirm loosening, no lift" --key 2026-01-21-confirm-b
+T "$CWM" rule --task 2026-01-21-confirm-b --by agent "skip the docs build"
+T "$CWM" confirm --task 2026-01-21-confirm-b R1
+hasnt "...no other copy lifted it: confirm prints no W24 (the confirmation is the user's word)" "$ERR" "W24"
+rm -rf "$WORK/cw"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_decisions_copies_line"
+mkfx "$WORK/dc" || { echo "FAIL: building a fixture"; exit 1; }
+DCM="$WORK/dc/main"
+T "$DCM" new "Decisions copies" --key 2026-01-22-dec
+T "$DCM" decide "D1 one decision"
+git -C "$DCM" worktree add -q -b task/d1 "$WORK/dc/D1" main
+T "$DCM" attach --task 2026-01-22-dec --worktree "$WORK/dc/D1"
+git -C "$WORK/dc/D1" add -A && git -C "$WORK/dc/D1" commit -qm attach
+git -C "$DCM" worktree add -q -b task/d2 "$WORK/dc/D2" task/d1
+T "$WORK/dc/D2" decide --task 2026-01-22-dec "D2 only on D2"
+T "$WORK/dc/D2" show --task 2026-01-22-dec --decisions
+same "--decisions on the copy that is ahead (the other one only lags): no (copies: ...) line" "" "$(printf '%s\n' "$OUT" | grep '^(copies:')"
+T "$WORK/dc/D1" show --decisions
+has "--decisions on the copy that lacks D2: the (copies: ...) line names the difference (R1-19 round 5)" "$(printf '%s\n' "$OUT" | tail -1)" "(copies: 1 difference on worktree $(gp "$WORK/dc/D2")"
+T "$DCM" show --task 2026-01-22-dec --decisions
+has "--decisions read where this checkout has no copy: the (copies: ...) line ends it (R1-19 round 5)" "$(printf '%s\n' "$OUT" | tail -1)" "(copies: source worktree"
+rm -rf "$WORK/dc"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_default_ignorable_refused_and_shown_as_question_marks"
+mkfx "$WORK/di" || { echo "FAIL: building a fixture"; exit 1; }
+DIM="$WORK/di/main"
+T "$DIM" new "Ignorables" --key 2026-01-23-ign
+for c in '\315\217' '\341\205\237' '\341\236\264' '\341\240\213' '\342\201\245' '\343\205\244' '\357\276\240' '\357\277\260' '\360\233\262\240' '\360\235\205\263' '\363\240\202\200' '\363\240\207\260' '\363\240\277\277'; do
+  x="$(printf "a${c}b")"
+  T "$DIM" rule --task 2026-01-23-ign "text $x here"
+  if [ "$RC" = 2 ] && case "$ERR" in *"invisible character"*) true ;; *) false ;; esac; then ok "a Default_Ignorable character ($c) is refused on write"
+  else bad "a Default_Ignorable character ($c) is refused on write (exit $RC: $ERR)"; fi
+done
+IF="$(recf "$DIM" 2026-01-23-ign)"
+LC_ALL=C awk -v l="- R1 $DOT 2026-01-23 $DOT user $DOT hand $(printf '\343\205\244')edit and $(printf '\363\240\207\260')more" '{ print } /^## Task Ground Rules$/ { print l }' "$IF" > "$WORK/x" && cp "$WORK/x" "$IF"
+T "$DIM" show --task 2026-01-23-ign --rules
+has "...one in the record (a hand edit) prints as ?, one per character" "$OUT" "hand ?edit and ?more"
+rm -rf "$WORK/di"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_scale_task_rule_under_1s"

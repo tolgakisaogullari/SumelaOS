@@ -33,6 +33,13 @@
 #   t_ps_older_copies_are_quiet    this checkout's copy ahead of the base's and a merged parent's:
 #                                  no differences, no (copies: ...) line; the same copy read from
 #                                  main counts both ways [R1-19 review 5]
+#   t_ps_r1_19b_verbs_run_through_bash  merge --repair, merge --task --from, compact (writes) and
+#                                  verify-merge, import-legacy --scan, list --legacy-pending
+#                                  (read-only) run through Git Bash: the same bytes [R1-19b]
+#   t_ps_r1_19b_reads_equal_bash   a decision held twice, one line renumbered and one homed AD-12
+#                                  (the home before the suffix); the rest of Default_Ignorable as ?;
+#                                  the (copies: ...) line on --decisions; worktree mtimes ahead of
+#                                  the clock counting as now [R1-19b, R1-19 round 5]
 #   t_ps_writes_run_through_bash   a write from PowerShell lands, through Git Bash
 #   t_ps_scale_list                the scale fixture: list from both twins, timed (SKIP_SCALE=1 skips)
 # The repositories come from a bash builder run with bash (Git Bash on Windows, Get-GitBash); the
@@ -394,6 +401,37 @@ T "$M14" attach --task "$K14" --worktree "$W/fx14/P1"; git -C "$W/fx14/P1" add -
 git -C "$M14" merge -q --no-ff -m "merge p1" task/p1
 git -C "$M14" worktree add -q -b task/p2 "$W/fx14/P2" main
 T "$W/fx14/P2" rule --task "$K14" "R2 on p2"; T "$W/fx14/P2" decide --task "$K14" "D1 on p2"
+# fx15 (R1-19b): a lossy merge commit, a record to compact, two copies to merge; a decision held
+# twice, one line renumbered and one homed AD-12; the rest of Default_Ignorable; two worktree
+# copies with mtimes ahead of the clock
+mk "$W/fx15" || exit 1
+M15="$W/fx15/main"; K15=2026-09-01-merged
+T "$M15" new "Merged" --key "$K15"; T "$M15" rule "R1 base"
+git -C "$M15" worktree add -q -b task/a "$W/fx15/A" main
+T "$M15" attach --task "$K15" --worktree "$W/fx15/A"; git -C "$W/fx15/A" add -A; git -C "$W/fx15/A" commit -qm attach
+git -C "$M15" merge -q --no-ff -m "merge attach" task/a
+git -C "$M15" worktree add -q -b task/b "$W/fx15/B" main
+T "$W/fx15/B" attach --task "$K15"; git -C "$W/fx15/B" add -A; git -C "$W/fx15/B" commit -qm attach
+T "$W/fx15/A" rule "R2 on a"; git -C "$W/fx15/A" commit -qam a
+T "$W/fx15/B" rule "R3 on b"; git -C "$W/fx15/B" commit -qam b
+git -C "$M15" merge -q --no-ff -m "merge a" task/a
+git -C "$M15" merge -q --no-ff -m "merge b" task/b > /dev/null 2>&1
+git -C "$M15" show "task/b:$R/$K15.md" > "$M15/$R/$K15.md"
+git -C "$M15" add -A && git -C "$M15" commit -qm "merge b (a host UI dropped R2)"
+F15="$W/fx15/A/$R/$K15.md"
+LC_ALL=C awk -v d="$D" -v m="$M_" -v a="$AR" '{ print } /^## Task Ground Rules$/ { print "- ~~R9 " d " 2025-01-02 " d " user " d " an old rule~~ " m " lifted 2025-01-03: long ago" }
+  /^## Task Decisions$/ { print "- D5 " d " 2026-09-01 " d " user " d " one parser " a " task (renumbered from D2 on 2026-09-02)"; print "- D5 " d " 2026-09-01 " d " agent " d " one parser " a " AD-12" }' "$F15" > "$W/x" && cp "$W/x" "$F15"
+F15B="$W/fx15/B/$R/$K15.md"
+LC_ALL=C awk -v d="$D" '{ print } /^## Agent Notes$/ { print "- N1 " d " 2026-09-01 " d " agent " d " cgj a\315\217b fill \343\205\244 half \357\276\240 khmer \341\236\264 mvs \341\240\213 inv \342\201\245 spec \357\277\260 short \360\233\262\240 music \360\235\205\263 tag \363\240\202\200 vs \363\240\207\260 end" }' "$F15B" > "$W/x" && cp "$W/x" "$F15B"
+git -C "$M15" worktree add -q -b task/f1 "$W/fx15/F1" main~1; git -C "$M15" worktree add -q -b task/f2 "$W/fx15/F2" main~1
+mkdir -p "$W/fx15/F1/$R" "$W/fx15/F2/$R"
+T "$W/fx15/F1" new "Future mtimes" --key 2026-09-03-future
+cp "$W/fx15/F1/$R/2026-09-03-future.md" "$W/fx15/F2/$R/"
+LC_ALL=C awk -v d="$D" -v t="$TD" '{ print } /^## Task Ground Rules$/ { print "- R1 " d " " t " " d " user " d " only in f2" }' "$W/fx15/F1/$R/2026-09-03-future.md" > "$W/fx15/F2/$R/2026-09-03-future.md"
+LC_ALL=C awk -v d="$D" -v t="$TD" '{ print } /^## Task Ground Rules$/ { print "- R1 " d " " t " " d " user " d " only in f1" }' "$W/fx15/F1/$R/2026-09-03-future.md" > "$W/x" && cp "$W/x" "$W/fx15/F1/$R/2026-09-03-future.md"
+FIRST="$(git -C "$M15" worktree list --porcelain | sed -n 's/^worktree //p' | grep '/fx15/F[12]$' | sed -n 1p)"
+SECOND="$(git -C "$M15" worktree list --porcelain | sed -n 's/^worktree //p' | grep '/fx15/F[12]$' | sed -n 2p)"
+touch -t 209801010000 "$FIRST/$R/2026-09-03-future.md"; touch -t 209901010000 "$SECOND/$R/2026-09-03-future.md"
 '@
     $b = $b.Replace('__W__', $w).Replace('__TOOL__', (P $toolSh))
     $r = Invoke-BashText $b
@@ -586,6 +624,48 @@ T "$W/fx14/P2" rule --task "$K14" "R2 on p2"; T "$W/fx14/P2" decide --task "$K14
     $s = Compare-Twins 'the same copy read from main (not this checkout''s): both ways' $a
     Has '...R2 only in the copy shown' $s.Err 'R2 only in the copy shown'
     Has '...counted in TASK_COPIES' $s.Out 'TASK_COPIES: 2 differences on '
+
+    Write-Host '== t_ps_r1_19b_reads_equal_bash (R1-19b: round 5, the renumbering suffix)'
+    $M15 = Join-Path $work 'fx15/main'; $K15 = '2026-09-01-merged'
+    $A15 = Join-Path $work 'fx15/A'; $B15 = Join-Path $work 'fx15/B'
+    foreach ($mo in @('', '--decisions', '--open-items', '--json', '--copies')) {
+        $a = @('-C', $A15, 'task', 'show', '--task', $K15); if ($mo) { $a += $mo }
+        [void](Compare-Twins ('a decision twice, renumbered and homed AD-12, show ' + $mo) $a)
+    }
+    $s = Invoke-Sh @('-C', $A15, 'task', 'show', '--task', $K15, '--decisions')
+    Has '...one line: the user''s, the promoted home before the renumbering suffix' $s.Out ('- D5 ' + [string][char]0x00B7 + ' 2026-09-01 ' + [string][char]0x00B7 + ' user ' + [string][char]0x00B7 + ' one parser ' + [string][char]0x2192 + ' AD-12 (renumbered from D2 on 2026-09-02)')
+    foreach ($mo in @('', '--open-items', '--json', '--copies')) {
+        $a = @('-C', $B15, 'task', 'show', '--task', $K15); if ($mo) { $a += $mo }
+        [void](Compare-Twins ('the rest of Default_Ignorable as ?, show ' + $mo) $a)
+    }
+    $s = Invoke-Sh @('-C', $B15, 'task', 'show', '--task', $K15, '--open-items')
+    Has '...each one ?' $s.Out 'cgj a?b fill ? half ? khmer ? mvs ? inv ? spec ? short ? music ? tag ? vs ? end'
+    foreach ($mo in @('--decisions', '--rules')) {
+        [void](Compare-Twins ('--decisions and --rules end with the (copies: ...) line where a difference exists, ' + $mo) @('-C', $M15, 'task', 'show', '--task', $K15, $mo))
+    }
+    $s = Invoke-Sh @('-C', $M15, 'task', 'show', '--task', $K15, '--decisions')
+    Has '...--decisions: the (copies: ...) line' $s.Out '(copies: '
+    foreach ($mo in @('--payload', '--rules')) {
+        [void](Compare-Twins ('two worktree copies, mtimes in 2098 and 2099: both count as now, show ' + $mo) @('-C', $M15, 'task', 'show', '--task', '2026-09-03-future', $mo))
+    }
+
+    Write-Host '== t_ps_r1_19b_verbs_run_through_bash (R1-19b)'
+    $s = Compare-Twins 'task verify-merge HEAD (read-only, run by Git Bash for both)' @('-C', $M15, 'task', 'verify-merge', 'HEAD')
+    Has '...names the loss' $s.Out ('record ' + $K15 + ' lost R2 in ')
+    [void](Compare-Twins 'task verify-merge over a range' @('-C', $M15, 'task', 'verify-merge', 'HEAD~3..HEAD'))
+    [void](Compare-Twins 'task merge naming no form (exit 2)' @('-C', $M15, 'task', 'merge'))
+    [void](Compare-Twins 'task import-legacy --scan' @('-C', $M15, 'task', 'import-legacy', '--scan'))
+    [void](Compare-Twins 'task list --legacy-pending' @('-C', $M15, 'task', 'list', '--legacy-pending'))
+    $p = Invoke-Ps @('-C', $M15, 'task', 'merge', '--repair', $K15)
+    Same 'task merge --repair from PowerShell: exit 0' 0 $p.Code
+    Has '...R2 is back in the working tree' ([IO.File]::ReadAllText((Join-Path $M15 ('docs/second-brain/wiki/_tasks/' + $K15 + '.md')), $utf8)) 'R2 on a'
+    $p = Invoke-Ps @('-C', $A15, 'task', 'merge', '--task', $K15, '--from', 'task/b')
+    Same 'task merge --task --from from PowerShell: exit 0' 0 $p.Code
+    Has '...R3 came in' ([IO.File]::ReadAllText((Join-Path $A15 ('docs/second-brain/wiki/_tasks/' + $K15 + '.md')), $utf8)) 'R3 on b'
+    $p = Invoke-Ps @('-C', $A15, 'task', 'compact', $K15)
+    Same 'task compact from PowerShell: exit 0' 0 $p.Code
+    Has '...the stub' ([IO.File]::ReadAllText((Join-Path $A15 ('docs/second-brain/wiki/_tasks/' + $K15 + '.md')), $utf8)) ('- ~~R9~~ ' + [string][char]0x2192 + ' archive/tasks/' + $K15 + '-1.md')
+    if ([IO.File]::Exists((Join-Path $A15 ('docs/second-brain/wiki/archive/tasks/' + $K15 + '-1.md')))) { Ok '...the archive' } else { Bad '...the archive' }
 
     Write-Host '== t_ps_writes_run_through_bash'
     $p = Invoke-Ps @('-C', $WT, 'task', 'rule', 'a rule written from PowerShell -- through bash')
