@@ -38,6 +38,8 @@
 #   Write-WikiChecked <path> <text> <lines>                                   (wiki_write_checked)
 #   Import-WikiBudgets; Get-WikiBudget <kind> <key> [bytes|lines|max_line]    (wiki_budgets_load, wiki_budget)
 #   Write-WikiNotice <code> <text>                                            (wiki_notice)
+#   New-WikiStateDir          creates $WikiState as wiki_state_mkdir does: refuses links, writes
+#                             its .gitignore ("*"); $true or $false (said why) (wiki_state_mkdir)
 #   Invoke-WikiGit <dir> <args> [-Literal]   git with UTF-8 output, a hook's GIT_* cleared, hooks
 #                             and the fsmonitor off; Invoke-WikiTopGit <args>: the same at $WikiTop
 #                             with literal pathspecs                          (wiki_git)
@@ -256,6 +258,23 @@ function Initialize-WikiWorkTree {
     } elseif (-not (Test-WikiAbsolute $script:WikiRel)) {
         $script:WikiTopRel = $script:WikiPrefix + $script:WikiRel
     }
+    return $true
+}
+
+function New-WikiStateDir {
+    # wiki_state_mkdir: $WikiState (.sumela/.wiki) created; $false, saying why and creating nothing,
+    # when .sumela, .sumela/.wiki or its .gitignore is a link; .gitignore holding "*" written through
+    # a temporary file and a rename unless it is a regular file holding exactly that.
+    $st = $script:WikiState
+    $p = [IO.Path]::GetDirectoryName($st)
+    $gi = [IO.Path]::Combine($st, '.gitignore')
+    $isLink = { param([string]$x) try { $i = New-Object IO.FileInfo $x; return (([int]$i.Attributes -ne -1) -and ((([int]$i.Attributes) -band [int][IO.FileAttributes]::ReparsePoint) -ne 0)) } catch { return $false } }
+    if ((& $isLink $p) -or (& $isLink $st) -or (& $isLink $gi)) { Write-WikiErr ((ConvertTo-WikiSafe $st) + ', or its parent or its .gitignore, is a symbolic link; nothing is written there'); return $false }
+    try { [void][IO.Directory]::CreateDirectory($st) } catch { Write-WikiErr ('cannot create ' + (ConvertTo-WikiSafe $st)); return $false }
+    if ((& $isLink $p) -or (& $isLink $st) -or -not [IO.Directory]::Exists($st)) { Write-WikiErr ((ConvertTo-WikiSafe $st) + ' became a symbolic link or is no directory; nothing is written there'); return $false }
+    if ((Test-WikiRegularFile $gi) -and ((([IO.File]::ReadAllBytes($gi)) -join ',') -ceq '42,10')) { return $true }
+    if ([IO.Directory]::Exists($gi)) { Write-WikiErr ((ConvertTo-WikiSafe $gi) + ' is a directory; nothing is written there'); return $false }
+    if (-not (Write-WikiLf $gi ('*' + $script:WikiLf))) { Write-WikiErr ('cannot write ' + (ConvertTo-WikiSafe $gi)); return $false }
     return $true
 }
 

@@ -31,7 +31,13 @@
 #                    the session summaries: $SUMELA_SUMMARIES_DIR, default $WIKI_REL/session-summaries,
 #                    normalized and refused as WIKI_PATH is
 #   WIKI_STATE       $WIKI_ROOT/.sumela/.wiki: runtime state, one per worktree, gitignored.
-#                    wiki_state_mkdir creates it; nothing else does.
+#                    wiki_state_mkdir creates it; nothing else does. It returns 1, saying why
+#                    and creating nothing, when .sumela, .sumela/.wiki or the .gitignore in it is a
+#                    symbolic link (a branch can commit one, so a write there could land outside the
+#                    repository) [R1-20 review]; it writes .sumela/.wiki/.gitignore holding "*"
+#                    (through a temporary file and a rename) unless that is a regular file holding
+#                    exactly that, so a declined gitignore reconcile never commits the directory
+#                    [RU-M8].
 # Set by wiki_work_tree, which a module calls (in the main shell, once) before it uses them;
 # wiki_git calls it too. Each value is git's own output, and the tool compares git's strings only
 # with git's strings: a shell's spelling of the same directory can differ (case on a
@@ -254,7 +260,17 @@ wiki_anchor() {
 }
 
 wiki_state_mkdir() {  # creates WIKI_STATE (the runtime state of this worktree); 1 when it cannot
-  mkdir -p -- "$WIKI_STATE" || { wiki_err "cannot create $WIKI_STATE"; return 1; }
+  local p="${WIKI_STATE%/*}" gi="$WIKI_STATE/.gitignore" g=""
+  if [ -L "$p" ] || [ -L "$WIKI_STATE" ] || [ -L "$gi" ]; then
+    wiki_err "$(wiki_safe "$WIKI_STATE"), or its parent or its .gitignore, is a symbolic link; nothing is written there"; return 1
+  fi
+  mkdir -p -- "$WIKI_STATE" || { wiki_err "cannot create $(wiki_safe "$WIKI_STATE")"; return 1; }
+  if [ -L "$p" ] || [ -L "$WIKI_STATE" ] || [ ! -d "$WIKI_STATE" ]; then
+    wiki_err "$(wiki_safe "$WIKI_STATE") became a symbolic link or is no directory; nothing is written there"; return 1
+  fi
+  if wiki_regular_file "$gi"; then IFS= read -r g < "$gi" || :; [ "$g" = '*' ] && [ "$(wc -c < "$gi" | tr -d ' ')" = 2 ] && return 0; fi
+  [ ! -d "$gi" ] || { wiki_err "$(wiki_safe "$gi") is a directory; nothing is written there"; return 1; }
+  printf '*\n' | write_lf "$gi" || { wiki_err "cannot write $(wiki_safe "$gi")"; return 1; }
 }
 
 # --- Text: CRLF in, LF out, bounded output --------------------------------------------------
@@ -495,8 +511,9 @@ EOF
 
 WIKI_STATE_DIR=""      # this run's state directory once found; "-" when there is none
 
-wiki_notice() {  # wiki_notice <code> <text>
-  local code="$1" text="$2" lib="$WIKI_TOOL_ROOT/scripts/lib/sumela-state.sh" why=""
+wiki_notice() {  # wiki_notice <code> <text>: the text with control bytes as "?" (wiki_safe), as the PowerShell twin prints and records it
+  local code="$1" text lib="$WIKI_TOOL_ROOT/scripts/lib/sumela-state.sh" why=""
+  text="$(wiki_safe "$2")"
   if [ -z "$WIKI_STATE_DIR" ]; then
     WIKI_STATE_DIR=-
     if [ ! -f "$lib" ]; then why="$lib is missing"
