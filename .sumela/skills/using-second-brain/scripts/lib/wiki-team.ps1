@@ -111,7 +111,7 @@ function Get-WtmRow([string]$Kind, [string]$Meta, [string[]]$Lines) {
         try { $g = Get-WtFields $Lines '' } finally { $script:WtNow1 = $save }
         $up = '-'; if ($script:WtmStampRe.IsMatch($f.Updated)) { $up = $f.Updated }
         $upn = '-'; if ($script:WtmStampRe.IsMatch($g.Updated)) { $upn = $g.Updated }
-        $cr = ''; $fm = $false; $ln = 0; $sec = ''; $seen = New-WtmSet; $bst = ''; $bbr = ''; $bnx = ''; $br = ''
+        $cr = ''; $fm = $false; $ln = 0; $sec = ''; $seen = New-WtmSet; $bst = ''; $bbr = ''; $bnx = ''; $br = ''; $obst = ''; $oraw = ''; $obr = ''; $onx = ''
         foreach ($s in $Lines) {
             $ln++
             if (($ln -eq 1) -and ($s -ceq '---')) { $fm = $true; continue }
@@ -128,19 +128,22 @@ function Get-WtmRow([string]$Kind, [string]$Meta, [string[]]$Lines) {
             if ($script:WtStampRe.IsMatch($s)) {
                 $b = $script:WikiUtf8.GetBytes($s)
                 $st = $script:WikiUtf8.GetString($b, 2, [Math]::Min(20, $b.Length - 2))
-                if ((-not $script:WtmStampRe.IsMatch($st)) -or ([string]::CompareOrdinal($st, $script:WtNow) -gt 0)) { continue }
-                if (($bst.Length -eq 0) -or ([string]::CompareOrdinal($st, $bst) -gt 0)) {
-                    $bst = $st; $bbr = $br
-                    $nx = $script:WtmCpHead.Replace($s, '', 1)
-                    $p = $nx.LastIndexOf($script:WtmCk, $script:WikiOrd)
-                    if ($p -ge 0) { $nx = $nx.Substring(0, $p) }
-                    $bnx = $nx
+                if (-not $script:WtmStampRe.IsMatch($st)) { continue }
+                $nx = $script:WtmCpHead.Replace($s, '', 1)
+                $p = $nx.LastIndexOf($script:WtmCk, $script:WikiOrd)
+                if ($p -ge 0) { $nx = $nx.Substring(0, $p) }
+                if ((-not $script:WtNow1) -or ([string]::CompareOrdinal($st, $script:WtNow1) -le 0)) {
+                    $c = $st; if ([string]::CompareOrdinal($st, $script:WtNow) -gt 0) { $c = $script:WtNow }
+                    if (($obst.Length -eq 0) -or ([string]::CompareOrdinal($c, $obst) -gt 0) -or (([string]::CompareOrdinal($c, $obst) -eq 0) -and ([string]::CompareOrdinal($st, $oraw) -gt 0))) { $obst = $c; $oraw = $st; $obr = $br; $onx = $nx }
                 }
+                if ([string]::CompareOrdinal($st, $script:WtNow) -gt 0) { continue }
+                if (($bst.Length -eq 0) -or ([string]::CompareOrdinal($st, $bst) -gt 0)) { $bst = $st; $bbr = $br; $bnx = $nx }
             }
         }
         if ($bst.Length -eq 0) { $cs = '-'; $cb = '-'; $cn = '-' } else { $cs = $bst; $cb = Get-WtmTabx $bbr; $cn = Get-WtmTabx $bnx }
+        if ($obst.Length -eq 0) { $os = '-'; $ob = '-'; $on = '-' } else { $os = $obst; $ob = Get-WtmTabx $obr; $on = Get-WtmTabx $onx }
         $rk = [string]$f.Rank; $rk = $rk.Substring(0, [Math]::Min(10, $rk.Length))
-        return ('T' + $t + $Meta + $t + $f.Status + $t + $f.Owner + $t + $up + $t + $upn + $t + $f.Title + $t + (Get-WtmTabx $cr) + $t + $cs + $t + $cb + $t + $cn + $t + $f.Fut + $t + $rk)
+        return ('T' + $t + $Meta + $t + $f.Status + $t + $f.Owner + $t + $up + $t + $upn + $t + $f.Title + $t + (Get-WtmTabx $cr) + $t + $cs + $t + $cb + $t + $cn + $t + $f.Fut + $t + $rk + $t + $os + $t + $ob + $t + $on)
     }
     $dk = ''; $bn = ''; $up = ''; $l1 = ''; $l2 = ''; $nl = 0; $fm = $false; $ln = 0; $sec = ''; $fut = '-'; $hu = $false; $seen = New-WtmSet
     foreach ($s in $Lines) {
@@ -409,7 +412,7 @@ function Test-WtmCacheRow([string[]]$f) {
     $st = { param([string]$s) return (($s -ceq '-') -or $script:WtmStampRe.IsMatch($s)) }
     if ($f[0] -ceq 'P') { return (($f.Length -eq 5) -and $script:WtmTaskKeyRe.IsMatch($f[1]) -and ($f[1].Length -le 60) -and $script:WtmBlobRe.IsMatch($f[2]) -and ($f[3] -ceq '2') -and (Test-WikiOrdinalIn $script:WikiBaseRefs $f[4])) }
     if (($f[1] -cne 'base') -or -not (Test-WikiOrdinalIn $script:WikiBaseRefs $f[2]) -or ($f[5] -cne '0') -or ($f[6] -cne '2') -or -not $script:WtmBlobRe.IsMatch($f[4])) { return $false }
-    if (($f[0] -ceq 'T') -and ($f.Length -eq 18) -and ($script:WikiUtf8.GetByteCount($f[17]) -ge 1) -and ($script:WikiUtf8.GetByteCount($f[17]) -le 10) -and $script:WtmTaskKeyRe.IsMatch($f[3]) -and ($f[3].Length -le 60) -and (& $st $f[9]) -and ($f[9] -ceq $f[10]) -and (& $st $f[13]) -and ($f[16] -ceq '-')) { return $true }
+    if (($f[0] -ceq 'T') -and ($f.Length -eq 21) -and (& $st $f[18]) -and (($f[18] -ceq '-') -eq ($f[13] -ceq '-')) -and ($script:WikiUtf8.GetByteCount($f[17]) -ge 1) -and ($script:WikiUtf8.GetByteCount($f[17]) -le 10) -and $script:WtmTaskKeyRe.IsMatch($f[3]) -and ($f[3].Length -le 60) -and (& $st $f[9]) -and ($f[9] -ceq $f[10]) -and (& $st $f[13]) -and ($f[16] -ceq '-')) { return $true }
     if (($f[0] -ceq 'F') -and ($f.Length -eq 13)) {
         $i = $f[3].IndexOf([char]'/')
         if (($i -gt 0) -and (Test-WtmKey $f[3].Substring(0, $i)) -and (Test-WtmSlug ($f[3].Substring($i + 1) + '.md')) -and (& $st $f[9]) -and ($f[12] -ceq '-')) { return $true }
@@ -430,7 +433,7 @@ function Get-WtmBaseRows {
     $ver = '-'
     $vf = [IO.Path]::Combine($script:WikiToolRoot, '.sumela/VERSION')
     if (Test-WikiRegularFile $vf) { $vl = Read-WikiLines $vf; if (($vl.Count -gt 0) -and $vl[0]) { $ver = $vl[0] } }
-    $key = 'sumela-wiki team cache' + $script:WtmTab + '3' + $script:WtmTab + $ver + $script:WtmTab + $script:WikiTopRel + $script:WtmTab + [string]::Join(' ', $parts.ToArray())
+    $key = 'sumela-wiki team cache' + $script:WtmTab + '4' + $script:WtmTab + $ver + $script:WtmTab + $script:WikiTopRel + $script:WtmTab + [string]::Join(' ', $parts.ToArray())
     $cache = $null
     if (Test-WtmCacheDir) { $cache = [IO.Path]::Combine($script:WtmGitPath, 'team-cache.tsv') }
     if ($cache -and (Test-WikiRegularFile $cache)) {
@@ -852,8 +855,8 @@ function Get-WtmView($Win, $Ovd, [string[]]$Rows, [string]$Me, [string]$Mode, [i
             if (-not $pg.ContainsKey($f[1])) { $pg[$f[1]] = New-Object System.Collections.Generic.List[object] }
             $pg[$f[1]].Add($o); continue
         }
-        if (($f[0] -ceq 'T') -and ($f.Length -eq 18)) {
-            $o = [pscustomobject]@{ S = $f[1]; N = $f[3]; B = $f[4]; L = $f[5]; Ti = [int]$f[6]; St = $f[7]; O = $f[8]; U = $f[9]; Un = $f[10]; Tt = $f[11]; C = $f[12]; Cs = $f[13]; Cb = $f[14]; Cn = $f[15]; Rk = $f[17] }
+        if (($f[0] -ceq 'T') -and ($f.Length -eq 21)) {
+            $o = [pscustomobject]@{ S = $f[1]; N = $f[3]; B = $f[4]; L = $f[5]; Ti = [int]$f[6]; St = $f[7]; O = $f[8]; U = $f[9]; Un = $f[10]; Tt = $f[11]; C = $f[12]; Cs = $f[13]; Cb = $f[14]; Cn = $f[15]; Rk = $f[17]; Os = $f[18]; Ob = $f[19]; On = $f[20] }
             if (-not $tg.ContainsKey($f[3])) { $tg[$f[3]] = New-Object System.Collections.Generic.List[object]; $names.Add($f[3]) }
             $tg[$f[3]].Add($o)
             $tk[$f[3] + [char]28 + $f[4]] = $o
@@ -894,7 +897,7 @@ function Get-WtmView($Win, $Ovd, [string[]]$Rows, [string]$Me, [string]$Mode, [i
         }
         if ($null -eq $w) { foreach ($i in $ix) { if (($null -eq $w) -or (Test-WtmTBeats $i $w $own)) { $w = $i } } }
         $cb = $null
-        if ($own) { if ($w.Cs -cne '-') { $cb = $w } }
+        if ($own) { if ($w.Os -cne '-') { $cb = $w } }
         else {
             foreach ($i in $ix) {
                 if ((-not ($i.C -ceq $w.C)) -or ($i.Cs -ceq '-')) { continue }
@@ -909,7 +912,7 @@ function Get-WtmView($Win, $Ovd, [string[]]$Rows, [string]$Me, [string]$Mode, [i
         $mine = ($Me -and ($w.O -ceq $Me)); $r = Get-WtmRk $w.Un; $stl = $false
         if (-not $mine) { if (($r.Length -eq 0) -or ((Compare-WtmCp $r $c30) -lt 0)) { continue }; if ((Compare-WtmCp $r $c14) -lt 0) { $stl = $true } }
         $d = '-'; if (Test-WtmKey $w.O) { $d = $w.O }
-        $cbb = '-'; $cnn = '-'; if ($null -ne $cb) { $cbb = $cb.Cb; $cnn = $cb.Cn }
+        $cbb = '-'; $cnn = '-'; if ($null -ne $cb) { if ($own) { $cbb = $cb.Ob; $cnn = $cb.On } else { $cbb = $cb.Cb; $cnn = $cb.Cn } }
         $v = [pscustomobject]@{ D = $d; N = $nm; R = $r; S = $st; Stl = $stl; T = $w.Tt; Cb = $cbb; Cn = $cnn }
         if (-not $DT.ContainsKey($d)) { $DT[$d] = New-Object System.Collections.Generic.List[object] }
         $DT[$d].Add($v)

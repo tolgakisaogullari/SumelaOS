@@ -49,8 +49,10 @@
 #   key --write <key> [--confirm]
 #       <key>: [a-z0-9-], a letter or digit first, at most 40 (else exit 2). Sets git config --local
 #       sumela.devKey and reads it back. --confirm also CLAIMS it for this clone (sumela.devKey
-#       Claimed, below). Without --confirm, when focus files for <key> already exist (CLAIMS), it
-#       sets the key and prints the guide: the first focus write here will ask for --confirm.
+#       Claimed, below). Without --confirm it looks for evidence of the key (CLAIMS): none, and it
+#       claims the key too (so the developer's own task records, written next, never count against
+#       them); some, and it sets the key and prints the guide: the first focus write here will ask
+#       for --confirm.
 #   focus "<text>" ["<second line>"]
 #       Only on the developer's request (an agent never sets a focus on its own). Each text: one
 #       line of plain text, checked as lib/wiki-task.sh checks a record's text (TEXT SAFETY): a
@@ -85,7 +87,10 @@
 #       (R1-21) names a pending line among its notices.
 #   focus --clear
 #       On a task branch, under the lock: removes this branch's focus file (R1-25's close-out runs
-#       it) and prints the memory commit when git tracks it; nothing there: "nothing to clear".
+#       it), and with it the developer's files a renamed or deleted branch of THIS branch's own
+#       work left in this checkout (_wtm_orphans: only one this branch added since it left its
+#       base, never one a base holds), naming each, and prints the memory commit when git tracks them; nothing there:
+#       "nothing to clear".
 #   show [--all] [--mine | --section]
 #       THE TEAM VIEW (below). Read-only (its caches aside). Not in a git work tree, no base, or a
 #       wiki outside the install's work tree: exit 3. --mine needs sumela.devKey (exit 3).
@@ -166,7 +171,9 @@
 #   mtime or a ref's tip committer time (either ahead of now counts as now), then a worktree's place
 #   in git worktree list (the readers' order) or the smaller full refname. The inputs travel as rows
 #   (rank-date on each copy; P, W and R rows: _wtm_merge), so the view stays a pure function of its
-#   rows. Its next step is the bound copy's newest Continue Point line. The copies it can bind are
+#   rows. Its next step is the bound copy's newest Continue Point line, each stamp capped at now as
+#   lib/wiki-task.sh caps it (a line ahead of the clock counts as now; one past now plus a day does
+#   not count; on a tie the later stamp as written). The copies it can bind are
 #   the view's (Sources): a ref copy outside the window, which task show may read, is not one. Every other task: the copy
 #   with the highest rank; its next step the newest Continue Point line across every copy of that
 #   task (same created) by stamp, then the lower blob id (lines ahead of now do not count). done and
@@ -242,7 +249,7 @@ WTM_COMMON="${WTM_COMMON:-}" WTM_GITPATH="${WTM_GITPATH:-}" WTM_IN_REFS="${WTM_I
 WTM_PFILE="" WTM_P_KEY="" WTM_P_UPD="" WTM_P_L1="" WTM_P_L2="" WTM_FEEDS="" WTM_SLUG="" WTM_STATFL=""
 WTM_SECTION_CAP=400     # digest section 6's cap: R1-21's DIGEST_SECTIONS "team:400:cut" (the plan's table)
 WTM_MAXBLOB=262144      # a record or focus file larger than this is left out of the view
-WTM_CACHE_FORMAT=3
+WTM_CACHE_FORMAT=4
 _wtm_usage="team takes: key --detect | key --write <key> [--confirm] | focus \"<text>\" [\"<second line>\"] | focus --flush | focus --clear | show [--all] [--mine | --section]; lib/wiki-team.sh documents them"
 
 # The template, verbatim (docs/second-brain/template/wiki/team-member.md.template holds the same text).
@@ -484,11 +491,17 @@ _wtm_cmd_key() {
       echo "(it was $(_wtm_say 80 "$cur"): records keep their owner_key; task set --owner $val --task <key> hands one over)"
     fi
   fi
-  # the guide, when files for the key exist and this clone has not claimed it
+  # unclaimed: the guide when evidence of the key exists; none: this clone claims it now (a
+  # developer's own task records, written after this, are no evidence against them)
   if [ "$confirm" = false ] && [ "$WTM_CLAIMED" != "$val" ] && [ -n "$WIKI_TOP_REL" ]; then
     wiki_rt; _wtm_clock
     _wtm_key_files "$val"
-    [ "$WTM_KF_N" -eq 0 ] || echo "$(_wtm_claim_guide "$val")"
+    if [ "$WTM_KF_N" -eq 0 ]; then
+      wiki_git config --local sumela.devKeyClaimed "$val" || internal_error "git config --local sumela.devKeyClaimed failed"
+      echo "(this clone now claims the key $val: no focus file or task record of it existed)"
+    else
+      echo "$(_wtm_claim_guide "$val")"
+    fi
   fi
   return 0
 }
@@ -523,7 +536,7 @@ _wtm_key_files() {
   [ -e "$RT/oversize" ] || : > "$RT/oversize"
   _wtm_base
   WTM_KEY="$key" LC_ALL=C awk -F '\t' '
-    ($1 == "T" && NF == 18 && $9 == ENVIRON["WTM_KEY"]) || ($1 == "F" && NF == 13 && $8 == ENVIRON["WTM_KEY"] && index($4, ENVIRON["WTM_KEY"] "/") == 1) {
+    ($1 == "T" && NF == 21 && $9 == ENVIRON["WTM_KEY"]) || ($1 == "F" && NF == 13 && $8 == ENVIRON["WTM_KEY"] && index($4, ENVIRON["WTM_KEY"] "/") == 1) {
       n++; if (w == "") { w = $3; sub(/^refs\/remotes\//, "", w); sub(/^refs\/heads\//, "", w) } }
     END { printf "%d\t%s", n, w }' "$RT/rows.base" > "$RT/kf.base" || internal_error "reading the bases' rows failed"
   IFS= read -r f < "$RT/kf.base" || :
@@ -749,11 +762,15 @@ _wtm_pending_drop() {
 # _wtm_orphans <this branch's file, relative>: $RT/orphans, "<relative path><TAB><branch>" for the
 # developer's own focus files in this checkout that a renamed or deleted branch left behind: a
 # regular file under _team/<key>/, not this branch's, whose frontmatter names developer_key <key>
-# and a branch whose slug is the file's name, and that branch is no local branch and no
-# remote-tracking branch of any remote. Another key's file, or one whose branch: is missing or does
-# not match its name, is never touched.
+# and a branch whose slug is the file's name, that branch no local branch and no remote-tracking
+# branch of any remote; and only one THIS branch's own work added (committed since it left its
+# base, git diff --diff-filter=A <merge-base>, or not committed yet) and no base's tree holds. A
+# file that came from a base is left alone: a branch alive elsewhere (another clone, a remote ref
+# pruned or never fetched) still owns it, and its own close-out clears it. (A file brought in by an
+# unmerged branch this one was cut from is, to git, this branch's addition.) Another key's file, or one whose branch: is missing or does not match its
+# name, is never touched.
 _wtm_orphans() {
-  local dir rel f b nm refs
+  local dir rel f b nm refs mb ok
   : > "$RT/orphans"; : > "$RT/orph.c"
   rel="$WIKI_TOP_REL/_team/$WTM_ME"
   dir="$WIKI_TOP/$rel"
@@ -776,12 +793,24 @@ _wtm_orphans() {
     [ -n "$b" ] && printf '%s\t%s\n' "$f" "$b" >> "$RT/orph.c"
   done < "$RT/orph.files"
   [ -s "$RT/orph.c" ] || return 0
-  refs="$(wiki_git for-each-ref --format='%(refname)' refs/heads refs/remotes)" || internal_error "git for-each-ref failed (the branches)"
   wiki_bases_load || internal_error "cannot read the bases (git's message is above)"
+  wiki_head_base_find || internal_error "cannot read HEAD and the bases (git's message is above)"
+  [ -n "$HEAD_BASE" ] && [ "$HEAD_BASE_HOW" != unborn ] || return 0
+  mb="$(wiki_git merge-base "$HEAD_BASE" HEAD 2> /dev/null)" || return 0
+  { wiki_git diff --name-only --no-renames --diff-filter=A "$mb" -- "$rel/" &&
+    wiki_git ls-files --others --exclude-standard -- "$rel/"; } > "$RT/orph.own" || internal_error "git diff failed (what this branch added under $rel)"
+  : > "$RT/orph.base"
+  for b in $BASE_REFS; do
+    wiki_git ls-tree -r --name-only "$b" -- "$rel/" >> "$RT/orph.base" || internal_error "git ls-tree failed ($(_wtm_say 200 "$b"))"
+  done
+  ok="$(LC_ALL=C awk 'FILENAME == ARGV[1] { b[$0] = 1; next } !($0 in b)' "$RT/orph.base" "$RT/orph.own")" || internal_error "reading what this branch added failed"
+  [ -n "$ok" ] || return 0
+  refs="$(wiki_git for-each-ref --format='%(refname)' refs/heads refs/remotes)" || internal_error "git for-each-ref failed (the branches)"
   while IFS="$WIKI_TAB" read -r f b; do
     _wtm_slug "$b"
     nm="${f##*/}"
     [ "$nm" = "$WTM_SLUG.md" ] || continue
+    case "$WIKI_NL$ok$WIKI_NL" in *"$WIKI_NL$rel/$nm$WIKI_NL"*) ;; *) continue ;; esac
     if WTM_B="$b" WTM_R="$WIKI_REMOTES" LC_ALL=C awk '
          BEGIN { b = ENVIRON["WTM_B"]; n = split(ENVIRON["WTM_R"], r, "\n") }
          $0 == "refs/heads/" b { f = 1; exit }
@@ -995,27 +1024,30 @@ function nameof(p, k,   n) { n = p; sub(/\.md$/, "", n)
 # _wiki_frame_files "@<TAB>worktree<TAB><file>", then "|<line>"s); the first file is the meta table
 # "<n> <T|F> <src> <where> <name> <blob> <local> <tier> <file or ->". One row per copy out:
 #   T src where name blob local tier status owner_key updated updated-now title created cp-stamp
-#     cp-branch cp-next future rank-date                                              (18 fields)
+#     cp-branch cp-next future rank-date own-cp-stamp own-cp-branch own-cp-next      (21 fields)
 #   F src where name blob local tier developer_key branch updated line line future     (13)
 #   X src where name blob local tier            a record whose fields cannot be told apart (7)
 # A record's fields are lib/wiki-task.sh's (_WT_AWK_FIELDS one(): status, owner_key, title, future,
 # and updated, read twice: with the stamps up to now plus a day, and up to now); updated and
 # updated-now that are not full stamps read as "-"; rank-date is lib/wiki-task.sh's own: the first
 # 10 bytes of updated capped at now (one()'s last field), what its read view ranks a copy by within
-# a tier, kept as it is for the reader's own tasks (THE TEAM VIEW). The newest Continue Point line counts only
+# a tier, kept as it is for the reader's own tasks (THE TEAM VIEW). own-cp-*: the newest Continue
+# Point line with each stamp capped at now (as lib/wiki-task.sh caps it; one past now plus a day
+# ignored; on a tie the later stamp as written, then the first line), the next step of an own
+# task's bound copy. The newest Continue Point line counts only
 # stamps up to now. A tab in what this parse adds reads as \001 (san() prints "?" for both).
 _WTM_AWK_PARSE='
 function tabx(s) { gsub(/\t/, "\001", s); return s }
 function fmv(s,   v) { v = s; if (index(v, ":")) sub(/^[^:]*:[ \t]*/, "", v); else v = ""; sub(/[ \t]+$/, "", v); return v }
 function stampok(s) { return s ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/ }
 function lastck(t,   i, k, n) { k = " \302\267 checkpoint: "; n = length(k); for (i = length(t) - n + 1; i > 0; i--) if (substr(t, i, n) == k) return i; return 0 }
-function rec(m,   r, f, g, nf, i, s, sec, fm, ln, k, cr, br, st, nx, bst, bbr, bnx, p, seen, save, up, upn) {
+function rec(m,   r, f, g, nf, i, s, sec, fm, ln, k, cr, br, st, nx, bst, bbr, bnx, p, seen, save, up, upn, c, obst, oraw, obr, onx) {
   r = one(NL); nf = split(r, f, "\t")
   # a tab in task, status or owner_key: no row (one() of R1-19b gives it as \001; of R1-19, more fields)
   if (nf != 10 || index(f[1] f[2] f[3], "\001")) { print "X\t" m; return }
   save = now1; now1 = nowc; split(one(NL), g, "\t"); now1 = save
   up = stampok(f[5]) ? f[5] : "-"; upn = stampok(g[5]) ? g[5] : "-"
-  cr = ""; fm = 0; ln = 0; sec = ""; split("", seen); bst = ""; bbr = ""; bnx = ""; br = ""
+  cr = ""; fm = 0; ln = 0; sec = ""; split("", seen); bst = ""; bbr = ""; bnx = ""; br = ""; obst = ""; oraw = ""; obr = ""; onx = ""
   for (i = 1; i <= NL; i++) { s = L[i]; ln++
     if (ln == 1 && s == "---") { fm = 1; continue }
     if (fm) { if (s == "---") { fm = 0; continue }
@@ -1025,9 +1057,14 @@ function rec(m,   r, f, g, nf, i, s, sec, fm, ln, k, cr, br, st, nx, bst, bbr, b
     if (sec != "## Continue Point") continue
     if (s ~ /^### /) { br = substr(s, 5); continue }
     if (s ~ /^- [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T/) {
-      st = substr(s, 3, 20); if (!stampok(st) || st > nowc) continue
-      if (bst == "" || st > bst) { bst = st; bbr = br; nx = s; sub(/^- [^ ]+ \302\267 /, "", nx); p = lastck(nx); if (p) nx = substr(nx, 1, p - 1); bnx = nx } } }
-  print "T\t" m "\t" u8fix(f[2]) "\t" u8fix(f[3]) "\t" up "\t" upn "\t" f[8] "\t" tabx(u8fix(cr)) "\t" (bst == "" ? "-" : bst) "\t" (bst == "" ? "-" : tabx(u8fix(bbr))) "\t" (bst == "" ? "-" : tabx(u8fix(bnx))) "\t" u8fix(f[9]) "\t" substr(f[10], 1, 10) }
+      st = substr(s, 3, 20); if (!stampok(st)) continue
+      nx = s; sub(/^- [^ ]+ \302\267 /, "", nx); p = lastck(nx); if (p) nx = substr(nx, 1, p - 1)
+      if (now1 == "" || st <= now1) { c = (st > nowc) ? nowc : st
+        if (obst == "" || c > obst || (c == obst && st > oraw)) { obst = c; oraw = st; obr = br; onx = nx } }
+      if (st > nowc) continue
+      if (bst == "" || st > bst) { bst = st; bbr = br; bnx = nx } } }
+  print "T\t" m "\t" u8fix(f[2]) "\t" u8fix(f[3]) "\t" up "\t" upn "\t" f[8] "\t" tabx(u8fix(cr)) "\t" (bst == "" ? "-" : bst) "\t" (bst == "" ? "-" : tabx(u8fix(bbr))) "\t" (bst == "" ? "-" : tabx(u8fix(bnx))) "\t" u8fix(f[9]) "\t" substr(f[10], 1, 10) \
+    "\t" (obst == "" ? "-" : obst) "\t" (obst == "" ? "-" : tabx(u8fix(obr))) "\t" (obst == "" ? "-" : tabx(u8fix(onx))) }
 function foc(m,   i, s, ln, fm, sec, k, seen, dk, bn, up, l1, l2, nl, fut, hu) {
   dk = ""; bn = ""; up = ""; l1 = ""; l2 = ""; nl = 0; fm = 0; ln = 0; sec = ""; fut = "-"; hu = 0; split("", seen)
   for (i = 1; i <= NL; i++) { s = L[i]; ln++
@@ -1158,7 +1195,7 @@ _wtm_base() {
          { rows++
            if ($1 == "P") { if (NF == 5 && $2 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[a-z0-9][a-z0-9-]*$/ && length($2) <= 60 && $3 ~ /^[0-9a-f]+$/ && (length($3) == 40 || length($3) == 64) && $4 == "2" && ($5 in base)) next; exit 1 }
            if ($2 != "base" || !($3 in base) || $6 != "0" || $7 != "2" || $5 !~ /^[0-9a-f]+$/ || (length($5) != 40 && length($5) != 64)) exit 1
-           if ($1 == "T" && NF == 18 && length($18) >= 1 && length($18) <= 10 && $4 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[a-z0-9][a-z0-9-]*$/ && length($4) <= 60 && st($10) && $10 == $11 && st($14) && $17 == "-") next
+           if ($1 == "T" && NF == 21 && length($18) >= 1 && length($18) <= 10 && st($19) && ($19 == "-") == ($14 == "-") && $4 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[a-z0-9][a-z0-9-]*$/ && length($4) <= 60 && st($10) && $10 == $11 && st($14) && $17 == "-") next
            if ($1 == "F" && NF == 13 && index($4, "/") && keyok(substr($4, 1, index($4, "/") - 1)) && slugok(substr($4, index($4, "/") + 1) ".md") && st($10) && $13 == "-") next
            if ($1 == "X" && NF == 7) next
            exit 1 }
@@ -1494,8 +1531,8 @@ FILENAME == ARGV[4] { RD[$1] = $2; RN[$1] = $3; next }
 $1 == "R" && NF == 3 { RTM[$2] = $3 + 0; next }
 $1 == "P" && NF == 5 { n = ++NPL; PLN[n] = $2; PLB[n] = $3; PLT[n] = $4 + 0; PLX[n] = "r"; PLW[n] = $5; PI[$2] = PI[$2] " " n; next }
 $1 == "W" && NF == 6 { n = ++NPL; PLN[n] = $2; PLB[n] = $3; PLT[n] = $4 + 0; PLX[n] = $5 + 0; PLW[n] = sprintf("%010d", $6 + 0); PI[$2] = PI[$2] " " n; next }
-$1 == "T" && NF == 18 { n = ++NT; TS[n] = $2; TW[n] = $3; TN[n] = $4; TB[n] = $5; TL[n] = $6; TTI[n] = $7 + 0; TST[n] = $8; TO[n] = $9; TU[n] = $10; TUN[n] = $11
-  TT[n] = $12; TC[n] = $13; TCS[n] = $14; TCB[n] = $15; TCN[n] = $16; TRK[n] = $18; TK[$4, $5] = n
+$1 == "T" && NF == 21 { n = ++NT; TS[n] = $2; TW[n] = $3; TN[n] = $4; TB[n] = $5; TL[n] = $6; TTI[n] = $7 + 0; TST[n] = $8; TO[n] = $9; TU[n] = $10; TUN[n] = $11
+  TT[n] = $12; TC[n] = $13; TCS[n] = $14; TCB[n] = $15; TCN[n] = $16; TRK[n] = $18; TOS[n] = $19; TOB[n] = $20; TON[n] = $21; TK[$4, $5] = n
   if (!($4 in TG)) { TG[$4] = 1; NAMES[++NN] = $4 }; TI[$4] = TI[$4] " " n; next }
 $1 == "F" && NF == 13 { d = $4; sub(/\/.*$/, "", d); if ($8 != d) next
   n = ++NF_; FS_[n] = $2; FD[n] = d; FB[n] = $5; FTI[n] = $7 + 0; FBR[n] = $9; FU[n] = $10; F1[n] = $11; F2[n] = $12
@@ -1510,14 +1547,14 @@ END {
         if (bt == "" || pbet(PLT[p], TRK[i], x, PLW[p], bt, bd, bx, bw)) { w = i; bt = PLT[p]; bd = TRK[i]; bx = x; bw = PLW[p] } } }
     if (!w) for (q = 1; q <= k; q++) { i = ix[q]; if (!w || tbeats(i, w, own)) w = i }
     cb = 0
-    if (own) { if (TCS[w] != "-") cb = w }
+    if (own) { if (TOS[w] != "-") cb = w }
     else for (q = 1; q <= k; q++) { i = ix[q]; if (TC[i] != TC[w] || TCS[i] == "-") continue; if (!cb || cpb(i, cb)) cb = i }
     st = TST[w]; if (st == "done" || st == "abandoned") continue
     mine = (ME != "" && TO[w] == ME); r = rk(TUN[w]); stl = 0
     if (!mine) { if (r == "" || r < C30) continue; if (r < C14) stl = 1 }
     d = keyok(TO[w]) ? TO[w] : "-"
     v = ++NV; VD[v] = d; VN[v] = nm; VR[v] = r; VS[v] = st; VST[v] = stl; VT[v] = TT[w]
-    VCB[v] = cb ? TCB[cb] : "-"; VCN[v] = cb ? TCN[cb] : "-"
+    VCB[v] = !cb ? "-" : own ? TOB[cb] : TCB[cb]; VCN[v] = !cb ? "-" : own ? TON[cb] : TCN[cb]
     DT[d] = DT[d] " " v; addev(d, r) }
   # focus: the newest per developer; mine from my own sources when there are any
   for (j = 1; j <= NFN; j++) { d = FNAMES[j]; k = split(substr(FI[d], 2), ix, " "); w = 0; oo = 0
