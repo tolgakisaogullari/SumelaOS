@@ -1935,8 +1935,13 @@ _wt_next_id() {  # sets WT_NEXT
   _wt_write_scope "$2" "$3"
   { LC_ALL=C sed -n 's/^|//p' "$RT/s.framed" && strip_cr "$3"; } > "$RT/ids.all" ||
     internal_error "cannot read every copy of $2 to number the entry"
+  # an ID a renumbering or a fold took away (R1-19b: the Close-out line "· renumbered · R5→R3",
+  # the suffix "(renumbered from R5 on <date>)") is never handed out again
   WT_NEXT="$(LC_ALL=C awk -v L="$1" '
+    function see(id) { if (substr(id, 1, 1) == L && substr(id, 2) + 0 > m) m = substr(id, 2) + 0 }
     match($0, "^- (~~)?" L "[0-9]+([ ~]|$)") { s = substr($0, RSTART, RLENGTH); gsub(/[^0-9]/, "", s); if (s + 0 > m) m = s + 0 }
+    match($0, / \(renumbered from [RDQN][0-9]+ on /) { see(substr($0, RSTART + 18, RLENGTH - 22)) }
+    match($0, / \302\267 renumbered \302\267 [RDQN][0-9]+\342\206\222[RDQN][0-9]+$/) { t = substr($0, RSTART + 17); sub(/\342\206\222/, " ", t); split(t, z, " "); see(z[1]); see(z[2]) }
     END { print m + 1 }' < "$RT/ids.all")" || internal_error "numbering the entry failed"
 }
 
