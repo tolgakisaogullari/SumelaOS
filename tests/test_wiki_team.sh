@@ -202,17 +202,29 @@ git -C "$A0" config user.email dev-a@example.com
 # ---------------------------------------------------------------------------------------------
 echo "== t_key_write"
 TM "$A0" key --write dev-a
-same "key --write: exit 0" "0 sumela.devKey: dev-a" "$RC $OUT"
+same "key --write: exit 0" "0 sumela.devKey: dev-a$NL(this clone now claims the key dev-a: no focus file or task record of it existed)" "$RC $OUT"
 same "...set in the local config" dev-a "$(git -C "$A0" config --local --get sumela.devKey)"
-same "...not claimed without --confirm" "" "$(git -C "$A0" config --local --get sumela.devKeyClaimed)"
+same "...no evidence of the key anywhere: claimed without --confirm" dev-a "$(git -C "$A0" config --local --get sumela.devKeyClaimed)"
 TM "$A0" key --write dev-a
-has "the same key again: unchanged" "$OUT" "(unchanged)"
+same "the same key again: unchanged" "0 sumela.devKey: dev-a (unchanged)" "$RC $OUT"
+git -C "$A0" config --local --unset sumela.devKeyClaimed
 TM "$A0" key --write dev-a --confirm
 has "--confirm claims it" "$OUT" "sumela.devKey: dev-a (claimed: this clone writes focus files under it)"
 same "...sumela.devKeyClaimed" dev-a "$(git -C "$A0" config --local --get sumela.devKeyClaimed)"
 TM "$A0" key --write dev-a2
 has "another key: says records keep their owner_key" "$OUT" "it was dev-a"
 git -C "$A0" config sumela.devKey dev-a
+# the single-clone flow: key --write, task new, the record merged, then the first focus: no guide
+mkorigin "$WORK/fkw" && mkdev "$WORK/fkw" n new@example.com "" || bad "building the fixture"
+KN="$WORK/fkw/n"
+TM "$KN" key --write dev-new
+has "a new developer's key --write, nothing of the key anywhere: claimed" "$OUT" "(this clone now claims the key dev-new"
+wt "$KN" task/n1 "$WORK/fkw/n1"
+TK "$WORK/fkw/n1" new "First task" --key 2026-10-01-first; git -C "$WORK/fkw/n1" add -A && git -C "$WORK/fkw/n1" commit -qm rec && git -C "$WORK/fkw/n1" push -q origin HEAD:main
+git -C "$KN" fetch -q origin; wt "$KN" task/n2 "$WORK/fkw/n2"
+TM "$WORK/fkw/n2" focus "my first focus"
+same "...its own task records merged, then a first focus: exit 0" 0 "$RC"
+hasnt "...and no guide" "$OUT$ERR" "already exist"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_slug_collision_safe"
@@ -392,6 +404,47 @@ git -C "$R0" add -A && git -C "$R0" commit -qm "docs(memory): clear" && git -C "
 git -C "$A0" fetch -q origin
 TM "$A0" show
 hasnt "...after it is pushed, the cleared focus does not resurface" "$OUT" "on the old name"
+# a branch alive in another clone (its remote ref merged and pruned): --clear elsewhere leaves its file, so its later merge stays clean
+mkorigin "$WORK/fo" && mkdev "$WORK/fo" o dev-a@example.com dev-a && mkdev "$WORK/fo" a dev-a@example.com dev-a && mkdev "$WORK/fo" h host@example.com "" || bad "building the fixture"
+git -C "$WORK/fo/a" config sumela.devKeyClaimed dev-a
+wt "$WORK/fo/o" task/x "$WORK/fo/ox"; TM "$WORK/fo/ox" focus "x first"; commitpush "$WORK/fo/ox" "focus x"
+FH="$WORK/fo/h"; git -C "$FH" fetch -q origin && git -C "$FH" merge -q --no-ff --no-edit origin/task/x > /dev/null && git -C "$FH" push -q origin main && git -C "$FH" push -q origin --delete task/x 2> /dev/null
+git -C "$WORK/fo/a" fetch -q --prune origin; wt "$WORK/fo/a" task/y "$WORK/fo/ay"
+TM "$WORK/fo/ay" focus --clear
+has "--clear on task/y, task/x's file there from the base, task/x's remote ref pruned: nothing to clear" "$RC $OUT" "0 team focus --clear: nothing to clear"
+same "...the file is kept (a base holds it; its branch is alive in another clone)" 1 "$([ -f "$(ffile "$WORK/fo/ay" dev-a task/x)" ] && echo 1)"
+TM "$WORK/fo/ay" focus "y"; commitpush "$WORK/fo/ay" "focus y"
+git -C "$FH" fetch -q origin && git -C "$FH" merge -q --no-ff --no-edit origin/task/y > /dev/null && git -C "$FH" push -q origin main
+sleep 1; TM "$WORK/fo/ox" focus "x second, o kept working"; commitpush "$WORK/fo/ox" "focus x again"
+git -C "$FH" fetch -q origin
+if git -C "$FH" merge -q --no-ff --no-edit origin/task/x > "$WORK/fo.m" 2>&1; then ok "...the other clone's task/x merges after it with no conflict"; else bad "...the other clone's task/x merges after it with no conflict ($(head -1 "$WORK/fo.m"))"; git -C "$FH" merge --abort 2> /dev/null; fi
+# a narrowed fetch refspec: task/keep alive on origin, never fetched here; its file came with the base
+mkorigin "$WORK/fr" && mkdev "$WORK/fr" k dev-a@example.com dev-a || bad "building the fixture"
+wt "$WORK/fr/k" task/keep "$WORK/fr/kk"; TM "$WORK/fr/kk" focus "keep"; commitpush "$WORK/fr/kk" "focus keep"; git -C "$WORK/fr/kk" push -q origin HEAD:main
+git clone -q --single-branch -b main "$WORK/fr/origin.git" "$WORK/fr/n" && git -C "$WORK/fr/n" config user.email dev-a@example.com && git -C "$WORK/fr/n" config user.name n &&
+  git -C "$WORK/fr/n" config sumela.devKey dev-a && git -C "$WORK/fr/n" config sumela.devKeyClaimed dev-a
+same "(task/keep is no remote-tracking branch in the narrow clone)" "" "$(git -C "$WORK/fr/n" for-each-ref refs/remotes/origin/task)"
+wt "$WORK/fr/n" task/n1 "$WORK/fr/n1"
+TM "$WORK/fr/n1" focus --clear
+same "--clear in a narrow clone: task/keep's file (from the base) kept" "0 1" "$RC $([ -f "$(ffile "$WORK/fr/n1" dev-a task/keep)" ] && echo 1)"
+# R3 probe B's layout: files planted under my key on a branch this one is cut from; links and other keys
+mkorigin "$WORK/fp3" && mkdev "$WORK/fp3" a dev-a@example.com dev-a && mkdev "$WORK/fp3" b dev-b@example.com dev-b || bad "building the fixture"
+PB="$WORK/fp3/b"; mkdir -p "$WORK/fp3/outside"; printf 'keep\n' > "$WORK/fp3/outside/victim.md"
+git -C "$PB" checkout -q -b plant origin/main && mkdir -p "$PB/$TEAM/dev-a" "$PB/$TEAM/dev-z"
+focusf "$PB/$TEAM/dev-a/$(slug ../../../../outside/victim).md" dev-a ../../../../outside/victim "$(ago 1)" "traversal branch name"
+focusf "$PB/$TEAM/dev-a/gone-branch-00000000.md" dev-a gone/branch "$(ago 1)" "folds alike, wrong hash"
+focusf "$PB/$TEAM/dev-z/$(slug gone/branch).md" dev-z gone/branch "$(ago 1)" "another key's dir"
+focusf "$PB/$TEAM/dev-a/other-$(slug gone/branch).md" dev-b gone/branch "$(ago 1)" "developer_key dev-b in my dir"
+ln -s ../../../../../outside/victim.md "$PB/$TEAM/dev-a/$(slug gone/link).md"
+git -C "$PB" add -A && git -C "$PB" commit -qm plant && git -C "$PB" push -q origin plant 2> /dev/null
+git -C "$WORK/fp3/a" fetch -q origin && git -C "$WORK/fp3/a" worktree add -q -b task/a1 "$WORK/fp3/a1" origin/plant
+TM "$WORK/fp3/a1" focus --clear
+same "--clear over planted files: exit 0" 0 "$RC"
+same "...the file outside untouched" keep "$(cat "$WORK/fp3/outside/victim.md")"
+same "...the link left as it was" 1 "$([ -L "$WORK/fp3/a1/$TEAM/dev-a/$(slug gone/link).md" ] && echo 1)"
+same "...a file whose name is not its branch's slug kept" 1 "$([ -f "$WORK/fp3/a1/$TEAM/dev-a/gone-branch-00000000.md" ] && echo 1)"
+same "...another developer_key in my directory kept" 1 "$([ -f "$WORK/fp3/a1/$TEAM/dev-a/other-$(slug gone/branch).md" ] && echo 1)"
+same "...another key's directory untouched" 1 "$([ -f "$WORK/fp3/a1/$TEAM/dev-z/$(slug gone/branch).md" ] && echo 1)"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_claims_guide_and_confirm"
@@ -685,8 +738,8 @@ TK "$WORK/fp/b4" continue --task "$K" "second half on b4"
 F4="$WORK/fp/b4/$TASKS/$K.md"
 LC_ALL=C awk -v ah="$(ahead 600)" '/^### task\/b4/ { b = 1; print; next } b && /^- [0-9]/ { sub(/^- [^ ]+/, "- " ah); b = 0 } { print }' "$F4" > "$WORK/fp.x" && cat "$WORK/fp.x" > "$F4"
 sleep 2; TK "$WORK/fp/b4" set --status paused --task "$K"
-parity "$PA" "$K" "R2-P3, a clock ahead (the stamp capped at now: the same date; the later file wins)"
-same "...that is b4's pause" paused "$(TM "$PA" show --mine; line_of "$OUT" "  $K " | sed -n "s/^  $K $DOT \([a-z]*\) .*/\1/p")"
+parity "$PA" "$K" "R2-P3, a clock ahead (the stamp capped at now: the same date; the later file wins)" "second half on b4"
+same "...that is b4's pause, its next step its own line stamped ahead (capped at now, as task show caps it)" paused "$(TM "$PA" show --mine; line_of "$OUT" "  $K " | sed -n "s/^  $K $DOT \([a-z]*\) .*/\1/p")"
 # the date decides before the file's mtime: an older copy touched last loses
 K=2026-07-03-days
 wt "$PA" task/c3 "$WORK/fp/c3"
@@ -854,7 +907,7 @@ C9="$GP/team-cache.tsv"
 TM "$A9" show
 same "the cache is in the worktree's git directory" 1 "$([ -f "$C9" ] && echo 1)"
 same "...nothing in .sumela/.wiki" "" "$(ls -A "$A9/.sumela/.wiki" 2>/dev/null)"
-has "...keyed by the format, the tool's version, the wiki and the base's tree" "$(head -1 "$C9")" "$(printf 'sumela-wiki team cache\t3\t')"
+has "...keyed by the format, the tool's version, the wiki and the base's tree" "$(head -1 "$C9")" "$(printf 'sumela-wiki team cache\t4\t')"
 has "..." "$(head -1 "$C9")" "refs/remotes/origin/main=$(git -C "$A9" rev-parse origin/main^{tree})"
 same "...with the row count" "$(($(wc -l < "$C9") - 1))" "$(head -1 "$C9" | awk -F '\t' '{ print $NF }')"
 same "the stat cache beside it" 1 "$([ -f "$GP/team-stat.tsv" ] && echo 1)"

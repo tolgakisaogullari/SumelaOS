@@ -41,6 +41,12 @@
 #                                  branch's orphan cleared
 #   t_ps_stat_cache_either_flavor  bash under a GNU stat and a BSD stat (shims): PowerShell reads
 #                                  the cache either wrote and rewrites nothing
+#   t_ps_clear_leaves_what_a_base_holds, t_ps_key_write_claims
+#                                  --clear from PowerShell leaves a file a base holds (a branch
+#                                  pruned here but alive in another clone, whose later merge stays
+#                                  clean; a branch never fetched in a narrow clone); team key
+#                                  --write claims a key nothing holds, so the developer's own merged
+#                                  records do not bring the guide
 # The repositories come from a bash builder run with bash (Git Bash on Windows, Get-GitBash); the
 # records and focus files are written by hand and by the bash twin. Without bash the suite SKIPs.
 #
@@ -439,7 +445,7 @@ printf -- '---\ntype: team-member\ndeveloper_key: dev-a\nbranch: task/a3\n---\n\
         Same '...only the existing branch''s file is left' 'task-a3-' ([string]::Join(' ', $kept).Substring(0, [Math]::Min(8, [string]::Join(' ', $kept).Length)))
         Same '...one file' 1 $kept.Count
         [void](Compare-Twins 'a renamed branch''s orphan cleared: show --mine' @('-C', $rn, 'team', 'show', '--mine'))
-        $cases = @(@($oa, '2026-07-02-two', 'R2-P3b, the same clock', 'first half on a3'), @($oa, '2026-07-01-two', 'R2-P3, a clock ahead', ''), @($ov, '2026-07-04-tier', 'a base before an unmerged branch', 'the base''s next'))
+        $cases = @(@($oa, '2026-07-02-two', 'R2-P3b, the same clock', 'first half on a3'), @($oa, '2026-07-01-two', 'R2-P3, a clock ahead (its own line ahead, capped at now)', 'second half on b4'), @($ov, '2026-07-04-tier', 'a base before an unmerged branch', 'the base''s next'))
         foreach ($cs in $cases) {
             $t = Invoke-Ps @('-C', $cs[0], 'task', 'show', '--task', $cs[1])
             $m = Invoke-Ps @('-C', $cs[0], 'team', 'show', '--mine')
@@ -454,6 +460,62 @@ printf -- '---\ntype: team-member\ndeveloper_key: dev-a\nbranch: task/a3\n---\n\
             if ($nx.Length -gt 0) { Has ($cs[2] + ': ...its next step is the bound copy''s') $t.Out ($sep + $nx + $sep) } else { Bad ($cs[2] + ': ...a next step (' + $ml + ')') }
             if ($cs[3]) { Same ($cs[2] + ': ...the copy expected') $cs[3] $nx }
         }
+    }
+
+    # ------------------------------------------------------------------------------------------
+    Write-Host '== t_ps_clear_leaves_what_a_base_holds and t_ps_key_write_claims'
+    $b6 = @'
+W="__W__"; TOOL="__TOOL__"
+WK=docs/second-brain/wiki
+mkorg() { local G="$1"; mkdir -p "$G" && git init -q --bare -b main "$G/origin.git" && git init -q -b main "$G/seed" && git -C "$G/seed" config user.name s && git -C "$G/seed" config user.email s@example.com &&
+  mkdir -p "$G/seed/.sumela" "$G/seed/$WK" && printf '0.20.1\n' > "$G/seed/.sumela/VERSION" && printf '# Log\n' > "$G/seed/$WK/_LOG.md" &&
+  git -C "$G/seed" add -A && git -C "$G/seed" commit -qm init && git -C "$G/seed" remote add origin "$G/origin.git" && git -C "$G/seed" push -q origin main; }
+mkd() { git clone -q "$1/origin.git" "$1/$2" && git -C "$1/$2" config user.name "$2" && git -C "$1/$2" config user.email "$3" && { [ -z "$4" ] || git -C "$1/$2" config sumela.devKey "$4"; }; }
+T() { local d="$1"; shift; bash "$TOOL" -C "$d" "$@" > /dev/null || { echo "$* failed in $d" >&2; exit 1; }; }
+cp1() { git -C "$1" add -A && git -C "$1" commit -qm "$2" && git -C "$1" push -q -u origin HEAD 2> /dev/null; }
+# repro A: task/x alive in clone o; merged into main and its remote ref pruned in clone a
+G="$W/r3a"; mkorg "$G" && mkd "$G" o dev-a@example.com dev-a && mkd "$G" a dev-a@example.com dev-a && mkd "$G" h host@example.com "" || exit 1
+git -C "$G/a" config sumela.devKeyClaimed dev-a
+git -C "$G/o" worktree add -q -b task/x "$G/ox" origin/main; T "$G/ox" team focus "x first"; cp1 "$G/ox" "focus x" || exit 1
+git -C "$G/h" fetch -q origin && git -C "$G/h" merge -q --no-ff --no-edit origin/task/x > /dev/null && git -C "$G/h" push -q origin main && git -C "$G/h" push -q origin --delete task/x 2> /dev/null
+git -C "$G/a" fetch -q --prune origin && git -C "$G/a" worktree add -q -b task/y "$G/ay" origin/main || exit 1
+# repro B: a narrow clone; task/keep alive on origin, never fetched; its file came with main
+G="$W/r3b"; mkorg "$G" && mkd "$G" k dev-a@example.com dev-a || exit 1
+git -C "$G/k" worktree add -q -b task/keep "$G/kk" origin/main; T "$G/kk" team focus "keep"; cp1 "$G/kk" "focus keep" && git -C "$G/kk" push -q origin HEAD:main || exit 1
+git clone -q --single-branch -b main "$G/origin.git" "$G/n" && git -C "$G/n" config user.email dev-a@example.com && git -C "$G/n" config user.name n &&
+  git -C "$G/n" config sumela.devKey dev-a && git -C "$G/n" config sumela.devKeyClaimed dev-a && git -C "$G/n" worktree add -q -b task/n1 "$G/n1" origin/main || exit 1
+# key --write in a fresh clone
+G="$W/kw"; mkorg "$G" && mkd "$G" n new@example.com "" || exit 1
+'@
+    $r = Invoke-BashText ($b6.Replace('__W__', $w).Replace('__TOOL__', (P $toolSh)))
+    if ($r.Code -ne 0) { Bad ('building the round-3 fixtures: ' + $r.Out + $r.Err) }
+    else {
+        $ay = Join-Path $work 'r3a/ay'
+        $xf = @([IO.Directory]::GetFiles((Join-Path $ay 'docs/second-brain/wiki/_team/dev-a')))
+        $p = Invoke-Ps @('-C', $ay, 'team', 'focus', '--clear')
+        Same 'team focus --clear from PowerShell, task/x''s file from the base (its remote ref pruned): nothing to clear' 0 $p.Code
+        Has '...' $p.Out 'team focus --clear: nothing to clear'
+        Same '...the file kept' $xf.Count @([IO.Directory]::GetFiles((Join-Path $ay 'docs/second-brain/wiki/_team/dev-a'))).Count
+        [void](Compare-Twins '...show after it' @('-C', $ay, 'team', 'show'))
+        $r = Invoke-BashText ('G="' + $w + '/r3a"; T() { local d="$1"; shift; bash "' + (P $toolSh) + '" -C "$d" "$@" > /dev/null; }' + $LF +
+            'T "$G/ay" team focus "y" && git -C "$G/ay" add -A && git -C "$G/ay" commit -qm y && git -C "$G/ay" push -q -u origin HEAD 2> /dev/null && git -C "$G/h" fetch -q origin && git -C "$G/h" merge -q --no-ff --no-edit origin/task/y > /dev/null && git -C "$G/h" push -q origin main || exit 1' + $LF +
+            'sleep 1; T "$G/ox" team focus "x second" && git -C "$G/ox" add -A && git -C "$G/ox" commit -qm x2 && git -C "$G/ox" push -q origin HEAD 2> /dev/null && git -C "$G/h" fetch -q origin || exit 1' + $LF +
+            'git -C "$G/h" merge -q --no-ff --no-edit origin/task/x > /dev/null 2>&1')
+        Same '...the other clone''s task/x merges after it with no conflict' 0 $r.Code
+        $n1 = Join-Path $work 'r3b/n1'
+        $p = Invoke-Ps @('-C', $n1, 'team', 'focus', '--clear')
+        Same 'team focus --clear from PowerShell in a narrow clone: exit 0' 0 $p.Code
+        $kf = @([IO.Directory]::GetFiles((Join-Path $n1 'docs/second-brain/wiki/_team/dev-a')) | Where-Object { [IO.Path]::GetFileName($_).StartsWith('task-keep-', [StringComparison]::Ordinal) })
+        Same '...task/keep''s file (alive on origin, never fetched, from the base) kept' 1 $kf.Count
+        $kn = Join-Path $work 'kw/n'
+        $p = Invoke-Ps @('-C', $kn, 'team', 'key', '--write', 'dev-new')
+        Has 'team key --write from PowerShell, nothing of the key anywhere: claimed' $p.Out '(this clone now claims the key dev-new'
+        $r = Invoke-BashText ('G="' + $w + '/kw"; T() { local d="$1"; shift; bash "' + (P $toolSh) + '" -C "$d" "$@" > /dev/null; }' + $LF +
+            'git -C "$G/n" worktree add -q -b task/n1 "$G/n1" origin/main && T "$G/n1" task new "First task" --key 2026-10-01-first && git -C "$G/n1" add -A && git -C "$G/n1" commit -qm rec && git -C "$G/n1" push -q origin HEAD:main && git -C "$G/n" fetch -q origin && git -C "$G/n" worktree add -q -b task/n2 "$G/n2" origin/main')
+        Same '(its own task record merged)' 0 $r.Code
+        $p = Invoke-Ps @('-C', (Join-Path $work 'kw/n2'), 'team', 'focus', 'my first focus')
+        Same '...then a first focus from PowerShell: exit 0' 0 $p.Code
+        Same '...and no guide' $false (($p.Out + $p.Err).Contains('already exist'))
     }
 
     # ------------------------------------------------------------------------------------------
