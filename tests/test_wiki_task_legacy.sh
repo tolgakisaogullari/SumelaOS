@@ -446,10 +446,16 @@ printf '#!/bin/sh\nprintf "\\nHook-Ran: yes\\n" >> "$1"\n' > "$HOOKS/commit-msg"
 T "$M" import-legacy --branch feature/five
 has "the proposal again: it names the uncommitted record in the kept worktree" "$OUT" "the record a failed --commit left is in $(gp "$KEPT")"
 has "...and the command that commits it there" "$OUT" "git -C $(gp "$KEPT") add --"
+# another uncommitted file in the kept worktree: the commit lands, the worktree stays, named (never
+# git worktree remove --force), and the file survives [final micro-fix]
+printf 'notes of mine\n' > "$KEPT/my-notes.txt"
 T "$M" import-legacy --branch feature/five --apply "$SET5" --commit
 same "--commit again, the hook fixed: exit 0" 0 "$RC"
 has "...it commits the record the failed --commit left" "$OUT" "committed on feature/five"
-same "...and removes the kept worktree" "no no" "$( [ -e "$KEPT" ] && echo yes || echo no) $(git -C "$M" worktree list | grep -c sumela-import | sed 's/^0$/no/')"
+has "...the kept worktree holding another uncommitted file stays, named" "$ERR" "the kept worktree $(gp "$KEPT") stays where it is: it holds other uncommitted files"
+same "...the file survives, the worktree is still there" "notes of mine yes" "$(cat "$KEPT/my-notes.txt" 2>/dev/null) $( [ -d "$KEPT" ] && git -C "$M" worktree list | grep -q sumela-import && echo yes)"
+rm -f "$KEPT/my-notes.txt"; git -C "$M" worktree remove "$KEPT"
+same "...removed as the notice says, once the file is gone" no "$( [ -e "$KEPT" ] && echo yes || echo no)"
 has "...the commit-msg hook ran on the docs(memory) commit" "$(git -C "$M" log -1 --format=%B feature/five)" "Hook-Ran: yes"
 same "...no hook ran on the temporary worktree's checkout" no "$( [ -e "$WORK/post-checkout.ran" ] && echo yes || echo no)"
 rm -f "$HOOKS/post-checkout" "$HOOKS/commit-msg"
