@@ -46,7 +46,9 @@
 # order, is real since R1-19b: tests/test_wiki_task_merge.sh tests the merge itself):
 #   t_future_mtime_capped_at_now (a worktree file's mtime and a ref tip's committer time ahead of
 #   the clock count as now in the tier pick), t_confirm_of_a_rule_lifted_elsewhere_prints_w24,
-#   t_decisions_copies_line, t_default_ignorable_refused_and_shown_as_question_marks
+#   t_decisions_copies_line, t_default_ignorable_refused_and_shown_as_question_marks; and the
+#   R1-19b review's fix round 1: t_ref_ties_after_the_cap_by_refname, t_list_fields_with_a_tab,
+#   t_write_into_a_conflicted_record_refused
 # Checks that need later tasks print "PENDING <what> (<owning task>)" and are counted apart; they
 # never pass or fail.
 #
@@ -2033,6 +2035,53 @@ LC_ALL=C awk -v l="- R1 $DOT 2026-01-23 $DOT user $DOT hand $(printf '\343\205\2
 T "$DIM" show --task 2026-01-23-ign --rules
 has "...one in the record (a hand edit) prints as ?, one per character" "$OUT" "hand ?edit and ?more"
 rm -rf "$WORK/di"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_ref_ties_after_the_cap_by_refname (R1-19b D12: contract 10)"
+mkfx "$WORK/rt" || { echo "FAIL: building a fixture"; exit 1; }
+RTM="$WORK/rt/main"
+T "$RTM" new "Ref ties" --key 2026-01-24-refs
+git -C "$RTM" add -A && git -C "$RTM" commit -qm "docs(memory): record" > /dev/null
+RTF="$(recf "$RTM" 2026-01-24-refs)"
+for b in zz aa; do
+  git -C "$RTM" checkout -q -b "$b" main
+  LC_ALL=C awk -v l="- R1 $DOT 2026-01-24 $DOT user $DOT only on $b" '{ print } /^## Task Ground Rules$/ { print l }' "$RTF" > "$WORK/x" && cp "$WORK/x" "$RTF"
+  git -C "$RTM" add -A
+  if [ "$b" = zz ]; then GIT_COMMITTER_DATE="2098-01-01T00:00:00Z" git -C "$RTM" commit -qm "$b"; else GIT_COMMITTER_DATE="2099-01-01T00:00:00Z" git -C "$RTM" commit -qm "$b"; fi
+done
+git -C "$RTM" checkout -q main; git -C "$RTM" rm -q --cached "$RTF" 2>/dev/null; rm -f "$RTF"
+git -C "$RTM" commit -qm "docs(memory): off main" > /dev/null 2>&1
+T "$RTM" show --task 2026-01-24-refs --payload
+has "two refs of one date, tips in 2098 and 2099: both count as now, the smaller refname wins" "$OUT" "TASK_SOURCE: aa ("
+git -C "$RTM" branch -m aa zzz
+T "$RTM" show --task 2026-01-24-refs --payload
+has "...renamed past the other: the other wins (the refname, never the uncapped committer time)" "$OUT" "TASK_SOURCE: zz ("
+rm -rf "$WORK/rt"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_list_fields_with_a_tab (R1-19b D12)"
+mkfx "$WORK/lt" || { echo "FAIL: building a fixture"; exit 1; }
+LTM="$WORK/lt/main"
+T "$LTM" new "Tab fields" --key 2026-01-25-tabs
+LTF="$(recf "$LTM" 2026-01-25-tabs)"
+LC_ALL=C sed "s/^status: active\$/status: act$(printf '\t')ive/" "$LTF" > "$WORK/x" && cp "$WORK/x" "$LTF"
+T "$LTM" list
+has "a status holding a tab: the row prints it as ? and every column stays in place" "$OUT" "2026-01-25-tabs $DOT act?ive $DOT dev-one $DOT"
+rm -rf "$WORK/lt"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_write_into_a_conflicted_record_refused (R1-19b D6)"
+mkfx "$WORK/cf" || { echo "FAIL: building a fixture"; exit 1; }
+CFM="$WORK/cf/main"
+T "$CFM" new "Conflicted" --key 2026-01-26-conf
+CFF="$(recf "$CFM" 2026-01-26-conf)"
+LC_ALL=C awk '{ print } /^## Task Ground Rules$/ { print "<<<<<<< HEAD"; print "- R1 '"$DOT"' 2026-01-26 '"$DOT"' user '"$DOT"' ours"; print "======="; print "- R1 '"$DOT"' 2026-01-26 '"$DOT"' user '"$DOT"' theirs"; print ">>>>>>> task/b" }' "$CFF" > "$WORK/x" && cp "$WORK/x" "$CFF"
+cp "$CFF" "$WORK/cf.before"
+T "$CFM" rule --task 2026-01-26-conf "a rule"
+same "a write into a record with conflict markers: exit 3" 3 "$RC"
+has "...naming task merge --resolve" "$ERR" "task merge --resolve --task 2026-01-26-conf"
+same "...nothing written" same "$(cmp -s "$CFF" "$WORK/cf.before" && echo same)"
+rm -rf "$WORK/cf"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_scale_task_rule_under_1s"

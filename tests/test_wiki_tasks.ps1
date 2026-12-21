@@ -40,6 +40,9 @@
 #                                  (the home before the suffix); the rest of Default_Ignorable as ?;
 #                                  the (copies: ...) line on --decisions; worktree mtimes ahead of
 #                                  the clock counting as now [R1-19b, R1-19 round 5]
+#   t_ps_r1_19b_fix_round_1_reads_equal_bash  refs of one date tied after the cap: the smaller
+#                                  refname, both twins; a tab in a list field; a frontmatter colon a
+#                                  combining mark follows (ordinal IndexOf) [R1-19b D12]
 #   t_ps_writes_run_through_bash   a write from PowerShell lands, through Git Bash
 #   t_ps_scale_list                the scale fixture: list from both twins, timed (SKIP_SCALE=1 skips)
 # The repositories come from a bash builder run with bash (Git Bash on Windows, Get-GitBash); the
@@ -432,6 +435,23 @@ LC_ALL=C awk -v d="$D" -v t="$TD" '{ print } /^## Task Ground Rules$/ { print "-
 FIRST="$(git -C "$M15" worktree list --porcelain | sed -n 's/^worktree //p' | grep '/fx15/F[12]$' | sed -n 1p)"
 SECOND="$(git -C "$M15" worktree list --porcelain | sed -n 's/^worktree //p' | grep '/fx15/F[12]$' | sed -n 2p)"
 touch -t 209801010000 "$FIRST/$R/2026-09-03-future.md"; touch -t 209901010000 "$SECOND/$R/2026-09-03-future.md"
+# fx16 (R1-19b fix round 1): a record only on two refs of one date, tips in 2098 (zz) and 2099 (aa);
+# a status holding a tab; frontmatter lines whose colon a combining mark follows (U+0301)
+mk "$W/fx16" || exit 1
+M16="$W/fx16/main"
+T "$M16" new "Ref ties" --key 2026-09-04-refs
+git -C "$M16" add -A && git -C "$M16" commit -qm "docs(memory): record"
+for b in zz aa; do
+  git -C "$M16" checkout -q -b "$b" main
+  LC_ALL=C awk -v d="$D" -v b="$b" '{ print } /^## Task Ground Rules$/ { print "- R1 " d " 2026-09-04 " d " user " d " only on " b }' "$M16/$R/2026-09-04-refs.md" > "$W/x" && cp "$W/x" "$M16/$R/2026-09-04-refs.md"
+  git -C "$M16" add -A
+  if [ "$b" = zz ]; then GIT_COMMITTER_DATE="2098-01-01T00:00:00Z" git -C "$M16" commit -qm "$b"; else GIT_COMMITTER_DATE="2099-01-01T00:00:00Z" git -C "$M16" commit -qm "$b"; fi
+done
+git -C "$M16" checkout -q main; git -C "$M16" rm -q "$R/2026-09-04-refs.md"; git -C "$M16" commit -qm "docs(memory): off main"
+T "$M16" new "Tab fields" --key 2026-09-05-tabs
+LC_ALL=C sed "s/^status: active\$/status: act$(printf '\t')ive/" "$M16/$R/2026-09-05-tabs.md" > "$W/x" && cp "$W/x" "$M16/$R/2026-09-05-tabs.md"
+T "$M16" new "Accent" --key 2026-09-06-accent
+LC_ALL=C sed -e "s/^title: Accent\$/title:$(printf '\314\201') Accent/" -e "s/^created: /created:$(printf '\314\201') /" "$M16/$R/2026-09-06-accent.md" > "$W/x" && cp "$W/x" "$M16/$R/2026-09-06-accent.md"
 '@
     $b = $b.Replace('__W__', $w).Replace('__TOOL__', (P $toolSh))
     $r = Invoke-BashText $b
@@ -647,6 +667,26 @@ touch -t 209801010000 "$FIRST/$R/2026-09-03-future.md"; touch -t 209901010000 "$
     Has '...--decisions: the (copies: ...) line' $s.Out '(copies: '
     foreach ($mo in @('--payload', '--rules')) {
         [void](Compare-Twins ('two worktree copies, mtimes in 2098 and 2099: both count as now, show ' + $mo) @('-C', $M15, 'task', 'show', '--task', '2026-09-03-future', $mo))
+    }
+
+    Write-Host '== t_ps_r1_19b_fix_round_1_reads_equal_bash (R1-19b D12)'
+    $M16 = Join-Path $work 'fx16/main'
+    foreach ($mo in @('--payload', '--rules')) {
+        [void](Compare-Twins ('two refs of one date, tips in 2098 and 2099: the smaller refname, show ' + $mo) @('-C', $M16, 'task', 'show', '--task', '2026-09-04-refs', $mo))
+    }
+    $s = Invoke-Sh @('-C', $M16, 'task', 'show', '--task', '2026-09-04-refs', '--payload')
+    Has '...the copy on aa (the smaller refname, not the later tip)' $s.Out 'TASK_SOURCE: aa ('
+    $r = Invoke-BashText ('git -C ' + (P $M16) + ' branch -m aa zzz')
+    Same '...renamed past the other' 0 $r.Code
+    [void](Compare-Twins 'the same refs, aa renamed zzz: show --payload' @('-C', $M16, 'task', 'show', '--task', '2026-09-04-refs', '--payload'))
+    $s = Invoke-Sh @('-C', $M16, 'task', 'show', '--task', '2026-09-04-refs', '--payload')
+    Has '...now the copy on zz' $s.Out 'TASK_SOURCE: zz ('
+    [void](Compare-Twins 'a status holding a tab, a colon a combining mark follows: task list' @('-C', $M16, 'task', 'list'))
+    $s = Invoke-Sh @('-C', $M16, 'task', 'list')
+    Has '...the tab prints as ?, the columns in place' $s.Out ('2026-09-05-tabs ' + [string][char]0x00B7 + ' act?ive ' + [string][char]0x00B7 + ' dev-one ')
+    foreach ($mo in @('', '--payload', '--json')) {
+        $a = @('-C', $M16, 'task', 'show', '--task', '2026-09-06-accent'); if ($mo) { $a += $mo }
+        [void](Compare-Twins ('title: and created: with U+0301 after the colon (an ordinal IndexOf), show ' + $mo) $a)
     }
 
     Write-Host '== t_ps_r1_19b_verbs_run_through_bash (R1-19b)'
