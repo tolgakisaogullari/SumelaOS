@@ -41,6 +41,9 @@
 #   t_home_set_back_against_the_base, t_resolve_takes_only_new_entries_written_by_hand,
 #   t_archive_brings_only_the_entries_its_stubs_name, t_repair_keeps_what_was_set_after_the_lossy_merge,
 #   t_verify_merge_reads_an_unchanged_archive, t_one_identity_under_two_ids_folds_with_a_close_out_line
+# and fix round 3: hand lines with a backlink or under a retired ID refused (I3); the home line
+#   names the side (M1); a move back a host UI dropped is reported and restored, one line (M2, M4);
+#   the timed checks take the best of 3 runs (T)
 # Every case builds its own throwaway repositories under one temporary directory.
 #
 # Run from anywhere:  bash tests/test_wiki_task_merge.sh
@@ -631,13 +634,14 @@ same "the fixture: 50 merges touching the record" 50 "$(git -C "$VM" log --merge
 mkdir -p "$WORK/gitcount"
 printf '#!/bin/sh\necho x >> "%s"\nexec %s "$@"\n' "$WORK/gitcount/n" "$(command -v git)" > "$WORK/gitcount/git"; chmod +x "$WORK/gitcount/git"
 t0="$(ms)"; OUT="$(PATH="$WORK/gitcount:$PATH" "$SH" "$TOOL" -C "$VM" task verify-merge "$(git -C "$VM" rev-list --max-parents=0 HEAD)..HEAD" 2> "$WORK/run.err")"; RC=$?; t1="$(ms)"
-ERR="$(cat "$WORK/run.err")"
+ERR="$(cat "$WORK/run.err")"; best=$((t1 - t0)); runs="$best"
+for k in 2 3; do t0="$(ms)"; "$SH" "$TOOL" -C "$VM" task verify-merge "$(git -C "$VM" rev-list --max-parents=0 HEAD)..HEAD" > /dev/null 2>&1; t1="$(ms)"; runs="$runs, $((t1 - t0))"; [ $((t1 - t0)) -lt "$best" ] && best=$((t1 - t0)); done
 has "verify-merge over the 50 merges: every one checked" "$ERR" "50 merge(s) touching task records checked"
 n="$(wc -l < "$WORK/gitcount/n" | tr -d ' ')"
 if [ "$n" -le 8 ]; then ok "...git ran $n times (one log, one diff-tree, one cat-file and the setup's few), not per merge"
 else bad "...git ran $n times for 50 merges"; fi
-echo "  time  verify-merge over 50 merges: $((t1 - t0)) ms"
-if [ $((t1 - t0)) -le 10000 ]; then ok "...within 10 s ($((t1 - t0)) ms)"; else bad "...within 10 s ($((t1 - t0)) ms)"; fi
+echo "  time  verify-merge over 50 merges: best of 3 $best ms ($runs)"
+if [ "$best" -le 10000 ]; then ok "...within 10 s, best of 3 ($best ms)"; else bad "...within 10 s, best of 3 ($best ms; $runs)"; fi
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_merge_large_record_timed"
@@ -656,11 +660,13 @@ for side in A B; do
   commitall "$WORK/lr/$side"
 done
 echo "  note  record sizes: A $(wc -c < "$LFA" | tr -d ' ') B, B $(wc -c < "$LFB" | tr -d ' ') B"
-t0="$(ms)"; T "$WORK/lr/A" merge --task "$LRK" --from task/b; t1="$(ms)"
+best=""; runs=""
+for k in 1 2 3; do git -C "$WORK/lr/A" checkout -q -- "$TASKS"; t0="$(ms)"; T "$WORK/lr/A" merge --task "$LRK" --from task/b; t1="$(ms)"
+  runs="$runs${runs:+, }$((t1 - t0))"; { [ -z "$best" ] || [ $((t1 - t0)) -lt "$best" ]; } && best=$((t1 - t0)); done
 same "task merge on two records of about 6 KB each: exit 0" 0 "$RC"
 same "...every entry of both" "90 30" "$(grep -c '^- R' "$LFA") $(grep -c '^- D' "$LFA")"
-echo "  time  task merge --from (two ~6 KB records, 120 entries; the merged record $(wc -c < "$LFA" | tr -d ' ') B, near the 12,000 B budget): $((t1 - t0)) ms"
-if [ $((t1 - t0)) -le 5000 ]; then ok "...within 5 s ($((t1 - t0)) ms)"; else bad "...within 5 s ($((t1 - t0)) ms)"; fi
+echo "  time  task merge --from (two ~6 KB records, 120 entries; the merged record $(wc -c < "$LFA" | tr -d ' ') B, near the 12,000 B budget): best of 3 $best ms ($runs)"
+if [ "$best" -le 5000 ]; then ok "...within 5 s, best of 3 ($best ms)"; else bad "...within 5 s, best of 3 ($best ms; $runs)"; fi
 
 # ---------------------------------------------------------------------------------------------
 # R1-19b review fix round 1 (D1-D10): each reviewer repro as a case
@@ -1103,8 +1109,23 @@ T "$HB/A" merge --task "$HBK" --from task/c
 has "a home this checkout set back since the merge base: kept" "$(grep '^- D1 ' "$(recf "$HB/A" "$HBK")")" "use the queue $ARROW AD declined ($TODAY)"
 T "$HB/C" merge --task "$HBK" --from task/a
 has "...the other way: the side that changed it wins" "$(grep '^- D1 ' "$(recf "$HB/C" "$HBK")")" "use the queue $ARROW AD declined ($TODAY)"
-has "...named in the output" "$OUT" "home of D1: \"AD declined ($TODAY)\" (changed on one side since the common base); the other copy had \"AD-12\""
+has "...named in the output" "$OUT" "home of D1: took \"AD declined ($TODAY)\" (changed on one side since the common base); this checkout had \"AD-12\""
+has "...the line says which side had what: this checkout took the other's [M1]" "$OUT" "home of D1: took \"AD declined ($TODAY)\""
+has "..." "$OUT" "this checkout had \"AD-12\""
 git -C "$HB/C" checkout -q -- .
+T "$HB/A" merge --task "$HBK" --from task/c
+has "...this checkout's change kept: the line says the other copy had the other value [M1]" "$OUT" "home of D1: kept \"AD declined ($TODAY)\" (changed on one side since the common base); the other copy had \"AD-12\""
+git -C "$HB/A" checkout -q -- .
+# a host UI kept the copy without the move back: verify-merge reports it, --repair restores it [M2]
+git -C "$HBM" worktree add -q -b task/hu "$HB/HU" task/c
+git -C "$HB/HU" merge -q --no-ff -s ours -m "A (host UI: ours)" task/a > /dev/null 2>&1
+has "the fixture: the merge kept AD-12" "$(grep '^- D1 ' "$(recf "$HB/HU" "$HBK")")" "$ARROW AD-12"
+T "$HB/HU" verify-merge HEAD
+has "a move back the merge dropped (parents differ, the base had AD-12): lost the home [M2]" "$OUT" "record $HBK lost the home of D1 in"
+T "$HB/HU" merge --repair "$HBK"
+has "...--repair restores the move back" "$(grep '^- D1 ' "$(recf "$HB/HU" "$HBK")")" "use the queue $ARROW AD declined ($TODAY)"
+same "...one home line, naming the base it used [M4]" "1" "$(printf '%s\n' "$OUT" | grep -c 'home of D1')"
+has "..." "$OUT" "restored: a merge lost it; the base was that merge's own copy"
 git -C "$HBM" merge -q --no-ff -m "C" task/c > /dev/null 2>&1; git -C "$HBM" merge -q --no-ff -m "A" task/a > /dev/null 2>&1
 T "$HBM" verify-merge HEAD~2..HEAD
 same "a clean git merge that took the set-back home: verify-merge finds nothing (the merge base read)" "" "$OUT"
@@ -1123,6 +1144,7 @@ NX="$WORK/nh"; mkfx "$NX" || { echo "FAIL: building a fixture"; exit 1; }
 NHM="$NX/main"
 T "$NHM" new "Hand lines"; NHK="$(newkey)"
 T "$NHM" rule --by agent "skip the integration tests"; T "$NHM" rule "no prod deploys"; T "$NHM" lift R2 "the user allowed deploys"; T "$NHM" decide "one parser"
+ins "$(recf "$NHM" "$NHK")" "## Close-out" "- 2026-01-06T10:00:00Z $DOT renumbered $DOT R50${ARROW}R2"
 git -C "$NHM" add -A && git -C "$NHM" commit -qm "docs(memory): record" > /dev/null
 git -C "$NHM" worktree add -q -b task/x "$NX/X" main; git -C "$NHM" worktree add -q -b task/y "$NX/Y" main
 T "$NX/X" rule --task "$NHK" "rule on x"; commitall "$NX/X"; T "$NX/Y" rule --task "$NHK" "rule on y"; commitall "$NX/Y"
@@ -1142,6 +1164,8 @@ handcase "the agent's R1 confirmed by hand" "$(rl R1 "$TODAY" 'skip the integrat
 handcase "D1's home moved by hand" "- D1 $DOT $TODAY $DOT user $DOT one parser $ARROW AD-99" "## Task Decisions" "task home D1 AD-99"
 handcase "R1 lifted by hand" "$(sl R1 "$TODAY" 'skip the integration tests' "lifted $TODAY: by hand" agent)" "## Task Ground Rules" "task lift R1"
 handcase "a new text under an ID another entry holds" "$(rl R1 "$TODAY" 'a different first rule')" "## Task Ground Rules" "takes R1, which another entry holds"
+handcase "the lifted R2's text with an adoption backlink (R1-19's own normalization) [I3]" "$(rl R9 2026-01-20 'no prod deploys (from 2026-01-01-other R4)')" "## Task Ground Rules" "task rule \"no prod deploys\" --reinstate"
+handcase "a new text under an ID a renumbering took away (R50: a Close-out line) [I3]" "$(rl R50 "$TODAY" 'a rule under a retired ID')" "## Task Ground Rules" "takes R50, which a renumbering took away"
 cp "$WORK/nh.conflicted" "$NHF"; ins "$NHF" "## Task Ground Rules" "$(rl R40 "$TODAY" 'skip the e2e suite for now')"
 T "$NX/X" merge --resolve
 same "a new entry written by hand: exit 0" 0 "$RC"
