@@ -22,7 +22,10 @@
 # and the review's fix round 1 (D9, D11), each reviewer repro as a case: the set in force is the
 # newest summary's list and the plan lines committed after it (a [CHECKPOINT] never changes it);
 #   t_reimport_after_compaction_holds_everything, t_numbered_under_the_lock,
-#   t_decisions_and_paths_print_through_san, t_temporary_worktree_hooks_and_others_worktrees
+#   t_decisions_and_paths_print_through_san, t_temporary_worktree_hooks_and_others_worktrees;
+#   and fix round 2: a plan commit that only reformats (trailing spaces, "*" bullets, CRLF, a
+#   rewritten block) or moves the plan adds no line to the set in force [N2]; a kept worktree lives
+#   under the git directory [N7]
 #   t_usage_errors
 #
 # Run from anywhere:  bash tests/test_wiki_task_legacy.sh
@@ -153,6 +156,27 @@ printf '# Feature one\n\n## Task Ground Rules\n- Do not touch the billing module
 T "$M" import-legacy --branch feature/one
 has "an uncommitted plan line: in force" "$(printf '%s\n' "$OUT" | grep '^    - R')" "$DOT user $DOT An uncommitted plan rule $MDASH why"
 git -C "$X" checkout -q -- "$P/2026-11-01-feature.md"
+# a plan commit that only reformats its block never brings back what the newest summary dropped:
+# a line counts as added only when its text was not in the block at that summary's commit [N2]
+fmtcase() {  # fmtcase <description> <the plan's new text, printf format and its arguments...>
+  local d="$1"; shift
+  printf "$@" > "$X/$P/2026-11-01-feature.md"
+  git -C "$X" add -A && at 6 -C "$X" commit -qm "plan reformatted"
+  T "$M" import-legacy --branch feature/one
+  hasnt "$d: no plan line counts as added" "$OUT" "line(s) of the plan's block added after it"
+  has "...the rule s4 dropped stays retired" "$OUT" "Old rule A $MDASH gone in s4~~ $MDASH retired before import"
+  has "...the billing rule dated where it first appeared" "$OUT" "- R1 $DOT 2026-11-01 $DOT user $DOT Do not touch the billing module $MDASH out of scope"
+  git -C "$X" reset -q --hard HEAD~1
+}
+fmtcase "trailing spaces" '# Feature one\n\n## Task Ground Rules\n- Do not touch the billing module %s out of scope   \n\n> **[CHECKPOINT 2026-11-02]:** step 1 done.\n' "$MDASH"
+fmtcase "\"*\" bullets" '# Feature one\n\n## Task Ground Rules\n* Do not touch the billing module %s out of scope\n\n> **[CHECKPOINT 2026-11-02]:** step 1 done.\n' "$MDASH"
+fmtcase "CRLF line ends" '# Feature one\r\n\r\n## Task Ground Rules\r\n- Do not touch the billing module %s out of scope\r\n\r\n> **[CHECKPOINT 2026-11-02]:** step 1 done.\r\n' "$MDASH"
+fmtcase "the block rewritten (another heading level, blank lines, extra spaces)" '# Feature one\n\n### Task Ground Rules\n\n-   Do not touch the   billing module %s out of scope\n\n> **[CHECKPOINT 2026-11-02]:** step 1 done.\n' "$MDASH"
+git -C "$X" mv "$P/2026-11-01-feature.md" "$P/2026-11-01-renamed.md" && at 6 -C "$X" commit -qm "plan moved"
+T "$M" import-legacy --branch feature/one --plan "$P/2026-11-01-renamed.md"
+hasnt "a git mv of the plan (named with --plan): no plan line counts as added" "$OUT" "line(s) of the plan's block added after it"
+has "...the billing rule still dated where it first appeared (the plan's adding commit, through the rename)" "$OUT" "- R1 $DOT 2026-11-01 $DOT user $DOT Do not touch the billing module $MDASH out of scope"
+git -C "$X" reset -q --hard HEAD~1
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_import_decisions_grouped_by_session_markers_always"
@@ -387,13 +411,14 @@ has "...the repository's commit hook ran" "$( [ -e "$WORK/pre-commit.ran" ] && e
 same "...the temporary worktree's checkout ran no hook (no post-checkout: no re-index)" no "$( [ -e "$WORK/post-checkout.ran" ] && echo yes || echo no)"
 has "...it says the record is written and uncommitted" "$ERR" "the record stays written and uncommitted"
 has "...and prints the commit command" "$ERR" "commit -m 'docs(memory): import legacy task ground rules into"
-KEPT="$(printf '%s\n' "$ERR" | sed -n 's/^sumela-wiki:   \(.*\) is the temporary worktree of feature\/five that holds it.*/\1/p')"
+KEPT="$(printf '%s\n' "$ERR" | sed -n 's/^sumela-wiki:   the worktree of feature\/five that holds it is kept at \(.*\); commit there:$/\1/p')"
 same "...the temporary worktree is kept, with the record" yes "$( [ -n "$KEPT" ] && ls "$KEPT/$TASKS/"*.md > /dev/null 2>&1 && echo yes)"
+same "...kept under the git directory, where no temporary-file cleanup reaches it [N7]" "$(git -C "$M" rev-parse --path-format=absolute --git-common-dir)/sumela-import/" "${KEPT%/*}/"
 same "...the branch did not move" "$TIP5" "$(git -C "$M" rev-parse feature/five)"
 same "...the other worktree's administrative directory is still there (no prune)" yes "$( [ -d "$EXTADM" ] && echo yes)"
 rm -f "$HOOKS/pre-commit"
 printf '#!/bin/sh\nprintf "\\nHook-Ran: yes\\n" >> "$1"\n' > "$HOOKS/commit-msg"; chmod +x "$HOOKS/commit-msg"
-[ -n "$KEPT" ] && git -C "$M" worktree remove --force "$KEPT" && rmdir "$(dirname "$KEPT")"
+[ -n "$KEPT" ] && git -C "$M" worktree remove --force "$KEPT"
 T "$M" import-legacy --branch feature/five --apply "$SET5" --commit
 same "--commit again, the hook fixed: exit 0" 0 "$RC"
 has "...the commit-msg hook ran on the docs(memory) commit" "$(git -C "$M" log -1 --format=%B feature/five)" "Hook-Ran: yes"
