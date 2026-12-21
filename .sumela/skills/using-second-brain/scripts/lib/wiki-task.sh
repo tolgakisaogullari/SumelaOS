@@ -136,7 +136,7 @@
 # Writes print what they changed on stdout; notices go to stderr.
 #   new "<title>" [--spec P] [--plan P] [--from <key> [--except <ids>]] [--key <key>]
 #       Creates the record in this checkout, untracked. Needs sumela.devKey (exit 3 otherwise:
-#       the line names the fix). The key is today's UTC date and a slug of the title: Latin letters
+#       the line names the fix: team key --detect, then team key --write <key>, lib/wiki-team.sh). The key is today's UTC date and a slug of the title: Latin letters
 #       folded through fold-latin.tsv, ASCII lowercased, ticket-shaped tokens ([A-Z]+-[0-9]+)
 #       dropped, every other run of characters one "-", at most 40 characters (cut at the last "-"
 #       when a word would be split); a title with no Latin letter or digit needs --key. A key
@@ -1590,7 +1590,7 @@ _wt_resolve() {
       elif [ "$dn" -gt 1 ]; then
         wiki_err "task: no active or paused record for $where in this checkout: the records with this branch's Continue Point block are closed ($n). Pass --task <key> to read one (a write with --task <key> reopens it). $cands"
       elif [ -z "$WT_ME" ]; then
-        wiki_err "task: no record for $where in this checkout, and sumela.devKey is not set, so no record counts as yours. Pass --task <key> (task list shows the keys), or set the key: git config --local sumela.devKey <key>. $cands"
+        wiki_err "task: no record for $where in this checkout, and sumela.devKey is not set, so no record counts as yours. Pass --task <key> (task list shows the keys), or set your key: choose a key with the user (team key --detect proposes two), then run team key --write <key>; if focus files or task records of that key exist already, it asks you to confirm with the user that they are theirs (team key --write <key> --confirm). $cands"
       else
         wiki_err "task: no record for $where in this checkout. Pass --task <key> (task list --mine shows yours; task attach --task <key> brings one here), or create one with task new. $cands"
       fi ;;
@@ -2736,9 +2736,9 @@ _wt_cmd_new() {
   _wt_text title title "$raw" 200
   _wt_need_git
   _wt_me
-  [ -n "$WT_ME" ] || refuse "task new: no developer key (git config --local sumela.devKey is not set), so the record would have no owner_key. Set it once: git config --local sumela.devKey <key> (your choice of [a-z0-9-]; a short hash suits a public repository). Nothing was written."
+  [ -n "$WT_ME" ] || refuse "task new: no developer key (sumela.devKey is not set), so the record would have no owner_key. Set it once: choose a key with the user (team key --detect proposes two), then run team key --write <key>; if focus files or task records of that key exist already, it asks you to confirm with the user that they are theirs (team key --write <key> --confirm). Nothing was written."
   printf '%s' "$WT_ME" | LC_ALL=C grep -Eq '^[a-z0-9][a-z0-9-]*$' && [ ${#WT_ME} -le 40 ] ||
-    refuse "task new: sumela.devKey is not a key of [a-z0-9-] (at most 40); set it again: git config --local sumela.devKey <key>. Nothing was written."
+    refuse "task new: sumela.devKey is not a key of [a-z0-9-] (at most 40); set it again: choose a key with the user (team key --detect proposes two), then run team key --write <key>; if focus files or task records of that key exist already, it asks you to confirm with the user that they are theirs (team key --write <key> --confirm). Nothing was written."
   _wt_clock; wiki_budgets_load; wiki_rt
   if [ -z "$key" ]; then
     slug="$(_wt_slug "$title")" || internal_error "deriving the slug failed"
@@ -3018,6 +3018,13 @@ _wt_cmd_attach() {
     echo "$key: attached to $(wiki_safe "$tbr") in $(wiki_safe "$tdir") ($(wiki_safe "$how")). Setup memory commit:"
   fi
   echo "  git -C $(_wt_q "$tdir") add -- $(_wt_q "$rel") && git -C $(_wt_q "$tdir") commit -m $(_wt_q "docs(memory): attach $key") -- $(_wt_q "$rel")"
+  # EARLY VISIBILITY (lib/wiki-team.sh, R1-20): with git config sumela.pushOnAttach offer, printed
+  # last, an offer to push the branch and the exact command; nothing is pushed (the tool never
+  # touches the network: the agent asks the user, then runs it). Sourcing lib/wiki-team.sh leaves
+  # this file's state as it is (it sources this file only when wiki_task_main is not defined).
+  if [ -f "$WIKI_TOOL_DIR/lib/wiki-team.sh" ]; then
+    . "$WIKI_TOOL_DIR/lib/wiki-team.sh" && wiki_team_push_offer "$tdir" "$tbr" "$key"
+  fi
   return 0
 }
 _wt_blocks0() {  # <file>: 0 when its Continue Point has no block
@@ -3215,7 +3222,7 @@ _wt_cmd_list() {
   wiki_rt; _wt_clock
   _wt_me
   if [ "$mine" = true ] && [ -z "$WT_ME" ]; then
-    refuse "task list --mine: sumela.devKey is not set, so no record counts as yours: git config --local sumela.devKey <key>"
+    refuse "task list --mine: sumela.devKey is not set, so no record counts as yours: choose a key with the user (team key --detect proposes two), then run team key --write <key>; if focus files or task records of that key exist already, it asks you to confirm with the user that they are theirs (team key --write <key> --confirm)"
   fi
   wiki_candidate_refs_load || internal_error "cannot list the candidate refs (git's message is above)"
   _wt_visible > "$RT/list.out" || internal_error "listing the task records failed"

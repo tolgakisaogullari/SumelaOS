@@ -753,7 +753,7 @@ _wtl_apply() {
     [ "$(_wt_fm_get "$RT/w.0" task)" = "$WTL_KEY" ] || [ -z "$(_wt_fm_get "$RT/w.0" task)" ] || refuse "task import-legacy: $(_wt_san_str "$tfile") names another task; nothing was written"
   else
     _wt_me
-    [ -n "$WT_ME" ] || refuse "task import-legacy: no developer key (git config --local sumela.devKey is not set), so the record would have no owner_key. Set it once: git config --local sumela.devKey <key>. Nothing was written."
+    [ -n "$WT_ME" ] || refuse "task import-legacy: no developer key (sumela.devKey is not set), so the record would have no owner_key. Set it once: choose a key with the user (team key --detect proposes two), then run team key --write <key>; if focus files or task records of that key exist already, it asks you to confirm with the user that they are theirs (team key --write <key> --confirm). Nothing was written."
     printf '%s' "$WT_ME" | LC_ALL=C grep -Eq '^[a-z0-9][a-z0-9-]*$' && [ ${#WT_ME} -le 40 ] ||
       refuse "task import-legacy: sumela.devKey is not a key of [a-z0-9-] (at most 40). Nothing was written."
     _wt_taken "$WTL_KEY" && [ "$WTL_TEMP" = true ] && [ -z "$WTL_EXISTS" ] && refuse "task import-legacy: $WTL_KEY was taken meanwhile; run again. Nothing was written."

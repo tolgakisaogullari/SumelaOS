@@ -55,7 +55,9 @@
 #       teammates may use the key; the first focus write here looks at the focus files again (a
 #       fetch since may have brought some) and then makes the claim final, or prints the guide;
 #       some evidence, and it sets the key and prints the guide: the first focus write here will
-#       ask for --confirm. A --confirm claim is final at once.
+#       ask for --confirm. Run again while the claim is provisional for that key, it looks at the
+#       focus files only (as the first focus write does) and says the claim stays provisional, or
+#       prints the guide. A --confirm claim is final at once.
 #   focus "<text>" ["<second line>"]
 #       Only on the developer's request (an agent never sets a focus on its own). Each text: one
 #       line of plain text, checked as lib/wiki-task.sh checks a record's text (TEXT SAFETY): a
@@ -85,15 +87,16 @@
 #       key, one whose stamp is not a stamp or lies past now plus a day, or one that fails the text
 #       checks again (the state file was edited), exits 3 and stays. This branch's file newer than
 #       the pending line wins: the pending file is removed, nothing written. Who calls it: the
-#       next team focus on a task branch supersedes the line; the memory-commit flows (R1-22b's
-#       hook, R1-25's finishing) run team focus --flush before their memory commit; the digest
-#       (R1-21) names a pending line among its notices.
+#       next team focus on a task branch supersedes the line; the memory-commit flows (R1-25's
+#       handoff commit, R1-26's close-out commit) run team focus --flush before their memory
+#       commit, where exit 3 is not fatal (the line stays pending); the digest (R1-21) names a
+#       pending line among its notices.
 #   focus --clear
-#       On a task branch, under the lock: removes this branch's focus file (R1-25's close-out runs
-#       it), and with it the developer's files a renamed or deleted branch of THIS branch's own
-#       work left in this checkout (_wtm_orphans: only one this branch added since it left its
-#       base, never one a base holds), naming each, and prints the memory commit when git tracks them; nothing there:
-#       "nothing to clear".
+#       On a task branch, under the lock: removes this branch's focus file (R1-26's close-out,
+#       finishing-a-development-branch Step 4b, runs it), and with it the developer's files a
+#       renamed or deleted branch of THIS branch's own work left in this checkout (_wtm_orphans:
+#       only one this branch added since it left its base, never one a base holds), naming each,
+#       and prints the memory commit when git tracks them; nothing there: "nothing to clear".
 #   show [--all] [--mine | --section]
 #       THE TEAM VIEW (below). Read-only (its caches aside). Not in a git work tree, no base, or a
 #       wiki outside the install's work tree: exit 3. --mine needs sumela.devKey (exit 3).
@@ -103,7 +106,7 @@
 # developers with one key by accident (the same local part at two domains, a copied configuration)
 # would write files under one directory and read each other's records as "mine"; (T2) a
 # collaborator using a teammate's key on purpose: anyone who can push can write any file by hand,
-# so the tool guides, never authenticates, and lint W20 (R1-25) reports foreign edits; (T3)
+# so the tool guides, never authenticates, and lint W20 (R1-22) reports foreign edits; (T3)
 # privacy: nothing about a person is read or published (no author address is read at all); (T4) a
 # pusher to a feeding remote can force a one-time confirmation (a planted file of your key makes
 # your next write ask for --confirm), never a permanent refusal; a push anywhere else changes
@@ -116,10 +119,10 @@
 # key, and says so ("none found in this clone's bases, fetched branches and worktrees; fetch first
 # if teammates may use this key": what a clone has not fetched it cannot see); after a
 # provisional claim of team key --write, the focus files only are looked at again; some: exit 3,
-# naming where, with the guide: "Ask the user whether they are
-# theirs (another clone of theirs, a squash merge): --confirm states that the key is the user's. If
-# they are: team key --write <key> --confirm; if not, choose another key with the user (team key
-# --detect)". A malformed file (another developer_key) is no evidence and never blocks.
+# naming where, with the guide: "Ask the user whether they are theirs (another clone of theirs, a
+# squash merge): --confirm states that the key is the user's. If they are: team key --write <key>
+# --confirm; if not, choose another key with the user (team key --detect)". A malformed file
+# (another developer_key) is no evidence and never blocks.
 #
 # PRIVACY OF BRANCH NAMES. A focus file records its branch's name (branch:) and its file name
 # carries the folded name; once committed and merged, both stay in the base's history for good,
@@ -179,11 +182,11 @@
 #   (rank-date on each copy; P, W and R rows: _wtm_merge), so the view stays a pure function of its
 #   rows. Its next step is the bound copy's newest Continue Point line, each stamp capped at now as
 #   lib/wiki-task.sh caps it (a line ahead of the clock counts as now; one past now plus a day does
-#   not count; on a tie the later stamp as written). The copies it can bind are
-#   the view's (Sources): a ref copy outside the window, which task show may read, is not one. Every other task: the copy
-#   with the highest rank; its next step the newest Continue Point line across every copy of that
-#   task (same created) by stamp, then the lower blob id (lines ahead of now do not count). done and
-#   abandoned hide a task.
+#   not count; on a tie the later stamp as written). The copies it can bind are the view's
+#   (Sources): a ref copy outside the window, which task show may read, is not one. Every other
+#   task: the copy with the highest rank; its next step the newest Continue Point line across
+#   every copy of that task (same created) by stamp, then the lower blob id (lines ahead of now do
+#   not count). done and abandoned hide a task.
 #   Per developer, the focus shown is the newest by rank across their focus files and sources
 #   (ties as above); the reader's own binds to their own sources (worktrees, the pending line)
 #   when there are any. A focus file stamped ahead of now has no rank yet.
@@ -229,11 +232,17 @@
 # pending.* in it are this module's. Timing (tests/test_wiki_team.ps1 on R1-21's wsf_build): the
 # PowerShell twin's first call in a process 0.6-0.9 s, a second 0.4 s; bash about 0.75 s a run.
 #
-# EARLY VISIBILITY [RT-05]. wiki_team_push_offer <worktree> <branch> <key>, for task attach (R1-19,
-# at the integration step; it sources this file, which then leaves lib/wiki-task.sh as it is): with
-# git config sumela.pushOnAttach offer (any scope), prints, last, an offer to push the branch so
-# teammates see the task now, and the exact command; it never pushes (the tool never touches the
-# network: the agent asks, then runs it). Off (unset or "off"): nothing. Another value: a notice.
+# EARLY VISIBILITY [RT-05]. wiki_team_push_offer <worktree> <branch> <key>: task attach
+# (lib/wiki-task.sh's _wt_cmd_attach) sources this file after its own output and calls it; this
+# file then leaves lib/wiki-task.sh's state as it is. With git config sumela.pushOnAttach offer
+# (any scope), it prints, last, an offer to push the branch so teammates see the task now, and the
+# exact command:
+#   pushOnAttach: teammates see <key> in the team view only once <branch> is pushed to <remote>.
+#   Nothing was pushed: nothing has left this machine. Ask the user; on a yes, run:
+#     git -C <worktree> push [-u] <remote> <branch>
+# It never pushes (the tool never touches the network: the agent asks, then runs it); the
+# PowerShell dispatcher runs task attach through Git Bash, so pwsh users see the same lines.
+# Off (unset or "off"): nothing. Another value: a notice.
 # The remote: branch.<b>.pushRemote, remote.pushDefault, branch.<b>.remote, the first base's
 # remote, origin, the only remote; none: a notice. Nothing when refs/remotes/<remote>/<b> already
 # is the branch's tip.
@@ -503,7 +512,16 @@ _wtm_cmd_key() {
   # unclaimed: the guide when evidence of the key exists; none: a PROVISIONAL claim, which the
   # first focus write here makes final after looking at the focus files again (the developer's
   # own task records, written after this, are no evidence against them)
-  if [ "$confirm" = false ] && [ "$WTM_CLAIMED" != "$val" ] && [ -n "$WIKI_TOP_REL" ]; then
+  if [ "$confirm" = false ] && [ "$WTM_CLAIMED" != "$val" ] && [ -n "$WIKI_TOP_REL" ] && [ "$WTM_PROV" = "$val" ]; then
+    # already provisional for this key: the focus files only, as the first focus write looks
+    wiki_rt; _wtm_clock
+    _wtm_key_files "$val" focus
+    if [ "$WTM_KF_N" -eq 0 ]; then
+      echo "(this clone's claim of the key $val stays provisional: no focus file of it found in this clone's bases, fetched branches and worktrees; fetch first if teammates may use this key: the first focus write here looks at the focus files again)"
+    else
+      echo "$(_wtm_claim_guide "$val")"
+    fi
+  elif [ "$confirm" = false ] && [ "$WTM_CLAIMED" != "$val" ] && [ -n "$WIKI_TOP_REL" ]; then
     wiki_rt; _wtm_clock
     _wtm_key_files "$val"
     if [ "$WTM_KF_N" -eq 0 ]; then
@@ -991,7 +1009,7 @@ EOF
   tip="$(wiki_git rev-parse -q --verify "refs/heads/$br^{commit}")" || return 0
   rtip="$(wiki_git rev-parse -q --verify "refs/remotes/$remote/$br^{commit}")" || rtip=""
   [ "$tip" = "$rtip" ] && return 0
-  echo "pushOnAttach: teammates see $key in the team view only once $(_wtm_say 80 "$br") is pushed. Ask the user; on a yes, run:"
+  echo "pushOnAttach: teammates see $key in the team view only once $(_wtm_say 80 "$br") is pushed to $(_wtm_say 80 "$remote"). Nothing was pushed: nothing has left this machine. Ask the user; on a yes, run:"
   if [ -n "$rtip" ]; then
     echo "  git -C $(_wt_q "$wt") push $(_wt_q "$remote") $(_wt_q "$br")"
   else

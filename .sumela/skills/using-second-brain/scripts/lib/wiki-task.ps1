@@ -1013,7 +1013,7 @@ function Resolve-WtRecord {
     elseif (($how -ceq 'many2') -or ($how -ceq 'many3')) { Write-WikiErr ('task: which record? ' + $n + ' untracked active or paused records of yours are in this checkout. Pass --task <key>. ' + $cands) }
     elseif ($dead.Count -eq 1) { Write-WikiErr ('task: no active or paused record for ' + $where + ' in this checkout: ' + $dk + ' has this branch''s Continue Point block but is ' + $ds + '. Pass --task ' + $dk + ' to read it (a write with --task ' + $dk + ' reopens it). ' + $cands) }
     elseif ($dead.Count -gt 1) { Write-WikiErr ('task: no active or paused record for ' + $where + ' in this checkout: the records with this branch''s Continue Point block are closed (' + (Join-WtSorted $dead) + '). Pass --task <key> to read one (a write with --task <key> reopens it). ' + $cands) }
-    elseif (-not $me) { Write-WikiErr ('task: no record for ' + $where + ' in this checkout, and sumela.devKey is not set, so no record counts as yours. Pass --task <key> (task list shows the keys), or set the key: git config --local sumela.devKey <key>. ' + $cands) }
+    elseif (-not $me) { Write-WikiErr ('task: no record for ' + $where + ' in this checkout, and sumela.devKey is not set, so no record counts as yours. Pass --task <key> (task list shows the keys), or set your key: choose a key with the user (team key --detect proposes two), then run team key --write <key>; if focus files or task records of that key exist already, it asks you to confirm with the user that they are theirs (team key --write <key> --confirm). ' + $cands) }
     else { Write-WikiErr ('task: no record for ' + $where + ' in this checkout. Pass --task <key> (task list --mine shows yours; task attach --task <key> brings one here), or create one with task new. ' + $cands) }
     Write-WtCandidates $rows $me
     exit 3
@@ -1449,7 +1449,7 @@ function Invoke-WtList([bool]$Mine, [string]$Status, [int]$Skip) {
     Assert-WtGit
     [void](Get-WikiRT)
     $me = Get-WtMe
-    if ($Mine -and (-not $me)) { Exit-WikiRefuse 'task list --mine: sumela.devKey is not set, so no record counts as yours: git config --local sumela.devKey <key>' }
+    if ($Mine -and (-not $me)) { Exit-WikiRefuse 'task list --mine: sumela.devKey is not set, so no record counts as yours: choose a key with the user (team key --detect proposes two), then run team key --write <key>; if focus files or task records of that key exist already, it asks you to confirm with the user that they are theirs (team key --write <key> --confirm)' }
     $cands = Get-WikiCandidateRefs
     if ($null -eq $cands) { Exit-WikiInternal 'cannot list the candidate refs (git''s message is above)' }
     $src = Get-WtListSources ([string[]]@($cands))
