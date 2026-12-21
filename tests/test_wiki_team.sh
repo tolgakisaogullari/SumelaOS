@@ -22,7 +22,11 @@
 # t_own_task_tiers, t_hostile_text_one_line_per_task, t_messages_sanitized_and_cut,
 # t_sources_and_window (base remotes only, opt-in remotes and pull refs, future-dated refs, the
 # window of record refs), t_cache_in_git_dir_validated, t_oversize_blob_left_out,
-# t_devkey_with_path_characters, t_library_entry; and t_template_file_equals_tool_text,
+# t_devkey_with_path_characters, t_library_entry; the second review's: t_own_task_binds_as_task_show
+# (R2-P3b, a clock ahead R2-P3, the date before the mtime, tier 2 before tier 4, a refname tie from
+# R1-19b on; each a parity check against task show), t_stat_flavor_either_way (GNU and BSD stat
+# shims, a stat that fails), the claims' task-record evidence and non-feeding fork remotes, --clear
+# of a renamed branch's file; and t_template_file_equals_tool_text,
 # t_usage_errors, t_key_write, t_focus_text_checks, t_focus_lock, t_header_fetch_time,
 # t_section_form_bounded, t_overlap_flags, t_push_on_attach_offer
 #
@@ -143,6 +147,8 @@ mkorigin "$WORK/f0" && mkdev "$WORK/f0" a dev-a@example.com dev-a || { echo "FAI
 A0="$WORK/f0/a"
 same "the tool carries docs/second-brain/template/wiki/team-member.md.template verbatim" "$(cat "$REPO_ROOT/docs/second-brain/template/wiki/team-member.md.template")" "$(lib "$A0" _wtm_template)"
 same "...and fills it, the branch included" "$(printf -- '---\ntype: team-member\ndeveloper_key: dev-a\nbranch: task/x\n---\n\n## Focus\n- one\n- two\nupdated: 2026-01-01T00:00:00Z')" "$(lib "$A0" _wtm_render dev-a task/x 2026-01-01T00:00:00Z one two)"
+has "the template carries the privacy note on branch names" "$(cat "$REPO_ROOT/docs/second-brain/template/wiki/team-member.md.template")" "publish the branch's name in the repository's history for good"
+hasnt "...which a focus file does not" "$(lib "$A0" _wtm_render dev-a task/x 2026-01-01T00:00:00Z one two)" "<!--"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_usage_errors"
@@ -351,7 +357,7 @@ echo "== t_focus_clear"
 TM "$A1" focus --clear
 same "--clear on a task branch: exit 0" 0 "$RC"
 same "...this branch's file is removed" "" "$(ls "$F" 2>/dev/null)"
-has "...it was never committed: said" "$OUT" "it was never committed"
+has "...it was never committed: said" "$OUT" "was never committed"
 TM "$A1" focus "to be committed"; git -C "$A1" add -A && git -C "$A1" commit -qm "docs(memory): focus"
 TM "$A1" focus --clear
 has "a committed file: the memory commit is printed" "$OUT" "commit -m 'docs(memory): clear focus dev-a' -- $TEAM/dev-a/$(slug task/a1).md"
@@ -360,6 +366,32 @@ has "nothing to clear: said, exit 0" "$RC $OUT" "0 team focus --clear: nothing t
 TM "$A0" focus --clear
 same "--clear on a base checkout: exit 3" 3 "$RC"
 same "...another branch's file is untouched" 1 "$([ -f "$(ffile "$WORK/f0/fa" dev-a feat/a)" ] && echo 1)"
+# a renamed branch leaves its old file: --clear removes it too, naming it; nothing else is touched
+wt "$A0" task/old "$WORK/f0/ren"; R0="$WORK/f0/ren"
+TM "$R0" focus "on the old name"; git -C "$R0" add -A && git -C "$R0" commit -qm "docs(memory): focus old"
+git -C "$R0" branch -m task/old task/new
+TM "$R0" focus "on the new name"; git -C "$R0" add -A && git -C "$R0" commit -qm "docs(memory): focus new"
+focusf "$R0/$TEAM/dev-a/$(slug task/a1).md" dev-a task/a1 "$(ago 0)" "an existing local branch's"
+git -C "$A0" branch -q task/remote-only origin/main && git -C "$A0" push -q origin task/remote-only 2> /dev/null && git -C "$A0" branch -q -D task/remote-only
+focusf "$R0/$TEAM/dev-a/$(slug task/remote-only).md" dev-a task/remote-only "$(ago 0)" "a remote-tracking branch's"
+focusf "$R0/$TEAM/dev-a/$(slug task/gone-mismatch).md" dev-a task/other-name "$(ago 0)" "its branch: is not its name"
+printf -- '---\ntype: team-member\ndeveloper_key: dev-a\n---\n\n## Focus\n- no branch line\nupdated: %s\n' "$(ago 0)" > "$R0/$TEAM/dev-a/$(slug task/gone-nobranch).md"
+focusf "$R0/$TEAM/dev-z/$(slug task/gone-z).md" dev-z task/gone-z "$(ago 0)" "another key's"
+TM "$R0" focus --clear
+same "--clear after a rename: exit 0" 0 "$RC"
+has "...this branch's file removed" "$OUT" "focus cleared: $TEAM/dev-a/$(slug task/new).md removed"
+has "...the old name's file removed too, named" "$OUT" "focus cleared: $TEAM/dev-a/$(slug task/old).md removed too: its branch task/old is no local or remote-tracking branch any more"
+has "...one memory commit for both" "$OUT" "commit -m 'docs(memory): clear focus dev-a' -- $TEAM/dev-a/$(slug task/new).md $TEAM/dev-a/$(slug task/old).md"
+same "...both gone" "" "$(ls "$R0/$TEAM/dev-a/" | grep -e "$(slug task/new)" -e "$(slug task/old)")"
+same "...an existing local branch's file kept" 1 "$([ -f "$R0/$TEAM/dev-a/$(slug task/a1).md" ] && echo 1)"
+same "...a remote-tracking branch's file kept" 1 "$([ -f "$R0/$TEAM/dev-a/$(slug task/remote-only).md" ] && echo 1)"
+same "...a file whose branch: is not its name kept" 1 "$([ -f "$R0/$TEAM/dev-a/$(slug task/gone-mismatch).md" ] && echo 1)"
+same "...a file without branch: kept" 1 "$([ -f "$R0/$TEAM/dev-a/$(slug task/gone-nobranch).md" ] && echo 1)"
+same "...another key's file kept" 1 "$([ -f "$R0/$TEAM/dev-z/$(slug task/gone-z).md" ] && echo 1)"
+git -C "$R0" add -A && git -C "$R0" commit -qm "docs(memory): clear" && git -C "$R0" push -q -u origin HEAD 2> /dev/null
+git -C "$A0" fetch -q origin
+TM "$A0" show
+hasnt "...after it is pushed, the cleared focus does not resurface" "$OUT" "on the old name"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_claims_guide_and_confirm"
@@ -367,20 +399,21 @@ mkorigin "$WORK/f1" && mkdev "$WORK/f1" alice alice@example.com dev && mkdev "$W
 wt "$WORK/f1/alice" task/al "$WORK/f1/al"
 TM "$WORK/f1/al" focus "alice's focus"
 same "alice's first write, no file of the key anywhere: exit 0" 0 "$RC"
-has "...this clone claims the key, and says so" "$OUT" "(this clone now claims the key dev: no focus file of it existed)"
+has "...this clone claims the key, and says so" "$OUT" "(this clone now claims the key dev: no focus file or task record of it existed)"
 same "...sumela.devKeyClaimed" dev "$(git -C "$WORK/f1/alice" config --local --get sumela.devKeyClaimed)"
 commitpush "$WORK/f1/al" "docs(memory): focus dev"
 git -C "$WORK/f1/bob" fetch -q origin
 wt "$WORK/f1/bob" task/bo "$WORK/f1/bo"
 gitlog "$WORK/claim.git" TM "$WORK/f1/bo" focus "bob's focus"
 same "bob, the same key, unclaimed in his clone, files of it exist: exit 3" 3 "$RC"
-has "...the guide names where they are" "$ERR" "focus files for dev already exist (on origin/task/al), and this clone has not claimed the key"
-has "...and both ways out" "$ERR" "run team key --write dev --confirm; otherwise choose another key with team key --detect"
+has "...the guide names where they are" "$ERR" "focus files or task records of dev already exist (on origin/task/al), and this clone has not claimed the key."
+has "...tells the agent to ask the user first: --confirm states who the user is" "$ERR" "Ask the user whether they are theirs (another clone of theirs, a squash merge): --confirm states that the key is the user's."
+has "...and both ways out" "$ERR" "If they are: team key --write dev --confirm; if not, choose another key with the user (team key --detect). Nothing was written."
 hasnt "...no address printed" "$ERR" "@example"
 same "...nothing written" "" "$(ls "$WORK/f1/bo/$TEAM" 2>/dev/null)"
 same "...no author address was read (no check-mailmap, no %ae)" 0 "$(LC_ALL=C grep -c -e check-mailmap -e '%ae' -e '%aE' "$WORK/claim.git")"
 TM "$WORK/f1/bob" key --write dev
-has "key --write of the same key prints the guide" "$OUT" "focus files for dev already exist"
+has "key --write of the same key prints the guide" "$OUT" "focus files or task records of dev already exist (on origin/task/al)"
 same "...and claims nothing" "" "$(git -C "$WORK/f1/bob" config --local --get sumela.devKeyClaimed)"
 TM "$WORK/f1/bob" key --write dev --confirm
 same "--confirm: exit 0" 0 "$RC"
@@ -422,6 +455,35 @@ TM "$WORK/f1/da" focus "dave"
 same "a well-formed file planted under my key: the guide, never a block" 3 "$RC"
 TM "$WORK/f1/dave" key --write dev-dave --confirm; TM "$WORK/f1/da" focus "dave"
 same "...--confirm, then it writes" 0 "$RC"
+# a key whose focus files were all cleared still counts: its task records on the base are evidence
+mkorigin "$WORK/f1b" && mkdev "$WORK/f1b" erin erin@example.com dev-erin || bad "building the fixture"
+wt "$WORK/f1b/erin" task/e1 "$WORK/f1b/e1"
+TK "$WORK/f1b/e1" new "Erin's task" --key 2026-08-01-erin; TM "$WORK/f1b/e1" focus "erin's focus"
+git -C "$WORK/f1b/e1" add -A && git -C "$WORK/f1b/e1" commit -qm "docs(memory): erin" && git -C "$WORK/f1b/e1" push -q origin HEAD:main
+TM "$WORK/f1b/e1" focus --clear; git -C "$WORK/f1b/e1" commit -qam "docs(memory): clear" && git -C "$WORK/f1b/e1" push -q origin HEAD:main
+same "(erin's focus files are gone from the base)" "" "$(git -C "$WORK/f1b/e1" ls-tree -r --name-only origin/main -- "$TEAM/")"
+mkdev "$WORK/f1b" other other@example.com dev-erin
+wt "$WORK/f1b/other" task/o1 "$WORK/f1b/o1"
+TM "$WORK/f1b/o1" focus "someone else with erin's key"
+same "an unclaimed clone, no focus file of the key anywhere, but task records owned by it on the base: the guide, exit 3" 3 "$RC"
+has "...naming the base" "$ERR" "focus files or task records of dev-erin already exist (on origin/main)"
+same "...nothing claimed" "" "$(git -C "$WORK/f1b/other" config --local --get sumela.devKeyClaimed)"
+# a fork remote does not feed the view, so it is no evidence either; named in sumela.teamRemotes, it is
+mkorigin "$WORK/f1c" && mkdev "$WORK/f1c" fay fay@example.com dev-fay && mkdev "$WORK/f1c" rando rando@example.org "" || bad "building the fixture"
+git init -q --bare "$WORK/f1c/fork.git"
+git -C "$WORK/f1c/rando" checkout -q -b plant origin/main
+focusf "$WORK/f1c/rando/$TEAM/dev-fay/plant-00000000.md" dev-fay plant "$(ago 0)" "planted on a fork"
+git -C "$WORK/f1c/rando" add -A && git -C "$WORK/f1c/rando" commit -qm plant && git -C "$WORK/f1c/rando" push -q "$WORK/f1c/fork.git" plant
+git -C "$WORK/f1c/fay" remote add fork "$WORK/f1c/fork.git" && git -C "$WORK/f1c/fay" fetch -q fork
+wt "$WORK/f1c/fay" task/f1 "$WORK/f1c/ff"
+git -C "$WORK/f1c/fay" config sumela.teamRemotes fork
+TM "$WORK/f1c/ff" focus "fay"
+same "a file of my key on a fork remote named in sumela.teamRemotes (it feeds the view): the guide" 3 "$RC"
+has "..." "$ERR" "(on fork/plant)"
+git -C "$WORK/f1c/fay" config --unset sumela.teamRemotes
+TM "$WORK/f1c/ff" focus "fay"
+same "the same fork not named (it does not feed the view): no evidence, this clone claims the key" 0 "$RC"
+has "..." "$OUT" "(this clone now claims the key dev-fay"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_focus_per_branch_never_conflicts"
@@ -589,6 +651,78 @@ TM "$A7b" show --mine; TK "$A7b" show --task 2026-05-01-closed --json
 same "a base checkout not pulled yet: team show and task show both read this checkout's copy" "$(printf '%s\n' "$OUT" | LC_ALL=C sed -n 's/.*"status": *"\([a-z]*\)".*/\1/p')" "$(TM "$A7b" show --mine; line_of "$OUT" 2026-05-01-closed | sed "s/^  2026-05-01-closed $DOT \([a-z]*\) .*/\1/")"
 
 # ---------------------------------------------------------------------------------------------
+echo "== t_own_task_binds_as_task_show"
+# parity <dir> <key> <label>: team show --mine reports the state task show reports, and the next step
+# it prints is in the copy task show binds (each scenario gives each copy its own next step)
+parity() {
+  local ts tl st nx tout
+  TK "$1" show --task "$2"; tout="$OUT"
+  ts="$(printf '%s\n' "$OUT" | head -1 | sed -n "s/^task $2 $DOT \([a-z]*\) .*/\1/p")"
+  TM "$1" show --mine; tl="$(line_of "$OUT" "  $2 ")"
+  st="$(printf '%s' "$tl" | sed -n "s/^  $2 $DOT \([a-z]*\) .*/\1/p")"
+  nx="$(printf '%s' "$tl" | sed -n 's/.* next: \(.*\) ([^()]*)$/\1/p')"
+  same "$3: team show --mine reports task show's state" "$ts" "$st"
+  if [ -n "$nx" ]; then has "$3: ...its next step is the bound copy's" "$tout" "$DOT $nx $DOT"; else bad "$3: ...a next step ($tl)"; fi
+  [ -z "${4:-}" ] || has "$3: ...the copy expected" "$tl" "next: $4"
+}
+# R2-P3b: one task in two live worktrees (a4 stacked on a3); a3 continues, a4 later, then a stampless pause on a3
+mkorigin "$WORK/fp" && mkdev "$WORK/fp" a dev-a@example.com dev-a || bad "building the fixture"
+PA="$WORK/fp/a"; K=2026-07-02-two
+wt "$PA" task/a3 "$WORK/fp/a3"
+TK "$WORK/fp/a3" new "Two halves" --key "$K"; commitpush "$WORK/fp/a3" rec
+git -C "$PA" worktree add -q -b task/a4 "$WORK/fp/a4" task/a3
+TK "$WORK/fp/a3" continue "first half on a3"; sleep 2
+TK "$WORK/fp/a4" continue --task "$K" "second half on a4"; sleep 2
+TK "$WORK/fp/a3" set --status paused --task "$K"
+parity "$PA" "$K" "R2-P3b, same clock (the same date: the later file wins)" "first half on a3"
+# R2-P3: a4's clock 10 minutes fast: its Continue Point stamp ahead; then a stampless pause on a4
+K=2026-07-01-two
+wt "$PA" task/b3 "$WORK/fp/b3"
+TK "$WORK/fp/b3" new "Two halves, skewed" --key "$K"; commitpush "$WORK/fp/b3" rec
+git -C "$PA" worktree add -q -b task/b4 "$WORK/fp/b4" task/b3
+TK "$WORK/fp/b3" continue "first half on b3"; sleep 1
+TK "$WORK/fp/b4" continue --task "$K" "second half on b4"
+F4="$WORK/fp/b4/$TASKS/$K.md"
+LC_ALL=C awk -v ah="$(ahead 600)" '/^### task\/b4/ { b = 1; print; next } b && /^- [0-9]/ { sub(/^- [^ ]+/, "- " ah); b = 0 } { print }' "$F4" > "$WORK/fp.x" && cat "$WORK/fp.x" > "$F4"
+sleep 2; TK "$WORK/fp/b4" set --status paused --task "$K"
+parity "$PA" "$K" "R2-P3, a clock ahead (the stamp capped at now: the same date; the later file wins)"
+same "...that is b4's pause" paused "$(TM "$PA" show --mine; line_of "$OUT" "  $K " | sed -n "s/^  $K $DOT \([a-z]*\) .*/\1/p")"
+# the date decides before the file's mtime: an older copy touched last loses
+K=2026-07-03-days
+wt "$PA" task/c3 "$WORK/fp/c3"
+TK "$WORK/fp/c3" new "Days" --key "$K"; commitpush "$WORK/fp/c3" rec
+git -C "$PA" worktree add -q -b task/c4 "$WORK/fp/c4" task/c3
+TK "$WORK/fp/c3" continue "today on c3"
+Y="$(ago 1 | cut -c1-10)"; F4="$WORK/fp/c4/$TASKS/$K.md"
+LC_ALL=C sed "s/^created: [0-9-]*T/created: ${Y}T/; s/^- [0-9-]*T\([0-9:]*Z\) $DOT created on this branch/- ${Y}T\1 $DOT yesterday on c4/" "$F4" > "$WORK/fp.x" && cat "$WORK/fp.x" > "$F4"
+LC_ALL=C sed "s/^status: active/status: paused/" "$F4" > "$WORK/fp.x" && sleep 2 && cat "$WORK/fp.x" > "$F4"
+parity "$PA" "$K" "an older copy touched last (the newer date wins)" "today on c3"
+# tier: a base's copy beats a newer copy on an unmerged branch, from a checkout without a copy
+mkorigin "$WORK/fq" && mkdev "$WORK/fq" a dev-a@example.com dev-a || bad "building the fixture"
+QA="$WORK/fq/a"; K=2026-07-04-tier; INIT="$(git -C "$QA" rev-parse HEAD)"
+wt "$QA" task/x "$WORK/fq/x"
+TK "$WORK/fq/x" new "Tiers" --key "$K"; TK "$WORK/fq/x" continue "the base's next"; commitpush "$WORK/fq/x" rec; git -C "$WORK/fq/x" push -q origin HEAD:main
+sleep 1; TK "$WORK/fq/x" continue "the branch's newer next"; commitpush "$WORK/fq/x" newer
+git -C "$WORK/fq/x" checkout -q --detach && git -C "$QA" worktree remove --force "$WORK/fq/x"
+git -C "$QA" worktree add -q -b task/view "$WORK/fq/view" "$INIT"
+fetchat "$QA"
+parity "$WORK/fq/view" "$K" "tier 2 (a base) before tier 4 (an unmerged branch)" "the base's next"
+# a tie between two refs on date and committer time: the smaller full refname (R1-19b)
+if grep -q 'smaller full refname' "$TOOL_DIR/lib/wiki-task.sh"; then
+  K=2026-07-05-tie
+  for b in zeta alpha; do
+    git -C "$QA" checkout -q -b "task/$b" "$INIT"
+    rec "$QA/$TASKS/$K.md" "$K" dev-a active "$(ago 1)" "task/$b" "$(ago 0 | cut -c1-10)T00:00:01Z" "next on $b" "Tie"
+    git -C "$QA" add -A && GIT_COMMITTER_DATE="@$((NOWS - 60)) +0000" git -C "$QA" commit -qm "$b" && git -C "$QA" push -q -u origin "task/$b" 2> /dev/null
+  done
+  git -C "$QA" checkout -q main; git -C "$QA" branch -q -D task/zeta task/alpha
+  fetchat "$QA"
+  parity "$WORK/fq/view" "$K" "two refs tied on date and committer time (the smaller refname)" "next on alpha"
+else
+  skip "two refs tied on date and committer time: lib/wiki-task.sh breaks the tie by refname from R1-19b on"
+fi
+
+# ---------------------------------------------------------------------------------------------
 echo "== t_hostile_text_one_line_per_task"
 mkorigin "$WORK/f8" && mkdev "$WORK/f8" a dev-a@example.com dev-a && mkdev "$WORK/f8" b dev-b@example.com dev-b || bad "building the fixture"
 wt "$WORK/f8/b" task/evil "$WORK/f8/evil"
@@ -720,7 +854,7 @@ C9="$GP/team-cache.tsv"
 TM "$A9" show
 same "the cache is in the worktree's git directory" 1 "$([ -f "$C9" ] && echo 1)"
 same "...nothing in .sumela/.wiki" "" "$(ls -A "$A9/.sumela/.wiki" 2>/dev/null)"
-has "...keyed by the format, the tool's version, the wiki and the base's tree" "$(head -1 "$C9")" "$(printf 'sumela-wiki team cache\t2\t')"
+has "...keyed by the format, the tool's version, the wiki and the base's tree" "$(head -1 "$C9")" "$(printf 'sumela-wiki team cache\t3\t')"
 has "..." "$(head -1 "$C9")" "refs/remotes/origin/main=$(git -C "$A9" rev-parse origin/main^{tree})"
 same "...with the row count" "$(($(wc -l < "$C9") - 1))" "$(head -1 "$C9" | awk -F '\t' '{ print $NF }')"
 same "the stat cache beside it" 1 "$([ -f "$GP/team-stat.tsv" ] && echo 1)"
@@ -755,6 +889,54 @@ fetchat "$A9"
 TM "$A9" show
 has "the base's tree changed: the cache is rebuilt, the new record read" "$OUT" "2026-02-03-new-on-base"
 has "...the cache key names the new tree" "$(head -1 "$C9")" "=$(git -C "$A9" rev-parse origin/main^{tree})"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_stat_flavor_either_way"
+# shims: a GNU stat (-c only) and a BSD stat (-f only) over the real one; a stat that always fails
+REALSTAT="$(command -v stat)"
+if "$REALSTAT" -c '%s' -- / > /dev/null 2>&1; then RSZ="-c %s" RMT="-c %Y"; else RSZ="-f %z" RMT="-f %m"; fi
+mkdir -p "$WORK/shim/gnu" "$WORK/shim/bsd" "$WORK/shim/none"
+cat > "$WORK/shim/gnu/stat" <<SHIM
+#!/bin/sh
+# a GNU stat: -c <format> with %s %Y %n; -f is file-system mode, so a format there is a file name
+if [ "\$1" != "-c" ]; then echo "stat: cannot read file system information for '\$2': No such file or directory" >&2; exit 1; fi
+fmt="\$2"; shift 2; [ "\$1" = "--" ] && shift
+for f in "\$@"; do
+  s=\$("$REALSTAT" $RSZ "\$f") && m=\$("$REALSTAT" $RMT "\$f") || exit 1
+  printf '%s\n' "\$fmt" | sed -e "s#%s#\$s#g" -e "s#%Y#\$m#g" -e "s#%n#\$f#g"
+done
+SHIM
+cat > "$WORK/shim/bsd/stat" <<SHIM
+#!/bin/sh
+# a BSD stat: -f <format> with %z %m %N; -c is no option
+if [ "\$1" != "-f" ]; then echo "stat: illegal option -- c" >&2; echo "usage: stat [-FLnq] [-f format | -l | -r | -s | -x] [-t timefmt] [file ...]" >&2; exit 1; fi
+fmt="\$2"; shift 2; [ "\$1" = "--" ] && shift
+for f in "\$@"; do
+  s=\$("$REALSTAT" $RSZ "\$f") && m=\$("$REALSTAT" $RMT "\$f") || exit 1
+  printf '%s\n' "\$fmt" | sed -e "s#%z#\$s#g" -e "s#%m#\$m#g" -e "s#%N#\$f#g"
+done
+SHIM
+printf '#!/bin/sh\necho "stat: broken" >&2\nexit 1\n' > "$WORK/shim/none/stat"
+chmod +x "$WORK/shim/gnu/stat" "$WORK/shim/bsd/stat" "$WORK/shim/none/stat"
+mkorigin "$WORK/fs" && mkdev "$WORK/fs" a dev-a@example.com dev-a || bad "building the fixture"
+wt "$WORK/fs/a" task/s1 "$WORK/fs/s1"
+rec "$WORK/fs/s1/$TASKS/2026-09-01-stat.md" 2026-09-01-stat dev-a active "$(ago 1)" task/s1 "$(ago 1)" "an uncommitted record"
+fetchat "$WORK/fs/a"
+SC9="$(git -C "$WORK/fs/a" rev-parse --path-format=absolute --git-path sumela-wiki)/team-stat.tsv"
+flavor() { head -1 "$SC9" 2>/dev/null | cut -f4; }
+OUT="$(PATH="$WORK/shim/gnu:$PATH" "$SH" "$TOOL" -C "$WORK/fs/a" team show 2>&1)"; RC=$?
+same "a GNU stat first in PATH: exit 0" 0 "$RC"; has "...my uncommitted record read" "$OUT" "next: an uncommitted record"
+same "...the stat cache names gnu" gnu "$(flavor)"
+OUT="$(PATH="$WORK/shim/bsd:$PATH" "$SH" "$TOOL" -C "$WORK/fs/a" team show 2>&1)"; RC=$?
+same "then a BSD stat, the cache written under gnu: exit 0 (no 'illegal option')" 0 "$RC"; has "..." "$OUT" "next: an uncommitted record"
+same "...the cache rewritten under bsd" bsd "$(flavor)"
+OUT="$(PATH="$WORK/shim/gnu:$PATH" "$SH" "$TOOL" -C "$WORK/fs/a" team show 2>&1)"; RC=$?
+same "and back to GNU: exit 0" 0 "$RC"; has "..." "$OUT" "next: an uncommitted record"
+same "...under gnu again" gnu "$(flavor)"
+before="$(cat "$SC9")"
+OUT="$(PATH="$WORK/shim/none:$PATH" "$SH" "$TOOL" -C "$WORK/fs/a" team show 2>&1)"; RC=$?
+same "a stat that fails either way: show still exits 0" 0 "$RC"; has "...and reads my record" "$OUT" "next: an uncommitted record"
+same "...the stat cache neither used nor written" "$before" "$(cat "$SC9")"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_oversize_blob_left_out"

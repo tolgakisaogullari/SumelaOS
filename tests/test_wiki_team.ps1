@@ -30,8 +30,17 @@
 #   t_ps_scale_wsf_build           R1-21's scale fixture (tests/lib/wiki-scale-fixture.sh): both
 #                                  twins agree; the CLI timed in both shells (cold, cached), git
 #                                  spawns counted, and the library entry (Get-WikiTeamText with the
-#                                  caller's for-each-ref, worktree list and paths) timed in process
-#                                  (SKIP_SCALE=1 skips)
+#                                  caller's for-each-ref, worktree list and paths) timed in process:
+#                                  the first call in a process is what a digest pays (measured
+#                                  0.6-0.9 s; asserted within 1.5 s), a second one about 0.4 s
+#                                  (reported) (SKIP_SCALE=1 skips)
+#   t_ps_own_task_binds_as_task_show
+#                                  own tasks across worktrees (R2-P3b, a clock ahead R2-P3) and
+#                                  tiers: both twins agree, and PowerShell's team show --mine
+#                                  reports the state and copy its task show binds; a renamed
+#                                  branch's orphan cleared
+#   t_ps_stat_cache_either_flavor  bash under a GNU stat and a BSD stat (shims): PowerShell reads
+#                                  the cache either wrote and rewrites nothing
 # The repositories come from a bash builder run with bash (Git Bash on Windows, Get-GitBash); the
 # records and focus files are written by hand and by the bash twin. Without bash the suite SKIPs.
 #
@@ -368,6 +377,131 @@ cp1 "$G" k2 && fetchat "$W/cr/a" || exit 1
     [void](Compare-Twins 'a truncated cache (the row count disagrees): both rebuild' @('-C', $A1, 'team', 'show'))
 
     # ------------------------------------------------------------------------------------------
+    Write-Host '== t_ps_own_task_binds_as_task_show'
+    $b4 = @'
+W="__W__"; TOOL="__TOOL__"
+D="$(printf '\302\267')"; NOWS="$(date +%s)"
+iso() { LC_ALL=C awk -v e="$1" 'BEGIN { d = int(e / 86400); r = e - d * 86400; z = d + 719468; era = int(z / 146097); doe = z - era * 146097
+  yoe = int((doe - int(doe / 1460) + int(doe / 36524) - int(doe / 146096)) / 365); y = yoe + era * 400; doy = doe - (365 * yoe + int(yoe / 4) - int(yoe / 100))
+  mp = int((5 * doy + 2) / 153); dd = doy - int((153 * mp + 2) / 5) + 1; mm = (mp < 10) ? mp + 3 : mp - 9; if (mm <= 2) y++
+  printf "%04d-%02d-%02dT%02d:%02d:%02dZ\n", y, mm, dd, int(r / 3600), int((r % 3600) / 60), r % 60 }'; }
+WK=docs/second-brain/wiki; TS="$WK/_tasks"; TM="$WK/_team"
+T() { local d="$1"; shift; bash "$TOOL" -C "$d" "$@" > /dev/null || { echo "$* failed in $d" >&2; exit 1; }; }
+G="$W/own"; mkdir -p "$G" && git init -q --bare -b main "$G/origin.git" && git init -q -b main "$G/seed" && git -C "$G/seed" config user.name s && git -C "$G/seed" config user.email s@example.com &&
+  mkdir -p "$G/seed/.sumela" "$G/seed/$WK" && printf '0.20.1\n' > "$G/seed/.sumela/VERSION" && printf '# Log\n' > "$G/seed/$WK/_LOG.md" &&
+  git -C "$G/seed" add -A && git -C "$G/seed" commit -qm init && git -C "$G/seed" remote add origin "$G/origin.git" && git -C "$G/seed" push -q origin main || exit 1
+A="$G/a"; git clone -q "$G/origin.git" "$A" && git -C "$A" config user.name a && git -C "$A" config user.email dev-a@example.com && git -C "$A" config sumela.devKey dev-a || exit 1
+INIT="$(git -C "$A" rev-parse HEAD)"
+cp1() { git -C "$1" add -A && git -C "$1" commit -qm "$2" && git -C "$1" push -q -u origin HEAD 2> /dev/null; }
+# R2-P3b: the same clock; a stampless pause on a3 last
+git -C "$A" worktree add -q -b task/a3 "$G/a3" origin/main
+T "$G/a3" task new "Two halves" --key 2026-07-02-two; cp1 "$G/a3" rec || exit 1
+git -C "$A" worktree add -q -b task/a4 "$G/a4" task/a3
+T "$G/a3" task continue "first half on a3"; sleep 2
+T "$G/a4" task continue --task 2026-07-02-two "second half on a4"; sleep 2
+T "$G/a3" task set --status paused --task 2026-07-02-two
+# R2-P3: b4's clock ahead, then a stampless pause on b4
+git -C "$A" worktree add -q -b task/b3 "$G/b3" origin/main
+T "$G/b3" task new "Skewed" --key 2026-07-01-two; cp1 "$G/b3" rec || exit 1
+git -C "$A" worktree add -q -b task/b4 "$G/b4" task/b3
+T "$G/b3" task continue "first half on b3"; sleep 1
+T "$G/b4" task continue --task 2026-07-01-two "second half on b4"
+F4="$G/b4/$TS/2026-07-01-two.md"
+LC_ALL=C awk -v ah="$(iso $((NOWS + 600)))" '/^### task\/b4/ { b = 1; print; next } b && /^- [0-9]/ { sub(/^- [^ ]+/, "- " ah); b = 0 } { print }' "$F4" > "$G/x" && cat "$G/x" > "$F4"
+sleep 2; T "$G/b4" task set --status paused --task 2026-07-01-two
+# tier: a base's copy before an unmerged branch's newer one, from a checkout without a copy
+git -C "$A" worktree add -q -b task/x "$G/x1" origin/main
+T "$G/x1" task new "Tiers" --key 2026-07-04-tier; T "$G/x1" task continue "the base's next"; cp1 "$G/x1" rec && git -C "$G/x1" push -q origin HEAD:main || exit 1
+sleep 1; T "$G/x1" task continue "the branch's newer next"; cp1 "$G/x1" newer || exit 1
+git -C "$G/x1" checkout -q --detach && git -C "$A" worktree remove --force "$G/x1"
+git -C "$A" worktree add -q -b task/view "$G/view" "$INIT"
+git -C "$A" fetch -q origin && TZ=UTC touch -t 202601020304.05 "$A/.git/FETCH_HEAD"
+# a renamed branch's orphan, cleared
+git -C "$A" worktree add -q -b task/old "$G/ren" origin/main
+T "$G/ren" team key --write dev-a --confirm
+T "$G/ren" team focus "on the old name"; git -C "$G/ren" add -A && git -C "$G/ren" commit -qm f1
+git -C "$G/ren" branch -m task/old task/new
+T "$G/ren" team focus "on the new name"; git -C "$G/ren" add -A && git -C "$G/ren" commit -qm f2
+H="$(printf 'sumela-branch:task/a3' | { command -v sha256sum > /dev/null 2>&1 && sha256sum || shasum -a 256; } | cut -c1-8)"
+printf -- '---\ntype: team-member\ndeveloper_key: dev-a\nbranch: task/a3\n---\n\n## Focus\n- kept: its branch exists\nupdated: %s\n' "$(iso $NOWS)" > "$G/ren/$TM/dev-a/task-a3-$H.md"
+'@
+    $r = Invoke-BashText ($b4.Replace('__W__', $w).Replace('__TOOL__', (P $toolSh)))
+    if ($r.Code -ne 0) { Bad ('building the own-task fixture: ' + $r.Out + $r.Err) }
+    else {
+        $oa = Join-Path $work 'own/a'; $ov = Join-Path $work 'own/view'
+        [void](Compare-Twins 'own tasks across worktrees and tiers: show --mine from the main checkout' @('-C', $oa, 'team', 'show', '--mine'))
+        [void](Compare-Twins '...and from a checkout without a copy' @('-C', $ov, 'team', 'show', '--mine'))
+        $rn = Join-Path $work 'own/ren'
+        $p = Invoke-Ps @('-C', $rn, 'team', 'focus', '--clear')
+        Same 'team focus --clear from PowerShell after a rename: exit 0' 0 $p.Code
+        Has '...the old name''s file removed too' $p.Out 'removed too: its branch task/old is no local or remote-tracking branch any more'
+        $kept = @([IO.Directory]::GetFiles((Join-Path $rn 'docs/second-brain/wiki/_team/dev-a')) | ForEach-Object { [IO.Path]::GetFileName($_) })
+        Same '...only the existing branch''s file is left' 'task-a3-' ([string]::Join(' ', $kept).Substring(0, [Math]::Min(8, [string]::Join(' ', $kept).Length)))
+        Same '...one file' 1 $kept.Count
+        [void](Compare-Twins 'a renamed branch''s orphan cleared: show --mine' @('-C', $rn, 'team', 'show', '--mine'))
+        $cases = @(@($oa, '2026-07-02-two', 'R2-P3b, the same clock', 'first half on a3'), @($oa, '2026-07-01-two', 'R2-P3, a clock ahead', ''), @($ov, '2026-07-04-tier', 'a base before an unmerged branch', 'the base''s next'))
+        foreach ($cs in $cases) {
+            $t = Invoke-Ps @('-C', $cs[0], 'task', 'show', '--task', $cs[1])
+            $m = Invoke-Ps @('-C', $cs[0], 'team', 'show', '--mine')
+            $tl = ''; foreach ($l in $t.Out.Split([char]10)) { if ($l.StartsWith('task ' + $cs[1] + ' ', [StringComparison]::Ordinal)) { $tl = $l; break } }
+            $ml = ''; foreach ($l in $m.Out.Split([char]10)) { if ($l.StartsWith('  ' + $cs[1] + ' ', [StringComparison]::Ordinal)) { $ml = $l; break } }
+            $sep = ' ' + [char]0xB7 + ' '
+            $ts = ''; $p = $tl.Split(@($sep), [StringSplitOptions]::None); if ($p.Length -ge 2) { $ts = $p[1] }
+            $ms = ''; $p = $ml.Split(@($sep), [StringSplitOptions]::None); if ($p.Length -ge 2) { $ms = $p[1] }
+            Same ($cs[2] + ': PowerShell''s team show --mine reports its task show''s state') $ts $ms
+            $i = $ml.IndexOf(' next: ', [StringComparison]::Ordinal); $nx = ''
+            if ($i -ge 0) { $nx = $ml.Substring($i + 7); $j = $nx.LastIndexOf(' (', [StringComparison]::Ordinal); if ($j -ge 0) { $nx = $nx.Substring(0, $j) } }
+            if ($nx.Length -gt 0) { Has ($cs[2] + ': ...its next step is the bound copy''s') $t.Out ($sep + $nx + $sep) } else { Bad ($cs[2] + ': ...a next step (' + $ml + ')') }
+            if ($cs[3]) { Same ($cs[2] + ': ...the copy expected') $cs[3] $nx }
+        }
+    }
+
+    # ------------------------------------------------------------------------------------------
+    Write-Host '== t_ps_stat_cache_either_flavor'
+    if ($onWindows) { Skip 'stat shims (Git Bash''s stat is GNU; the shims are POSIX sh scripts)' }
+    else {
+        $b5 = @'
+W="__W__"; REALSTAT="$(command -v stat)"
+if "$REALSTAT" -c '%s' -- / > /dev/null 2>&1; then RSZ="-c %s" RMT="-c %Y"; else RSZ="-f %z" RMT="-f %m"; fi
+mkdir -p "$W/shim/gnu" "$W/shim/bsd"
+cat > "$W/shim/gnu/stat" <<SHIM
+#!/bin/sh
+if [ "\$1" != "-c" ]; then echo "stat: cannot read file system information for '\$2': No such file or directory" >&2; exit 1; fi
+fmt="\$2"; shift 2; [ "\$1" = "--" ] && shift
+for f in "\$@"; do
+  s=\$("$REALSTAT" $RSZ "\$f") && m=\$("$REALSTAT" $RMT "\$f") || exit 1
+  printf '%s\n' "\$fmt" | sed -e "s#%s#\$s#g" -e "s#%Y#\$m#g" -e "s#%n#\$f#g"
+done
+SHIM
+cat > "$W/shim/bsd/stat" <<SHIM
+#!/bin/sh
+if [ "\$1" != "-f" ]; then echo "stat: illegal option -- c" >&2; exit 1; fi
+fmt="\$2"; shift 2; [ "\$1" = "--" ] && shift
+for f in "\$@"; do
+  s=\$("$REALSTAT" $RSZ "\$f") && m=\$("$REALSTAT" $RMT "\$f") || exit 1
+  printf '%s\n' "\$fmt" | sed -e "s#%z#\$s#g" -e "s#%m#\$m#g" -e "s#%N#\$f#g"
+done
+SHIM
+chmod +x "$W/shim/gnu/stat" "$W/shim/bsd/stat"
+'@
+        $r = Invoke-BashText ($b5.Replace('__W__', $w))
+        Same '(the stat shims)' 0 $r.Code
+        $oa = Join-Path $work 'own/a'
+        $st = Join-Path (tgit -C $oa rev-parse --path-format=absolute --git-path sumela-wiki) 'team-stat.tsv'
+        $old = New-Object DateTime 2020, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc)
+        foreach ($fl in @('gnu', 'bsd')) {
+            $envs = @{ PATH = (Join-Path $work ('shim/' + $fl)) + [IO.Path]::PathSeparator + $env:PATH }
+            $s = Invoke-Child $bash @((P $toolSh), '-C', $oa, 'team', 'show', '--mine') $work $envs
+            Same ('bash with a ' + $fl + ' stat first in PATH: exit 0') 0 $s.Code
+            Has ('...the stat cache names ' + $fl) ([IO.File]::ReadAllLines($st)[0]) ([string][char]9 + $fl + [char]9)
+            [IO.File]::SetLastWriteTimeUtc($st, $old)
+            $p = Invoke-Ps @('-C', $oa, 'team', 'show', '--mine')
+            Same ('...PowerShell reads that cache: the same view') ($s.Out + $s.Err) ($p.Out + $p.Err)
+            Same '...and leaves it as it was' 2020 ([IO.File]::GetLastWriteTimeUtc($st).Year)
+        }
+    }
+
+    # ------------------------------------------------------------------------------------------
     Write-Host '== t_ps_tracked_cache_and_links'
     $rv = Join-Path $work 'fx/rv'
     $s = Compare-Twins 'a worktree whose branch tracks a forged cache and a dangling .gitignore link' @('-C', $rv, 'team', 'show')
@@ -381,7 +515,7 @@ cp1 "$G" k2 && fetchat "$W/cr/a" || exit 1
     Has '...through bash' $p.Out 'a hash of user.email: suits a public repository'
     $p = Invoke-Ps @('-C', $C, 'team', 'key', '--write', 'dev-c')
     Same 'team key --write from PowerShell: exit 0' 0 $p.Code
-    Has '...files of the key exist: the guide' $p.Out 'focus files for dev-c already exist'
+    Has '...files of the key exist: the guide' $p.Out 'focus files or task records of dev-c already exist'
     Same '...set' 'dev-c' (tgit -C $C config --local --get sumela.devKey)
     $p = Invoke-Ps @('-C', $C, 'team', 'key', '--write', 'dev-c', '--confirm')
     Same '--confirm from PowerShell: claimed' 'dev-c' (tgit -C $C config --local --get sumela.devKeyClaimed)
@@ -516,7 +650,7 @@ $sw = [Diagnostics.Stopwatch]::StartNew(); $t2 = Get-WikiTeamText 'section' $fal
                 $ss = Invoke-Sh @('-C', $d, 'team', 'show', '--section')
                 Same "...the library entry (in process, the caller's for-each-ref, worktree list and paths) prints what show --section prints ($nm)" $ss.Out $lt
                 Write-Host "  time  team show on wsf_build ($nm): bash CLI cached best $bs ms; pwsh CLI first $pc ms, cached best $pb ms; pwsh library entry in process: first call $lc ms, second $lh ms; $spawns"
-                if (($lh -ge 0) -and ($lh -le 1000)) { Ok "...the library entry, in process, under half the 2 s gate ($lh ms)" } else { Bad "...the library entry, in process, under half the 2 s gate ($lh ms)" }
+                if (($lc -ge 0) -and ($lc -le 1500)) { Ok "...the library entry's first call in a process (what a digest pays) within 1.5 s ($lc ms; a second call $lh ms)" } else { Bad "...the library entry's first call in a process (what a digest pays) within 1.5 s ($lc ms; a second call $lh ms)" }
                 if ($pb -le 2000) { Ok "...the pwsh CLI, process start included, within the 2 s gate ($pb ms)" } else { Bad "...the pwsh CLI, process start included, within the 2 s gate ($pb ms)" }
             }
         }
