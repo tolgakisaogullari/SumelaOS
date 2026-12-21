@@ -7,7 +7,10 @@
 #     for line; Get-WtCpCopies _wt_cp_framed; Resolve-WtRecord _wt_resolve).
 #   - Every other command, list --legacy-pending, and any malformed show or list invocation (a
 #     usage error) runs sumela-wiki.sh through Git Bash (Invoke-WikiBash; never bash from PATH on
-#     Windows) [RU-I9]: the writes, their locks and their messages exist once, in bash.
+#     Windows) [RU-I9]: the writes, their locks and their messages exist once, in bash. So do
+#     R1-19b's merge, verify-merge, compact and import-legacy (lib/wiki-task-merge.sh and
+#     lib/wiki-task-legacy.sh), read-only verify-merge and the import's proposal included: one
+#     implementation of the merge and its postcheck.
 # Strings compare ordinally; output goes through Write-WikiOut/Write-WikiBytes, LF only. Keep
 # this file ASCII-only: Windows PowerShell 5.1 reads a script without a BOM as ANSI; the record
 # format's U+00B7, U+2014 and U+2192 are built from char codes.
@@ -55,9 +58,10 @@ function Get-WtDash([string]$x) { if ($x.Length -eq 0) { return '-' }; return $x
 # --- Text safety (_WT_AWK_SAN) [R1-19 review 3][R1-19 review 4] ------------------------------------
 # ConvertTo-WtSan: the bash twin's san(), byte for byte: controls (a tab included), C1, U+2028,
 # U+2029, the bidi controls and the invisible format characters as "?" (a run of two or more
-# variation selectors U+FE00-U+FE0F: each), then the secret shapes as "[redacted]" (lib/wiki-task.sh
-# documents them). Letters match as ASCII only (no culture folds them); lengths are UTF-8 bytes.
-$script:WtSanRe = New-Object Regex '[\u0000-\u001F\u007F-\u009F\u061C\u180E\u200B\u200E\u200F\u2028-\u202E\u2060-\u2064\u2066-\u206F\uFEFF\uFFF9-\uFFFB]|\uDB40[\uDC00-\uDC7F\uDD00-\uDDEF]'
+# variation selectors U+FE00-U+FE0F: each; since R1-19b, the rest of Unicode's Default_Ignorable set
+# too), then the secret shapes as "[redacted]" (lib/wiki-task.sh documents them). Letters match as
+# ASCII only (no culture folds them); lengths are UTF-8 bytes.
+$script:WtSanRe = New-Object Regex '[\u0000-\u001F\u007F-\u009F\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B\u200E\u200F\u2028-\u202E\u2060-\u206F\u3164\uFEFF\uFFA0\uFFF0-\uFFFB]|\uD82F[\uDCA0-\uDCA3]|\uD834[\uDD73-\uDD7A]|[\uDB40-\uDB43][\uDC00-\uDFFF]'
 $script:WtVsRunRe = New-Object Regex '[\uFE00-\uFE0F]{2,}'
 $script:WtSanGate = New-Object Regex '-----begin|://|akia|asia|bearer|eyj|pass|pwd|token|secret|api', ([Text.RegularExpressions.RegexOptions]::IgnoreCase -bor [Text.RegularExpressions.RegexOptions]::CultureInvariant)
 $script:WtUrlRe = New-Object Regex '[A-Za-z]+://[^/:]+:[^@/]+@'
@@ -275,6 +279,7 @@ function Get-WtIdOf([string]$S) {
     return ($t -creplace '[ ~].*\z', '')
 }
 $script:WtStubRe = New-Object Regex '\A- ~~[RDQN][0-9]+~~'
+$script:WtRenRe = New-Object Regex ' \(renumbered from [RDQN][0-9]+ on [0-9-]+\)\z'
 $script:WtAgentRe = New-Object Regex ('\A- [RDQN][0-9]+ ' + $script:WtDot + ' [^ ]+ ' + $script:WtDot + ' agent ' + $script:WtDot + ' ')
 $script:WtAgentStRe = New-Object Regex ('\A- ~~[RDQN][0-9]+ ' + $script:WtDot + ' [^ ]+ ' + $script:WtDot + ' agent ' + $script:WtDot + ' ')
 $script:WtScanCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
@@ -369,9 +374,12 @@ function Set-WtHome([string]$S, [bool]$St, [string]$H) {
         if ($p -lt 0) { return $S }
         $a = $S.Substring(0, $p); $t = $S.Substring($p)
     } else { $a = $S; $t = '' }
+    # a renumbering suffix (task merge, R1-19b) stays last
+    $r = ''; $m = $script:WtRenRe.Match($a)
+    if ($m.Success) { $r = $m.Value; $a = $a.Substring(0, $m.Index) }
     $q = $a.LastIndexOf($script:WtArw, [StringComparison]::Ordinal)
     if (($q -ge 0) -and $script:WtHomeRe.IsMatch($a.Substring($q + 3))) { $a = $a.Substring(0, $q) }
-    return ($a + $script:WtArw + $H + $t)
+    return ($a + $script:WtArw + $H + $r + $t)
 }
 function Get-WtRep($K, [string]$L) {
     # rep(): the cluster's one line: struck when any line is, the user's <by>, the most promoted home
@@ -704,6 +712,8 @@ function Get-WtTierPick($List) {
             foreach ($l in (Get-WikiTextLines $r.Out)) { [void]$mg.Add($l) }
         }
     }
+    # a tip's committer time or a file's mtime ahead of the clock counts as now [R1-19 review 5: R1-19b]
+    $nowE = [long][Math]::Floor(([DateTime]::UtcNow.Ticks - 621355968000000000) / 10000000.0)
     $best = -1; $bt = 0; $bd = ''; $bx = [long]0
     for ($i = 0; $i -lt $List.Count; $i++) {
         $c = $List[$i]; $w = [string]$c.Where
@@ -713,6 +723,7 @@ function Get-WtTierPick($List) {
             if ($base.Contains($w)) { $t = 2 } elseif ($mg.Contains($w)) { $t = 3 } else { $t = 4 }
             $x = [long]0; if ($tm.ContainsKey($w)) { $x = $tm[$w] }
         }
+        if ($x -gt $nowE) { $x = $nowE }
         $dc = [string]::CompareOrdinal($d, $bd)
         if (($best -lt 0) -or ($t -lt $bt) -or (($t -eq $bt) -and (($dc -gt 0) -or (($dc -eq 0) -and ($x -gt $bx))))) { $best = $i; $bt = $t; $bd = $d; $bx = $x }
     }
@@ -1138,6 +1149,7 @@ function Get-WtShowText([string[]]$Lines, [string]$Mode, [string]$Key, [string]$
         if ($tl) { P $tl }
     } elseif ($Mode -ceq 'decisions') {
         Lines $di $noneRel; P ('superseded: ' + $sup.Count)
+        if ($tl) { P $tl }
     } elseif ($Mode -ceq 'handoff') {
         P ('### Task Ground Rules ' + $script:WtDash + ' in force for this task (from ' + $Rel + ')')
         MLines $ri 'None.'

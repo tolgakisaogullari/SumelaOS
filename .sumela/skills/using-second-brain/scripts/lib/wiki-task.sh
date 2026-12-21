@@ -192,7 +192,8 @@
 #       restatement of an agent's rule or decision confirms it ("R<n>: confirmed"); a bare one says
 #       the rule is still unconfirmed and names task confirm (N6). A text that was lifted or
 #       superseded here is refused (exit 3) unless --reinstate; one of a resolved question or a
-#       pruned note is reported (nothing written) and --reinstate asks it again. A rule with a
+#       pruned note is reported (nothing written) and --reinstate asks it again (a text task
+#       compact moved to this checkout's archive/tasks/<key>-<n>.md counts as struck here). A rule with a
 #       loosening word (skip, disable, no test(s), without review, --no-verify; ASCII, any case)
 #       prints the W24 fresh-confirmation reminder [RQ-10]. A write on an ID that appears twice in
 #       the record exits 3 (task merge --repair).
@@ -267,7 +268,7 @@
 #                        --task <key> --copies    (<n>: the task-copy notices' items, the
 #                        read view's both-way rule: 0 when this checkout's copy is shown and
 #                        the other copies only lag behind it)
-#         --rules, --handoff-block, --open-items and the default mode end with one more line when the copy read
+#         --rules, --decisions, --handoff-block, --open-items and the default mode end with one more line when the copy read
 #         is not this checkout's or a difference exists: "(copies: source <TASK_SOURCE's value>;
 #         <TASK_COPIES' value>)", either part left out when it says nothing;
 #         --json adds, before "notes": "source" (this checkout | <where>), "source_outside_line"
@@ -287,16 +288,26 @@
 #       one status; --skip leaves out the first <n> lines. Capped at the record budget; the cut
 #       marker names the --skip that shows the rest. Nothing when there is none.
 #       --legacy-pending is lib/wiki-task-legacy.sh's (R1-19b: wiki_task_legacy_pending).
-#   merge, verify-merge, compact (lib/wiki-task-merge.sh: wiki_task_merge_main <command> <args>)
-#   and import-legacy (lib/wiki-task-legacy.sh: wiki_task_legacy_main <args>) ship in R1-19b;
-#   without those files they exit 3.
+#   merge --task <key> --from <where> | merge --resolve [--task <key>] | merge --repair <key>
+#   verify-merge <rev-range> | <rev>...        compact <key>
+#       lib/wiki-task-merge.sh (wiki_task_merge_main <command> <args>), whose header is their
+#       contract (R1-19b): one merge of two copies of a task, checked by merge_postcheck before
+#       anything is written; --from takes <where> exactly as show --copies prints it.
+#   import-legacy [--scan | --branch <b> ...] lib/wiki-task-legacy.sh (wiki_task_legacy_main
+#       <args>): the proposal, then --apply <set ID>, then --commit (R1-19b).
+#   Without those files they exit 3.
+#   R1-19b's lines in a record: a renumbered entry ends its text (inside a strike) with
+#   " (renumbered from <ID> on <date>)"; readers take it as no part of the text: parse(), the
+#   idempotency of a restatement, home (the new home goes before it) and new --from (not carried).
 #
 # TEXT SAFETY. Entry text is data: one line, valid UTF-8, no control character (C0 or C1), no line
 # or paragraph separator (U+2028, U+2029), no bidi control (U+200E, U+200F, U+061C,
 # U+202A-U+202E, U+2066-U+2069) and no invisible format character (U+180E, U+200B,
 # U+2060-U+2064, U+206A-U+206F, U+FEFF, U+FFF9-U+FFFB, U+E0000-U+E007F, U+E0100-U+E01EF, a run of
-# two or more of U+FE00-U+FE0F) [R1-19 review 4]; U+200C, U+200D, U+00AD and a single variation
-# selector are text,
+# two or more of U+FE00-U+FE0F) [R1-19 review 4], nor the rest of Unicode's Default_Ignorable set
+# (U+034F, U+115F, U+1160, U+17B4, U+17B5, U+180B-U+180F, U+2065, U+3164, U+FFA0, U+FFF0-U+FFF8,
+# U+1BCA0-U+1BCA3, U+1D173-U+1D17A, U+E0000-U+E0FFF) [R1-19 review 5]; U+200C, U+200D, U+00AD and
+# a single variation selector are text,
 # no "~~", not starting like an entry ("R3 · ..."), at most 400 B as a whole entry line (a why or
 # an answer: 300 B; a title: 200 B; a next step: 200 B). Every text-bearing argument (entries,
 # reasons, answers, titles, next steps, --spec, --plan and session paths, --owner, --worktree,
@@ -312,6 +323,10 @@
 # holding a digit or 20 or more long ("use Bearer authentication" is text); a JSON web token
 # (three runs of [A-Za-z0-9_-] joined by ".", the first starting "eyJ") [R1-19 review 3]. The
 # narrowed name=value shape is a documented limit: "secret=xyz" (no digit, under 6 bytes) passes.
+# Accepted by design, so that prose about secrets stays writable (R1-24 documents them for users)
+# [R1-19 review 5]: "secret=xyz", "token: abcdef" (a space after the separator and no digit),
+# "password = correct horse" (spaces around the separator), "api_key=12345" (digits only) and
+# "password=/etc/x" (a path).
 # Output redacts on the same rules, so text a write accepted never reads as "[redacted]".
 # A line taken from another copy (adoption, attach, new --from, --copy) passes the same checks or
 # the write exits 3, naming the copy and the ID (or section and line) [R1-19 review 3]. A refused
@@ -372,7 +387,7 @@ WT_SRC="" WT_SRCT4="" WT_SRCPICK="" WT_SRCDIFF="" WT_DIFFON="" WT_DIFFAT=""
 AD_X="" AD_AW="" AD_AI="" AD_AL="" AD_SW="" AD_SI="" AD_SL="" AD_SO="" AD_SY=""
 WT_MARK="$(printf '\001')"     # marks an argument given after "--": text, never an option
 
-_wt_usage="task takes: new attach rule lift confirm decide supersede home question resolve note prune continue session set show list close (merge verify-merge compact import-legacy: lib/wiki-task-merge.sh, lib/wiki-task-legacy.sh); lib/wiki-task.sh documents them"
+_wt_usage="task takes: new attach rule lift confirm decide supersede home question resolve note prune continue session set show list close merge verify-merge compact import-legacy; lib/wiki-task.sh documents them (merge, verify-merge and compact: lib/wiki-task-merge.sh; import-legacy: lib/wiki-task-legacy.sh)"
 
 # The template, verbatim (docs/second-brain/template/wiki/task.md.template holds the same text).
 _wt_template() {
@@ -444,7 +459,10 @@ function u8fix(s,   o, i, n, c, d, k, j, lo, hi) {
 # U+2029, bidi control (U+200E, U+200F, U+061C, U+202A-U+202E, U+2066-U+2069) and invisible format
 # character (U+180E, U+200B, U+2060-U+2064, U+206A-U+206F, U+FEFF, U+FFF9-U+FFFB, the tags
 # U+E0000-U+E007F, the variation selectors U+E0100-U+E01EF, and each of a run of two or more of
-# U+FE00-U+FE0F: one alone is an emoji's presentation) as "?"; U+200C, U+200D and U+00AD stay. Then
+# U+FE00-U+FE0F: one alone is an emoji's presentation) as "?"; and, since R1-19b, the rest of
+# Unicode's Default_Ignorable set: U+034F, the Hangul fillers U+115F, U+1160, U+3164 and U+FFA0,
+# U+17B4, U+17B5, U+180B-U+180F, U+2065, U+FFF0-U+FFF8, U+1BCA0-U+1BCA3, U+1D173-U+1D17A and
+# U+E0000-U+E0FFF whole [R1-19 review 5]; U+200C, U+200D and U+00AD stay. Then
 # each secret shape redacted as "[redacted]", in this order: a PEM block (from -----BEGIN to the
 # end), a URL's user:password@, an access key id (AKIA or ASIA and 16 [0-9A-Z], upper case, not
 # touching a letter or digit), a bearer token ("Bearer", spaces, 8 or more of [A-Za-z0-9._~+/=-]
@@ -459,7 +477,7 @@ function u8fix(s,   o, i, n, c, d, k, j, lo, hi) {
 # byte for byte (ConvertTo-WtSan).
 _WT_AWK_SAN='
 function sansetup(   i) { SANOK = 1
-  INVRE = "\302[\200-\237]|\330\234|\341\240\216|\342\200[\213\216\217\250-\256]|\342\201[\240-\244\246-\257]|\357\273\277|\357\277[\271-\273]|\363\240[\200\201][\200-\277]|\363\240\204[\200-\277]|\363\240[\205\206][\200-\277]|\363\240\207[\200-\257]"
+  INVRE = "\302[\200-\237]|\315\217|\330\234|\341\205[\237\240]|\341\236[\264\265]|\341\240[\213-\217]|\342\200[\213\216\217\250-\256]|\342\201[\240-\257]|\343\205\244|\357\273\277|\357\276\240|\357\277[\260-\273]|\360\233\262[\240-\243]|\360\235\205[\263-\272]|\363\240[\200-\277][\200-\277]"
   VSRUN = "\357\270[\200-\217]\357\270[\200-\217](\357\270[\200-\217])*"
   SANRE = "[\001-\037\177]|" INVRE
   KEY16 = "^"; for (i = 0; i < 16; i++) KEY16 = KEY16 "[0-9A-Z]"; KEY16 = KEY16 "$" }
@@ -657,10 +675,11 @@ function add(c, s, l,   id, k, j, f) {
 function setby(s, st,   h) {
   if (!match(s, st ? ("^- ~~[RDQN][0-9]+ " DOT " [^ ]+ " DOT " agent " DOT " ") : ("^- [RDQN][0-9]+ " DOT " [^ ]+ " DOT " agent " DOT " "))) return s
   h = substr(s, 1, RLENGTH); sub(/agent \302\267 $/, "user \302\267 ", h); return h substr(s, RLENGTH + 1) }
-function sethome(s, st, h,   p, a, t, q) {
+function sethome(s, st, h,   p, a, t, q, r) {
   if (st) { p = lasttilde(s); if (!p) return s; a = substr(s, 1, p - 1); t = substr(s, p) } else { a = s; t = "" }
+  r = ""; if (match(a, / \(renumbered from [RDQN][0-9]+ on [0-9-]+\)$/)) { r = substr(a, RSTART); a = substr(a, 1, RSTART - 1) }
   q = lastarrow(a); if (q && ishome(substr(a, q + 5))) a = substr(a, 1, q - 1)
-  return a ARW h t }
+  return a ARW h r t }
 function rep(k, l,   s, st) {
   st = ST[k]; s = st ? SL[k] : FL[k]
   if (s ~ /^- ~~[RDQN][0-9]+~~/) return s
@@ -1196,8 +1215,9 @@ _wt_view_place() {
 # that has one (1: a worktree's; 2: a base's; 3: a ref whose tip WT_VIEW_TARGET's history holds,
 # one for-each-ref --merged; 4: any other), within it the newest by the DATE of the derived updated
 # (entries carry a date only, so a Continue Point's full stamp never beats a later entry of that
-# day), then by the file's mtime (a worktree's) or the tip's committer time (a ref's), then the
-# readers' order. Sets WT_PICKED "<n><TAB><tier>". From $RT/v.pick, v.src.
+# day), then by the file's mtime (a worktree's) or the tip's committer time (a ref's), either one
+# ahead of the clock counting as now [R1-19 review 5: R1-19b], then the readers' order. Sets
+# WT_PICKED "<n><TAB><tier>". From $RT/v.pick, v.src.
 _wt_tier_pick() {
   local refs="" r t target="${WT_VIEW_TARGET:-HEAD}" merged="" times="" paths=() f
   while IFS="$WIKI_TAB" read -r t r f; do
@@ -1222,11 +1242,12 @@ _wt_tier_pick() {
         internal_error "git for-each-ref --merged failed (the refs that hold a copy)"
     fi
   fi
-  WT_PICKED="$(WIKI_B="$BASE_REFS" WIKI_M="$merged" WIKI_T="$times" LC_ALL=C awk -F '\t' '
+  WT_PICKED="$(WIKI_B="$BASE_REFS" WIKI_M="$merged" WIKI_T="$times" WIKI_NOWE="$(date -u +%s)" LC_ALL=C awk -F '\t' '
     BEGIN { n = split(ENVIRON["WIKI_B"], a, " "); for (i = 1; i <= n; i++) base[a[i]] = 1
             n = split(ENVIRON["WIKI_M"], a, "\n"); for (i = 1; i <= n; i++) mg[a[i]] = 1
-            n = split(ENVIRON["WIKI_T"], a, "\n"); for (i = 1; i <= n; i++) { split(a[i], b, "\t"); tm[b[1]] = b[2] + 0 } }
-    FILENAME == ARGV[1] { p = index($0, " "); mt[substr($0, p + 1)] = substr($0, 1, p - 1) + 0; next }
+            nowe = ENVIRON["WIKI_NOWE"] + 0
+            n = split(ENVIRON["WIKI_T"], a, "\n"); for (i = 1; i <= n; i++) { split(a[i], b, "\t"); tm[b[1]] = b[2] + 0; if (nowe > 0 && tm[b[1]] > nowe) tm[b[1]] = nowe } }
+    FILENAME == ARGV[1] { p = index($0, " "); mt[substr($0, p + 1)] = substr($0, 1, p - 1) + 0; if (nowe > 0 && mt[substr($0, p + 1)] > nowe) mt[substr($0, p + 1)] = nowe; next }
     FILENAME == ARGV[2] { kind[$1] = $2; w = $0; sub(/^[^\t]*\t[^\t]*\t/, "", w); wh[$1] = w; next }
     $1 == "C" { n = $2; d = $4
       if (kind[n] == "worktree") { t = 1; x = mt[wh[n]] + 0 }
@@ -1846,6 +1867,7 @@ _wt_find_text() {
       by = ""; if (t ~ /^(user|agent) \302\267 /) { by = substr(t, 1, index(t, " ") - 1); sub(/^(user|agent) \302\267 /, "", t) }
       if (s ~ /^- ~~/) { p = 0; for (i = length(t) - 6; i > 0; i--) if (substr(t, i, 7) == "~~ \342\200\224 ") { p = i; break }
                          if (p) t = substr(t, 1, p - 1) }
+      sub(/ \(renumbered from [RDQN][0-9]+ on [0-9-]+\)$/, "", t)
       if (L == "D") { p = 0; for (i = length(t) - 4; i > 0; i--) if (substr(t, i, 5) == " \342\206\222 ") { p = i; break }
                       if (p && substr(t, p + 5) ~ HOMERE) t = substr(t, 1, p - 1) }
       sub(/ \(from [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[a-z0-9-]+ [RDQN][0-9]+\)$/, "", t)
@@ -1859,6 +1881,20 @@ _wt_find_text() {
     sec && $0 ~ ("^- (~~)?" L "[0-9]+ \302\267 ") {
       if (body($0) == x) { id = $0; sub(/^- (~~)?/, "", id); sub(/ .*$/, "", id)
                            print (($0 ~ /^- ~~/) ? "struck" : "in") "\t" id "\t" by "\t" $0; exit } }' < "$1"
+}
+
+# _wt_find_archived <letter> <normalized text>: _wt_find_text over this checkout's archives of the
+# record (<wiki>/archive/tasks/<key>-<n>.md, written by R1-19b's task compact, verbatim and under
+# the same section headings): a struck entry compacted away keeps refusing a bare restatement
+_wt_find_archived() {
+  local f hit
+  for f in "$WIKI_DIR/archive/tasks/$WT_KEY"-*.md; do
+    wiki_regular_file "$f" || continue
+    case "${f##*/}" in "$WT_KEY"-*[!0123456789]*.md) continue ;; esac
+    hit="$(_wt_find_text "$f" "$1" "$2")" || return 1
+    case "$hit" in struck"$WIKI_TAB"*) printf '%s' "$hit"; return 0 ;; esac
+  done
+  return 0
 }
 
 # _wt_find_id <file> <id>: the lines of that entry in its section, "<in|struck><TAB><line>"
@@ -1900,7 +1936,8 @@ _wt_next_id() {  # sets WT_NEXT
 
 # _wt_begin_write: under the key's lock: reads WT_FILE once into $RT/w.raw (the bytes, for the
 # compare-and-swap and the loss guard) and $RT/w.0 (its text, CRs dropped); refuses a link on its
-# path (3), a NUL byte (1, naming the line) and a repeated frontmatter key (3).
+# path (3), a NUL byte (1, naming the line) and a repeated frontmatter key (3), but in a file git
+# left conflicted (WTM_CONFLICTED set: task merge --resolve replaces it whole, from the stages).
 _wt_begin_write() {
   local n
   wiki_rt
@@ -1917,7 +1954,7 @@ _wt_begin_write() {
     ++ln == 1 && $0 == "---" { fm = 1; next } fm && $0 == "---" { exit }
     fm { k = $0; sub(/:.*$/, "", k); if (seen[k]++ == 1) d = d (d == "" ? "" : ", ") k }
     END { print d }' < "$RT/w.raw")"
-  [ -z "$n" ] || refuse "task: the frontmatter of $(wiki_safe "$(_wt_rel "$WT_KEY")") holds $(wiki_safe "$n") more than once; which one counts is unclear, so nothing was written. Keep one of each by hand."
+  [ -z "$n" ] || [ -n "${WTM_CONFLICTED:-}" ] || refuse "task: the frontmatter of $(wiki_safe "$(_wt_rel "$WT_KEY")") holds $(wiki_safe "$n") more than once; which one counts is unclear, so nothing was written. Keep one of each by hand."
   strip_cr "$RT/w.raw" > "$RT/w.0" || internal_error "cannot read $(wiki_safe "$WT_FILE")"
 }
 _wt_step() {  # <transform> <args>...: $RT/w.<n> -> $RT/w.<n+1>
@@ -2102,6 +2139,8 @@ _wt_add_locked() {
   rel="$(_wt_rel "$WT_KEY")"
   _wt_begin_write
   found="$(_wt_find_text "$RT/w.0" "$L" "$text")" || internal_error "reading the record failed"
+  # a text task compact moved to this checkout's archive is still struck (R1-19b)
+  [ -n "$found" ] || found="$(_wt_find_archived "$L" "$text")" || internal_error "reading the record's archive failed"
   if [ -n "$found" ]; then
     st="${found%%"$WIKI_TAB"*}"; id="${found#*"$WIKI_TAB"}"; fby="${id#*"$WIKI_TAB"}"; id="${id%%"$WIKI_TAB"*}"
     old="${fby#*"$WIKI_TAB"}"; fby="${fby%%"$WIKI_TAB"*}"
@@ -2209,7 +2248,12 @@ _wt_confirm_line() {
   _wt_finish
   if [ -n "$from" ]; then echo "$id: adopted from $(wiki_safe "$from") and confirmed in $(_wt_rel "$WT_KEY")"; else echo "$id: confirmed"; fi
   _wt_report
-  [ -n "$from" ] || _wt_state_notice "$id"
+  [ -n "$from" ] && return 0
+  _wt_state_notice "$id"
+  # another copy lifted it: a confirmation of a loosening rule needs the user's fresh word (W24)
+  # [R1-19 review 5: R1-19b]
+  [ -n "$AD_SI" ] && _wt_w24 "$id" "$new"
+  return 0
 }
 
 _wt_cmd_strike() {  # <letter> <command> <verb>: lift, supersede, resolve, prune
@@ -2341,11 +2385,12 @@ _wt_inplace_locked() {
   if [ "$cmd" = confirm ]; then _wt_confirm_line "$id" "$old"; return 0; fi
   from="$(_wt_adopted_from "$id")"
   # the home is the text after the last " → " only when that text is a home; else it is appended
-  new="$(WIKI_L="$old" WIKI_H="$home" LC_ALL=C awk 'BEGIN { s = ENVIRON["WIKI_L"]; a = " \342\206\222 "; p = 0
+  new="$(WIKI_L="$old" WIKI_H="$home" LC_ALL=C awk 'BEGIN { s = ENVIRON["WIKI_L"]; a = " \342\206\222 "; p = 0; r = ""
     re = "^(task|session|AD-[0-9]+|AD candidate \\(deferred\\)|AD declined \\([0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\\)|wiki candidate \\(deferred\\)|IMP-[A-Za-z0-9._-]+)$"
+    if (match(s, / \(renumbered from [RDQN][0-9]+ on [0-9-]+\)$/)) { r = substr(s, RSTART); s = substr(s, 1, RSTART - 1) }
     for (i = length(s) - 4; i > 0; i--) if (substr(s, i, 5) == a) { p = i; break }
     if (p && substr(s, p + 5) ~ re) s = substr(s, 1, p - 1)
-    printf "%s", s a ENVIRON["WIKI_H"] }')"
+    printf "%s", s a ENVIRON["WIKI_H"] r }')"
   if [ "$new" = "$old" ]; then
     if [ -n "$from" ]; then
       _wt_prelude yes; _wt_check "$old"; _wt_finish
@@ -2762,6 +2807,7 @@ _wt_carry() {
       id = $0; sub(/^- /, "", id); sub(/ .*$/, "", id)
       if (index(x, " " id " ")) { skipped = skipped " " id; next }
       n[s]++; rest = substr($0, length("- " id) + 1); bl = " (from " key " " id ")"
+      sub(/ \(renumbered from [RDQN][0-9]+ on [0-9-]+\)$/, "", rest)
       if (s == "D") { p = 0; for (i = length(rest) - 4; i > 0; i--) if (substr(rest, i, 5) == arw) { p = i; break }
                       if (p && substr(rest, p + 5) ~ re) rest = substr(rest, 1, p - 1) bl substr(rest, p); else rest = rest bl }
       else rest = rest bl
@@ -2997,7 +3043,7 @@ END {
     if (nrs - nrr > 0) print "+" (nrs - nrr) " lifted earlier (read " rel ")"
     if (tl != "") print tl
     exit }
-  if (mode == "decisions") { lines(di, ndi, nonerel); print "superseded: " nsup + 0; exit }
+  if (mode == "decisions") { lines(di, ndi, nonerel); print "superseded: " nsup + 0; if (tl != "") print tl; exit }
   if (mode == "handoff") { print "### Task Ground Rules \342\200\224 in force for this task (from " rel ")"; mlines(ri, nri, "None."); for (i = 1; i <= nrr; i++) print rr[i]
     if (tl != "") print tl
     exit }
