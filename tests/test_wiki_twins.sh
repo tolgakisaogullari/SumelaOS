@@ -7,6 +7,7 @@
 #   t_twins_read_only_subcommands   eol --check; bases --show and --detect; catalog index, specs,
 #                                   plans, summaries, reviews and tasks with and without --match,
 #                                   --since and --before; search with --deep, --type and --limit;
+#                                   lint with each mode (R1-22; every check: test_wiki_lint.ps1);
 #                                   entry --list (--grep, --open), <ID>, --next-id; task list
 #                                   (--mine) and task show with each flag, on records the bash twin
 #                                   wrote; team show, --all, --mine and --section (R1-20) with a
@@ -234,6 +235,27 @@ if [ -f "$TOOL_DIR/lib/wiki-task.sh" ]; then
   twin "$F" task show --task 2026-01-07-export-queue --json
   twin "$F" task show --task no-such-key
   twin "$WORK/fx/wt-beta" task list
+fi
+
+# lint: every mode (R1-22), over the legacy wiki, the review's page shapes and the record above, with
+# uncommitted work in the checkouts, and over the install with WIKI_PATH and SUMELA_SUMMARIES_DIR.
+if [ -f "$TOOL_DIR/lib/wiki-lint.sh" ]; then
+  for d in "$F" "$WORK/fx/wt-beta" "$WORK/fx/wt-gamma"; do
+    for fl in "" --summary "--changed --all" "--branch --all" --staged; do
+      # shellcheck disable=SC2086
+      twin "$d" lint $fl
+    done
+  done
+  twin "$F" lint --merges HEAD
+  twin "$F" lint --file _INDEX.md
+  twin "$F" lint --strict --new-only
+  twin "$F" lint --bogus
+  twin "$NG" lint
+  twin "$NG" lint --staged
+  export WIKI_PATH=kb SUMELA_SUMMARIES_DIR=notes/summaries
+  twin "$A" lint
+  twin "$A" lint --summary
+  unset WIKI_PATH SUMELA_SUMMARIES_DIR
 fi
 
 # team: show (R1-20), after a focus line the bash twin writes on a task branch and one it keeps
