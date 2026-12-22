@@ -11,7 +11,10 @@
 #         <dir>/main        the install, checked out on main: .sumela/VERSION, the legacy wiki of
 #                           tests/lib/wiki-fixture.sh, WSF_RECORDS task records in
 #                           wiki/_tasks/, WSF_SUMMARIES session summaries in all (the legacy
-#                           wiki's one included), 12 focus files in wiki/_team/
+#                           wiki's one included), 12 focus files, one per developer, in
+#                           wiki/_team/dev-NN/<slug>.md (lib/wiki-team.sh's format and slug), each
+#                           for that developer's branch feature/open-NNN and stamped NN days
+#                           before the build, so the team view shows them
 #         <dir>/wt-NN       WSF_WORKTREES linked worktrees, each on its own unmerged branch
 #       History and refs (commit dates relative to the time of the build, so a date cut such as
 #       "the last 90 days" always selects the same refs):
@@ -35,6 +38,18 @@
 
 # shellcheck source=wiki-fixture.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/wiki-fixture.sh"
+
+# wsf_focus <install> <dev-key> <branch> <line> <epoch>: the focus file `team focus` would write on
+# <branch> (lib/wiki-team.sh: THE FOCUS FILE; the slug is the folded name cut at 40 characters, "-",
+# and 8 hex digits of sha256("sumela-branch:" + the name))
+wsf_focus() {
+  local dir="$1/docs/second-brain/wiki/_team/$2" slug h stamp
+  slug="$(printf '%s' "$3" | LC_ALL=C tr 'A-Z' 'a-z' | LC_ALL=C sed -e 's/[^a-z0-9][^a-z0-9]*/-/g' -e 's/^-*//' | cut -c1-40 | sed -e 's/-*$//')"
+  h="$(printf 'sumela-branch:%s' "$3" | { if command -v sha256sum > /dev/null 2>&1; then sha256sum; else shasum -a 256; fi; } | cut -c1-8)"
+  stamp="$(date -u -d "@$5" +%Y-%m-%dT%H:%M:%SZ 2> /dev/null || date -u -r "$5" +%Y-%m-%dT%H:%M:%SZ)"
+  [ -n "$slug" ] && [ ${#h} -eq 8 ] && [ -n "$stamp" ] && mkdir -p "$dir" &&
+    printf -- '---\ntype: team-member\ndeveloper_key: %s\nbranch: %s\n---\n\n## Focus\n- %s\nupdated: %s\n' "$2" "$3" "$4" "$stamp" > "$dir/$slug-$h.md"
+}
 
 wsf_build() {  # <dir>
   local d="$1" m now t0 merged refs_fixed start w
@@ -82,10 +97,6 @@ wsf_build() {  # <dir>
         f = sprintf("%s/session-summaries/2026-%02d-%02d-session-%03d.md", w, 1 + (i % 12), 1 + (i % 28), i)
         printf "---\ntype: session-summary\nbranch: feature/open-%03d\ntask: %s\n---\n\n# Session summary %03d\n\n## Task Ground Rules\n\n- R1: keep the change small (session %03d).\n- R2: tests first.\n\n## Decisions\n\n- D1: generic decision %03d.\n", (i % 120) + 1, key(i), i, i, i > f; close(f)
       }
-      for (i = 1; i <= 12; i++) {
-        f = sprintf("%s/_team/dev-%02d.md", w, i)
-        printf "---\ntype: team-member\ndev_key: dev-%02d\n---\n\n## Focus\n\n- task-%03d: in progress\n", i, i, i > f; close(f)
-      }
     }
     function key(i) { return sprintf("2026-%02d-%02d-task-%03d", 1 + (i % 12), 1 + (i % 28), i) }
     function record(i, extra,   s) {
@@ -95,6 +106,13 @@ wsf_build() {  # <dir>
       s = s "## Open Questions\n\n## Agent Notes\n\n## Continue Point\n\n## Sessions\n\n## Close-out\n"
       return s
     }' || { echo "wsf_build: writing the records failed" >&2; return 1; }
+  # one focus file per developer, for a branch of theirs (the open branch u is dev 1 + u % 12)
+  w=1
+  while [ "$w" -le 12 ]; do
+    wsf_focus "$m" "$(printf 'dev-%02d' $((1 + w % 12)))" "$(printf 'feature/open-%03d' "$w")" "task $w: in progress" $((now - w * 86400)) ||
+      { echo "wsf_build: writing the focus files failed" >&2; return 1; }
+    w=$((w + 1))
+  done
   {
     git -C "$m" add -A &&
       GIT_AUTHOR_NAME="Dev 01" GIT_AUTHOR_EMAIL="dev-01@example.com" GIT_AUTHOR_DATE="@$t0 +0000" \
