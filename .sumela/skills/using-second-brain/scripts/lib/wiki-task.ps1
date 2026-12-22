@@ -813,6 +813,7 @@ function Get-WtMe {
 }
 
 $script:WtScanFew = $false       # the digest (R1-21): _wt_scan_here's WT_SCAN_FEW
+$script:WtScanNames = $null      # ...and the file names its filter kept, when the caller has them (a set)
 function Get-WtHereRows([string]$Cur, [string]$Me) {
     # _wt_scan_here: one row per record file in this checkout's _tasks/ (Label: tracked|untracked:<key>)
     $rows = New-Object System.Collections.Generic.List[object]
@@ -829,8 +830,9 @@ function Get-WtHereRows([string]$Cur, [string]$Me) {
         if (-not $fi.Name.EndsWith('.md', $script:WikiOrd)) { continue }
         $n = $fi.Name.Substring(0, $fi.Name.Length - 3)
         if (-not (Test-WtKey $n)) { continue }
+        if ($script:WtScanFew -and ($null -ne $script:WtScanNames) -and -not $script:WtScanNames.Contains($fi.Name)) { continue }
         $data = [IO.File]::ReadAllBytes($fi.FullName)
-        if ($script:WtScanFew) {
+        if ($script:WtScanFew -and ($null -eq $script:WtScanNames)) {
             $txt = $script:WikiUtf8.GetString($data)
             if (-not (($Cur -and ($txt.IndexOf('### ' + $Cur, [StringComparison]::Ordinal) -ge 0)) -or ($Me -and ($txt.IndexOf($Me, [StringComparison]::Ordinal) -ge 0)))) { continue }
         }

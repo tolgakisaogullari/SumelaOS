@@ -643,7 +643,9 @@ function Get-WtmLocalRows([string]$Me, [string[]]$Known, [string[]]$Worktrees) {
         # stat cache; misses are read for the key and hashed after it; the cache is written only
         # when a file was new, changed or gone (lib/wiki-team.sh: _wtm_local_rows)
         $sc = $null; $fl = $null; $wr = 0L; $nc = 0
-        $C = New-WtmMap
+        # keyed by "<path><TAB><size><TAB><mtime>", each holding "<blob><TAB><holds the key>": a hit is
+        # one lookup, and its row needs no parts until a cache is written
+        $C = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
         if (Test-WtmCacheDir) { $sc = [IO.Path]::Combine($script:WtmGitPath, 'team-stat.tsv') }
         if ($sc -and (Test-WikiRegularFile $sc)) {
             $ls = Read-WikiLines $sc
@@ -651,10 +653,11 @@ function Get-WtmLocalRows([string]$Me, [string[]]$Known, [string[]]$Worktrees) {
                 $h = $ls[0].Split([char]9)
                 if (($h.Length -eq 5) -and ($h[0] -ceq 'sumela-wiki team stat') -and ($h[1] -ceq '2') -and ($h[2] -ceq $Me) -and (($h[3] -ceq 'gnu') -or ($h[3] -ceq 'bsd') -or ($h[3] -ceq '-')) -and $script:WtmDigitsRe.IsMatch($h[4])) {
                     $fl = $h[3]; $wr = [long]$h[4]
-                    $dre = $script:WtmDigitsRe; $bre = $script:WtmBlobRe
+                    $rre = New-Object Regex '\A[^\t]*\t[0-9]+\t[0-9]+\t(-|[0-9a-f]{40}|[0-9a-f]{64})\t[01]\z'
                     for ($i = 1; $i -lt $ls.Count; $i++) {
-                        $a = $ls[$i].Split([char]9)
-                        if (($a.Length -eq 5) -and $dre.IsMatch($a[1]) -and $dre.IsMatch($a[2]) -and (($a[3] -ceq '-') -or $bre.IsMatch($a[3])) -and (($a[4] -ceq '0') -or ($a[4] -ceq '1'))) { $C[$a[0]] = $a; $nc++ }
+                        $a = $ls[$i]
+                        if (-not $rre.IsMatch($a)) { continue }
+                        $q = $a.LastIndexOf([char]9, $a.Length - 3); $C[$a.Substring(0, $q)] = $a.Substring($q + 1); $nc++
                     }
                 }
             }
@@ -676,14 +679,15 @@ function Get-WtmLocalRows([string]$Me, [string[]]$Known, [string[]]$Worktrees) {
                 $s = [long]$fi.Length
                 if ($s -gt $script:WtmMaxBlob) { $script:WtmOversize.Add('O' + $script:WtmTab + 'wt' + $script:WtmTab + $dw + $script:WtmTab + $p.Substring($dw.Length + 1) + $script:WtmTab + [string]$s); continue }
                 $m = [long][Math]::Floor(($fi.LastWriteTimeUtc - $ep).TotalSeconds)
-                $c0 = $null
-                if ($C.TryGetValue($p, [ref]$c0) -and ($c0[1] -ceq [string]$s) -and ($c0[2] -ceq [string]$m) -and ($m -lt ($wr - 1))) { $ent.Add(@($p, $dw, $k, $s, $m, $c0[3], $c0[4])) }
+                $c0 = $null; $ck = $p + "`t" + $s + "`t" + $m
+                if ($C.TryGetValue($ck, [ref]$c0) -and ($m -lt ($wr - 1))) { if ($c0.EndsWith('0', $script:WikiOrd)) { $ent.Add($ck + "`t" + $c0) } else { $ent.Add(@($p, $dw, $k, $s, $m, $c0.Substring(0, $c0.Length - 2), '1')) } }
                 else { $miss++; if ($k -ceq 'F') { $ent.Add(@($p, $dw, $k, $s, $m, '?', '1')) } else { $ent.Add(@($p, $dw, $k, $s, $m, '?', '?')) } }
             }
         }
         if ($miss -gt 0) {
             $hin = New-Object System.Collections.Generic.List[object]
             foreach ($e in $ent) {
+                if ($e -is [string]) { continue }          # a hit that does not hold the key: its row as cached
                 if ($e[6] -ceq '?') {
                     $e[6] = '0'
                     if ($e[3] -gt 0) {
@@ -703,13 +707,13 @@ function Get-WtmLocalRows([string]$Me, [string[]]$Known, [string[]]$Worktrees) {
         if ($sc -and (($miss -gt 0) -or ($ent.Count -ne $nc))) {
             $sb = New-Object System.Text.StringBuilder
             [void]$sb.Append('sumela-wiki team stat').Append($script:WtmTab).Append('2').Append($script:WtmTab).Append($Me).Append($script:WtmTab).Append($fl).Append($script:WtmTab).Append([string]$script:WtmEpoch).Append([char]10)
-            foreach ($e in $ent) { [void]$sb.Append($e[0]).Append($script:WtmTab).Append([string]$e[3]).Append($script:WtmTab).Append([string]$e[4]).Append($script:WtmTab).Append($e[5]).Append($script:WtmTab).Append($e[6]).Append([char]10) }
+            foreach ($e in $ent) { if ($e -is [string]) { [void]$sb.Append($e).Append([char]10); continue }; [void]$sb.Append($e[0]).Append($script:WtmTab).Append([string]$e[3]).Append($script:WtmTab).Append([string]$e[4]).Append($script:WtmTab).Append($e[5]).Append($script:WtmTab).Append($e[6]).Append([char]10) }
             Write-WtmCacheFile $sc $sb.ToString()
         }
         $seen = New-WtmSet
         foreach ($r in $Known) { $f = $r.Split([char]9); if (($f[0] -ceq 'T') -or ($f[0] -ceq 'F')) { [void]$seen.Add($f[0] + [char]28 + $f[3] + [char]28 + $f[4]) } }
         foreach ($e in $ent) {
-            if ($e[6] -cne '1') { continue }
+            if (($e -is [string]) -or ($e[6] -cne '1')) { continue }
             $nm = $e[0].Substring(0, $e[0].Length - 3)
             if ($e[2] -ceq 'T') { $nm = $nm.Substring($nm.LastIndexOf([char]'/') + 1) } else { $nm = $nm.Substring($nm.LastIndexOf('/_team/', $script:WikiOrd) + 7) }
             $loc = '0'; if ([string]::Equals($e[1], $script:WikiTop, $script:WikiOrd)) { $loc = '1' }
