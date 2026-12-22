@@ -245,7 +245,11 @@
 # Off (unset or "off"): nothing. Another value: a notice.
 # The remote: branch.<b>.pushRemote, remote.pushDefault, branch.<b>.remote, the first base's
 # remote, origin, the only remote; none: a notice. Nothing when refs/remotes/<remote>/<b> already
-# is the branch's tip.
+# is the branch's tip. The command is printed only when it runs as it reads: the remote is one git
+# remote lists (else a notice names the setting), neither name starts with "-", and the branch,
+# the remote and the worktree path pass textbad() (no control, bidi, separator or invisible
+# character); otherwise the explanation prints without a command and asks the user to check and
+# push by hand.
 #
 # Exit: 0 done (also nothing to do, said on stdout); 1 internal error (a git call failed, a write
 # that did not land); 2 usage; 3 refused, nothing changed.
@@ -979,7 +983,7 @@ _wtm_cmd_focus() {
 # wiki_team_push_offer <worktree> <branch> <key>: EARLY VISIBILITY (header). 0 always (a git failure
 # exits 1).
 wiki_team_push_offer() {
-  local wt="$1" br="$2" key="$3" v rc remote="" r tip rtip
+  local wt="$1" br="$2" key="$3" v rc remote="" src="" r tip rtip why="" bad
   v="$(wiki_git config --get sumela.pushOnAttach)"; rc=$?
   [ "$rc" -le 1 ] || internal_error "git config failed (exit $rc) reading sumela.pushOnAttach"
   case "$v" in
@@ -991,7 +995,7 @@ wiki_team_push_offer() {
   for v in "branch.$br.pushRemote" remote.pushDefault "branch.$br.remote"; do
     r="$(wiki_git config --get "$v")"; rc=$?
     [ "$rc" -le 1 ] || internal_error "git config failed (exit $rc) reading a remote setting"
-    if [ -n "$r" ] && [ "$r" != . ]; then remote="$r"; break; fi
+    if [ -n "$r" ] && [ "$r" != . ]; then remote="$r"; src="$v"; break; fi
   done
   if [ -z "$remote" ] && [ -n "$FIRST_BASE" ]; then
     while IFS= read -r r; do
@@ -1000,15 +1004,40 @@ wiki_team_push_offer() {
     done <<EOF
 $WIKI_REMOTES
 EOF
+    [ -z "$remote" ] || src="the first base's remote"
   fi
   if [ -z "$remote" ]; then
-    case "$WIKI_NL$WIKI_REMOTES" in *"${WIKI_NL}origin$WIKI_NL"*) remote=origin ;; esac
+    case "$WIKI_NL$WIKI_REMOTES" in *"${WIKI_NL}origin$WIKI_NL"*) remote=origin; src=origin ;; esac
   fi
-  if [ -z "$remote" ] && [ "$(printf '%s' "$WIKI_REMOTES" | LC_ALL=C grep -c .)" = 1 ]; then remote="${WIKI_REMOTES%"$WIKI_NL"}"; fi
+  if [ -z "$remote" ] && [ "$(printf '%s' "$WIKI_REMOTES" | LC_ALL=C grep -c .)" = 1 ]; then remote="${WIKI_REMOTES%"$WIKI_NL"}"; src="the only remote"; fi
   if [ -z "$remote" ]; then wiki_notice team-push "sumela.pushOnAttach is offer, but this clone has no remote to push $(_wtm_say 80 "$br") to: nothing is offered"; return 0; fi
   tip="$(wiki_git rev-parse -q --verify "refs/heads/$br^{commit}")" || return 0
-  rtip="$(wiki_git rev-parse -q --verify "refs/remotes/$remote/$br^{commit}")" || rtip=""
+  case "$WIKI_NL$WIKI_REMOTES$WIKI_NL" in *"$WIKI_NL$remote$WIKI_NL"*) rtip="$(wiki_git rev-parse -q --verify "refs/remotes/$remote/$br^{commit}")" || rtip="" ;; *) rtip="" ;; esac
   [ "$tip" = "$rtip" ] && return 0
+  # the command a user approves must be exactly what runs: only a remote git remote lists, never a
+  # name that reads as an option, never text that prints otherwise than it runs (textbad())
+  case "$WIKI_NL$WIKI_REMOTES$WIKI_NL" in
+    *"$WIKI_NL$remote$WIKI_NL"*) ;;
+    *) why="$(_wtm_say 200 "$src") names a remote this clone does not list (git remote)"
+       wiki_notice team-push "sumela.pushOnAttach: $(_wtm_say 200 "$src") is '$(_wtm_say 80 "$remote")', which is no remote this clone lists (git remote): no push command is offered" ;;
+  esac
+  if [ -z "$why" ]; then
+    case "$remote" in -*) why="the remote's name starts with '-'" ;; esac
+    case "$br" in -*) why="the branch's name starts with '-'" ;; esac
+  fi
+  if [ -z "$why" ]; then
+    bad="$(_wtm_textbad "$br")"; [ -z "$bad" ] || why="the branch's name holds $bad"
+  fi
+  if [ -z "$why" ]; then
+    bad="$(_wtm_textbad "$remote")"; [ -z "$bad" ] || why="the remote's name holds $bad"
+  fi
+  if [ -z "$why" ]; then
+    bad="$(_wtm_textbad "$wt")"; [ -z "$bad" ] || why="the worktree's path holds $bad"
+  fi
+  if [ -n "$why" ]; then
+    echo "pushOnAttach: teammates see $key in the team view only once $(_wtm_say 80 "$br") is pushed. Nothing was pushed: nothing has left this machine. No command is offered: $why; ask the user to check it and push the branch by hand."
+    return 0
+  fi
   echo "pushOnAttach: teammates see $key in the team view only once $(_wtm_say 80 "$br") is pushed to $(_wtm_say 80 "$remote"). Nothing was pushed: nothing has left this machine. Ask the user; on a yes, run:"
   if [ -n "$rtip" ]; then
     echo "  git -C $(_wt_q "$wt") push $(_wt_q "$remote") $(_wt_q "$br")"

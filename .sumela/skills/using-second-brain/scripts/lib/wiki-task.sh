@@ -3022,8 +3022,11 @@ _wt_cmd_attach() {
   # last, an offer to push the branch and the exact command; nothing is pushed (the tool never
   # touches the network: the agent asks the user, then runs it). Sourcing lib/wiki-team.sh leaves
   # this file's state as it is (it sources this file only when wiki_task_main is not defined).
+  # It runs in a subshell: nothing it does (an internal error included) can change attach's exit
+  # code or what attach printed; a failure is one line on stderr.
   if [ -f "$WIKI_TOOL_DIR/lib/wiki-team.sh" ]; then
-    . "$WIKI_TOOL_DIR/lib/wiki-team.sh" && wiki_team_push_offer "$tdir" "$tbr" "$key"
+    ( . "$WIKI_TOOL_DIR/lib/wiki-team.sh" && wiki_team_push_offer "$tdir" "$tbr" "$key" ) ||
+      wiki_err "task attach: the push offer (sumela.pushOnAttach) failed (above); $key is attached all the same"
   fi
   return 0
 }
