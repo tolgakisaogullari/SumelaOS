@@ -722,6 +722,11 @@ function Get-WlHow {
     if ($script:WikiTop -and (Test-WlEq (Get-WikiLookupSlash $script:WikiToolRoot).TrimEnd('/') (Get-WikiLookupSlash $script:WikiRoot).TrimEnd('/'))) { $t = $script:WikiPrefix + '.sumela/skills/using-second-brain/scripts/sumela-wiki.sh' }
     $t = ConvertTo-WtSan $t
     if (-not ($t -cmatch '\A[A-Za-z0-9_./:@%+=,-]+\z')) { $t = "'" + $t.Replace("'", "'\''") + "'" }
+    if ($script:WikiTop -and $script:WikiPrefix) {
+        $c = ConvertTo-WtSan $script:WikiPrefix.TrimEnd('/')
+        if (-not ($c -cmatch '\A[A-Za-z0-9_./:@%+=,-]+\z')) { $c = "'" + $c.Replace("'", "'\''") + "'" }
+        $t += ' -C ' + $c
+    }
     return ('run the commands above from the top of the work tree; task, team, entry, catalog, search and lint are: bash ' + $t + ' <command>')
 }
 function Get-WlRowKey($R) {

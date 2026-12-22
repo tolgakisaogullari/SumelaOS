@@ -139,12 +139,14 @@
 #                    - a negation (never, not, no, cannot, don't, mustn't, shouldn't, won't, can't,
 #                      nobody, avoid, forbidden, prohibited) stands right before the word, with
 #                      nothing between them but be, been, ever, to, just or simply: "never skip",
-#                      "must not be disabled";
-#                    - "without review", "without test" or "--no-verify" follows a negation anywhere in
-#                      its clause that holds no if, when or unless before it: "never merge ...
-#                      without review", "never use --no-verify";
-#                    - "no test(s)" is followed by may, must, can or should ("no test may hit the
-#                      network"), and what comes after "no tests may be ..." in that clause
+#                      "must not be disabled"; before --no-verify also the words of its command:
+#                      "never commit with --no-verify", "do not push to main with --no-verify";
+#                    - "without review" or "without test" follows a negation anywhere in its clause
+#                      that holds no if, when or unless before it and no such word, nor but, so, just,
+#                      simply or instead, after it: "never merge ... without review";
+#                    - "no test(s) may|must|can|should" goes on to forbid harm to the tests (be
+#                      deleted, skipped, disabled, weakened, ...) or their reaching out (hit, call,
+#                      touch, ...). "No tests should be written for this" warns.
 #                    A clause ends at . ; : , ( ) and an em dash
 #   W25 W            a zombie: a record still active on the first base, not updated for 7 days, whose
 #                    branches are all gone or merged, the last landing over 7 days ago [RT-05]; one
@@ -742,19 +744,24 @@ function afterrew(l, key,   ls) { ls = letters(l)
     "Only if the user changed it: strike the old one (" strikes(l, key) ") and record the user'"'"'s own words as a new entry (" (ls == "R" ? "task rule" : ls == "D" ? "task decide, before the supersede" : ls == "Q" ? "task question" : "task rule, decide, question or note") " --task " key " \"<their words>\")") }
 # negated(t, p, w): whether a negation takes back the loosening word w at position p of the
 # lowercased rule t (THE CHECKS, W24)
-function negated(t, p, w,   u, n, a, i, k, wide) { u = substr(t, 1, p - 1); gsub(/\342\200\231/, "\047", u); sub(/^.*[.;:,()]/, "", u); sub(/^.*\342\200\224/, "", u)
-  if (match(u, /(^|[^a-z])no tests? (may|must|can|should) (ever |never |not )?be /)) return 1
-  n = split(u, a, /[ \t]+/); wide = (w ~ /^without / || w == "--no-verify")
+function negated(t, p, w,   u, n, a, i, k, wide) { u = substr(t, 1, p - 1)
+  # "no tests may be deleted, disabled or skipped": the word is what no test may be
+  if (u ~ /(^|[^a-z])no tests? (may|must|can|should) (ever )?be ([a-z]+(,|,? (or|nor|and)) )*$/) return 1
+  gsub(/\342\200\231/, "\047", u); sub(/^.*[.;:,()]/, "", u); sub(/^.*\342\200\224/, "", u)
+  n = split(u, a, /[ \t]+/); wide = (w ~ /^without /)
   for (i = n; i >= 1; i--) { k = a[i]; gsub(/^[^a-z]+|[^a-z]+$/, "", k); if (k == "") continue
     if (k ~ /^(never|not|no|cannot|don\047t|dont|mustn\047t|can\047t|shouldn\047t|won\047t|nobody|avoid|forbidden|prohibited)$/) {
       # an if before it: the negation belongs to the condition ("if CI is not green merge without review")
-      if (wide) for (i--; i >= 1; i--) if (a[i] ~ /^(if|when|unless)$/) return 0
+      if (wide || w == "--no-verify") for (i--; i >= 1; i--) if (a[i] ~ /^(if|when|unless)$/) return 0
       return 1 }
-    if (wide ? k ~ /^(if|when|unless)$/ : k !~ /^(be|been|ever|to|just|simply)$/) return 0 }
+    if (wide) { if (k ~ /^(if|when|unless|but|so|just|simply|instead)$/) return 0 }
+    else if (k !~ /^(be|been|ever|to|just|simply)$/ && !(w == "--no-verify" && k ~ /^(use|uses|using|commit|commits|committing|push|pushes|pushing|merge|merges|merging|pass|run|git|with|via|the|a|any|flag|on|to|from|main|master|and|or)$/)) return 0 }
   return 0 }
+# protects(s): s, from "no test" on, forbids harming the tests, or a test from reaching out
+function protects(s) { return s ~ /^no tests? (may|must|can|should) (ever )?(be (deleted|removed|dropped|skipped|disabled|weakened|muted|silenced|ignored|commented|marked)|(hit|touch|call|reach|access|depend|rely|sleep))[^a-z]/ }
 function loosein(txt,   t, i, p) { t = " " tolower(txt) " "
   for (i = 1; i <= NLW; i++) { p = 1; while ((p = loose_find(t, LW[i], p)) > 0) {
-      if (!(LW[i] == "no test" && substr(t, p) ~ /^no tests? (may|must|can|should)[^a-z]/) && !negated(t, p, LW[i])) return LW[i]
+      if (!(LW[i] == "no test" && protects(substr(t, p))) && !negated(t, p, LW[i])) return LW[i]
       p++ } }
   return "" }
 # over(z): how many 2,000 B steps a record of z bytes is over its budget (1: just over)
@@ -766,7 +773,8 @@ function dorec(i,   o, n, p, q, j, m, id, lost, rew, strk, by, arc, dup, key, cn
     # deleted: a record of the same task added beside it is its new name
     for (j = 1; j <= NR_; j++) if (KN[j] == "rec" && ST[j] == "A" && !(j in TAKEN)) { if (!(j in LOADED)) { LOADED[j] = 1; loadrec("t" j, "n", NW[j]) }; if (RC["t" j] != "" && RC["t" j] == RC[o]) { TAKEN[j] = 1; n = "t" j; path = P[j]; key = path; sub(/^.*\//, "", key); sub(/\.md$/, "", key); break } }
     if (n == "n" i) { cnt = 0; for (q = 1; q <= EN[o]; q++) if (!((o, q) in EDEAD)) cnt++
-      row(10, "W", "W22", "-", path, 0, "the record is deleted, " plural(cnt, "entry", "entries") " with it", "git restore --source=" FROMC " --staged --worktree -- " shq(path) "; a finished task is closed (task close " key "), never deleted") } }
+      z = ((getline c < (ENVIRON["WL_TOP"] "/" path)) >= 0); close(ENVIRON["WL_TOP"] "/" path)   # git rm --cached: the file stands, maybe with edits
+      row(10, "W", "W22", "-", path, 0, "the record is deleted, " plural(cnt, "entry", "entries") " with it", "git restore --source=" FROMC " --staged" (z ? "" : " --worktree") " -- " shq(path) "; a finished task is closed" (owned(RO[o]) ? " (task close " key ")" : " by its owner") ", never deleted") } }
   # W20: whose record; a change of owner_key is the handover itself
   x = (OF[i] == "") ? RO[n] : RO[o]
   own = owned(x)
@@ -1132,7 +1140,9 @@ _wl_print() {
 _wl_how() {
   local t="$WIKI_TOOL_DIR/sumela-wiki.sh"
   if [ -n "$WIKI_TOP" ] && [ "$WIKI_TOOL_ROOT" = "$WIKI_ROOT" ]; then t="$WIKI_PREFIX.sumela/skills/using-second-brain/scripts/sumela-wiki.sh"; fi
-  printf 'run the commands above from the top of the work tree; task, team, entry, catalog, search and lint are: bash %s <command>' "$(_wt_q "$(_wt_san_str "$t")")"
+  # the tool finds its install from the working directory: below the top, it has to be told
+  printf 'run the commands above from the top of the work tree; task, team, entry, catalog, search and lint are: bash %s%s <command>' "$(_wt_q "$(_wt_san_str "$t")")" \
+    "$( [ -n "$WIKI_TOP" ] && [ -n "$WIKI_PREFIX" ] && printf ' -C %s' "$(_wt_q "$(_wt_san_str "${WIKI_PREFIX%/}")")")"
 }
 
 # _wl_summary: THE SUMMARY (header), then the codes with their counts, by number, "-" when none, then
