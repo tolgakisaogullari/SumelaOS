@@ -12,6 +12,7 @@
 #                                   (--mine) and task show with each flag, on records the bash twin
 #                                   wrote; team show, --all, --mine and --section (R1-20) with a
 #                                   focus line written and one pending, with and without a dev key;
+#                                   digest with each flag (R1-21);
 #                                   the usage errors and refusals of each. From the main
 #                                   checkout, two linked worktrees, an install with WIKI_PATH and
 #                                   SUMELA_SUMMARIES_DIR set, a directory outside git, and the
@@ -279,6 +280,21 @@ if [ -f "$TOOL_DIR/lib/wiki-team.sh" ]; then
   twin "$F" team show
   twin "$F" team show --mine
   git -C "$F" config sumela.devKey dev-one
+fi
+
+# digest (R1-21): every variant, on the records, focus lines and pages above. The first run of a clone
+# shows its one-time notices and remembers them, so one run comes first; tests/test_wiki_digest.ps1
+# compares the notices themselves.
+if [ -f "$TOOL_DIR/lib/wiki-digest.sh" ]; then
+  for d in "$F" "$WORK/fx/wt-beta" "$WORK/fx/wt-gamma" "$NG"; do
+    "$SH" "$TOOL" -C "$d" digest > /dev/null 2>&1; "$SH" "$TOOL" -C "$d" digest > /dev/null 2>&1
+    for fl in "" --branch "--branch --if-record" --wip --team --fallback; do
+      # shellcheck disable=SC2086
+      twin "$d" digest $fl
+    done
+  done
+  twin "$F" digest --bogus
+  twin "$F" digest --if-record
 fi
 
 echo "== t_twins_cover_every_subcommand"
