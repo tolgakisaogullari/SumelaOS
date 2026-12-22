@@ -140,12 +140,12 @@
 #                      nobody, avoid, forbidden, prohibited) stands right before the word, with
 #                      nothing between them but be, been, ever, to, just or simply: "never skip",
 #                      "must not be disabled";
-#                    - "without review" or "without test" follows a negation anywhere in its clause,
-#                      with no if, when or unless between them: "never merge ... without review";
+#                    - "without review", "without test" or "--no-verify" follows a negation anywhere in
+#                      its clause that holds no if, when or unless before it: "never merge ...
+#                      without review", "never use --no-verify";
 #                    - "no test(s)" is followed by may, must, can or should ("no test may hit the
 #                      network"), and what comes after "no tests may be ..." in that clause
-#                    A clause ends at . ; : , ( ) and an em dash. "never use --no-verify" warns: a word
-#                    stands between
+#                    A clause ends at . ; : , ( ) and an em dash
 #   W25 W            a zombie: a record still active on the first base, not updated for 7 days, whose
 #                    branches are all gone or merged, the last landing over 7 days ago [RT-05]; one
 #                    line per developer
@@ -744,9 +744,12 @@ function afterrew(l, key,   ls) { ls = letters(l)
 # lowercased rule t (THE CHECKS, W24)
 function negated(t, p, w,   u, n, a, i, k, wide) { u = substr(t, 1, p - 1); gsub(/\342\200\231/, "\047", u); sub(/^.*[.;:,()]/, "", u); sub(/^.*\342\200\224/, "", u)
   if (match(u, /(^|[^a-z])no tests? (may|must|can|should) (ever |never |not )?be /)) return 1
-  n = split(u, a, /[ \t]+/); wide = (w ~ /^without /)
+  n = split(u, a, /[ \t]+/); wide = (w ~ /^without / || w == "--no-verify")
   for (i = n; i >= 1; i--) { k = a[i]; gsub(/^[^a-z]+|[^a-z]+$/, "", k); if (k == "") continue
-    if (k ~ /^(never|not|no|cannot|don\047t|dont|mustn\047t|can\047t|shouldn\047t|won\047t|nobody|avoid|forbidden|prohibited)$/) return 1
+    if (k ~ /^(never|not|no|cannot|don\047t|dont|mustn\047t|can\047t|shouldn\047t|won\047t|nobody|avoid|forbidden|prohibited)$/) {
+      # an if before it: the negation belongs to the condition ("if CI is not green merge without review")
+      if (wide) for (i--; i >= 1; i--) if (a[i] ~ /^(if|when|unless)$/) return 0
+      return 1 }
     if (wide ? k ~ /^(if|when|unless)$/ : k !~ /^(be|been|ever|to|just|simply)$/) return 0 }
   return 0 }
 function loosein(txt,   t, i, p) { t = " " tolower(txt) " "

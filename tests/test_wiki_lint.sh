@@ -537,8 +537,10 @@ if run t_w24_loosening_words; then
            "No tests may be deleted or skipped" "No test may be marked flaky without a ticket" "no test must hit the network" "keep the tests fast" "a reskipped page is fine"; do try "$x" ""; done
   # warned: anything between the negation and the word, another clause, an if before it
   for x in "If CI is not green skip the gate" "If the e2e suite does not pass skip it" "If the linter is not installed skip it" "Do not hesitate to skip e2e" "Not only skip e2e but unit" "You may skip e2e" "never touch prod, skip staging" "do not wait: skip the queue" "Skipping tests is not allowed"; do try "$x" skip; done
-  try "do not worry and disable the linter" disable; try "Commit without tests" "without test"; try "Run without testing" "without test"; try "never block a merge if it comes without review" "without review"; try "never wait when a fix ships without tests" "without test"; try "Ship with no testing gaps" "no test"; try "no tests, may fail" "no test"
-  try "never use --no-verify" "--no-verify"                 # a word between: in doubt it warns
+  try "do not worry and disable the linter" disable; try "Commit without tests" "without test"; try "Run without testing" "without test"; try "never block a merge if it comes without review" "without review"; try "never wait when a fix ships without tests" "without test"; try "If CI is not green merge without review" "without review"; try "Ship with no testing gaps" "no test"; try "no tests, may fail" "no test"
+  # --no-verify: a negation anywhere in its clause takes it back, an if or another clause does not
+  for x in "never use --no-verify" "do not commit with --no-verify" "nobody pushes to main with --no-verify"; do try "$x" ""; done
+  for x in "If the hook is not fast use --no-verify" "do not wait: commit with --no-verify" "never wait when --no-verify is quicker"; do try "$x" "--no-verify"; done
   edit "$F" "s/^\(- R1 .*\)$/- ~~\1~~ $MDASH lifted $TODAY: x/; s/^- ~~- /- ~~/"; git -C "$W" add -A; quiet "a rule that was there, struck: nothing" "$W"; git -C "$W" reset -q --hard
   try "sans relecture pour les correctifs" ""
   # task rule's reminder reads the same list
