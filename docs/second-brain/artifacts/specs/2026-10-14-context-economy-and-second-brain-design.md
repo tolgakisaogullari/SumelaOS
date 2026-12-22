@@ -370,7 +370,7 @@ The `#` annotations above are explanatory: the format allows full-line comments 
 |---|---|---|
 | `_INDEX.md` | Read whole at session start (`sumela-prompt.md:44`); one paragraph per artifact | **A catalog of wiki pages:** one line per page (≤200 B), ≤8,000 B in total, with Collections lines for `catalog tasks` and `team show` [RT-15]. Read at query time through `sumela-wiki.sh catalog index` (K:47). The digest prints a head of ≤450 B [RD2 §4] |
 | `active-project-context.md` | Read whole; 8 sections, including the per-developer journal | **Current state:** `## Focus` / `## Next` / `## Risks & Blockers` / `## Pointers`, ≤3,000 B. Revised in place; shown whole, from the base version [RD2 §5.1] |
-| Per-developer state | `@`-bullets in the shared page | **Single-writer files** [D-U3][RT-04]: the developer's own task records carry per-task state, and `wiki/_team/<dev-key>.md` carries only the focus line. The team view is derived at read time (§B.5) |
+| Per-developer state | `@`-bullets in the shared page | **Single-writer files** [D-U3][RT-04]: the developer's own task records carry per-task state, and `wiki/_team/<dev-key>/<branch-slug>.md`, one per branch, carries only that branch's focus line. The team view is derived at read time (§B.5) |
 | Task decisions | Copy chains: plan block, summary, prompt | **One task record per task**, `wiki/_tasks/<task-key>.md` [D-U4][RT-12] (§B.6) |
 | Specs, plans, summaries, reviews | Paragraphs in the boot files | Catalogs generated at read time (`catalog specs\|plans\|summaries\|reviews\|tasks`) plus a folded, IDF-weighted `search` [RD2 §4.5] |
 | ADR and TD registers | "Read in full" | Bounded lookups: `entry <page> --list [--grep]` (≤8 KB), `entry <page> <ID>` (all matches) and `entry <page> --next-id` [RD2 §4.4][RT-08] |
@@ -460,26 +460,26 @@ Changed by the reviews:
 
 **The options, evaluated.** Merge behavior was tested on git 2.50.1, by this design and by [RT].
 
-| Criterion | (i) One bounded entry per developer in a shared page | (ii) One file per developer with a block per task (this design's first draft) | **(ii′) Per-developer state in single-writer files: the developer's task records plus one focus file** | (iii) Git-derived only |
+| Criterion | (i) One bounded entry per developer in a shared page | (ii) One file per developer with a block per task (this design's first draft) | **(ii′) Per-developer state in single-writer files: the developer's task records plus one focus file per branch** | (iii) Git-derived only |
 |---|---|---|---|---|
-| Bounded | Only by convention. The flagship's version became 98.7% of a 777 KB page | Per-file cap | Records ≤12,000 B each, focus file ≤600 B; the view is computed and capped | Nothing is stored |
+| Bounded | Only by convention. The flagship's version became 98.7% of a 777 KB page | Per-file cap | Records ≤12,000 B each, each focus file ≤600 B; the view is computed and capped | Nothing is stored |
 | Cross-developer conflicts | **Edits on neighboring lines conflict, and two appends at the end conflict** (tested). Measured: 62–70% of merges touching the two boot files conflict | None by construction | **None by construction**: different files, the precedent of `_improvement-queue/` (`_SCHEMA.md:485`) | None |
 | One developer, parallel tasks | Conflicts inside the developer's own entry | **Conflicts: keys sort by date, so two new tasks insert at the same place, and a tombstone next to a new block conflicts too (tested)** [RT-04] | None: one record file per task | None |
 | One task, two branches | — | — | Per-branch Continue Point blocks and appends to different sections merge cleanly (tested); appends to the same section conflict and are resolved by `task merge --resolve`; a post-merge integrity check catches a lossy host-UI resolution [RT-06] | — |
 | Under eventual consistency | The last merge wins per line, with no timestamps, so stale lines look current | Last writer wins per block, tombstones | Last writer wins per record by its derived `updated`; the record's `done` or `abandoned` status is the tombstone | Correct as of the last fetch, but only 7% of PRs are visible before they merge |
-| Expresses focus, paused tasks, next step | Yes | Yes | Yes: status and Continue Point in the record, focus in the focus file | No |
+| Expresses focus, paused tasks, next step | Yes | Yes | Yes: status and Continue Point in the record, focus in the branch's focus file | No |
 | Survives branch deletion | Yes | Yes | Yes, once the record reached the base or a pushed ref | No |
 | Stores derived data | — | **Yes:** each block duplicates the record's fields, which is why it needed `team rebuild` [RT-04] | No | — |
 | **Verdict** | Rejected: measured failure | Superseded by (ii′) | **Recommended** | A complement: the digest's immediate own-work view |
 
 **The design** (DEC-2 confirms it):
 - **Per-task state lives in the developer's task records** (§B.6): `owner_key`, `status`, `title`, the per-branch Continue Point lines and a derived `updated`. Only the owner's sessions write a record; `task set --owner <key>` hands a task over [RT-18].
-- **The focus file**, `docs/second-brain/wiki/_team/<dev-key>.md`, ≤600 B: frontmatter `type: team-member` and `developer_key`, and `## Focus` with ≤2 lines and their own `updated:` stamp. Written only by `team focus`, on the developer's request, and only on a non-base branch. On a base checkout the line waits in the state directory until the next memory commit on a task branch.
-- **`dev-key`** is proposed from `git config user.email` (the local part) or, at the developer's choice made at detection time, a short hash; it is confirmed once (`git config --local sumela.devKey`) [RT-18].
-- **The team view is derived at read time** (digest section 6, `team show`). Sources: the base; pushed refs not merged into any base and active within 14 days (at most 8, or 20 with `--all`); and, for the reader's own tasks, every local branch and worktree. Only records that changed on a ref relative to its merge-base are read from it, and the base's records are cached by tree id [RT-21][RU-I12]. Per task, the newest copy by derived `updated` wins; `done` and `abandoned` hide it. Other developers' tasks are labelled `stale` after 14 days and hidden after 30; **your own tasks are never hidden by age** [RT-18].
-- **What teammates see** [RT-05]. A task becomes visible to others when its branch is pushed. On this team that usually happens at PR time, and PRs merge within minutes of their last commit, so others mostly see paused, multi-PR and recently finished tasks. That is the eventual consistency the team accepted; the header says `as of base @ <fetch time>; pushed branches included; local work is invisible`. A developer who wants earlier visibility can set `git config sumela.pushOnAttach offer`, and `task attach` then offers, confirm-then-do, to push the branch; it is off by default.
+- **The focus files**, `docs/second-brain/wiki/_team/<dev-key>/<branch-slug>.md`, one per branch, ≤600 B each: frontmatter `type: team-member`, `developer_key` and `branch`, and `## Focus` with ≤2 lines and their own `updated:` stamp. Written only by `team focus`, on the developer's request, only from that branch; `team focus --clear` removes it at close-out. On a base checkout the line waits in the state directory until the next memory commit on a task branch.
+- **`dev-key`** is proposed from `git config user.email` (the local part) or, at the developer's choice made at detection time, a short hash; it is set once (`team key --write`); a key already in use elsewhere is claimed only after the user confirms it (`--confirm`) [RT-18].
+- **The team view is derived at read time** (digest section 6, `team show`). Sources: the base; pushed refs of the remotes the bases live on (others by opt-in), not merged into any base and active within 14 days (at most 8, or 20 with `--all`); and, for the reader's own tasks, every local branch and worktree. Only records that changed on a ref relative to its merge-base are read from it, and the base's records are cached by tree id [RT-21][RU-I12]. Per task, the newest copy by derived `updated` wins; `done` and `abandoned` hide it. Other developers' tasks are labelled `stale` after 14 days and hidden after 30; **your own tasks are never hidden by age** [RT-18]. The view is unauthenticated: it shows what anyone who can push to those remotes wrote.
+- **What teammates see** [RT-05]. A task becomes visible to others when its branch is pushed. On this team that usually happens at PR time, and PRs merge within minutes of their last commit, so others mostly see paused, multi-PR and recently finished tasks. That is the eventual consistency the team accepted; the header says `as of base @ <fetch time>; pushed branches of <remotes> included, unauthenticated; local work is invisible`. A developer who wants earlier visibility can set `git config sumela.pushOnAttach offer`, and `task attach` then offers, confirm-then-do, to push the branch; it is off by default.
 - **Conflicts.** None across developers, and none across one developer's tasks. There is no `team rebuild` and no tombstone pruning: nothing derived is stored.
-- **Lint.** W20 warns when a change edits another developer's focus file or task record, outside a handover, a merge or a rebase [RT-18]; W21 reports a focus file over budget or more than 5 active tasks per developer (info); W18 is extended to send per-branch or per-developer lines in current state to the record or the focus file; W25 reports zombies (Q20).
+- **Lint.** W20 warns when a change edits another developer's focus file (`_team/<other key>/…`, or one whose `developer_key` is not mine) or task record, outside a handover, a merge or a rebase [RT-18]; W21 reports a focus file (`_team/<key>/<slug>.md`) over budget, a focus file whose `developer_key` is not its directory's key or whose name is not its `branch:`'s slug, or more than 5 active tasks per developer (info); W18 is extended to send per-branch or per-developer lines in current state to the record or the focus file; W25 reports zombies (Q20).
 
 #### B.6 Decisions across sessions: project-scoped and task-scoped [D-U4]
 
@@ -510,7 +510,7 @@ This builds on the v0.18–v0.19 triage (`context-handoff/SKILL.md:64-108`). Its
 - **Never hand-merge a record.** A conflict resolved in a host UI bypasses `task merge`. The post-merge hook and the digest's Health line therefore check every merge commit that touched a record: the IDs in the merge must be a superset of the union of both parents' IDs. A loss shows as a never-cut notice until `task merge --repair` restores it [RT-06][RQ-12].
 
 **The memory-commit protocol** [RQ-01][RT-19][RT-05].
-- Records, the focus file and session summaries are committed **only** in `docs(memory)` pathspec commits: `git add -- <paths> && git commit -m "docs(memory): <what>" -- <paths>` (the `git add` is needed for a new file, and `--` keeps the staged code staged).
+- Records, focus files and session summaries are committed **only** in `docs(memory)` pathspec commits: `git add -- <paths> && git commit -m "docs(memory): <what>" -- <paths>` (the `git add` is needed for a new file, and `--` keeps the staged code staged).
 - **Three moments:** right after `task attach` (a setup commit, like `using-git-worktrees` step 2's exception); at each handoff; at finishing's close-out. Between those moments, entries recorded with `task decide` stay in the working tree.
 - These files are **never staged with code**. The commit holds no code, so the reviewer still sees the whole uncommitted code diff. This is the one stated exception to ZERO PREMATURE COMMITS, written into `executing-plans`, SDD, `using-git-worktrees` and the contract.
 - **The review gate stops hashing the live wiki** (DEC-5, recommended): `reviewed_state` and the gate's recomputation exclude `docs/second-brain/wiki/` (or `WIKI_PATH`). A bookkeeping commit then never makes a review stale, and the summary commit finishing already makes (§1.3 item 7) stops staling the ship gate. Specs and plans under `artifacts/` stay inside the hash.
@@ -556,8 +556,8 @@ This builds on the v0.18–v0.19 triage (`context-handoff/SKILL.md:64-108`). Its
 #### B.7 Lint, budgets, compaction, archive, Qdrant
 
 **Lint** (`sumela-wiki.sh lint`, W01–W19 [RD2 §7.1], plus W20–W25 [D-U3][D-U4]):
-- W20: an edit to another developer's focus file or task record, outside a handover, merge or rebase [RT-18].
-- W21: a focus file over budget, or more than 5 active tasks per developer (info).
+- W20: an edit to another developer's focus file (`_team/<other key>/…`, or one whose `developer_key` is not mine) or task record, outside a handover, merge or rebase [RT-18].
+- W21: a focus file (`_team/<key>/<slug>.md`) over budget, a focus file whose `developer_key` is not its directory's key or whose name is not its `branch:`'s slug, or more than 5 active tasks per developer (info).
 - W22: a task record lost an R, D, Q or N line, in a staged diff **or a merge commit** (`--merges <range>`); a record over 12,000 B; rules in force over 1,500 B (info) [RT-06][RT-13].
 - W23: an active task not updated for 30 days (info).
 - W24: a new rule with loosening words (skip, disable, no tests, without review, `--no-verify`): it needs the user's fresh confirmation [RQ-10].
@@ -806,7 +806,7 @@ All of it runs from `bash tests/smoke.sh`; `.ps1` fixtures run in the `windows-l
 **DEC-2. The per-developer state model (D-U3)** [RT-04].
 - (i) One entry per developer in a shared page.
 - (ii) One file per developer with a block per task (this design's first draft).
-- (ii′) Per-developer state in single-writer files: the developer's task records carry per-task state, one small focus file per developer carries the focus line, and the team view is derived at read time.
+- (ii′) Per-developer state in single-writer files: the developer's task records carry per-task state, small focus files, one per developer and branch, carry the focus lines, and the team view is derived at read time.
 - (iii) Git-derived only.
 - **Recommend (ii′)** (§B.5). (i) is the measured failure. (ii) conflicts whenever one developer starts two tasks in parallel (tested) and stores data the records already hold. (iii) cannot express intent or survive branch deletion; the digest keeps its immediate own-work view as a complement.
 
@@ -837,7 +837,7 @@ All of it runs from `bash tests/smoke.sh`; `.ps1` fixtures run in the `windows-l
 |---|---|
 | rtk and caveman items, `--what-if`, brevity and precedence clause, Concise, the "Agent runtime" `status` section, DEC-1, V5/V10/V13/V26/V29/V30 | Removed [D-U1] |
 | P0a, P0b, P1, P2; the handoff split in P0b | Re-ordered as v0.20.0–.2, v0.21.0, v0.22.0–.1; the split moves to v0.22.1 [D-U1] |
-| Per-developer section retired (DEC-7, C-W2, R-W2) | Reversed: single-writer per-developer state, the team view derived from task records plus a focus file [D-U3][RT-04] |
+| Per-developer section retired (DEC-7, C-W2, R-W2) | Reversed: single-writer per-developer state, the team view derived from task records plus focus files [D-U3][RT-04] |
 | Task Ground Rules in plan block, summary and prompt | One task record per task, close-out before integration, rules and decisions in subagent payloads, decisions recorded when made and committed at fixed moments [D-U4][RQ-01] |
 | P0.9 merge and the D8 transition; C-W14(b) base validation | Plus agent mode, terminal refusal, conflict keeps local, `--rollback-to`, the old-updater hand-off and `--recover-forks`; base validation by the tree's VERSION with per-file forks; migration notes as a version-agnostic procedure, runner, ledgers; `sumela-` prefix [D-U5][RU-C1][RU-C2][RU-I2] |
 | Review file channel; "fewer lanes" rejected | Coordinator with a full payload, verifier with a wider escalation, risk sizing with an unconditional security trigger, merged task reviewer, valve [D-U2][D-U6][RQ-15][RQ-16][RQ-17] |

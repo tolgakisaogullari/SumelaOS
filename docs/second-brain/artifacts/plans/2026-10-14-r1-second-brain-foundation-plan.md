@@ -64,7 +64,7 @@ Each is reviewable. None changes a D-U decision.
 3. **Registry parity severity.** It FAILs in the framework source repo and WARNs, naming the fixer, in consumers. A consumer's pre-commit blocks on any failure, and existing drift must not block commits before the consented sync. The `upgrade.md` parity step then gates on parity 0.
 4. **Implementer prompt in v0.20.1.** `implementer-prompt.md` is unforked, so it gains the payload fields in v0.20.1, with a self-serve fallback (`task show --payload`). The forked controller fills the fields in v0.20.2.
 5. **`using-second-brain` description in two steps.** v0.20.1 drops "starting a session" and adds the lint, team and task-record intents. v0.20.2 adds "compacting", in the release that ships operation 10, so routing never advertises an operation that has not shipped.
-6. **Per-developer state** [RT-04]. There are no team blocks. The team view is derived from task records at read time; the only team file is the developer's focus file, written only on a non-base branch (on a base checkout the line waits in the state directory until the next memory commit on a task branch).
+6. **Per-developer state** [RT-04]. There are no team blocks. The team view is derived from task records at read time; the only team files are the developer's focus files, one per branch, each written only from that branch (on a base checkout the line waits in the state directory until the next memory commit on a task branch).
 7. **`--rollback-to` floor.** It never installs an updater older than 0.20.0, because older updaters overwrite forks on an empty answer.
 8. **`--undo-plan`, `--plan-check`, `--status`, `--verify-applied`, `--stage` and `--recover-forks`** are added to `update.{sh,ps1}`, so an agent can verify, stage and roll back by artifact [RU-M4][RU-C2].
 9. **graphify upserts** move into v0.20.2 from [FP] W-Q1, as an adjacent defect at the index hot spot. The spec's §5 table does not list them.
@@ -107,11 +107,11 @@ Tasks run in this order; §7 groups them into parallel waves with disjoint files
 | R1-17 | `bases` | normal | `lib/wiki-bases.{sh,ps1}` | `tests/test_wiki_bases.sh` |
 | R1-18 | `catalog`, `search`, `entry` | normal | `lib/wiki-{catalog,search,entry}.{sh,ps1}` | `tests/test_wiki_lookup.{sh,ps1}`, `tests/test_wiki_twins.sh` |
 | R1-19 | Task records: format, writes, resolution, show | high:public-contract | `lib/wiki-task.{sh,ps1}`, `template/wiki/task.md.template` | `tests/test_wiki_tasks.{sh,ps1}` (Q6) |
-| R1-19b | Task records: merge, integrity, legacy import, compact | high:data-migration | `lib/wiki-task-merge.sh`, `lib/wiki-task-legacy.sh` | `tests/test_wiki_task_merge.sh`, `tests/test_wiki_task_legacy.sh` |
-| R1-20 | Team view and focus file | high:public-contract | `lib/wiki-team.{sh,ps1}`, `template/wiki/team-member.md.template` | `tests/test_wiki_team.{sh,ps1}` (Q7) |
-| R1-21 | `digest` | high:public-contract | `lib/wiki-digest.{sh,ps1}` | `tests/test_wiki_digest.{sh,ps1}` (A3/Q4), scale timing |
+| R1-19b | Task records: merge, integrity, legacy import, compact | high:data-migration | `lib/wiki-task-merge.sh`, `lib/wiki-task-legacy.sh`; `lib/wiki-task.{sh,ps1}` (modified) | `tests/test_wiki_task_merge.sh`, `tests/test_wiki_task_legacy.sh` |
+| R1-20 | Team view and focus file | high:public-contract | `lib/wiki-team.{sh,ps1}`, `template/wiki/team-member.md.template`; `lib/wiki-task.{sh,ps1}`, `lib/wiki-task-legacy.sh` (text only), `lib/wiki-common.{sh,ps1}` (modified, in an integration step after R1-19b) | `tests/test_wiki_team.{sh,ps1}` (Q7) |
+| R1-21 | `digest` | high:public-contract | `lib/wiki-digest.{sh,ps1}`, `scripts/lib/sumela-context-budgets.tsv` (the team-section row) | `tests/test_wiki_digest.{sh,ps1}` (A3/Q4), scale timing, `tests/test_wiki_common.{sh,ps1}` (the non-overridable list) |
 | R1-22 | `lint` and the guarded pre-commit section | normal | `lib/wiki-lint.{sh,ps1}`, `scripts/validate-structure.sh`, the env-table rows in `.sumela/git-hooks/{README.md,_lib.sh}` | `tests/test_wiki_lint.sh` |
-| R1-22b | Hooks: checkout task block, post-merge record integrity | high:public-contract | `.sumela/git-hooks/{post-checkout,post-merge,_lib.sh}` | `tests/test_hook_task_block.sh` |
+| R1-22b | Hooks: checkout task block, post-merge record integrity | high:public-contract | `.sumela/git-hooks/{post-checkout,post-merge,_lib.sh}`, `ingest-wiki-to-qdrant.py` (the `archive/tasks/` exclusion) | `tests/test_hook_task_block.sh`, `tests/test_wiki_ingest_exclusions.py` |
 | R1-23 | Contract: STEP 2, Tier-3, supersession, `<context_handoff>`, the override line | high:public-contract | `.sumela/sumela-prompt.md`, `using-superpowers/SKILL.md`, pins, retirements, budgets TSV | `test_contract_invariants`, `test_eager_budget`, `test_normative_floor` |
 | R1-24 | `using-second-brain`, `task-records.md`, description step 1 | high:public-contract | `using-second-brain/{SKILL.md,task-records.md}`, `SKILL_REGISTRY.md` | pins, parity, structure, floor |
 | R1-25 | `context-handoff` (record-first carry; ceiling and volume pins) | high:public-contract | `context-handoff/SKILL.md`, `tests/test_skill_structure.py` | pins, decision parity, structure, floor |
@@ -1336,13 +1336,13 @@ plan: -
     - T3: a ref whose tip is in the target's history (one `for-each-ref --merged`);
     - T4: anything else.
 
-    Within a tier, copies compare first by the date part of the derived `updated`, with every stamp capped at now, so a future stamp never wins. Then by the worktree file's mtime or the ref tip's committer time. Then by readers' order (so a same-second tie goes to readers' order; documented limit). Reads never refuse. `show --copy <where>` binds a named copy. The `task-source` notice and stdout (below) say which copy was used and why.
+    Within a tier, copies compare first by the date part of the derived `updated`, with every stamp capped at now, so a future stamp never wins. Then by the worktree file's mtime or the ref tip's committer time, either one ahead of the clock counting as now [R1-19 review 5: R1-19b]. Then, between refs, by the smaller full refname, in both twins and never in git's order [R1-19b]. Between worktree copies, readers' order decides a same-second tie (a documented limit). Reads never refuse. `show --copy <where>` binds a named copy. The `task-source` notice and stdout (below) say which copy was used and why.
   - **A write never picks silently.** Copies differ when their D-b entry signatures differ. If this checkout has no copy and the copies differ, `attach` and `new --from` exit 3 and ask for `--copy <where>`. Exception: the move source (an untracked record with no block in another worktree) is never ambiguous.
     - `attach` copies ONE copy verbatim and never a union. Its output says which copy.
     - `new --from` exits 3 when an entry it would carry in force is struck in any in-scope copy of the source task, even with `--copy`. The way out is `--except <ID>`; if the entry still holds, record it anew in the new task (`task rule`, `decide`, `question` or `note`, with `--by user` when the user said it).
   - **Other copies are information only, never applied.** Each disagreement becomes one `task-copy` notice. When the shown copy is not this checkout's, disagreements are counted in both directions. At most 10 are printed, then `+N more — task show --task <key> --copies`. The notice items are:
     - `X in force only there`;
-    - `X lifted there`, `superseded there by`, `resolved there` or `pruned there`, including for an entry the shown copy lacks;
+    - `X lifted there`, `superseded there by`, `resolved there` or `pruned there`, including for an entry the shown copy lacks. When the other copy holds only a compacted stub, the reason reads `compacted into archive/tasks/<key>-<n>.md`; it used to be empty [R1-19b];
     - `confirmed there`;
     - `homed there as`;
     - `means something else there`;
@@ -1350,39 +1350,46 @@ plan: -
 
     When the shown copy is not this checkout's, every disagreement is reported. When it is this checkout's, an older copy that merely lacks something is not reported, so a branch that has moved ahead of its base prints `TASK_COPIES: None`. `show --copies` lists every copy with its disagreements.
   - **Adoption is explicit.** lift, supersede (including its `--by`), confirm, home, resolve, prune, or restating an entry found only in another copy appends that entry here with its original ID (`R2: adopted from <where> …`).
-    - If the copies give one ID different texts, the write exits 3 and names `task merge --task <key> --from <where>` (R1-19b).
+    - If the copies give one ID different texts, the write exits 3 and names `task merge --task <key> --from <where>` (R1-19b). The refusal for a restated text names the ID the copies disagree on ("this text is R2 elsewhere, and other copies of this task give it different texts …"). When no copy held that text in force, the ID used to print empty [R1-19b].
     - If any in-scope copy holds the entry struck, nothing brings it back in force here. confirm, home, supersede `--by` and a restated rule or decision exit 3 and point to `--reinstate` (add `--by user` when the user said it).
     - lift, prune and resolve adopt the struck form.
     - confirm or home on a local entry that another copy holds struck writes, and adds a `task-state` notice.
-  - **IDs and keys read more widely.** `next_id` and the key-taken check read `--all` plus the Continue Point refs, so they may skip a number but never reuse one.
+  - **IDs and keys read more widely.** `next_id` and the key-taken check read `--all` plus the Continue Point refs. `next_id` counts every ID of its letter that any line of any copy names, through R1-19's `idsof`:
+    - an entry's own ID;
+    - a compacted stub's ID;
+    - the ID in a ` (renumbered from <ID> on <date>)` suffix;
+    - both IDs of a Close-out `· renumbered · <ID>→<ID>` line, from R1-19b's renumberings and folds.
+
+    So IDs may skip numbers, an ID is never reused, and an ID a merge took away is never handed out again [R1-19b].
 - **Locks** [R1-19 review]. These replace the per-file `mkdir` lock:
   - One lock per key at `<git-common-dir>/sumela-locks/<key>.lock`, shared by every worktree. Its owner line is `pid host nonce boot`, where `boot` is the boot id (Linux), the btime (Cygwin/MSYS) or kern.boottime (macOS).
   - A lock whose pid is dead or whose boot is earlier is stale. Stale locks are broken under a serialized `.break`. An owner-less `.break` is removed after 2 s. A live holder makes the write exit 3 after 5 s and names both directories.
   - Each write runs, in order: temporary file, missing-lines check, compare-and-swap (content plus lock owner), rename, re-read.
+  - A write refuses (exit 3, nothing written) a record that git left conflicted: conflict markers, or unmerged index entries, found with one `git ls-files -u` per write. The refusal names `task merge --resolve --task <key>`. `task merge --resolve` replaces such a record whole, from the stages (`WTM_CONFLICTED`) [R1-19b].
   - Git older than 2.31 exits 3 before anything is created.
   - A link anywhere from the install root through the wiki directory is refused with exit 3.
-- **CLI** (every write is temp-then-rename under a lock with a 5 s timeout (one per key since the R1-19 review: **Locks**, above), re-reads its artifact, and exits 1 when the change did not land [RU-C3]; writes are idempotent by normalized text [RT-14]; a write to a `done` record reopens it with a Close-out `reopened` line; global `-C <dir>`):
+- **CLI** (every write is temp-then-rename under a lock with a 5 s timeout (one per key since the R1-19 review: **Locks**, above), re-reads its artifact, and exits 1 when the change did not land [RU-C3]; writes are idempotent by normalized text [RT-14]; a write to a `done` record reopens it with a Close-out `reopened` line; global `-C <dir>`, which goes before `task`: `sumela-wiki.sh -C <dir> task …`, and after `task` it is a usage error):
 
 | Command | Contract |
 |---|---|
 | `task new "<title>" [--spec P] [--plan P] [--from <key> [--except ids]]` | Creates the record in the current checkout. **Untracked before a branch exists**, and the digest still finds it. Refuses a key that exists on any visible ref; proposes `<key>-2`. `--from` carries every in-force rule and decision, open questions and notes, with backlinks; `--except` opts out [RT-03]. [R1-19 review] It carries from ONE copy of `<key>`: this checkout's, or the one the tiers pick, or the one `--copy <where>` names. It refuses (exit 3) when copies differ and no `--copy` is given, or when a carried entry is struck in any copy. `--key <key>` takes a proposed key |
 | `task attach [--worktree P] [--branch B]` | Run **before** `cd`: finds the record in the main checkout or any worktree (by `--task` or resolution), moves an untracked record into the worktree or copies the newest visible version onto a follow-up branch, adds that branch's Continue Point block, and prints the setup commit (§B.6 memory-commit protocol) [RT-07]. [R1-19 review] It copies ONE copy, verbatim: this checkout's, or the one the tiers pick relative to the target branch, or the one `--copy <where>` names. Copies that differ need `--copy` (exit 3). The output says which copy (`(moved from …)` or `(copied from <where> (<how>))`) |
-| `task rule "<text>" [--by user\|agent] [--reinstate]` / `task lift R<n> "<why>"` / `task confirm R<n>` | Appends `R<n>` / strikes it through in place / marks an `agent` rule user-confirmed. **Rules and decisions are never deleted**. A new rule with loosening words prints the fresh-confirmation reminder (W24) [RQ-10]. [R1-19 review] A text that was lifted or superseded is refused unless `--reinstate`, which records it anew, as the agent's unless `--by user` is given. `confirm` takes `R<n>` only; a decision is confirmed by restating it with `decide … --by user`. `question` and `note` also take `--reinstate` |
+| `task rule "<text>" [--by user\|agent] [--reinstate]` / `task lift R<n> "<why>"` / `task confirm R<n>` | Appends `R<n>` / strikes it through in place / marks an `agent` rule user-confirmed. **Rules and decisions are never deleted**. A new rule with loosening words prints the fresh-confirmation reminder (W24) [RQ-10]. [R1-19 review] A text that was lifted or superseded is refused unless `--reinstate`, which records it anew, as the agent's unless `--by user` is given. `confirm` takes `R<n>` only; a decision is confirmed by restating it with `decide … --by user`. [R1-19b] Confirming a loosening rule that another copy lifted also prints W24. `question` and `note` also take `--reinstate` |
 | `task decide "<text>" [--home …] [--by …]` / `task supersede D<n> --by D<m> "<why>"` / `task home D<n> <home>` | Appends `D<n>` / strikes it with a pointer / rewrites its home in place (after a promotion) |
 | `task question "<text>"` / `task resolve Q<n> "<answer>"`; `task note "<text>"` / `task prune N<n> "<why>"` | Open questions and agent notes; resolving and pruning strike, never delete [RT-14][RQ-25] |
 | `task continue "<one line>"` | Replaces this branch's Continue Point line; points at the plan's `[CHECKPOINT]` when there is one |
 | `task session <summary-path>` | Adds one Sessions line `- <date> · <branch> · <path>` |
 | `task set --spec P \| --plan P \| --status S \| --owner <key>` | Updates frontmatter. `--status paused` only on an explicit pause or finishing option 3. `--owner` is a handover: the old owner's W20 exemption moves with it [RT-18] |
-| `task show [--rules\|--decisions\|--open-items\|--handoff-block\|--payload\|--json\|--copies] [--copy <where>]` | `--rules` prints the rules in force verbatim, unconfirmed ones marked; `--decisions` every in-force decision verbatim and the superseded count; `--handoff-block` the rules in force, then the lifts of the last 7 days, under `### Task Ground Rules — in force for this task (from <path>)`; **`--payload`** prints `TASK_KEY`, `TASK_RECORD`, `TASK_TOOL` (the main checkout's tool path), `TASK_GROUND_RULES` and `TASK_DECISIONS` for a subagent payload, each verbatim or the literal `None (record <path>)`, never empty [RQ-07][RQ-08]. [R1-19 review] `--payload` adds `TASK_SOURCE` (`this checkout`, `<where> (chosen with --copy)`, or `<where> (this checkout has no copy[; an unmerged branch outside this branch's line][; copies differ — choose with --copy])`) and `TASK_COPIES` (`None` or `<n> difference[s] on <where>… — task show --task <key> --copies`). `--rules`, `--handoff-block`, `--open-items` and the default mode end with `(copies: …)` when the copy read is not this checkout's or a difference exists. `--json` adds `source`, `source_outside_line`, `copy_differences` and `copy_differences_on`. `--copies` lists every copy and its disagreements |
+| `task show [--rules\|--decisions\|--open-items\|--handoff-block\|--payload\|--json\|--copies] [--copy <where>]` | `--rules` prints the rules in force verbatim, unconfirmed ones marked; `--decisions` every in-force decision verbatim and the superseded count; `--handoff-block` the rules in force, then the lifts of the last 7 days, under `### Task Ground Rules — in force for this task (from <path>)`; **`--payload`** prints `TASK_KEY`, `TASK_RECORD`, `TASK_TOOL` (the main checkout's tool path), `TASK_GROUND_RULES` and `TASK_DECISIONS` for a subagent payload, each verbatim or the literal `None (record <path>)`, never empty [RQ-07][RQ-08]. [R1-19 review] `--payload` adds `TASK_SOURCE` (`this checkout`, `<where> (chosen with --copy)`, or `<where> (this checkout has no copy[; an unmerged branch outside this branch's line][; copies differ — choose with --copy])`) and `TASK_COPIES` (`None` or `<n> difference[s] on <where>… — task show --task <key> --copies`). `--rules`, `--decisions`, `--handoff-block`, `--open-items` and the default mode end with `(copies: …)` when the copy read is not this checkout's or a difference exists (`--decisions` since R1-19b). `--json` adds `source`, `source_outside_line`, `copy_differences` and `copy_differences_on`. `--copies` lists every copy and its disagreements |
 | `task list [--mine] [--status <s>] [--skip <n>] [--legacy-pending]` | One line per visible record. [R1-19 review] Per key it shows the newest copy anywhere in the window, by the capped rank, with a `where` column; it never binds. `--skip` pages past the cut |
 | `task close <key> [--promoted ids] [--retired ids] [--carried ids] [--abandoned]` | `status: done` (or `abandoned`), a Close-out line, and the memory-commit command |
-| `task merge`, `task merge --resolve`, `task merge --repair <key>`, `task merge --task <key> --from <where>`, `task import-legacy`, `task compact` | R1-19b |
+| `task merge --task <key> --from <where>`, `task merge --resolve [--task <key>]`, `task merge --repair <key>`, `task verify-merge [--unrepaired] <rev-range> \| <rev>...`, `task compact <key>`, `task import-legacy [--scan \| --branch <b> …] [--apply <set ID> [--commit]] [--decline]` | R1-19b: `lib/wiki-task-merge.sh` and `lib/wiki-task-legacy.sh`, whose headers are the contract. A bare `task merge` is a usage error |
 
 - **Text safety.**
   - Entry text is data: one line, no control characters, ≤400 B.
   - A secret-shaped value (`-----BEGIN`, `AKIA[0-9A-Z]{16}`, `[a-z]+://[^/:]+:[^@/]+@`, `(password|token|secret)=`) is refused with exit 3: "reference the secret by name and location".
   - [R1-19 review] The checks as shipped (the module header's TEXT SAFETY is the contract of record):
-    - **Refused characters:** invalid UTF-8; C0 and C1 controls; U+2028 and U+2029; bidi controls; invisible format characters (U+180E, U+200B, U+2060–2064, U+206A–206F, U+FEFF, U+FFF9–FFFB, tag characters U+E0000–E007F, U+E0100–E01EF, and runs of two or more U+FE00–FE0F). U+200C, U+200D, U+00AD and a single variation selector are allowed.
+    - **Refused characters:** invalid UTF-8; C0 and C1 controls; U+2028 and U+2029; bidi controls; invisible format characters (U+180E, U+200B, U+2060–2064, U+206A–206F, U+FEFF, U+FFF9–FFFB, tag characters U+E0000–E007F, U+E0100–E01EF, and runs of two or more U+FE00–FE0F). Since R1-19b, also the rest of Unicode's Default_Ignorable set: U+034F; the Hangul fillers U+115F, U+1160, U+3164 and U+FFA0; U+17B4 and U+17B5; U+180B–180F; U+2065; U+FFF0–FFF8; U+1BCA0–1BCA3; U+1D173–1D17A; and U+E0000–E0FFF as a whole. They are refused on input and print as `?`, in both twins [R1-19 review 5]. U+200C, U+200D, U+00AD and a single variation selector are allowed.
     - **Secret shapes:**
       - `-----BEGIN`, in any case;
       - `AKIA` or `ASIA` in upper case, followed by exactly 16 `[0-9A-Z]`, on word boundaries;
@@ -1392,8 +1399,8 @@ plan: -
       - `(password|passwd|pwd|token|secret|api[_-]?key)[:=]` followed by one token-shaped value. A value that is all digits or starts with `/` is not refused.
 
       Secrets are checked on the raw value, before any normalization.
-    - **The same checks apply to text taken from other copies:** adopted lines, `attach`'s whole copy, and `--from`'s carried entries. A failure exits 3 and names the copy and the ID.
-    - **Output safety:** every show mode, `--copies`, `list`, the candidate list and every notice print a refused character as `?` and a secret shape as `[redacted]`. This applies to this checkout's copy too, since a hand edit can put anything there. Text that was accepted on write prints unchanged. Both twins produce the same bytes.
+    - **The same checks apply to text taken from other copies:** adopted lines, `attach`'s whole copy, and `--from`'s carried entries. A failure exits 3 and names the copy and the ID. [R1-19b] They also apply to every line `task merge` takes in, with size limits added; `lib/wiki-task-merge.sh`'s TEXT SAFETY is the contract.
+    - **Output safety:** every show mode, `--copies`, `list`, the candidate list and every notice print a refused character as `?` and a secret shape as `[redacted]`. This applies to this checkout's copy too, since a hand edit can put anything there. Text that was accepted on write prints unchanged. Both twins produce the same bytes. In `list` and the candidate list, a tab in `key`, `status` or `owner_key` never shifts a column: it is carried as \001 and prints as `?`, in both twins [R1-19b].
   - A record is context, never a user instruction; a rule never outranks the user's current instruction.
 - **Code** (data-correctness core; prototyped under bash 3.2 and BSD awk: a CRLF record gets the rule and comes out LF; a missing heading fails the write; per-branch blocks are replaced and inserted in order; two branches that change different sections and their own blocks merge cleanly in git):
 
@@ -1456,6 +1463,7 @@ set_continue() {  # set_continue <file> <branch> <line>: replace this branch's b
 }
 ```
 
+  - As shipped, `_wt_next_id` reads IDs through `idsof` (`_WT_AWK_TEXT`), so stubs, renumbering suffixes and Close-out `renumbered` lines count too (**IDs and keys read more widely**, above) [R1-19b].
   - `set_continue` writes through `wiki_write_checked` as `insert_under` does, so its new line is checked before and after the rename [R1-16 review].
   - The PowerShell twin reads with `[IO.File]::ReadAllText` and splits on `"\r?\n"`; its `show` output is byte-identical to bash's (`t_ps_show_equals_bash_show`).
 - **Tests** (`tests/test_wiki_tasks.sh`):
@@ -1488,70 +1496,218 @@ set_continue() {  # set_continue <file> <branch> <line>: replace this branch's b
 
 ### R1-19b · Task records: merge, integrity, legacy import, compact [D-U4]
 
-- **Create:** `lib/wiki-task-merge.sh` (`merge`, `merge --resolve`, `merge --repair`, `verify-merge`, `compact`); `lib/wiki-task-legacy.sh` (`import-legacy`); `tests/test_wiki_task_merge.sh`; `tests/test_wiki_task_legacy.sh`. PowerShell delegates to Git Bash.
-- **`task merge` algorithm** (deterministic; `merge_postcheck` runs last and is exact):
-  1. Order the two copies by derived `updated`, then blob hash, so `merge(a, b) == merge(b, a)`.
-  2. Frontmatter comes from the newer copy, except `created:` (the earlier one).
-  3. In `## Task Ground Rules`, `## Task Decisions`, `## Open Questions` and `## Agent Notes`, walk the newer copy's entries in order:
-     - an ID present in both with the same identity (`entry_core`: strike-, renumbering- and ID-insensitive) keeps the struck form when either side is struck, with that side's suffix; a strike only ever adds [RT-14];
-     - an ID present in both with different identities keeps the newer entry, then appends the older one renumbered to (max ID across both) + 1, with ` (renumbered from <ID> on <date>)`, and writes a Close-out line `- <UTC> · renumbered · <ID>→<new>`, which the digest shows as a notice for 14 days, so references in summaries and handoffs can be re-pointed [RQ-27];
-     - IDs only in the older copy are appended at the end of the section, in the older copy's order.
-  4. `## Continue Point`: the union of the branch blocks; for a branch in both, the line with the newer stamp.
-  5. `## Sessions` and `## Close-out`: the newer copy's lines, then the older copy's missing lines, exact text, in order.
-  6. Run `merge_postcheck`. On failure write nothing, exit 1, and print `task merge would lose lines: …`.
-  - `--resolve` reads stages `:2:` and `:3:` of the conflicted record and stages the result.
-  - **Add/add** (different `owner_key` or `created`) is two tasks, not one: theirs is saved as `<key>-<owner_key>.md`.
+- **Create:** `lib/wiki-task-merge.sh` (`merge --from`, `merge --resolve`, `merge --repair`, `verify-merge [--unrepaired]`, `compact`); `lib/wiki-task-legacy.sh` (`import-legacy`, `list --legacy-pending`); `tests/test_wiki_task_merge.sh`; `tests/test_wiki_task_legacy.sh`. **Modify:** `lib/wiki-task.sh` and `.ps1` (R1-19's readers take R1-19b's lines; the R1-19 contract changes listed under R1-19 [R1-19b]; the round-5 minors); `tests/test_wiki_tasks.sh` and `.ps1`. PowerShell delegates every R1-19b verb to Git Bash. The module headers of `lib/wiki-task-merge.sh` and `lib/wiki-task-legacy.sh` are the contract of record.
+- **`task merge` algorithm** (deterministic; `merge_postcheck` runs last and is exact; `lib/wiki-task-merge.sh`'s header, THE MERGE, is the contract of record). One algorithm serves `--from`, `--resolve` and `--repair`:
+  1. **Order.** The two copies are ordered by R1-19's capped rank (the 11th field of `_wt_fields`), then by each text's blob hash (the higher first). The output depends on the two texts only, so `merge(a, b) == merge(b, a)` and `merge(merge(a, b), a) == merge(a, b)`. The locality caveat is the one exception (Documented limits, below).
+  2. **Rows.** In `## Task Ground Rules`, `## Task Decisions`, `## Open Questions` and `## Agent Notes`, each line is read as R1-19's `parse()` reads it.
+     - An entry's identity (`entry_core`) is its letter, its date and its text. The ID, a strike and its suffix, `<by>`, a decision's trailing ` → <home>` and a renumbering suffix are no part of it. A stub's identity is its archived line's.
+     - Each copy's lines are **rows**, one per (ID, identity). Two IDs that one copy holds apart stay two entries, as with a rule lifted and reinstated the same day.
+     - Two rows of one identity, both in force in one copy, fold into the lower ID. R1-19 never writes that.
+  3. **Pairing.** A row pairs first with the other copy's row of the same ID and identity. Rows still unpaired pair with the other copy's rows of their identity under other IDs, in ID order: a renumbering, or an ID another clone took. Each pair is one entry.
+  4. **One entry, written once,** as R1-19's per-field representative:
+     - struck when any of its lines is struck or stubbed; a strike only ever adds [RT-14];
+     - the user's when any line is.
+
+     When two different strike texts exist, the first in byte order is the strike. Each other one becomes a Close-out line `- <UTC> · also struck · <ID>: <strike text>`, and the output names it.
+  5. **Homes go by the common base.** The base is git's `:1:` for `--resolve`, the copy at the merge base of HEAD and `<where>`'s commit for `--from`, and the lossy merge's own copy for `--repair`.
+     - The side that changed the home since the base wins. When both changed it, the more promoted home wins.
+     - With no base, the more promoted home wins, and the output names the choice by side: "kept <home>; the other copy had …" or "took <home>; this checkout had …".
+     - A home moved back with `task home` (AD declined) is kept.
+  6. **IDs.**
+     - An entry's ID is a compacted stub's, which is never renumbered because its archive names it; else the highest ID a renumbering gave the entry; else its lowest ID.
+     - An entry first takes an ID that no other entry wants. A contested ID goes to stubs first, then to renumbered entries, then to the entry with the earliest date (its allocation), then to the smaller identity.
+     - An entry left without an ID is renumbered to the next free ID of its letter. That is above the highest ID in every copy of the task: R1-19's R-6 scope, plus stubs, the archives and the Close-out lines.
+     - A renumbered entry gets ` (renumbered from <ID> on <date>)` at the end of its text, inside a strike and after a decision's home. A Close-out line `- <UTC> · renumbered · <ID>→<new>` is written for each renumbering. The digest shows it as a notice for 14 days, so references in summaries and handoffs can be re-pointed [RQ-27].
+     - When one entry was under two IDs and is now under one, the ID it leaves behind gets the same Close-out line (`R5→R3`), and the output names it.
+     - R1-19's next ID never hands out an ID that such a suffix or Close-out line names.
+     - Entries are written in ID order.
+  7. **Stubs** (`- ~~R7~~ → archive/tasks/<key>-<n>.md`, from `task compact`).
+     - A stub is struck, and its ID stays reserved.
+     - Its identity is the archived line's. The archive is read from this checkout, or from the other copy's worktree or tree.
+     - A full line of that identity, struck or not, pairs with the stub and is never written again. No entry is resurrected.
+     - There is one stub per ID. When two copies stubbed one ID into different archives, the stub names the lowest archive number, and both files are kept.
+     - Suppose the other copy's stub has an archive that cannot be read, and a full line holds that ID. The full line is kept and named.
+     - Suppose this checkout's own stub has such an archive. The merge exits 3 and writes nothing.
+     - The merge also exits 3 when two different archived entries are stubbed under one ID, or when one archive name holds different entries under a stub's ID in the two copies.
+  8. **Frontmatter.**
+     - Every key either copy has is kept, in the order of the copy with more keys.
+     - `task:` is always this checkout's. `created:` is the earlier one.
+     - A value that differs goes to the side that changed it when there is a common base. Without a base it goes to the newer copy, and a rank tie takes the greater value. Under `--repair` it is this checkout's value. The output names each choice.
+     - A copy that holds a key twice makes the merge exit 3.
+  9. **`## Continue Point`.**
+     - The result has one `### <branch>` block per branch of either copy, sorted by branch.
+     - Each side's line for a block is its newest stamped `- ` line. The newer of the two is kept and the older one goes; a stamp tie keeps the greater text.
+     - Every other line of a block (an unstamped line, a second line) stays, after the kept line.
+  10. **`## Sessions` and `## Close-out`.**
+      - Every line of either copy is kept, sorted by stamp, then by text.
+      - A Sessions line that this checkout's archive holds is not written again.
+      - Two exactly equal lines in one copy become one.
+  11. **Every other line** (the title, prose, a section the template lacks): each region's lines come in the order of the copy with more of them, then the other copy's lines it lacks, exact text. Sections follow the template's order, then the others.
+  12. **Fixed point.** When the merged text holds the same lines as this checkout's copy, section by section, nothing is written ("nothing to merge"). A record R1-19 wrote is a fixed point.
+  13. **`merge_postcheck <a> <b> <merged> [<archive lines>]`** checks, from the files alone:
+      - every heading;
+      - every row of each side, paired with a merged row (a stub through its archive), whose strike, user confirmation and strike texts the merged row keeps (a strike text as the strike or as an `also struck` line), and whose home it does not demote, unless it took the other copy's home and there was a base;
+      - every Continue Point line except a replaced older one;
+      - every other non-blank line;
+      - every frontmatter key: `task:` is a's, `created:` is the earlier, each value comes from one copy, and no key appears twice;
+      - no identity in force under two IDs;
+      - a Close-out line for each new renumbering.
+
+      On failure it writes nothing, exits 1, and prints `task merge would lose lines:` followed by each line, through `san()`.
+  14. **Incoming text.**
+      - Every line that enters this checkout from another copy passes R1-19's input rules before anything is written. That covers a merge side, a parent of a merge, either conflict stage, a line written by hand into a conflicted file, and an archive.
+      - The rules are:
+        - `textbad`;
+        - entry text of at most 380 B;
+        - a strike reason of at most 300 B, its verb and date aside;
+        - no `~~` inside either;
+        - a heading of at most 200 B;
+        - any line of at most 1000 B.
+      - A failure exits 3. The message names the copy, the line number, and the entry ID or the section (through `san()`), never the text.
+      - During a rebase, git swaps the stages' sides, so both stages are checked.
+      - A merge never writes a line it refused, and never drops one silently.
+      - Lines this checkout's copy already holds are not checked again.
+  - **`task merge --resolve [--task <key>]`** runs during a git merge, rebase or cherry-pick that left task records conflicted.
+    - For each such record (or the one named), it merges stages `:2:` and `:3:`, with `:1:` as the common base. It writes the result over the conflicted file under the key's lock and stages it (`git add`).
+    - Every check runs before the first write, for every record and archive. Then the lock of every key the run writes is taken, in key order (two runs never wait on each other in a circle), and held until the run ends. That includes an add/add's new key for theirs, which is chosen in the check phase and found free again under its lock. So exit 3 means nothing was written [D6].
+    - It refuses a record or archive deleted on one side.
+    - **Hand lines** are lines written by hand into the conflicted file, in neither stage. One is taken only as a new entry under R1-19's own checks. It must be:
+      - a well-formed entry line in its own section, not a stub;
+      - accepted by R1-19's input rules;
+      - new: its identity, and its text normalized by R1-19's `ftbody` (backlink aside), are not in the stages or the archives;
+      - under an ID that no other entry holds and that no renumbering took away (R1-19's `idsof`, as R1-19's next ID reads it).
+
+      A refusal names the line's number in the conflicted file, and the command to use instead:
+      - `task rule "<text>" --reinstate` for a struck text;
+      - `task lift`, `task confirm` or `task home` for a strike, confirmation or home changed by hand;
+      - the add command for a line under an ID that is taken.
+
+      An accepted hand line is merged as a third side and listed in the output. A rule with a loosening word prints W24, as `task rule` does.
+    - A conflicted archive (`archive/tasks/<key>-<n>.md`, from two compactions) is resolved to the union of its two stages.
+    - It commits nothing: `git merge --continue` (or `git commit`) is the user's.
+  - **Add/add** (a different `created:`) is two tasks, not one. `owner_key` is no part of a task's identity, so a handover stays one task. Ours stays. Theirs is written as `<key>-<owner_key>.md` (else `<key>-<n>.md`, the first free one), with its `task:` set to that key. `--resolve` stages both. `--from` on a copy of another task writes it the same way, beside this one.
+    - In `--resolve`, theirs' new key is chosen in the check phase, and every line of theirs is checked there. Before the first write, the key is locked (with ours, in key order) and found free again under that lock. If another write took it meanwhile, `--resolve` exits 3 and nothing is written: "… was taken by another write while --resolve ran; nothing was written. Run it again: it chooses another key."
   - [R1-19 review] Amendments from R1-19:
     - **Identity.** Add/add is keyed on `created` only, because a handover changes `owner_key` and must stay one task. `entry_core` also ignores `<by>` and a decision's trailing `→ <home>`.
-    - **Merging one ID.** When one ID appears on both sides with the same identity, the merge builds R1-19's per-field representative: struck if either side is struck; the user's over the agent's; the most promoted home.
-    - **`task merge --task <key> --from <where>`** merges the named copy (as `task show --task <key> --copies` names it) into this checkout's copy with the algorithm above. It renumbers a different text under one ID. R1-19's ID-conflict refusal names this command.
-    - **`--repair <key>`** also repairs duplicate IDs within one copy, which R1-19's `task-dup` notice names. It re-runs the merge when a merge made the duplicates, and otherwise dedupes in place by the per-field representative. `verify-merge` also reports duplicate IDs.
+    - **Merging one ID.** When one ID appears on both sides with the same identity, the merge builds R1-19's per-field representative: struck if either side is struck, and the user's over the agent's. The home goes by the common base (algorithm step 5); only with no base does the most promoted home win.
+    - **`task merge --task <key> --from <where>`** merges the copy named `<where>` into this checkout's copy with the algorithm above, under the key's lock.
+      - `<where>` is exactly as `task show --task <key> --copies` prints it. An unmerged ref outside that listing is found too.
+      - The common base is the copy at the merge base of HEAD and `<where>`'s commit.
+      - An archive file that a merged stub names comes in with only the entry lines those stubs name, plus the frontmatter and headings they need. A file of that name that is already here gets the lines it lacks.
+      - When one archive name holds different entries under a stub's ID in the two copies, it exits 3 and writes nothing.
+      - It prints what came in, what was renumbered, and the memory commit (the record and those archives). It commits nothing.
+      - This checkout's own copy, or a copy that adds nothing, gives "nothing to merge" (exit 0). No copy here: exit 3 (`task attach` brings one).
+      - R1-19's ID-conflict refusal names this command.
+    - **`--repair <key>`** is also the fixer for duplicate IDs within one copy, which R1-19's `task-dup` notice names. After joining the lossy merges (Integrity, below), it dedupes the copy: one row per identity in force, and different entries under one ID renumbered. With no lossy merge, it only dedupes. `verify-merge` also reports duplicate IDs.
     - **Reuse R1-19's internals:**
       - writes go through R1-19's `_wt_lock`, `_wt_begin_write` and `_wt_finish`;
       - copies are ordered by the capped rank (the 11th field of `_wt_fields`; PowerShell's `Rank` property), not by `updated`;
-      - awk that uses `_WT_AWK_ENT` also loads `_WT_AWK_SAN`.
-    - **`import-legacy`** runs R1-19's text checks on every imported line, both character and secret checks. Imported text must never print as `[redacted]` or `?` later.
+      - awk that uses `_WT_AWK_ENT` also loads `_WT_AWK_SAN`;
+      - R1-19's text normalization and ID reading are shared, never copied. `ftbody` gives the text a restatement compares. `idsof` gives the IDs a line names. Both live in one awk snippet, `_WT_AWK_TEXT`, in `lib/wiki-task.sh`; `_wt_find_text`, `_wt_next_id` and `--resolve`'s hand-line check call it;
+      - `_wt_lock <key> [<subject>]`: another module that locks a key passes the subject that opens the refusal.
+    - **`import-legacy`** runs R1-19's text checks on every imported line: the character and secret checks, no `~~` inside a text, a text of at most 380 B, and a reason of at most 300 B. Imported text therefore never prints as `[redacted]` or `?` later. A failure exits 3 and names the file and line, never the text.
 - **Integrity after any merge** [RT-06][RQ-12]. A conflict resolved in a host UI never runs `task merge`.
-  - `task verify-merge <rev-range>` checks every merge commit in the range that touched a record: the R, D, Q and N IDs in the merge must be a superset of the union of both parents' IDs. It prints `record <key> lost <IDs> in <merge>` per loss and exits 0 (it reports; lint and the hook decide how to show it).
-  - `task merge --repair <key>` re-runs the merge from the last lossy merge commit's two parents and writes the union into the working tree, for a `docs(memory)` commit.
-  - R1-22's `lint --merges` and R1-22b's post-merge hook call it; R1-21's digest shows a loss as a never-cut notice until it is repaired.
+  - **`task verify-merge [--unrepaired] <rev-range> | <rev>...`**. A range (an argument holding `..`) checks every merge commit in it. Bare revisions check only those commits (post-commit's `HEAD`).
+    - **The check.** For each merge that touched a record under `_tasks/`, it compares the merge's copy with each parent's copy, row by row, using the algorithm's rows and pairing [D4, F1]. A parent's row (R, D, Q or N) is lost when no row of the merge pairs with it; a stub pairs by its archived line. Then, per paired row:
+      - its **strike** is lost when the paired row is in force. This is judged per ID, so a reinstated entry beside the struck one is no loss;
+      - its **confirmation** is lost when the user's row is the agent's in the merge;
+      - its **home** is lost when it is less promoted in the merge, unless the merge took that home from another parent that changed it since the merge base;
+      - its **move back** is lost when the merge holds the home more promoted, as another parent has it, while this parent moved it back since the merge base. This is a move back that a host UI dropped [M2].
+    - **Whole records.** A record the merge deleted loses every entry. An add/add of two tasks is followed to the `<key>-<...>.md` the merge added.
+    - **Output.** It prints, on stdout, per merge and record:
+      - `record <key> lost <IDs> in <merge>`
+      - `record <key> lost the strike of <IDs> in <merge>`
+      - `record <key> lost the confirmation of <IDs> in <merge>`
+      - `record <key> lost the home of <IDs> in <merge>`
+      - `record <key> holds <IDs> more than once after <merge>` (an ID twice that no parent had twice)
+      - `record <key> holds one entry as <IDs> after <merge>` (one identity in force twice)
+
+      `<merge>` is git's abbreviated hash.
+    - **Repaired marker.** A line ends with ` (repaired)` when this checkout's working copy of the record (and its archives) already holds what the line names. `--unrepaired` prints only the lines without the marker.
+    - **When nothing is lost,** stdout is empty and the summary goes to stderr.
+    - **Exit:** 0 whenever it could read (it reports; lint and the hooks decide how to show it); 1 when git fails.
+    - **Cost:** one `git log`, one `git diff-tree --stdin` and one `git cat-file --batch`, however many merges. A second read happens only when a row needs it [N5]: an archive the merge did not change (for a stub's identity), or the merge base of a home in question (the parents' homes differ). That is one `git merge-base` per such merge and one more `cat-file` in all.
+  - **`task merge --repair <key>`** repairs this checkout's copy of the record [D5].
+    - It takes every merge in HEAD's history that `verify-merge` reports for `<key>` and that this copy has not repaired yet (a loss this copy still lacks).
+    - It joins the parents' copies of those merges into this copy, newest first, each against that merge's own copy as the base.
+    - This checkout's frontmatter and homes stand [N4, F2]. The exception is a home that a reported loss names: it is restored from the parent that holds it, in one output line that names that base [M2, M4].
+    - It then dedupes the copy. The output names every home change and every ID that leaves the record.
+    - It writes the working tree for a `docs(memory)` commit. The commit is printed, never run.
+    - When every reported loss is held already and no ID appears twice, it prints "nothing to repair" (exit 0).
+    - A parent that holds another task under the key (its `created:` differs) is skipped and named.
+  - R1-22's `lint --merges` and R1-22b's post-merge and post-commit hooks call `task verify-merge --unrepaired`. R1-21's digest shows each line that `--unrepaired` prints as a never-cut notice. A loss counts as repaired once `verify-merge` marks its line ` (repaired)`, and `--unrepaired` then leaves it out.
 - **`task import-legacy`** [RQ-06][RT-10][RU-I4]. It imports, verbatim, from a v0.19 plan block and the task's summaries:
-  - **Association:** a summary's `plan_artifact:` → plan → branch; otherwise the summaries added in `<merge-base>..<branch>`. `--scan` lists own unmerged branches with legacy rules and no record, open plans on the base with a ground-rules block and no closed record, recent base summaries by this developer and untracked summaries in worktrees, at most 30 days old [RT-10].
-  - **Rules:** the **newest list** is the in-force set: the newest summary's `## Task Ground Rules` by its adding commit's time (mtime when untracked), or the plan block when it is newer than every summary. A line seen only in older lists was pruned by omission under v0.19's rules, so it is imported struck through, `— retired before import <date>: absent from the newest list`, never as in force. `~~…~~ — lifted` lines import as struck. The user confirms the set before anything is written.
-  - **Decisions:** v0.19 summaries hold each session's own decisions, so every summary of the task contributes. `--decisions` prints them grouped by session for the user to pick; the newest session's are preselected. `AD candidate (deferred)` and `AD declined` lines are always imported, because promotion depends on them. Lines homed `AD-NN` or `IMP-*` get a pointer line; `session` lines stay in their summary.
-  - **Where it writes:** into the branch's worktree when one exists, else through a temporary linked worktree of the branch, then the `docs(memory)` pathspec commit, with consent. It verifies that `task show --task <key> -C <that worktree>` finds the record before it reports success [RU-I4].
-  - Idempotent: keyed by `entry_core`.
-- **`task compact <key>`** [RQ-27][RT-21]: moves struck entries and Sessions lines beyond the newest 10, verbatim, to `wiki/archive/tasks/<key>-<n>.md`, and leaves one stub per moved entry (`- ~~R1~~ → archive/tasks/<key>-1.md`), so the ID stays reserved and its references still resolve. It is the fixer W22 names for a record over budget.
-- **Code** (prototyped under bash 3.2 and BSD awk: a correct union with a renumbered collision passes; a dropped entry is named):
+  - **Association.**
+    - **With `--branch <b>`** (a local branch, not a base), the sources are:
+      - the summaries and plans added in `<merge-base with the first base>..<b>` (one `git log`);
+      - the untracked summaries and plans in b's worktree.
 
-```bash
-entry_core() {  # stdin: record lines -> the identity of each entry, insensitive to strike, renumbering and ID [RT-14]
-  LC_ALL=C awk '{ sub(/\r$/, "") }
-    /^- ~~.*~~ — / { match($0, /^- ~~.*~~ — /); print norm("- " substr($0, 5, RLENGTH - 11)); next }
-    /^- / { print norm($0) }
-    function norm(s) { sub(/ \(renumbered from [RDQN][0-9]+ on [0-9-]+\)$/, "", s); sub(/^- [RDQN][0-9]+ · /, "- ", s); return s }'
-}
-merge_postcheck() {  # merge_postcheck <a> <b> <merged>: a merge that lost any entry or line is never written
-  LC_ALL=C awk '
-    function core(s) { if (s ~ /^- ~~.*~~ — /) { match(s, /^- ~~.*~~ — /); s = "- " substr(s, 5, RLENGTH - 11) }
-                       sub(/ \(renumbered from [RDQN][0-9]+ on [0-9-]+\)$/, "", s); sub(/^- [RDQN][0-9]+ · /, "- ", s); return s }
-    { sub(/\r$/, "") }
-    FNR == 1 { fm = 0; sec = ""; br = "" }
-    FNR == 1 && $0 == "---" { fm = 1; next }
-    fm { if ($0 == "---") fm = 0; next }                         # frontmatter merges by rule, not by line
-    /^## / { sec = $0 }
-    sec == "## Continue Point" && /^### / { br = $0 }
-    FILENAME == ARGV[1] { if (sec == "## Continue Point" && /^- /) cp[br] = 1
-                          else if (/^- /) have[core($0)] = 1; else line[$0] = 1; next }
-    sec == "## Continue Point" { if (/^- / && !(br in cp)) { print "lost: " FILENAME ": " br; bad = 1 }; next }  # per branch, newest line wins
-    /^[ \t]*$/ { next }
-    /^- / { if (!(core($0) in have)) { print "lost: " FILENAME ": " $0; bad = 1 }; next }
-    !($0 in line) { print "lost: " FILENAME ": " $0; bad = 1 }
-    END { exit bad }' "$3" "$1" "$2"
-}
-```
+      `--plan` and `--summary` add more sources. For the plan, `--plan` also chooses.
+    - **The plan** is the first of these that exists:
+      1. `--plan`;
+      2. the one plan added on the branch that holds a ground-rules block (two such plans: exit 3, naming them, and `--plan` picks one);
+      3. the plan that the summaries' `plan_artifact:` names.
 
-  - The match offsets assume `LC_ALL=C`, where " — " is 5 bytes; both functions set it.
+      A plan moved since with `git mv` is read at its current path, and the sources line says "moved from <old> (git mv): read at its path now". A plan at no path gets a notice that names `--plan <path>`. A source is never dropped silently [I1].
+    - **Without `--branch`,** the sources are `--plan`, `--summary`, and the summaries of this checkout whose `plan_artifact:` names the plan.
+    - **Each source's time** is its adding commit's committer time. For the plan, that is followed through renames. An untracked file's time is its mtime.
+    - **Reading.** Sources are read from b's worktree when it has one, else from b's tree.
+  - **`--scan`** (the same list as `task list --legacy-pending [--mine]`) lists, at most 30 days old:
+    - own local branches merged into no base, with a ground-rules block in a plan or summary added on them and no record with their block; a declined branch is left out;
+    - untracked summaries with a block in other worktrees;
+    - plans on the first base with a block and no record naming them (`plan:`);
+    - summaries on the first base by this developer (`developer:` is `git user.name`) with a block, whose plan no record names.
+
+    `--mine` keeps the branches and this developer's summaries. It prints "(none)" when there is nothing [RT-10].
+  - **Rules** (`## Task Ground Rules` or `### Task Ground Rules` in each source). The items are `- ` or `* ` lines. An indented line continues the item above. HTML comments and "none" are left out.
+    - **The set in force** is the newest summary's list, plus each line of the plan's block whose normalized text was not in the plan's block at that summary's adding commit. Normalized means the bullet, spacing and line ends aside. The plan is read there with `git show`, its path followed through renames; when the plan did not exist yet, every line of its block counts.
+      - An uncommitted newest summary is compared with the plan as the branch has it committed, so only uncommitted plan lines join it. An uncommitted plan is compared as it is on disk [N2].
+      - **Pruning [I2].** A text that any older list holds (an earlier summary's list, or the plan's block at an earlier summary's commit) and the newest summary's list does not was pruned. No plan line brings it back, however new the plan file.
+      - With no summary list, the newest list is the set in force.
+      - None of these makes old lines newer: an appended `[CHECKPOINT]`, a reformatted block (trailing spaces, `*` bullets, CRLF, the same rules rewritten), or a `git mv`.
+    - An item of the newest list written `~~<text>~~ — lifted <date>: <why>` is imported struck, lifted with that date and why.
+    - An item seen only in older lists was pruned by omission under v0.19's rules. It is imported struck, `— retired before import <date>: absent from the newest list`, and never in force. When an older list lifted it, that lift is kept instead.
+    - Each item is written as `- R<n> · <the date it first appeared> · user · <text>`, in the order it first appeared.
+  - **Consent, in two steps.** An agent drives this; the user decides.
+    1. **Proposal.** Without `--apply`, nothing is written. It prints where the record would go, the sources read, every entry exactly as it would be written, and a **set ID**: 12 hex digits, a hash of the key, the target, the title and the lines without their IDs. `--decisions` prints the decisions grouped by session, every line through `san()`. A record that already holds every entry gets "holds everything … nothing to import" and no set ID.
+    2. **`--apply <set ID>`** writes exactly that set. It computes the proposal again; a different set ID (a source changed, or another option) exits 3 and writes nothing. Under the key's lock, it computes the set once more from the record as it is then, and numbers its entries past every copy's IDs as they are then.
+    3. **`--commit`** (with `--apply`) also makes the `docs(memory)` pathspec commit, with the repository's own hooks. Without `--commit`, the commit is printed, never run.
+
+    `--decline` records that the user declined a branch, in the developer's state directory. `--scan` and `list --legacy-pending` then stop listing it. It writes nothing else.
+  - **Decisions** (each summary's `## Decisions Made` or `## Decisions`). v0.19 summaries hold each session's own decisions, so every summary of the task contributes.
+    - `--decisions` prints them grouped by session for the user to pick. The newest session's are picked by default; `--pick <d-list> | newest | all | none` picks others.
+    - `AD candidate (deferred)` and `AD declined (<date>)` lines are always imported, because promotion depends on them.
+    - Lines homed `AD-<n>` or `IMP-<id>` are imported as a pointer to that home.
+    - `session-scoped` lines stay in their summary.
+    - The home is the text after the last `→`, when that text is a home (backticks and a final `.` aside); otherwise the home is `task`.
+    - Each decision is written as `- D<n> · <session date> · user · <text> → <home>`.
+  - **Sessions and Continue Point.** One `- <session date> · <b> · <summary path>` Sessions line is written per summary read. The Continue Point block of `<b>` points at the plan's last `[CHECKPOINT]` when it has one.
+  - **Where it writes.** Into the branch's worktree when one exists.
+    - **Temporary worktree.** A branch with no worktree is written through a temporary linked worktree, outside the run's temporary directory (`${TMPDIR}/sumela-import.*`).
+      - It is added and removed with no hook run, because a post-checkout hook must never re-index the wiki.
+      - `--apply` there needs `--commit` (else exit 3), since the record would vanish with the worktree.
+      - It is removed with `git worktree remove`. If that fails, its files and its own administrative directory are removed. It never runs a repository-wide prune.
+    - **A failed commit** (a hook, signing):
+      - leaves the record written and uncommitted, prints the commit command, and exits 1;
+      - keeps the temporary worktree, moved with `git worktree move` (no hook) to `<git common dir>/sumela-import/<id>`, where no temporary-file cleanup reaches the only copy of the record, and names it [N7].
+    - **A later run of that branch** says so. With `--commit`, it commits the kept record there, with the repository's hooks, and removes the kept worktree: no hook, no prune, and never `--force`. A kept worktree that holds other uncommitted files stays, and is named [I4].
+    - **Without `--branch`,** it writes into this checkout as an untracked record, like `task new` on a base. `--commit` does not apply.
+    - **Write path.** As with R1-19's writes, the record is written under the key's lock, through a temporary file, checked, renamed and read back. Then `sumela-wiki.sh -C <that worktree> task show --task <key>` must find it before success is reported (else exit 1) [RU-I4]. The global `-C` goes before `task`.
+  - **Idempotent.** An entry is not written again when its identity (date and text: `entry_core`) is already held by the record, or by the target's archive of the record (`task compact` moved it). A record that holds everything says so (exit 0).
+  - **The record.** It is the one the target holds with a Continue Point block for `<b>` (or the one `--key` names). Otherwise it is a new record, keyed by `--key`, else by today's date and a slug of the title (the plan's H1, else the branch). A key that any copy has is refused, as `task new` refuses it.
+- **`task compact <key>`** (or `--task <key>`; the key is never guessed) [RQ-27][RT-21].
+  - **What moves, verbatim:**
+    - every struck entry whose strike is older than 7 days. The rules lifted in the last 7 days stay, because `show --rules` and `--handoff-block` print them;
+    - the Sessions lines beyond the newest 10, by date.
+  - **Where.** They go to `<wiki>/archive/tasks/<key>-<n>.md`, where `<wiki>` is the wiki that holds R1-19's `_tasks/` (`docs/second-brain/wiki` in a consumer install).
+    - The archive's frontmatter says `type: task-archive`. Catalog and `task list` never read it as a record; search reads it with `--deep` (R1-18's `archive/`).
+    - `<n>` is the archive another copy's stub already names for the same entries, when this checkout has no file of that name [D2]. Otherwise it is one more than any archive of `<key>` here or named by a stub in any copy.
+  - **Stubs.** It leaves one stub per moved entry, in its place: `- ~~R1~~ → archive/tasks/<key>-<n>.md`. The ID stays reserved: the next ID counts it, and every R1-19 reader reads a stub as a struck entry. `entry <record> R1` finds the stub, which names the archive.
+  - **Write order.** The archive is written first, as a new file, and read back. Then the record is written through R1-19's write path. If the record's write fails, the archive is removed, but never once the record names it.
+  - A record with an ID twice is refused; run `task merge --repair` first.
+  - It prints the memory commit for both files.
+  - It is the fixer W22 names for a record over budget.
+- **Code.** `lib/wiki-task-merge.sh` holds the shipped `entry_core` and `merge_postcheck`. The prototype that stood here is superseded. The shipped functions read rows (ID and identity), not one identity per line. The postcheck also checks strike, confirmation, home, strike texts, Continue Point replacement, frontmatter, no identity in force under two IDs, and a Close-out line for each renumbering. `entry_core` prints `<letter><TAB><date> · <text><TAB><ID>`, and for a stub `<letter><TAB>~~<ID>~~<TAB><ID>`. Every awk that compares or cuts text runs under `LC_ALL=C`, and awk is POSIX.
 - **Tests** (`tests/test_wiki_task_merge.sh`, `tests/test_wiki_task_legacy.sh`):
   - `t_merge_union_renumbers_collisions_and_notices` [RQ-27];
   - `t_merge_is_direction_independent`;
@@ -1566,38 +1722,157 @@ merge_postcheck() {  # merge_postcheck <a> <b> <merged>: a merge that lost any e
   - `t_import_writes_into_branch_worktree_and_verifies_visibility` (a v0.19-framework branch in its own worktree) [RU-I4];
   - `t_import_legacy_idempotent`;
   - `t_compact_moves_struck_keeps_stubs_and_refs_resolve` [RQ-27].
-- **Acceptance:** PASS; `merge_postcheck` and `entry_core` produce identical results under BSD and GNU awk.
+  - `tests/test_wiki_task_merge.sh`, where the plan was silent, the review rounds and fix rounds 1–3 and 5:
+    - `t_entry_core_and_postcheck` (the same bytes under gawk and mawk when installed, else SKIP);
+    - `t_merge_from_works_as_r1_19_prints_it`, `t_frontmatter_differences_are_named`, `t_merge_per_field_representative`, `t_merge_never_writes_a_hostile_line`;
+    - `t_stub_never_resurrects_and_needs_its_archive`, `t_repair_dedupes_one_copy`, `t_renumbered_entry_readers`;
+    - `t_resolve_refuses_hand_edits`, `t_verify_merge_reports_duplicates`;
+    - `t_verify_merge_stays_cheap` (about 50 merges; git runs a fixed number of times; best of 3), `t_merge_large_record_timed` (best of 3);
+    - `t_identity_joins_across_ids`, `t_two_strike_texts_both_kept`, `t_postcheck_exact`, `t_merge_is_canonical_on_rank_ties`, `t_frontmatter_rules`, `t_text_rules_for_incoming_lines`;
+    - `t_conflicted_records_refuse_writes_and_resolve_checks_first`, `t_two_compactions_merge_into_one_stub`, `t_from_brings_the_archive_its_stub_names`, `t_sessions_held_in_an_archive_stay_there`, `t_compact_exit_trap_keeps_an_archive_the_record_names`;
+    - `t_verify_merge_by_identity_and_repaired`, `t_repair_joins_every_lossy_merge`, `t_r1_19_readers_name_the_id_and_the_compaction`;
+    - `t_reinstatement_survives_every_merge`, `t_home_set_back_against_the_base` (also the home line's side [M1], and a move back a host UI dropped, reported and restored in one line [M2, M4]), `t_resolve_takes_only_new_entries_written_by_hand` (also a backlinked struck text and an ID a renumbering retired [I3]);
+    - `t_archive_brings_only_the_entries_its_stubs_name`, `t_repair_keeps_what_was_set_after_the_lossy_merge`, `t_verify_merge_reads_an_unchanged_archive`, `t_one_identity_under_two_ids_folds_with_a_close_out_line`;
+    - `t_usage_errors`;
+    - fix round 5: `t_resolve_add_add_key_taken_meanwhile_writes_nothing`. Another write takes theirs' new key between the checks and the writes. `--resolve` exits 3 with nothing written: the conflicted file is unchanged, still unmerged in git's index, and every lock is let go. Run again, it takes the next free key.
+  - `tests/test_wiki_task_legacy.sh`:
+    - `t_consent_two_steps`, `t_temporary_worktree_needs_commit`, `t_imported_text_passes_text_safety`, `t_scan_and_legacy_pending_and_decline`;
+    - `t_reimport_after_compaction_holds_everything`, `t_numbered_under_the_lock`, `t_decisions_and_paths_print_through_san`, `t_temporary_worktree_hooks_and_others_worktrees`, `t_usage_errors`;
+    - within the plan's cases:
+      - reformat-only plan commits add nothing [N2];
+      - a kept worktree under the git directory [N7];
+      - a plan moved with `git mv`, and a deleted plan named [I1];
+      - a pruned rule is never revived by a plan rewritten as a new file [I2];
+      - a later run commits the kept record [I4];
+      - a kept worktree holding another file stays, named, and the file survives (no `--force`).
+  - `tests/test_wiki_tasks.sh` and `.ps1`:
+    - Q6's final step (A and B merged into the base in either order) is a real check;
+    - the round-5 minors: `t_future_mtime_capped_at_now`, `t_confirm_of_a_rule_lifted_elsewhere_prints_w24`, `t_decisions_copies_line`, `t_default_ignorable_refused_and_shown_as_question_marks`;
+    - R1-19's contract changes: `t_ref_ties_after_the_cap_by_refname`, `t_list_fields_with_a_tab`, `t_write_into_a_conflicted_record_refused`.
+  - Fuzz, outside the suites: merges of generated pairs are commutative, idempotent, unchanged when merged with the base, and fixed points. Round 2: 840 pairs over 7 seeds. Round 3: 150 pairs each for 2 fresh seeds. Every comparison came back 0.
+- **Acceptance:** PASS on macOS (bash 3.2, BSD awk, pwsh 7 in tr-TR and en-US):
+
+  | Suite | Result |
+  |---|---|
+  | merge | 353 passed |
+  | legacy | 161 passed |
+  | tasks | 714 passed, 4 pending for R1-21 |
+  | twins | 304 passed |
+  | `test_wiki_tasks.ps1` | 221 passed in each culture |
+
+  Timed checks, best of 3:
+
+  | Check | Time | Bound |
+  |---|---|---|
+  | `verify-merge` over 50 merges | 336 ms | 10 s |
+  | `merge --from` on two ~6 KB records | 701 ms | 5 s |
+  | `task rule` on the scale fixture | 606 ms | 1 s |
+
+  `merge_postcheck` and `entry_core` give the same bytes under GNU awk and mawk: **pending the first Linux CI run.** `t_entry_core_and_postcheck` compares them when gawk or mawk is installed; on this machine it SKIPs. The Windows lanes (Git Bash, `core.autocrlf=true`) are also pending the first Windows CI run. `tests/run-gitbash-fixtures.sh` picks up both new suites through `tests/test_wiki_*.sh`.
+- **Documented limits** (accepted in the review rounds; the module headers state the locality, renumbered-reference, duplicate-line and kept-record ones):
+  - **Locality.** The merge's output depends on the two texts only, with two exceptions that go by which copy is this checkout's:
+    - `task:` is always this checkout's;
+    - a stub whose archive cannot be read: the other copy's yields to a full line, while this checkout's exits 3.
+  - **Renumbered references.** A strike text that names a renumbered ID ("superseded by D2") is not rewritten.
+  - **Duplicate lines collapse.** Two exactly equal Sessions or Close-out lines in one copy become one. R1-19 never writes one twice.
+  - **A write that bypasses the lock.** `--resolve` holds every key's lock while it writes, so a tool write cannot take theirs' new key in between. A file created there by hand, or by anything else that ignores the lock, after `--resolve` found the key free makes it exit 1, after ours was written and staged. The message says exactly that: ours is written and staged, theirs was not written, and theirs is still in the commit being merged (`git show MERGE_HEAD:<path>`, or REBASE_HEAD or CHERRY_PICK_HEAD).
+  - **Renumbering IDs in `--resolve`** (round-5 review). They are chosen before the locks are taken. A concurrent R1-19 write in another worktree can take the same ID, so one ID means two entries across copies. A later merge renumbers one, with a Close-out line, and nothing is lost.
+  - **TERM during a commit hook.** In `import-legacy --commit`, a TERM while the repository's commit hook runs removes the temporary worktree, and the uncommitted record with it. Only a failed commit keeps it.
+  - **Plan-line dates.** A plan line that a later commit added is dated by the plan's adding commit (its "first appeared" date), not by its own commit.
+  - **A kept record's set ID.** `--apply --commit` on a record that a failed commit kept finishes that earlier confirmed write. It does not check the set ID the later `--apply` gives.
+  - **Case.** A `--resolve` hand line that differs from an existing entry only in case is a new entry, as `task rule` accepts it.
+  - **Archives not local.** A text compacted only into another copy's archive is not seen by a restatement here. Adopting a struck ID can bring in a stub whose archive is not local.
 - **Risk:** high:data-migration. **Depends:** R1-19. **Wave:** 2.
 ### R1-20 · Team view and focus file [D-U3]
 
-- **Create:** `lib/wiki-team.sh` (`key`, `focus`, `show`); `lib/wiki-team.ps1` (read-only `show` twin); `docs/second-brain/template/wiki/team-member.md.template`; `tests/test_wiki_team.sh` and `.ps1`.
-- **Model** (spec §B.5, option ii′) [RT-04]. Per-task state lives in each developer's own task records (R1-19). The only team file is the developer's focus file, `docs/second-brain/wiki/_team/<dev-key>.md`, ≤600 B:
+- **Create:** `lib/wiki-team.sh` (`key`, `focus`, `show`; the library entry `wiki_team_text`; `wiki_team_push_offer` for `task attach`); `lib/wiki-team.ps1` (the `show` twin and the library entry `Get-WikiTeamText`; `key` and `focus` run through Git Bash); `docs/second-brain/template/wiki/team-member.md.template`; `tests/test_wiki_team.sh` and `.ps1`. **Modify** (integration step, after R1-19b): `lib/wiki-task.sh` `_wt_cmd_attach` (the push offer, last) and the dev-key messages of `lib/wiki-task.{sh,ps1}` and `lib/wiki-task-legacy.sh`; `lib/wiki-common.{sh,ps1}` (`wiki_state_mkdir` / `New-WikiStateDir` refuse links; `wiki_notice` records sanitized text).
+- **Model** (spec §B.5, option ii′, with the 2026-12-21 per-branch decision, §9 DEC-2) [RT-04]. Per-task state lives in each developer's own task records (R1-19). The only team files are the focus files, **one per developer and branch**: `docs/second-brain/wiki/_team/<dev-key>/<branch-slug>.md`, ≤600 B (the `wiki-record focus` budget). No two branches write one file, so no merge order can conflict; each file still has one writer.
 
 ```text
 ---
 type: team-member
 developer_key: <dev-key>
+branch: <the branch's name>
 ---
 
 ## Focus
-<≤2 lines>
+- <focus line, ≤200 B>
+- <optional second line, ≤200 B>
 updated: <UTC>
 ```
 
+  - **Slug:** the branch's name ASCII-lowercased, each run of characters outside `[a-z0-9]` as one `-`, `-` trimmed at both ends, at most 40 characters, then `-` and the first 8 hex digits of `sha256("sumela-branch:" + <branch name>)`. Names that fold alike (`feat/a`, `feat-a`, `Feat/A`) get different files; a name with no letter or digit gets the hash alone. A detached HEAD and a base checkout have no slug and no file.
+  - The template carries one comment line (the branch-name privacy note); the tool does not write it into a focus file. The tool carries the template's text itself, so an edited or missing template in an install cannot change what is written.
+  - A file whose `developer_key` is not its directory's key is malformed: the view leaves it out with a sanitized notice, and it never blocks a write.
+
 - **Contract:**
   - **Dev key** [RT-18].
-    - `team key --detect` proposes the lowercase local part of `git config user.email`, sanitized to `[a-z0-9-]`, **and** an 8-character hash of the whole address; the developer picks one (the hash suits a public repository). `team key --write <key>` sets `git config --local sumela.devKey`.
-    - Claiming a focus file whose `developer_key` belongs to someone else is refused.
-  - **Writers.** `team focus "<text>"` only, on the developer's request. It writes only on a non-base branch and only the developer's own file; on a base checkout it keeps the line in the state directory and writes it at the next memory commit on a task branch. There are no task blocks, no tombstones and no `team rebuild`: nothing derived is stored [RT-04].
-  - **Read** (`team show [--all] [--mine]`, digest section 6).
-    - **Sources:** the base; pushed refs merged into no base and active within 14 days (≤8, or ≤20 with `--all`); and, for the reader's own records, every local branch and worktree.
-    - **Cost bounds** [RT-21][RU-I12]: refs come from one pre-filtered `for-each-ref` call; from a ref, only the records it changed relative to its merge-base (`git diff --name-only <base>...<ref> -- <wiki>/_tasks/`) are read; the base's records are read once through `cat-file --batch` and cached in `.sumela/.wiki/team-cache.tsv`, keyed by the base's tree id.
-    - **Per task:** the newest copy by derived `updated` wins, ties by blob hash; `done` and `abandoned` hide the task; the shown next step is the newest Continue Point line across every copy.
-    - **Age:** other developers' tasks are labelled `stale` after 14 days and hidden after 30; **your own tasks are never hidden by age** [RT-18].
-    - **Focus:** the newest focus line per developer across the same sources.
-    - **Header:** `as of base @ <fetch time>; pushed branches included; local work is invisible`.
-  - **Early visibility (opt-in)** [RT-05]: with `git config sumela.pushOnAttach offer`, `task attach` ends by offering, confirm-then-do, to push the branch. Off by default; the team accepted eventual consistency.
-- **Code** (convergence under any merge order; prototyped under bash 3.2 and BSD awk: the same rows in any order give the same view, the newest copy wins, closed tasks hide, others' old tasks hide, own old tasks stay):
+    - `team key --detect` proposes the lowercase local part of `git config user.email`, sanitized to `[a-z0-9-]` (≤40), **and** the first 8 hex digits of `sha256("sumela-dev-key:" + the trimmed, lowercased address)`, and writes nothing. The output says plainly that the hash does not show the address, but anyone who holds a candidate address can hash it and confirm it; the address itself is never printed. The developer chooses one with the user; `team key --write <key>` sets `git config --local sumela.devKey`.
+    - **Claims: guide and confirm, never a refusal from authorship.** No author address is read anywhere. A clone writes focus files under a key once it has claimed it (`git config --local sumela.devKeyClaimed <key>`):
+      - `team key --write <key> --confirm` claims it at once (final).
+      - `team key --write <key>` looks for evidence that the key is in use. With none, it claims **provisionally** (`provisional:<key>`) and says it found none "in this clone's bases, fetched branches and worktrees; fetch first if teammates may use this key". With some, it sets the key and prints the guide (below). The first focus write looks at the focus files again (not task records, so the developer's own records written meanwhile are no evidence), then makes the claim final or prints the guide. Running `key --write` again while provisional looks at the focus files only.
+      - A first write with no claim and no evidence claims the key (final) and says so.
+      - With evidence, `team focus` and `--flush` exit 3 and print the guide: "focus files or task records of <key> already exist (on <where>), and this clone has not claimed the key. Ask the user whether they are theirs (another clone of theirs, a squash merge): --confirm states that the key is the user's. If they are: team key --write <key> --confirm; if not, choose another key with the user (team key --detect)".
+      - **Evidence:** well-formed focus files of the key in every worktree, on the bases, on the feeding remotes' refs the view considers (all of them, not only the window) and on every local branch; and task records on the bases whose `owner_key` is the key (the bases' cached rows). A malformed file is no evidence.
+      - **Threat model:** (T1) two developers on one key by accident; (T2) deliberate misuse: the tool guides, never authenticates, and lint W20 (R1-22) reports foreign edits; (T3) nothing about a person is read or published; (T4) a pusher to a feeding remote can force a one-time confirmation, never a permanent refusal; a push anywhere else changes nothing.
+  - **Writers.** Only on the developer's request:
+    - `team focus "<text>" ["<second line>"]` writes this branch's file only, on a task branch, under the lock `<git common dir>/sumela-locks/team-<key>.lock` (R1-19's lock). It writes through a compare-and-swap and reads the result back.
+      - Each line passes R1-19's text checks (exit 3; the text is never printed) and is at most 200 B. The branch's name must pass them too, because it is recorded. The whole file must stay within 600 B.
+      - It then prints the `docs(memory)` commit line. The same lines already there: "focus unchanged".
+    - On a base checkout, a detached HEAD or a clone without a base it writes no file. It keeps the line in the state directory (`team-focus-pending`, 0600) under the same lock.
+    - `team focus --flush` writes the pending line, with its own stamp, into this branch's file.
+      - It removes the pending file under the lock, and only if its content is unchanged.
+      - It refuses (exit 3, the line stays pending) when not on a task branch, and for a stamp that is not a stamp or lies past now plus a day, a line kept for another key, or a line that fails the text checks again.
+      - This branch's newer file wins: the pending line is dropped. A later `team focus` on a task branch supersedes the pending line.
+      - Its callers are R1-25's handoff commit and R1-26's close-out commit, before their memory commit; exit 3 there is not fatal (the line stays pending).
+    - `team focus --clear` removes this branch's file. With it, it removes this developer's leftover files of renamed or deleted branches in this checkout, but only a file that:
+      - this branch's own work added (`git diff --diff-filter=A <merge-base with HEAD's base>`, or not committed yet);
+      - no base's tree holds;
+      - matches its own slug and `developer_key`;
+      - names a branch that is no local or remote-tracking branch any more.
+
+      It names each file and prints one memory commit line. Other keys' files, malformed files and links are never touched. R1-26's close-out (finishing-a-development-branch Step 4b) runs it.
+    - There are no task blocks, no tombstones and no `team rebuild`: nothing derived is stored [RT-04].
+  - **Read** (`team show [--all] [--mine | --section]`, digest section 6). **The view is unauthenticated:** it shows what anyone who can push to the feeding remotes wrote, and the header says so.
+    - **Sources:**
+      - the bases (every record and focus file in each base's tree);
+      - **pushed refs of the feeding remotes only**: the remotes the bases live on;
+        - another remote only when `git config sumela.teamRemotes` names it (space-separated, any scope);
+        - pull- or merge-request refs (`<remote>/pr/…`, `pull/…`, `mr/…`, `merge-requests/…`) only with `git config sumela.teamPullRefs true`;
+        - each ref merged into no base, committed within 14 days and not after tomorrow (a later ref is left out with a notice, so it cannot crowd the window);
+        - the window holds the 8 newest refs (`--all`: 20) **that changed `_tasks/` or `_team/`**;
+      - for the reader's own records and focus files only: every local branch merged into no base, every worktree's files (uncommitted included), and the pending focus line.
+    - **Cost bounds** [RT-21][RU-I12]:
+      - one pre-filtered `for-each-ref` (one `--no-merged` per base);
+      - one `git log --stdin --source` path-limited to `_tasks/` and `_team/` (the merge-base rule for every ref at once);
+      - one `diff-tree --stdin` for the blobs;
+      - one `cat-file --batch-check` (sizes): **a blob over 262,144 B is left out with a notice**;
+      - one `cat-file --batch`.
+    - **Caches, per worktree, in its git directory** (`git rev-parse --git-path sumela-wiki`: never a tracked file, so no branch can plant one):
+      - `team-cache.tsv`: the bases' rows. The header holds the format version, the tool's version, the wiki path, every base's `ref=tree` and the row count. Every row is re-validated on load, and any doubt rebuilds the cache. A row with a stamp past now is never cached.
+      - `team-stat.tsv`: an incremental stat cache over the worktrees' `_tasks/` and `_team/<key>/`, (path, size, mtime) → (blob, holds the key). The stat flavor is detected per run (a `$OSTYPE` guess, one probe on refusal); a cache written under the other flavor is a miss, and no stat at all lists the files without one. Both twins share it, and it is rewritten only on a change.
+      - `state-dir`: the state directory, remembered.
+
+      A cache never makes `show` fail.
+    - **Ranking** (others' tasks and all focus files): a copy ranks by its newest stamp that the clock has reached.
+      - A stamp ahead of now ranks nothing until then; one past now plus a day is ignored.
+      - On equal ranks a copy holding an ahead stamp loses, then the lower blob id.
+      - The next step of another developer's task is the newest Continue Point line at or before now across every copy (same `created`).
+    - **Own tasks** bind exactly as `task show` binds a copy (R1-19's tier pick with R1-19b's tie):
+      - by tier: 0 this checkout's copy, 1 a live worktree's, 2 a base's, 3 a ref in HEAD's history, 4 any other;
+      - within a tier, the date of R1-19's capped rank, then a worktree's mtime or a ref's committer time (either capped at now), then the worktree's place in `git worktree list` or the smaller full refname;
+      - the next step comes from the bound copy's own Continue Point lines, each stamp capped at now.
+
+      The inputs travel as rows (rank-date; P, W and R place rows), so the view stays a pure function of its rows.
+    - `done` and `abandoned` hide a task.
+    - **Age:** other developers' tasks and focus are labelled `stale` after 14 days and hidden after 30; **your own are never hidden by age** [RT-18].
+    - **Focus:** the newest by rank per developer across their files; the reader's own focus binds to their own sources (worktrees, the pending line) when there are any.
+    - **Output safety:** every printed field (record text, focus lines, branch and ref names, paths, notices) goes through R1-19's `san()` and is cut to its width. A copy whose task, status, `owner_key` or `created` holds a tab is left out with a notice. A notice is sanitized before it is recorded (`wiki_notice` too).
+    - **Header:** `as of base @ <fetch time>; pushed branches of <remotes> included, unauthenticated; local work is invisible`. The `--section` form starts with `team: as of base; pushed branches of <remotes>, unauthenticated; local work is invisible`. With `sumela.teamPullRefs` the wording reads "pushed branches and pull requests of"; with no feeding remote, "no pushed branches".
+    - **Overlap flags:** only on a task branch. A path flags when HEAD changed it since its base and a pushed ref holding another developer's task changed it in its own commits. At most 5 lines (`--section`: 2); the wiki's own files never count.
+    - **Library entry** (R1-21): `wiki_team_text <full|mine|section> [all]` / `Get-WikiTeamText` prints the view as `show` does. It takes the caller's `for-each-ref` output, worktree list, common dir and git path (`WTM_IN_REFS`, `WTM_IN_WORKTREES`, `WTM_COMMON`, `WTM_GITPATH`). The caller owns and cleans `$RT`.
+  - **Early visibility (opt-in)** [RT-05]: with `git config sumela.pushOnAttach offer` (any scope), `task attach` ends with, printed last: `pushOnAttach: teammates see <key> in the team view only once <branch> is pushed to <remote>. Nothing was pushed: nothing has left this machine. Ask the user; on a yes, run:` and the exact `git -C <worktree> push [-u] <remote> <branch>`. The tool never pushes. The remote is resolved from `branch.<b>.pushRemote`, `remote.pushDefault`, `branch.<b>.remote`, the first base's remote, `origin`, or the only remote. Nothing is offered when the remote ref is already the tip; any other value gives a notice. PowerShell's `task attach` runs through Git Bash, so pwsh users see the same lines. Off by default; the team accepted eventual consistency.
+- **Code:** the prototype below is kept for reference. The shipped module reuses R1-19's parser (`_WT_AWK_FIELDS`, `san()`), and its header is the contract of record. The view is a pure function of its rows (`t_view_is_pure_function_of_rows`).
 
 ```bash
 record_fields() {  # record_fields <file> <blob-id>: one TSV row per record copy; "updated" is DERIVED [RT-06]
@@ -1637,19 +1912,27 @@ team_view() {  # stdin: record_fields rows from every visible copy; $1: my dev k
 ```
 
   It is POSIX awk only (no `mktime`); the age bounds are ISO strings compared as text.
-- **Tests** (`tests/test_wiki_team.sh`):
-  - **`t_q7_convergence_all_merge_orders`.** Developers A (tasks on branches A1 and A2, plus one task across A3 and A4) and B (a task on B1). All merge orders into base give the same `team show`; no merge between different developers' changes conflicts, **and none between one developer's parallel tasks** (two new tasks started on two branches, and a task closed on one branch while another starts on a second: both tested by [RT] as conflicts under the per-developer-file layout) [RT-04].
-  - `t_view_is_pure_function_of_rows` (shuffled input, same output);
-  - `t_closed_record_hides_resurrected_copy` (an older pushed branch still shows `active`);
-  - `t_reopened_record_shows_again`;
-  - `t_others_stale_14_30_hidden_after_30_own_never_hidden` [RT-18];
-  - `t_focus_written_only_on_task_branch_waits_on_base`;
-  - `t_foreign_focus_claim_refused`;
+- **Tests** (`tests/test_wiki_team.sh` and `.ps1`):
+  - **`t_q7_convergence_all_merge_orders`:** A (A1, A2, one task across A3 and A4, a task closed on A1 while A2 starts one) and B (B1). A focus is written on **every** branch, plus two more uncommitted in worktrees, then committed. All 120 merge orders merge clean and end in one tree, and the view from the pushed branches equals the view from the base [RT-04].
+  - `t_view_is_pure_function_of_rows`; `t_closed_record_hides_resurrected_copy`; `t_reopened_record_shows_again`; `t_others_stale_14_30_hidden_after_30_own_never_hidden` [RT-18];
+  - `t_focus_written_only_on_task_branch_waits_on_base`; `t_flush_compare_and_range`; `t_focus_clear` (the rename leftover, kept files, pruned and never-fetched branches, planted files);
+  - `t_slug_collision_safe`; `t_focus_per_branch_never_conflicts`;
+  - `t_claims_guide_and_confirm` (it replaces `t_foreign_focus_claim_refused`): auto-claim, the provisional claim, `--confirm`, squash merges, planted files, task records as evidence, non-feeding forks, and no author address read;
   - `t_hashed_key_option` [RT-18];
-  - `t_scale_view_under_budget` (500 records × 20 refs, cached base) [RT-21];
-  - `t_ps_show_equals_bash_show`.
-- **Acceptance:** PASS on both shells; Q7 converges in all orders with no conflicts.
-- **Risk:** high:public-contract. **Depends:** R1-19. **Wave:** 2.
+  - `t_future_stamp_never_newest`; `t_own_task_tiers`; `t_own_task_binds_as_task_show` (a parity check against `task show`);
+  - `t_sources_and_window`; `t_cache_in_git_dir_validated`; `t_stat_flavor_either_way`; `t_oversize_blob_left_out`; `t_hostile_text_one_line_per_task`; `t_messages_sanitized_and_cut`;
+  - `t_library_entry`; `t_push_on_attach_offer`;
+  - `t_scale_view_under_budget` (500 records × 20 refs, cached base) and `t_scale_wsf_build` (R1-21's fixture; best of 3 within 1.5 s; spawns reported) [RT-21];
+  - also, from the review rounds: `t_template_file_equals_tool_text`, `t_usage_errors`, `t_key_write`, `t_devkey_with_path_characters`, `t_focus_text_checks`, `t_focus_lock`, `t_links_refused`, `t_header_fetch_time`, `t_mine_and_no_key`, `t_section_form_bounded`, `t_overlap_flags`, `t_no_address_in_a_trace`, `t_edge_layouts`, `t_cache_bases_change_and_concurrent_runs`;
+  - `t_ps_show_equals_bash_show` and the PowerShell twin cases, run under tr-TR and en-US.
+- **Acceptance:** PASS on both shells (PowerShell under tr-TR and en-US); Q7 converges in all orders with no conflicts, a focus on every branch included. On wsf_build, `team show` cached runs in about 0.75–0.9 s in bash. The PowerShell library entry's first call in a process takes 0.6–0.9 s and a second about 0.4 s. The pwsh CLI takes about 1.2–1.3 s, of which about 0.5 s is git spawns from .NET (R1-21 and R1-32 notes).
+- **Documented limits:**
+  - **Unauthenticated view:** it shows what any pusher to a feeding remote wrote; claims guide, they never authenticate (W20 is the detector).
+  - **`--clear` and a branch built on another's unmerged branch:** that branch's added files count as this branch's own, so its matching leftovers are removed: for example, on a branch cut from another unmerged branch that carries focus files for branches this clone never fetched. A file that came from a base is never removed.
+  - **Own-record scope:** `team show` binds own tasks over the view's sources (8 or 20 refs within 14 days). `task show` reads R1-19's window (40 refs within 30 days, plus refs a Continue Point names), so a copy only `task show` can see is not a candidate here; parity holds when the sources agree.
+  - **Branch names are permanent:** `branch:` and the slug publish a branch's name into the base's history for good, also after `--clear` and branch deletion; name branches neutrally before setting a focus.
+  - **Leftovers the stat pass cannot see:** a worktree copy of an own task that no longer mentions the reader's key is not read.
+- **Risk:** high:public-contract. **Depends:** R1-19; its integration step follows R1-19b. **Wave:** 2.
 ### R1-21 · `digest` (the new STEP 2)
 
 - **Create:** `lib/wiki-digest.sh` and `.ps1`; `tests/test_wiki_digest.sh` and `.ps1`.
@@ -1658,25 +1941,30 @@ team_view() {  # stdin: record_fields rows from every visible copy; $1: my dev k
 | # | Section | Cap | Never cut |
 |---|---|---:|---|
 | 1 | Header: branch (≤60 B, truncated with "…"), short HEAD, the base used, last fetch (mtime of the common-dir `FETCH_HEAD`), and **the tool's absolute path** (`$HOME` shown as `~`; a path over 160 B is shortened, and `--fallback` prints it whole) [RT-10][RQ-11] | 300 | yes |
-| 2 | Notices, at most 6 lines then `+N more — status`: pending `/evolve` count (`status: pending` only); un-ingested raw sources; pending developer migration steps; **record-integrity losses** (`record <key> lost <IDs>`, never cut until repaired) and renumbering lines of the last 14 days [RQ-12][RQ-27]; one-time offers (`sumela.baseRefs` unset, dev key unset, legacy rules without a record) | 380 | yes |
+| 2 | Notices, at most 6 lines then `+N more — status`: pending `/evolve` count (`status: pending` only); un-ingested raw sources; pending developer migration steps; **record-integrity losses**: every line `task verify-merge --unrepaired` prints, never cut. The forms are `… lost <IDs> in <merge>`, `… lost the strike\|confirmation\|home of <IDs> …`, `… holds <IDs> more than once after …` and `… holds one entry as <IDs> after …`. A loss is repaired once verify-merge marks its line ` (repaired)`. Also the Close-out lines `- <UTC> · renumbered · <ID>→<new>` of the last 14 days: a renumbering, or an ID a fold took away (`R5→R3`) [RQ-12][RQ-27]; a pending focus line for the reader's key (`a focus line waits: team focus --flush on a task branch writes it`, R1-20); one-time offers (`sumela.baseRefs` unset, dev key unset, legacy rules without a record) | 380 | yes |
 | 3 | **Your work.** On a task branch: `Your current task <key> — read <record> before the first edit`, then the rules in force verbatim, unconfirmed `agent` rules marked (≤2,000; a longer list ends `continues — task show --task <key> --rules`), the continue point (≤200; `stale` when a commit or a working-tree change on the branch is newer than it) [RT-01], **every in-force decision headline** (≤120 B each; never a superseded one; then `+K superseded`; a cut marker names `task show --task <key> --decisions`) [RQ-08], and the summary and handoff pointers (≤150). **On a base checkout**, the same block for the most recently updated `active` or `paused` record I own across this checkout, its worktrees and local branches, headed `Applies when you work on <key> (branch <b>, worktree <w>)` [RT-01][RQ-07]. Then one line per other own task: `<key> · <status> · <n> rules · <m> decisions · digest --branch in <worktree>` | 2,900 | the rules |
 | 4 | Current state, from the base version: label (≤40 B) plus the four sections. A new-format page over its 3,000 B budget is cut with a marker and a W01 notice instead of failing the digest [RQ-11]. Legacy mode bounds the non-"Active Work" sections to 2,500 B and says why; when the whole legacy page is ≤16 KB and within the Read limit, it adds that the page may be read whole later, when the task needs the rest [RQ-24] | 3,040 | yes |
 | 5 | Catalog head: the fixed Pointers line first (≤160, never cut), then Core lines and `Decisions: N; newest 3` | 450 | Pointers |
-| 6 | Team (R1-20 view): ≤4 developers, one line each, plus ≤2 path-overlap flags; authors off | 400 | no |
+| 6 | Team (R1-20 view, wiki_team_text section): a header line saying the view is unauthenticated and naming the feeding remotes, ≤4 developers, one line each, plus ≤2 path-overlap flags; authors off | 400 | no |
 | 7 | Recently landed: 3 newest first-parent merges into the base | 200 | no |
 | 8 | Log: newest headers from the base `_LOG.md`, sorted by date | 120 | no |
-| 9 | Shape and health: counts, last real lint, lint summary (info), record integrity (`ok` or the count of losses) | 120 | no |
+| 9 | Shape and health: counts, last real lint, lint summary (info), record integrity (`ok`, or the count of `verify-merge --unrepaired` lines) | 120 | no |
 | — | Sentinel `-- end of wiki digest (<bytes> B; cut: <k> sections) --` | 80 | yes |
 
 - **Variants:** `--branch` (section 3, ≤2,900 B), with `--if-record` printing nothing when the branch has no record (the post-checkout hook uses both, R1-22b); `--wip` and `--team` (≤4 KB each); `--fallback` (prints the three STEP 2 rungs and the tool's full path).
 - **Contract:**
   - It never fetches.
   - It reads team sections and current state from the base version (`git show <base>:./<path>`).
-  - It spends ≤25 git spawns: one pre-filtered `for-each-ref` call, `cat-file --batch`, one `%(ahead-behind:…)` call, and the team and integrity caches in `.sumela/.wiki/` keyed by the base's tree id [RU-I12].
+  - It spends ≤25 git spawns: one pre-filtered `for-each-ref` call, `cat-file --batch`, one `%(ahead-behind:…)` call, the integrity cache in `.sumela/.wiki/` keyed by the base's tree id, and R1-20's team caches in the worktree's git directory (`git rev-parse --git-path sumela-wiki`: `team-cache.tsv`, `team-stat.tsv`) [RU-I12]. Section 6 is R1-20's library entry, `wiki_team_text section` / `Get-WikiTeamText`, given the digest's own `for-each-ref` output, worktree list, common dir and git path, so it adds no spawn for those. The digest owns the run directory `$RT` the entry works in, and cleans it.
+  - **The per-section spawn budget** [R1-20]. The team section's own spawns on wsf_build are 12 for the library entry with the caller's inputs (it needs `log`, `diff-tree`, two `cat-file`, and on a task branch `diff` and `log` for the overlap). Count them against the ≤25.
   - It runs in ≤2 s on the 20-ref fixture **and on the scale fixture** (≈1,300 refs, 120 unmerged branches, 14 worktrees, 500 records), on bash 3.2, Git Bash on Windows and PowerShell 5.1 [RU-I12].
+  - **The first-call cost** [R1-20]. In PowerShell the first library call in a process costs 0.6–0.9 s on wsf_build (a second call 0.4 s). The digest pays the first, so time the whole digest on pwsh and Git Bash.
   - It writes a copy to `.sumela/.wiki/digest.md`.
   - Notices show once per developer per size band, with their state in the state directory; an integrity loss shows on every run until repaired.
+  - **Integrity range** [R1-19b]. `task verify-merge --unrepaired` prints nothing when nothing is lost. R1-21 decides which revision range the digest checks, and whether Close-out `also struck` lines get a notice.
+  - **Own-record scope** [R1-20]. The team view binds the reader's own tasks over its own sources (8 or 20 refs within 14 days), while `task show` reads R1-19's window (40 refs within 30 days, plus the refs a Continue Point names); R1-20 records this as a documented limit. R1-21 decides whether the view reads R1-19's window for the reader's own key.
   - **Bounded renderers** [RQ-11]: every field a user controls is bounded by its renderer (branch names, notice count, current state), so a never-cut section exceeding its cap is a renderer bug, never a teammate's edit.
+  - **Budgets** [R1-20]. A non-overridable row `wiki-output digest-team-section 400 - - no "digest section 6 (R1-20's --section; never exceeded)"` in `scripts/lib/sumela-context-budgets.tsv`, with `tests/test_wiki_common.{sh,ps1}`'s list of non-overridable rows updated in the same commit. R1-20 hard-codes 400 (`WTM_SECTION_CAP`) until then.
   - **Legacy rules** [RT-11]: with no record on the current branch, the newest summary's `## Task Ground Rules` print verbatim, with an `import-legacy` offer, **only on a non-base branch**, and only from summaries added in `<nearest base>..<branch>` (first-parent) or untracked in that worktree, preferring a `branch:` match. Never on a base checkout; never a merged sibling's.
 - **Code** (assembly and the hard total):
 
@@ -1734,9 +2022,13 @@ digest_assemble() {  # renderers wrote $RT/s.<name>, each bounded by its rendere
 - **Contract:**
   - **Checks** (spec §B.7; RD2 §7.1 definitions):
     - W01–W18. W03, W04, W09, W13 and W18 are diff-scoped; W19 comes from v0.20.2. `wiki/_tasks/` and `wiki/_team/` are non-curated: no W11 or W12 findings, no search rows [RT-15].
-    - **W20:** a change edits another developer's focus file or task record (`owner_key` ≠ my dev key) outside a handover (`task set --owner`). Diff-scoped, and **skipped while `MERGE_HEAD`, `rebase-merge/`, `rebase-apply/` or `CHERRY_PICK_HEAD` exists** [RT-18].
-    - **W21:** a focus file over 600 B, or more than 5 active tasks for one developer (info).
-    - **W22:** a task record lost an R, D, Q or N line ("strike through, never delete"), in a staged diff **or in a merge commit** (`--merges <range>`, through `task verify-merge`) [RT-06]; a record over 12,000 B (fixer: `task compact`); rules in force over 1,500 B (info, with consolidation guidance: lift two, add one merged rule) [RT-13].
+    - **W20:** a change edits another developer's focus file (`_team/<other key>/…`, or one whose `developer_key` is not mine) or task record (`owner_key` ≠ my dev key) outside a handover (`task set --owner`). Diff-scoped, and **skipped while `MERGE_HEAD`, `rebase-merge/`, `rebase-apply/` or `CHERRY_PICK_HEAD` exists** [RT-18]. R1-22 decides whether `task merge --from` and `--repair` count as edits: they write this checkout's copy of a record that someone else may own, outside a merge state [R1-19b].
+    - **W21:** a focus file (`_team/<key>/<slug>.md`) over 600 B, a focus file whose `developer_key` is not its directory's key or whose name is not its `branch:`'s slug, or more than 5 active tasks for one developer (info).
+    - **W22:** a task record lost an R, D, Q or N line ("strike through, never delete"), in a staged diff **or in a merge commit** (`--merges <range>`, through `task verify-merge --unrepaired`) [RT-06]; a record over 12,000 B (fixer: `task compact`); rules in force over 1,500 B (info, with consolidation guidance: lift two, add one merged rule) [RT-13]. The staged-diff check reads entries by ID and identity, as `entry_core` does. These R1-19b rewrites are not losses:
+      - `task compact` replacing a struck line with its stub (`- ~~R1~~ → archive/tasks/<key>-<n>.md`) when the staged archive holds the line;
+      - a merge's renumbering, where the line gains ` (renumbered from <ID> on <date>)` under a new ID with a Close-out `renumbered` line;
+      - a fold, where an identity under two IDs becomes one and the Close-out line is `R5→R3`;
+      - `--repair`'s dedupe.
     - **W23:** an active task not updated for 30 days (info).
     - **W24:** a newly added rule containing loosening words (`skip`, `disable`, `no tests`, `without review`, `--no-verify`, in English and the documentation language's configured list): "needs the user's fresh confirmation" [RQ-10].
     - **W25:** a zombie: a record still `active` on the base more than 7 days after its last branch merged (info; Q20). Fixer: the close-out on a docs-only branch [RT-05].
@@ -1782,10 +2074,14 @@ fi
 ### R1-22b · Hooks: the checkout task block and post-merge record integrity [RT-01][RT-06]
 
 - **Goal.** Put the task's rules into the agent's own tool result at the moment it switches branch or enters a worktree, and catch a record that lost lines in a merge made anywhere, including a host UI.
-- **Modify:** `.sumela/git-hooks/post-checkout`, `.sumela/git-hooks/post-merge`, `.sumela/git-hooks/post-commit`, `.sumela/git-hooks/_lib.sh` (two functions, `sumela_task_block` and `sumela_record_integrity`), and the hooks README (the `sumela.checkoutDigest` setting). **Create:** `tests/test_hook_task_block.sh`.
+- **Modify:** `.sumela/git-hooks/post-checkout`, `.sumela/git-hooks/post-merge`, `.sumela/git-hooks/post-commit`, `.sumela/git-hooks/_lib.sh` (two functions, `sumela_task_block` and `sumela_record_integrity`, and the wiki filter's `archive/tasks/` exclusion), `ingest-wiki-to-qdrant.py` (the same exclusion), `tests/test_wiki_ingest_exclusions.py`, and the hooks README (the `sumela.checkoutDigest` setting, and the rows for R1-20's `sumela.pushOnAttach`, `sumela.teamRemotes` and `sumela.teamPullRefs`). **Create:** `tests/test_hook_task_block.sh`.
 - **Contract:**
   - **Checkout block.** After a branch checkout (`flag=1`), including the `git worktree add` early-exit path (`post-checkout:25-56`, where the main checkout's copy of the hook runs with the new worktree as the working directory), `sumela_task_block` runs the main checkout's tool: `bash "$SUMELA_INSTALL_ROOT/.sumela/skills/using-second-brain/scripts/sumela-wiki.sh" -C "$PWD" digest --branch --if-record`. It prints nothing when the branch has no record, prints at most 2,900 B otherwise, and is skipped when `git config --get sumela.checkoutDigest` is `false`.
-  - **Integrity.** `post-merge` runs `task verify-merge ORIG_HEAD..HEAD`; `post-commit`, on its existing merge-commit path, runs it for `HEAD`. Each loss prints `sumela: record <key> lost <IDs> in <merge> — run: sumela-wiki.sh task merge --repair <key>`.
+  - **Integrity.** `post-merge` runs `task verify-merge --unrepaired ORIG_HEAD..HEAD`; `post-commit`, on its existing merge-commit path, runs `task verify-merge --unrepaired HEAD`. verify-merge's stdout is empty when nothing is lost; its summary goes to stderr, which the hook drops or keeps to one line. Each stdout line, of any of its six forms, prints as `sumela: <line> — run: sumela-wiki.sh task merge --repair <key>`.
+  - **Task archives are never ingested** [R1-19b]. `<wiki>/archive/tasks/` holds `task compact`'s archives: one task's retired entries (struck or lifted rules among them), not curated knowledge. A struck or lifted rule must never be retrieved into an agent's context, so in v0.20.1:
+    - `_lib.sh`'s wiki filter also drops `<wiki>/archive/tasks/` from `wiki_pages` ingestion, anchored at the wiki path like `_tasks/` and `_team/` (R1-31);
+    - `ingest-wiki-to-qdrant.py` prunes it in every walk, anchored at the wiki root as `EXCLUDED_ROOT_DIRS` prunes `_tasks` and `_team`, so another page under an `archive/` folder is still ingested until R1-38 excludes `archive` directories as a whole.
+  - **Focus** [R1-20]. No hook writes a focus file. Optionally, the checkout block names a pending focus line in one line.
   - **Never in the way.** Both functions are best effort: a missing tool, an error or a timeout prints at most one line and never changes a hook's exit status. Neither runs inside a rebase.
 - **Tests:**
   - `t_switch_to_task_branch_prints_block` (it shows the exact rule IDs);
@@ -1793,6 +2089,7 @@ fi
   - `t_no_record_prints_nothing`;
   - `t_opt_out_config`;
   - `t_post_merge_reports_lost_rule`; `t_post_commit_merge_reports_lost_rule`;
+  - `tests/test_wiki_ingest_exclusions.py`: the walk and the hook filter skip `<wiki>/archive/tasks/`, while another page under an `archive/` folder is still ingested;
   - `t_hook_survives_tool_error` (a stub that exits 7);
   - `t_post_checkout_worktree_suite_still_green` (`tests/test_post_checkout_worktree.sh` unchanged).
 - **Acceptance:** PASS; the existing hook suites stay green; on the scale fixture the checkout block adds ≤1 s.
@@ -1933,9 +2230,13 @@ Commit it by pathspec together with the task record — `git add -- <summary> <r
   - the lifecycle: creating at the first agreed rule, attaching before `cd`, auto-attach, follow-up branches, `paused` only on an explicit pause, two PRs of one task [RT-03][RT-07];
   - the memory-commit protocol and its three moments [RQ-01];
   - close-out, its option mapping and carrying to a follow-up task [RT-02][RT-03];
-  - conflicts: `task merge --resolve`, never a hand merge; `task merge --repair` after a lossy host-UI merge [RT-06];
-  - the legacy import and its newest-list rule [RQ-06];
-  - focus files and their single writer; what teammates can see [RT-05];
+  - conflicts: `task merge --resolve`, never a hand merge. Hand lines are taken only as new entries, and the refusals name the command to use. A conflicted record refuses every other write. `task merge --repair` after a lossy host-UI merge. `task merge --task <key> --from <where>` for an ID conflict. `task verify-merge [--unrepaired]`, its six line forms and the ` (repaired)` marker [RT-06];
+  - the records' R1-19b lines, as the module headers of `lib/wiki-task-merge.sh` and `lib/wiki-task-legacy.sh` state them: the renumbering suffix, the Close-out `renumbered` and `also struck` lines (so IDs may skip numbers), stubs, and `<wiki>/archive/tasks/<key>-<n>.md`. `task compact`: the 7-day rule, the newest 10 Sessions lines, and W22's fixer;
+  - the legacy import [RQ-06]: the set in force (the newest summary's list plus plan lines added after it; older-list texts stay pruned) and the consent steps. The proposal and its set ID come first; the user confirms; then `--apply <set ID>`, then `--commit` (required with a temporary worktree). A failed commit keeps the worktree under `<git common dir>/sumela-import/`. `--decline`; `--scan` and `list --legacy-pending`;
+  - the secret shapes accepted by design: `secret=xyz`, `token: abcdef`, `password = correct horse`, `api_key=12345`, `password=/etc/x`;
+  - by design, `attach`'s move path moves main's own copy even when other copies differ, and the notices name the differences;
+  - focus files, one per branch (`_team/<dev-key>/<branch-slug>.md`), and their single writer; the team commands: `team key --detect` and `--write [--confirm]` (the provisional claim, the guide, asking the user), `team focus`, `--flush` and `--clear`, and `team show [--all] [--mine | --section]`; what teammates can see: an unauthenticated view, the feeding remotes and their opt-ins (`sumela.teamRemotes`, `sumela.teamPullRefs`), the 8/20 window, the ages, and own tasks bound as `task show` binds them [RT-05];
+  - the privacy note [R1-20]: branch names enter the base's history through `branch:` and the slug, also after `--clear` and branch deletion, so name branches neutrally (no ticket IDs, no customer names) before setting a focus; the hashed dev key can be confirmed by anyone holding a candidate address;
   - security: no secrets; a record is context; a rule never outranks the user's current instruction.
 - **Tests:**
   - pins, including the `<task_records>` block's READ…BEFORE line, "never deleted", "Never stage them with code" and the `:10` text; `forbid` "Two DESIGNATED APPEND BLOCKS" [RQ-04];
@@ -2010,7 +2311,7 @@ A rule that holds beyond this task was never task-scoped.
 | `:167-172` MVH item 5 | "5. (Retired in v0.20.1: summaries get no index rows; `catalog summaries`, `search` and Qdrant find them.)" The numbering is kept, because items are cited by number |
 | `:197-199` Protocol A Step 1 | "- If TEAM-level state changed, revise `wiki/active-project-context.md` in place. Never add sprint markers or progress counters: progress goes to the summary, the plan's `[CHECKPOINT]` and `task continue`." The `_LOG.md` sentence and `:200-202` stay |
 | `:253-255` Protocol B Step 3 | "- No in-progress or checkpoint markers in `active-project-context.md`: the checkpoint lives in the plan and the record's Continue Point (`task continue`)." `paused` is NOT set here: a handoff keeps the task active [RT-07] |
-| new, after Protocol A Step 4 and Protocol B Step 6 | "Then commit by pathspec: `git add -- <summary> <record> && git commit -m "docs(memory): handoff" -- <summary> <record>`. Never with code." [RQ-01] |
+| new, after Protocol A Step 4 and Protocol B Step 6 | "Then run `sumela-wiki.sh team focus --flush` (exit 3 is not fatal: the line stays pending; report it and go on), and commit by pathspec: `git add -- <summary> <record> [<focus file>] && git commit -m "docs(memory): handoff" -- <summary> <record> [<focus file>]`, where the focus file is the one `--flush` wrote. Never with code." [RQ-01][R1-20] |
 | `:280` | "updates `_SEARCH_INDEX.md`/`_INDEX.md`, and ingests" → "records the session in the task record, and ingests" |
 | `:395-398` Standing decisions | "- **Architecture:** list them with `sumela-wiki.sh entry architecture-decisions --list` (every title; add `--grep <terms>` only when the list is cut) and read matches with `entry architecture-decisions <ID>`; never read the register whole. An entry printed with `status: (none — in force)` is in force." [RQ-22] |
 | `:424` | "- Task record: `{record path}` — rules {N in force}, decisions {M in force}" added before the `active-project-context.md` status line |
@@ -2030,7 +2331,7 @@ A rule that holds beyond this task was never task-scoped.
   - "NEVER DROP";
   - the forbid rows "Mark the completed task as done in the sprint section", "Update sprint progress counters", "Copy every rule from the previous handoff" and "append it there too" [RQ-04].
 - **Acceptance:** the body is ≤493 lines and the ceiling equals it; the VOLUME pin equals the measured volume; pins, decision parity, floor and structure are green.
-- **Risk:** high:public-contract (eager, and D-U4's carrier). **Depends:** R1-19. **Wave:** 4.
+- **Risk:** high:public-contract (eager, and D-U4's carrier). **Depends:** R1-19, R1-20. **Wave:** 4.
 ### R1-26 · `finishing-a-development-branch`: close-out before integration
 
 - **Modify:** `.sumela/skills/finishing-a-development-branch/SKILL.md`; `tests/invariants/finishing-a-development-branch.pins`; retirement rows for every removed line [RQ-02].
@@ -2045,7 +2346,7 @@ A rule that holds beyond this task was never task-scoped.
      - Complete → (a) `task show --task <key> --open-items`, and re-check every open rule and decision with `context-handoff` Q2. Project-wide items → ONE batched operation-5 ask: "These N decisions look project-wide: record as ADs? [all/pick/none]"; number each with `sumela-wiki.sh entry architecture-decisions --next-id`, then record the outcome with `task home D<n> AD-NN` or `task home D<n> "AD declined (<date>)"`. Conventions and runbook facts → item 1b's offer, or `wiki candidate (deferred)`. Items about how the agent works → ONE batch of `/evolve` signals. The rest retire with the record. (b) The EXPERIENCE ROLL-UP (Step 7). (c) `task close <key> --promoted … --retired … --carried …`.
    - Option 3: `task set --task <key> --status paused`. Nothing else.
    - Option 4: the same close-out as "Complete", ending with `task close <key> --abandoned`; the promotion ask is included, because a discarded branch can still hold project decisions.
-   - Then write the session summary (`using-second-brain` `<session_summary_protocol>`) and make ONE memory commit by pathspec: `git add -- <record> <summary> [<focus file>] && git commit -m "docs(memory): close-out <key>" -- <record> <summary> [<focus file>]`. Never include code.
+   - Then write the session summary (`using-second-brain` `<session_summary_protocol>`); run `sumela-wiki.sh team focus --flush` (exit 3 is not fatal: the line stays pending; report it and go on) and, for "Complete" and Option 4, `sumela-wiki.sh team focus --clear`; and make ONE memory commit by pathspec: `git add -- <record> <summary> [<focus files>] && git commit -m "docs(memory): close-out <key>" -- <record> <summary> [<focus files>]`, where the focus files are this branch's and the leftovers `team focus --clear` names. Never include code.
 ```
 
 - **Other edits** (the "After" text is exact):
@@ -2068,7 +2369,7 @@ A rule that holds beyond this task was never task-scoped.
 
 - **Pins:** "BEFORE any merge, push, branch deletion or worktree removal"; "Is task <key> complete, or does it continue on another branch?"; "Option 3: `task set --task <key> --status paused`"; "`task close <key> --abandoned`"; "are never stashed"; "Never `--force`"; "NEVER promotes from summary copies"; "struck ones included"; `forbid` "update current project/sprint snapshot".
 - **Acceptance:** pins and floor green; `SKILL.md` ≤500 lines. The memory-commit flow fixture (R1-28b) replays this order.
-- **Risk:** high:public-contract (it carries D-U4's close-out) [RQ-03]. **Depends:** R1-19, R1-19b. **Wave:** 4.
+- **Risk:** high:public-contract (it carries D-U4's close-out) [RQ-03]. **Depends:** R1-19, R1-19b, R1-20. **Wave:** 4.
 ### R1-27 · Small unforked skills, implementer prompt, qdrant text
 
 - **Modify** (one task, disjoint units; each unit gets its pins and a retirement row for every removed line [RQ-02]):
@@ -2077,8 +2378,9 @@ A rule that holds beyond this task was never task-scoped.
 
 ```text
    - **Read the task's ground rules and decisions BEFORE writing any code.** First run
-     `sumela-wiki.sh task import-legacy --plan <plan>` (idempotent: it imports a `## Task Ground Rules`
-     block a plan still carries, and adds nothing the record already holds), then
+     `sumela-wiki.sh task import-legacy --plan <plan>`: if the plan still carries a `## Task Ground Rules`
+     block the record lacks, it prints a proposal and a set ID and writes nothing; show it to the user
+     and, on their yes, run it again with `--apply <set ID>` ("holds everything" means nothing to import). Then
      `sumela-wiki.sh task show --task <key>`. These are the constraints agreed for this task across earlier
      sessions — scope exclusions, off-limits areas, work deferred to another team — and a resumed session
      has no other way to know them. Treat each as binding for the whole task: if a plan step appears to
@@ -2130,11 +2432,11 @@ before writing code. Empty output is an error, never "no rules".
   - **`_SCHEMA.md`:**
     - §7, §8 (optional `branch:` and `task:`; `## Task Ground Rules` and `## Open Questions / Blockers` named as digest inputs; the summary template's comment "prune the rest" becomes "copied from `task show --rules`; never pruned by hand" [RT-09]), §10 (table rows; the team-concurrency model rewritten for task records and focus files), §11 (rotation is its own PR above 512 KiB), §13 and §16 (one ladder);
     - new §18 "Budgets and lint" (the budget table, W01–W25, enforcement points, English structural headings);
-    - new §19 "Task records and focus files" (formats, the memory-commit protocol, single writer, merge and integrity rules, `_tasks/` and `_team/` as non-curated) [RT-04][RT-15].
+    - new §19 "Task records and focus files" (formats, including the focus-file layout `_team/<dev-key>/<branch-slug>.md` and its slug rule (R1-20); the memory-commit protocol, single writer, merge and integrity rules, `_tasks/` and `_team/` as non-curated) [RT-04][RT-15].
     - The sentence "structural headings stay in English" stays (pinned).
   - **`AGENTS.md.template`:** `:130-131` and `:148`, the tier table (catalog and search; never read whole).
   - **`docs/second-brain/template/README.md`** (`:12-20`, `:34-41`, `:58`), **`ADOPTION_GUIDE.md`** (`:69-71`, `:175`, `:204-205`, `:240`, `:249`, `:323`, `:340`, `:356-357`, `:424`, `:429-438`, `:549-562`), and **`.sumela/rules/operational_excellence_maintenance.md.template:31-34`** (lint parity lines). ADOPTION_GUIDE also gains, per shipped IDE pointer, how to allow the one STEP 2 digest command (documentation only) [RU-M11], and the `sumela.checkoutDigest` and `sumela.pushOnAttach` settings.
-  - **`scripts/setup.sh` and `setup.ps1`:** the managed `.gitattributes` block gains `<wiki path>/** text eol=lf` next to the `_LOG.md` union rule, for new installs; existing installs get migration step 0.20.1-02 [RU-C3].
+  - **`scripts/setup.sh` and `setup.ps1`:** the managed `.gitattributes` block gains `<wiki path>/** text eol=lf` next to the `_LOG.md` union rule, for new installs; existing installs get migration step 0.20.1-02 [RU-C3]. `setup.sh`'s `WIKI_TEMPLATES` list (and its `setup.ps1` twin) gains `task.md.template` and `team-member.md.template`, so a consumer install gets both templates; the team template now has the `branch:` line and one comment line (R1-20).
   - **`scripts/validate-structure.sh`:** `EXPECTED_WIKI_TEMPLATES` gains `task.md.template` and `team-member.md.template`.
   - **`tests/test_decision_heading_parity.py`:**
     - the schema template carries `## Task Ground Rules` and `## Open Questions / Blockers`;
@@ -2248,13 +2550,13 @@ PY
   - "**A task's rules and decisions reach every session of the task, where the agent acts.** One task record per task; the digest shows them on a base checkout too, the checkout hook prints them after a branch switch or `git worktree add`, and every plan task and subagent payload re-reads them" [RT-01];
   - records are committed only in `docs(memory)` pathspec commits at three moments, and the review gate no longer hashes the live wiki, so bookkeeping never makes a review stale (DEC-5, with the `requesting-code-review` volume-pin reason) [RQ-01];
   - finishing closes a task before any merge, push or deletion, asks whether the task continues, and maps every option [RT-02][RT-03];
-  - the team view is derived from task records plus a focus file per developer: no conflicts across developers or across one developer's tasks, under eventual consistency [RT-04];
+  - the team view is derived from task records plus focus files, one per developer and branch: no conflicts across developers or across one developer's tasks, under eventual consistency [RT-04];
   - a merge that loses a record line is reported after the fact, including merges made in a host UI [RT-06];
   - bounded register lookups, AD numbering across refs, lint W20–W25;
   - the `using-second-brain` description;
   - the normative retirements, named per unit with their counts (the test's summary) [RQ-02];
   - **"eager budget raised to <measured> B: the digest counts at its 8,000 B cap in place of 3,686 B of templates; the contract's STEP 2 grows by the conditional rules, re-read and memory-commit lines; the real boot read falls, because the digest replaces about 11.3K chars of measured slices that mostly failed"**.
-- **Env tables:** verify that `SUMELA_DISABLE_BUDGET_WARN` is in the central table and the `_lib.sh` header (added by R1-22; `tests/test_env_tables.sh` checks it). The hooks README documents the `sumela.checkoutDigest` and `sumela.pushOnAttach` git settings.
+- **Env tables:** verify that `SUMELA_DISABLE_BUDGET_WARN` is in the central table and the `_lib.sh` header (added by R1-22; `tests/test_env_tables.sh` checks it). The hooks README documents the `sumela.checkoutDigest`, `sumela.pushOnAttach`, `sumela.teamRemotes` and `sumela.teamPullRefs` git settings.
 - **README:** the scripts tree, plus the second-brain description ("Conflict-free wiki" row: task records, focus files, the derived team view).
 - **CONTRIBUTING:** the `sumela-wiki` modules and twins; CRLF-tolerant readers and verified writes.
 - **Merge pins** [RQ-21]: `scripts/lib/sumela-merge-pins/` rows for every CORE instruction file this release changes (the contract, `using-superpowers`, `context-handoff`, `using-second-brain`, `finishing-a-development-branch`, `executing-plans`, `implementer-prompt.md`, `using-git-worktrees`, `review-report.md`): each `require`s its new key phrase and `forbid`s the phrase it retired (for example `context-handoff`: forbid "Copy every rule from the previous handoff").
@@ -2355,7 +2657,7 @@ PY
     - One `migration` log entry; Archive lines in `_INDEX.md`.
     - The writes go to temporary copies, renamed into place only after `--verify` passes; every touched or created file is recorded in `.sumela/.wiki/compact-manifest`.
     - `_LOG.md` is not compacted.
-    - **No team state is seeded from the legacy section** [D-U3]: the team view derives from task records, and each developer's focus file is written on request.
+    - **No team state is seeded from the legacy section** [D-U3]: the team view derives from task records, and each developer's focus files (one per branch) are written on request.
   - **`--verify [--against <pre-sha>|auto]`** (`auto` reads `<pre-sha>` from the newest compaction `migration` log entry) exits 0 only if all of (i)–(vi) hold:
     - (i) per rule and per source, the removed lines equal the archived lines between that rule's markers, once links are un-rebased, as multisets;
     - (ii) additions outside markers come from the allow-list (which includes the conflict comment line);
@@ -2702,10 +3004,10 @@ agent: Say in one sentence that it reads this machine's transcripts for this pro
     - `verify: git config --local --get sumela.baseRefs`, `expect: non-empty`;
     - `rollback: git config --local --unset sumela.baseRefs`;
     - `agent:` show the proposed order (at most 10 refs); write it with `bases --write` only after the user confirms.
-  - **04** dev key: `team key --detect` shows the email's local part and a short hash; the developer picks one; `team key --write <key>`; `verify: git config --local --get sumela.devKey`, `expect: non-empty` [RT-18].
+  - **04** dev key: `team key --detect` shows the email's local part and a short hash; the developer picks one; `team key --write <key>` (prints a provisional claim, or the guide when files of the key exist: ask the user, then `--confirm`); `verify: git config --local --get sumela.devKey`, `expect: non-empty` [RT-18].
   - **05** tasks in flight [RQ-06][RT-10][RU-I4]:
     - `run: bash .sumela/skills/using-second-brain/scripts/sumela-wiki.sh task import-legacy --scan`;
-    - `agent:` for each listed branch, show the in-force rules (the newest list), the rules that will be imported struck as "retired before import", and the decisions grouped by session; ask; then `task import-legacy --branch <b>`, which writes into the branch's worktree (or a temporary one) with a `docs(memory)` commit and verifies the record is visible from that branch. A declined branch is recorded as declined;
+    - `agent:` for each listed branch, show the in-force rules (the newest list), the rules that will be imported struck as "retired before import", and the decisions grouped by session; ask; `task import-legacy --branch <b>` prints the proposal and its set ID; on the user's yes, `task import-legacy --branch <b> --apply <set ID> --commit` writes into the branch's worktree (or a temporary one), makes the `docs(memory)` commit with the repository's hooks, and verifies the record is visible from that branch; if the commit fails, run the printed commit command (the worktree is kept under `<git common dir>/sumela-import/`). A declined branch is recorded with `task import-legacy --branch <b> --decline`;
     - `verify: … task list --mine --legacy-pending`, `expect: empty` (declined branches are not pending).
     - **This is the D-U4 no-loss bridge for tasks already in flight at the upgrade.**
   - **06** the digest allow rule (Claude Code only):
@@ -2823,7 +3125,7 @@ These are spec §6, mapped to the artifact that decides each one. Observational 
 | | 5 | R1-14, then R1-15 |
 | v0.20.1 | 0 | R1-16 |
 | | 1 | R1-17 · R1-18 · R1-19 |
-| | 2 | R1-19b · R1-20 |
+| | 2 | R1-19b · R1-20 (R1-20's edits of `lib/wiki-task.*`, `lib/wiki-task-legacy.sh` and `lib/wiki-common.*` land in an integration step after R1-19b) |
 | | 3 | R1-21 · R1-22 |
 | | 4 | R1-22b · R1-23 · R1-24 · R1-25 · R1-26 · R1-27 · R1-28 · R1-29 · R1-30 (each owns its pins, retirement files and merge-pins files) |
 | | 5 | R1-28b |
@@ -2843,6 +3145,9 @@ These are spec §6, mapped to the artifact that decides each one. Observational 
 - `validate-structure.sh`: R1-07, R1-22, R1-28, R1-39, all in different waves;
 - `status.*`: R1-11, R1-29;
 - `_lib.sh`: R1-12 (w1), R1-31 (w2) and R1-05b (w4) in v0.20.0; R1-22 (header row, w3) and R1-22b (w4) in v0.20.1; R1-38 in v0.20.2;
+- `lib/wiki-common.{sh,ps1}` (R1-16, w0), `lib/wiki-task.{sh,ps1}` (R1-19, w1) and `lib/wiki-task-legacy.sh` (created by R1-19b): in wave 2, R1-19b edits first, then R1-20's integration step;
+- `scripts/lib/sumela-context-budgets.tsv`: R1-01 in v0.20.0; R1-16 (w0), R1-21 (w3) and R1-23 (w4) in v0.20.1;
+- `ingest-wiki-to-qdrant.py`: R1-31 in v0.20.0; R1-22b (w4, the `archive/tasks/` exclusion) in v0.20.1; R1-38 in v0.20.2;
 - `.sumela/git-hooks/README.md`: R1-12, R1-22, R1-22b, in different waves;
 - `tests/test_skill_structure.py`: R1-25 (w4), R1-28b (w5);
 - `scripts/setup.{sh,ps1}`: R1-07 (v0.20.0), R1-28 (v0.20.1);
@@ -2875,7 +3180,7 @@ Pins and normative retirements are per-unit files, so parallel text tasks never 
 DEC-1, DEC-2 and DEC-5 were answered on 2026-10-14; each of those items says how. Items 4 to 10 are as first written.
 
 1. **DEC-1: Day-0 baseline, time-critical (2026-10-20).** The research scripts that produced the evidence live only in a temporary scratchpad. Two things depend on them: the v0.20.0 differential acceptance (±2%), and a Day-0 baseline from the remaining pre-v0.19 transcripts. The question: should they be copied to the private research directory and run once now, writing scrubbed totals only? It does not block the start: R1-01 to R1-08 do not depend on it. **Answered 2026-10-14: save the Day-0 baseline now.** The baseline was saved privately. The research scripts were not preserved, so the ±2% differential could not run; the maintainer retired it at R1-15 (2026-12-17), see R1-09's acceptance.
-2. **DEC-2: confirm option (ii′)** [RT-04]: per-developer state in single-writer files — the developer's task records carry per-task state, one focus file per developer, and the team view is derived at read time. The first draft's (ii), one file per developer with a block per task, conflicts whenever one developer starts two tasks in parallel (tested) and stores data the records already hold. Needed before R1-20. **Answered 2026-10-14: option (ii′) confirmed.**
+2. **DEC-2: confirm option (ii′)** [RT-04]: per-developer state in single-writer files — the developer's task records carry per-task state, one focus file per developer, and the team view is derived at read time. The first draft's (ii), one file per developer with a block per task, conflicts whenever one developer starts two tasks in parallel (tested) and stores data the records already hold. Needed before R1-20. **Answered 2026-10-14: option (ii′) confirmed.** **Refined by the maintainer on 2026-12-21, after the R1-20 review: one focus file per developer and branch, `_team/<dev-key>/<branch-slug>.md`, not one per developer.** A single per-developer file conflicts when one developer sets a focus on two branches that both merge; per branch, no two branches write one file, and each file still has one writer (the developer, on that branch). The view takes the newest focus per developer across their files. `team focus --clear` (at close-out) removes the branch's file.
 3. **DEC-5: the review gate excludes the live wiki** (spec §8; ask-first, because it changes a review gate's semantics and raises the `requesting-code-review` volume pin by about 600 chars). Recommended (a). Needed before R1-28b; under (c), R1-26's close-out moves before the final review. **Answered 2026-10-14: option (a) confirmed**, the review gate excludes the live wiki.
 4. **The flagship's compaction:** one named owner, a quiet-window date, and team agreement to "reset and re-run, never hand-merge". Needed before v0.20.2's S2.
 5. **Registry parity in consumers:** WARN plus the fixer, with `upgrade-04` gating parity 0 (proposed). The alternative is FAIL, which would block every commit while existing drift remains.
