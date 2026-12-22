@@ -101,6 +101,12 @@ TODAY="$(date -u +%Y-%m-%d)"
 
 # T <dir> <task args>...: the tool, -C <dir>; sets OUT, ERR, RC
 T() { local d="$1"; shift; OUT="$("$SH" "$TOOL" -C "$d" task "$@" 2> "$WORK/run.err")"; RC=$?; ERR="$(cat "$WORK/run.err")"; }
+# DG <dir> <digest args>...: the digest (R1-21); sets OUT, ERR, RC, and WORKS, its "Your work" section
+DG() {
+  local d="$1"; shift
+  OUT="$("$SH" "$TOOL" -C "$d" digest "$@" 2> "$WORK/run.err")"; RC=$?; ERR="$(cat "$WORK/run.err")"
+  WORKS="$(printf '%s\n' "$OUT" | LC_ALL=C awk '$0 == "# Your work" { on = 1; print; next } on && /^(# |team: |Health: |-- end of wiki digest)/ { exit } on { print }')"
+}
 ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000' 2>/dev/null || echo $(( $(date +%s) * 1000 )); }
 # lib <dir> <command>...: <command> with the module loaded and anchored at <dir>, as the dispatcher sets it up
 lib() {
@@ -206,7 +212,9 @@ same "on the base checkout, the one untracked record of mine is found (rule 3)" 
 same "...its rules: None in force (record <path>)" "None in force (record $TASKS/$K.md)" "$OUT"
 T "$M0" list
 has "list shows it" "$OUT" "$K $DOT active $DOT dev-one $DOT - $DOT"
-pending "the digest still finds the untracked pre-branch record (R1-21: digest)"
+DG "$M0"
+has "the digest still finds the untracked pre-branch record (R1-21)" "$WORKS" "Applies when you work on $K (no branch yet)"
+has "...and names the record to read" "$WORKS" "Then read $TASKS/$K.md first"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_ambiguous_current_exits_3_lists_candidates"
@@ -587,7 +595,13 @@ hasnt "...nor in --open-items" "$OUT" "(copies:"
 T "$B" show --json
 has "...--json: copy_differences 0" "$OUT" "\"copy_differences\": 0,"
 git -C "$A" add -A -- "$TASKS" > /dev/null 2>&1; git -C "$A" commit -qm "docs(memory): a" -- "$TASKS/$QK.md" > /dev/null 2>&1
-pending "S4a: on the base, digest's labelled block holds exactly {R2, R3, R4} in force, R1 struck, decision headlines exactly {D2, D3} (R1-21: digest)"
+DG "$QM"
+has "S4a: on the base, the digest's block is labelled with the task (R1-21)" "$WORKS" "Applies when you work on $QK (branch task/b, worktree "
+same "...exactly {R2, R3, R4} in force, R1 struck, decision headlines exactly {D2, D3}" "R2 R3 R4|R1|D2 D3" "$(inforce R "$WORKS")|$(struck R "$WORKS")|$(inforce D "$WORKS")"
+hasnt "...D1 never as current" "$OUT" "- D1 $DOT"
+hasnt "...never IN FORCE on a base" "$OUT" "IN FORCE"
+has "...the source is B's copy, and it says that copies differ" "$WORKS" "(copies: source worktree "
+has "..." "$WORKS" "3 differences on "
 # S4b: after git worktree add into B
 git -C "$QM" worktree remove "$B"
 git -C "$QM" worktree add -q "$WORK/q6/wtB2" task/b
@@ -600,8 +614,13 @@ hasnt "...D1 never current" "$OUT" "- D1 $DOT"
 has "...TASK_RECORD is B's copy" "$OUT" "TASK_RECORD: $(gp "$B2")/$TASKS/$QK.md"
 T "$B2" show --rules
 same "S4b: without --task, B's block finds the record (rule 1)" "R2 R3 R4|R1" "$(inforce R "$OUT")|$(struck R "$OUT")"
-pending "S4b: digest --branch in B holds the same exact sets (R1-21: digest)"
-pending "S4c: after a simulated compaction, digest --branch restores the same sets (R1-21: digest)"
+DG "$B2" --branch
+has "S4b: digest --branch in B: Your current task (R1-21)" "$WORKS" "Your current task $QK $MDASH read $TASKS/$QK.md before the first edit"
+same "...the same exact sets" "R2 R3 R4|R1|D2 D3" "$(inforce R "$WORKS")|$(struck R "$WORKS")|$(inforce D "$WORKS")"
+# S4c: after a compaction the session knows only the contract's instruction: a fresh process, in B,
+# with nothing but the command
+OUT="$( cd "$B2" && env -i PATH="$PATH" HOME="$HOME" SYSTEMROOT="${SYSTEMROOT:-}" LOCALAPPDATA="${LOCALAPPDATA:-}" TMPDIR="$TMPDIR" XDG_STATE_HOME="$XDG_STATE_HOME" GIT_CONFIG_GLOBAL="${GIT_CONFIG_GLOBAL:-}" GIT_CONFIG_NOSYSTEM=1 "$SH" "$TOOL" digest --branch 2> /dev/null)"
+same "S4c: after a simulated compaction, digest --branch restores the same sets (R1-21)" "R2 R3 R4|R1|D2 D3" "$(inforce R "$OUT")|$(struck R "$OUT")|$(inforce D "$OUT")"
 # merging A and B into the base, in either order: the record is new on both branches, so the second
 # merge is git's add/add conflict, which R1-19b's task merge --resolve settles
 QPRE="$(git -C "$QM" rev-parse HEAD)"
