@@ -624,6 +624,44 @@ chmod +x "$W/shim/gnu/stat" "$W/shim/bsd/stat"
     Has '...the offer, last: nothing was pushed, ask the user' $p.Out 'pushOnAttach: teammates see 2026-05-02-att in the team view only once task/att is pushed to origin. Nothing was pushed: nothing has left this machine. Ask the user; on a yes, run:'
     Has '...and the command' $p.Out (' push -u origin task/att')
     Same '...nothing left the machine' '' (tgit -C $C ls-remote origin refs/heads/task/att)
+    # the command is offered only when it runs as it reads; the offer can never fail an attach
+    $originRefs = tgit -C $C ls-remote origin
+    $cfg = Join-Path (tgit -C $C rev-parse --path-format=absolute --git-common-dir) 'config'
+    [IO.File]::AppendAllText($cfg, '[remote]' + $LF + "`tpushDefault = --receive-pack=touch pwned7" + $LF)
+    $r = Invoke-BashText ('git -C "' + (P $C) + '" worktree add -q -b task/att5 "' + (P (Join-Path $work 'fx/att5')) + '" origin/main')
+    $p = Invoke-Ps @('-C', $C, 'task', 'new', 'Attach five', '--key', '2026-05-02-att5')
+    $p = Invoke-Ps @('-C', $C, 'task', 'attach', '--task', '2026-05-02-att5', '--worktree', (Join-Path $work 'fx/att5'))
+    Same 'task attach from PowerShell, remote.pushDefault shaped like an option: exit 0' 0 $p.Code
+    Has '...the offer without a command' $p.Out 'No command is offered: remote.pushDefault names a remote this clone does not list (git remote); ask the user to check it and push the branch by hand.'
+    Same '...no push command printed (the setup commit line aside)' $false ([regex]::IsMatch($p.Out, 'git -C [^\n]* push '))
+    Has '...a notice names the setting' $p.Err 'sumela.pushOnAttach: remote.pushDefault is ''--receive-pack=touch pwned7'', which is no remote this clone lists (git remote): no push command is offered'
+    [void](tgit -C $C config --unset remote.pushDefault)
+    $bidi = [string][char]0x202E
+    [void](tgit -C $C remote add ('or' + $bidi + 'x') (Join-Path $work 'fx/origin.git'))
+    [void](tgit -C $C config remote.pushDefault ('or' + $bidi + 'x'))
+    $r = Invoke-BashText ('git -C "' + (P $C) + '" worktree add -q -b task/att6 "' + (P (Join-Path $work 'fx/att6')) + '" origin/main')
+    $p = Invoke-Ps @('-C', $C, 'task', 'new', 'Attach six', '--key', '2026-05-02-att6')
+    $p = Invoke-Ps @('-C', $C, 'task', 'attach', '--task', '2026-05-02-att6', '--worktree', (Join-Path $work 'fx/att6'))
+    Same 'task attach from PowerShell, a remote with a bidi control: exit 0' 0 $p.Code
+    Has '...no command: the remote''s name holds an invisible character' $p.Out 'No command is offered: the remote''s name holds an invisible character'
+    Same '...no bidi character printed' $false (($p.Out + $p.Err).Contains($bidi))
+    [void](tgit -C $C config --unset remote.pushDefault)
+    [void](tgit -C $C remote remove ('or' + $bidi + 'x'))
+    if ($onWindows) { Skip 'a forced failure of the offer (the git wrapper is a POSIX sh script)' }
+    else {
+        $gf = Join-Path $work 'gfail'; [void][IO.Directory]::CreateDirectory($gf)
+        $realGit = (Get-Command git -CommandType Application | Select-Object -First 1).Source
+        Write-Text (Join-Path $gf 'git') ('#!/bin/sh' + $LF + 'case "$*" in *sumela.pushOnAttach*) echo "fatal: a simulated config failure" >&2; exit 3 ;; esac' + $LF + 'exec "' + $realGit + '" "$@"' + $LF)
+        [void](Invoke-BashText ('chmod +x "' + (P (Join-Path $gf 'git')) + '"'))
+        $r = Invoke-BashText ('git -C "' + (P $C) + '" worktree add -q -b task/att7 "' + (P (Join-Path $work 'fx/att7')) + '" origin/main')
+        $p = Invoke-Ps @('-C', $C, 'task', 'new', 'Attach seven', '--key', '2026-05-02-att7')
+        $p = Invoke-Child $hostExe @('-NoProfile', '-File', $toolPs, '-C', $C, 'task', 'attach', '--task', '2026-05-02-att7', '--worktree', (Join-Path $work 'fx/att7')) $work @{ PATH = $gf + [IO.Path]::PathSeparator + $env:PATH }
+        Same 'the offer fails (git config exits 3): task attach from PowerShell still exits 0' 0 $p.Code
+        Has '...its own lines printed' $p.Out '2026-05-02-att7: attached to task/att7'
+        Has '...one line says the offer failed' $p.Err 'task attach: the push offer (sumela.pushOnAttach) failed (above); 2026-05-02-att7 is attached all the same'
+    }
+    Same 'in every case nothing was pushed: origin''s refs unchanged' $originRefs (tgit -C $C ls-remote origin)
+    Same '...and no command ran (no pwned7)' 0 @([IO.Directory]::GetFiles((Join-Path $work 'fx'), 'pwned7', [IO.SearchOption]::AllDirectories)).Count
     [void](tgit -C $C config --unset sumela.pushOnAttach)
     if ($mine.Count -eq 1) { Same '...the file is gone' $false ([IO.File]::Exists($mine[0])) }
 

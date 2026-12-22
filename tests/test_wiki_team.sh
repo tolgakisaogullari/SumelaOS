@@ -1332,6 +1332,57 @@ same "...then, last, the offer: it says nothing was pushed, asks the user first,
   "pushOnAttach: teammates see 2026-05-02-att2 in the team view only once task/att2 is pushed to origin. Nothing was pushed: nothing has left this machine. Ask the user; on a yes, run:$NL  git -C $WORK/fb/att2 push -u origin task/att2" \
   "$(printf '%s\n' "$OUT" | tail -2)"
 same "...and nothing left the machine (origin has no task/att2)" "" "$(git -C "$FB" ls-remote origin refs/heads/task/att2)"
+# the command is offered only when it runs as it reads (R1-20 integration review)
+ORIGIN_REFS="$(git -C "$FB" ls-remote origin | LC_ALL=C sort)"
+FBCFG="$(git -C "$FB" rev-parse --path-format=absolute --git-common-dir)/config"
+offer2() { OUT="$(lib "$FB" wiki_team_push_offer "$1" "$2" 2026-05-03-x 2> "$WORK/run.err")"; RC=$?; ERR="$(cat "$WORK/run.err")"; }
+git -C "$FB" branch -q task/po2 origin/main
+printf '[remote]\n\tpushDefault = --receive-pack=touch pwned7\n' >> "$FBCFG"
+offer2 "$WORK/fb/po" task/po2
+same "remote.pushDefault shaped like an option: exit 0" 0 "$RC"
+has "...the explanation, with no command" "$OUT" "No command is offered: remote.pushDefault names a remote this clone does not list (git remote); ask the user to check it and push the branch by hand."
+hasnt "...no git command" "$OUT" "git -C"
+has "...a notice names the setting" "$ERR" "sumela.pushOnAttach: remote.pushDefault is '--receive-pack=touch pwned7', which is no remote this clone lists (git remote): no push command is offered"
+wt "$FB" task/att3 "$WORK/fb/att3"
+TK "$FB" new "Attach three" --key 2026-05-02-att3
+TK "$FB" attach --task 2026-05-02-att3 --worktree "$WORK/fb/att3"
+same "task attach with that setting: exit 0" 0 "$RC"
+has "...the attach line" "$OUT" "2026-05-02-att3: attached to task/att3"
+has "...the offer without a command, last" "$(printf '%s\n' "$OUT" | tail -1)" "No command is offered: remote.pushDefault names a remote"
+git -C "$FB" config --unset remote.pushDefault
+git -C "$FB" update-ref refs/heads/-dash refs/remotes/origin/main
+offer2 "$WORK/fb/po" -dash
+has "a branch whose name starts with '-': no command" "$RC $OUT" "0 pushOnAttach: teammates see 2026-05-03-x in the team view only once -dash is pushed. Nothing was pushed: nothing has left this machine. No command is offered: the branch's name starts with '-'"
+hasnt "..." "$OUT" "git -C"
+git -C "$FB" update-ref -d refs/heads/-dash
+BIDI="$(printf '\342\200\256')"
+git -C "$FB" update-ref "refs/heads/task/bi${BIDI}di" refs/remotes/origin/main
+offer2 "$WORK/fb/po" "task/bi${BIDI}di"
+has "a branch with a bidi control: no command" "$OUT" "No command is offered: the branch's name holds an invisible character"
+hasnt "...no bidi character printed" "$OUT$ERR" "$BIDI"
+hasnt "..." "$OUT" "git -C"
+git -C "$FB" update-ref -d "refs/heads/task/bi${BIDI}di"
+git -C "$FB" remote add "or${BIDI}x" "$WORK/fb/origin.git"
+git -C "$FB" config "branch.task/po2.pushRemote" "or${BIDI}x"
+offer2 "$WORK/fb/po" task/po2
+has "a remote with a bidi control: no command" "$OUT" "No command is offered: the remote's name holds an invisible character"
+hasnt "...no bidi character printed" "$OUT$ERR" "$BIDI"
+git -C "$FB" config --unset "branch.task/po2.pushRemote"; git -C "$FB" remote remove "or${BIDI}x"
+offer2 "$WORK/fb/po${BIDI}" task/po2
+has "a worktree path with a bidi control: no command" "$OUT" "No command is offered: the worktree's path holds an invisible character"
+# the offer failing can change neither attach's exit code nor its output
+mkdir -p "$WORK/gfail"
+printf '#!/bin/sh\ncase "$*" in *sumela.pushOnAttach*) echo "fatal: a simulated config failure" >&2; exit 3 ;; esac\nexec %s "$@"\n' "$REALGIT" > "$WORK/gfail/git" && chmod +x "$WORK/gfail/git"
+wt "$FB" task/att4 "$WORK/fb/att4"
+TK "$FB" new "Attach four" --key 2026-05-02-att4
+OUT="$(PATH="$WORK/gfail:$PATH" "$SH" "$TOOL" -C "$FB" task attach --task 2026-05-02-att4 --worktree "$WORK/fb/att4" 2> "$WORK/run.err")"; RC=$?; ERR="$(cat "$WORK/run.err")"
+same "the offer fails (git config exits 3): task attach still exits 0" 0 "$RC"
+has "...its own lines printed" "$OUT" "2026-05-02-att4: attached to task/att4"
+has "...the setup memory commit line too" "$OUT" "docs(memory): attach 2026-05-02-att4"
+has "...one line says the offer failed" "$ERR" "task attach: the push offer (sumela.pushOnAttach) failed (above); 2026-05-02-att4 is attached all the same"
+same "...the record is in the worktree" 1 "$([ -f "$WORK/fb/att4/$TASKS/2026-05-02-att4.md" ] && echo 1)"
+same "in every case nothing was pushed: origin's refs unchanged" "$ORIGIN_REFS" "$(git -C "$FB" ls-remote origin | LC_ALL=C sort)"
+same "...and no command ran (no pwned7 anywhere)" "" "$(find "$WORK/fb" -name 'pwned7' -print)"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_scale_view_under_budget"
