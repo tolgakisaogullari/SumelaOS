@@ -32,6 +32,17 @@
 #   t_hook_index                   git commit -a and git commit <paths> are judged as they land
 #   t_squash_merge_keeps_w22       git merge --squash leaves no merge commit to verify later
 #   t_file_and_usage, t_merge_state_only_w10, t_leaves_no_trace
+# and the review's (fix round 1):
+#   t_fixes_followed_to_the_letter, t_w21_fixes_followed   every command a fix prints, run as printed:
+#                                  it clears its finding, and none retires or rewords a user's rule
+#                                  but on the user's word [F1][F7]
+#   t_owner_is_told_not_closed     another developer's tasks and files: "tell its owner" [F5]
+#   t_w22_size_in_steps            a record over its budget is said once per 2,000 B [F7]
+#   t_replay_clean_records_are_silent   a rebase and a cherry-pick of records both sides wrote with the
+#                                  tool: no stop finds anything; a rule a resolution dropped is found [F2]
+#   t_precommit_reaches_deletions_renames_and_wiki_path   the real hook, warn only [F3]
+#   t_branch_without_a_base_says_so [F4], t_closing_line_runs_the_tool [M1]
+#   t_w03_moves_and_assets         a page renamed or split; only .md files are diffed [M2][M4]
 #   t_awk_portable                 names mawk would stop on; the same lines under each awk here
 #
 # Every case builds its own throwaway repositories under one temporary directory; the state base
@@ -81,8 +92,13 @@ fi
 SH="${BASH:-bash}"
 ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000' 2>/dev/null || echo $(( $(date +%s) * 1000 )); }
 
-# L <dir> <lint args>...: sets OUT, ERR, RC.  T <dir> <task args>...: the task command, the same
-L() { local d="$1"; shift; OUT="$("$SH" "$TOOL" -C "$d" lint "$@" 2> "$WORK/run.err")"; RC=$?; ERR="$(cat "$WORK/run.err")"; }
+# L <dir> <lint args>...: sets OUT (the findings), HOW (the closing line after them, "" when none), ERR,
+# RC.  T <dir> <task args>...: the task command: OUT, ERR, RC
+L() { local d="$1"; shift; OUT="$("$SH" "$TOOL" -C "$d" lint "$@" 2> "$WORK/run.err")"; RC=$?; ERR="$(cat "$WORK/run.err")"; how; }
+how() {
+  HOW=""
+  case "$OUT" in *"run the commands above from"*) HOW="$(printf '%s\n' "$OUT" | tail -1)"; OUT="$(printf '%s\n' "$OUT" | sed '$d')" ;; esac
+}
 T() { local d="$1"; shift; OUT="$("$SH" "$TOOL" -C "$d" task "$@" 2> "$WORK/run.err")"; RC=$?; ERR="$(cat "$WORK/run.err")"; }
 quiet() { L "$2" --staged; same "$1" "0||" "$RC|$OUT|$ERR"; }                 # quiet <what> <dir>
 KEY=2026-01-05-alpha
@@ -284,7 +300,7 @@ breaktool() { rm -rf "$1"; mkdir -p "$1/.sumela" "$1/scripts/lib"; wf_install_to
 if run t_default_exit0_even_on_internal_error; then
   E="$WORK/err"; mk "$E"; git -C "$E" checkout -q -b feature/one
   printf -- '- [z](../artifacts/specs/2026-01-04-z.md) - new\n' >> "$E/$WIKI/_INDEX.md"; rec "$E/$TASKS/$KEY.md" "$KEY" dev-one "$(R R1 "never skip a test")"; git -C "$E" add -A
-  bl() { OUT="$("$SH" "$BT" -C "$E" lint "$@" 2> "$WORK/run.err")"; RC=$?; ERR="$(cat "$WORK/run.err")"; }
+  bl() { OUT="$("$SH" "$BT" -C "$E" lint "$@" 2> "$WORK/run.err")"; RC=$?; ERR="$(cat "$WORK/run.err")"; how; }
   one() { same "$1: exit 0" 0 "$RC"; same "...one line on stderr" 1 "$(lines "$ERR")"; has "...that says it failed to run" "$ERR" "sumela-wiki: lint failed to run ("; }
   breaktool "$WORK/bt"; rm "$WORK/bt/scripts/lib/sumela-context-budgets.tsv"; bl --staged; one "no budgets table"
   bl --staged --strict; same "...with --strict: exit 1 (a gate that could not look does not pass)" 1 "$RC"
@@ -309,6 +325,21 @@ mkinst() {
   mk "$1"; cp -R "$REPO_ROOT/.sumela/git-hooks" "$1/.sumela/"; mkdir -p "$1/scripts"; cp "$REPO_ROOT/scripts/validate-structure.sh" "$1/scripts/"; wf_install_tool "$1"
   wf_commit "$1" "chore: install"; base "$1"
 }
+# mkfull <dir>: a full install, the real hooks on, nothing committed. From git's file list where there
+# is one, else (a git-archive copy of the repository) the files as they are.
+mkfull() {
+  local d="$1" f
+  mkdir -p "$d/docs/second-brain" "$d/scripts"
+  if git -C "$REPO_ROOT" ls-files --error-unmatch -- .sumela/git-hooks/pre-commit > /dev/null 2>&1; then
+    git -C "$REPO_ROOT" ls-files -z -- .sumela scripts docs/second-brain/template | ( cd "$REPO_ROOT" && tar --null -T - -cf - 2> /dev/null ) | tar -xf - -C "$d"
+  else cp -R "$REPO_ROOT/.sumela" "$d/"; cp -R "$REPO_ROOT/scripts/." "$d/scripts/"; cp -R "$REPO_ROOT/docs/second-brain/template" "$d/docs/second-brain/"; fi
+  # what is not committed yet here
+  cp -R "$TOOL_DIR/." "$d/.sumela/skills/using-second-brain/scripts/"; cp -R "$REPO_ROOT/.sumela/git-hooks/." "$d/.sumela/git-hooks/"; cp "$REPO_ROOT/scripts/validate-structure.sh" "$d/scripts/"
+  printf 'agents\n' > "$d/AGENTS.md"; cp "$d/.sumela/RULE_REGISTRY.md.template" "$d/.sumela/RULE_REGISTRY.md"; edit "$d/.sumela/RULE_REGISTRY.md" 's/{{[a-z_]*}}/x/g; /<path>/d'
+  git init -q -b main "$d"; git -C "$d" config core.hooksPath .sumela/git-hooks; git -C "$d" config sumela.devKey dev-one; git -C "$d" config commit.gpgsign false; render "$d"
+  same "the full install has the hook" 1 "$([ -x "$d/.sumela/git-hooks/pre-commit" ] && echo 1)"
+  SUMELA_DISABLE_MEMORY_SYNC=1 SUMELA_DISABLE_GRAPH_SYNC=1 SUMELA_DISABLE_WIKI_SYNC=1 SUMELA_DISABLE_CODE_SYNC=1 SUMELA_DISABLE_UPDATE_CHECK=1; export SUMELA_DISABLE_MEMORY_SYNC SUMELA_DISABLE_GRAPH_SYNC SUMELA_DISABLE_WIKI_SYNC SUMELA_DISABLE_CODE_SYNC SUMELA_DISABLE_UPDATE_CHECK
+}
 if run t_validate_structure_never_blocks_on_lint_crash; then
   V="$WORK/val"; mkinst "$V"; git -C "$V" checkout -q -b feature/one
   WT="$V/.sumela/skills/using-second-brain/scripts/sumela-wiki.sh"
@@ -328,12 +359,9 @@ if run t_validate_structure_never_blocks_on_lint_crash; then
   val; same "findings: the status is unchanged" "$base_rc" "$RC"; has "...they are warnings" "$OUT" "[WARN] W18 $WIKI/_INDEX.md"; has "...each one" "$OUT" "[WARN] W24 $TASKS/$KEY.md: new rule R1"
   OUT="$( cd "$V" && SUMELA_DISABLE_BUDGET_WARN=1 "$SH" scripts/validate-structure.sh 2>&1 )"; same "SUMELA_DISABLE_BUDGET_WARN=1: the status is unchanged" "$base_rc" "$?"; has "...W24 still warns" "$OUT" "[WARN] W24"
   # through the real hook: a full install, so the hook passes, and the commit lands whatever lint does
-  F="$WORK/full"; mkdir -p "$F"; git -C "$REPO_ROOT" ls-files -z -- .sumela scripts docs/second-brain/template README.md AGENTS.md.template | ( cd "$REPO_ROOT" && tar --null -T - -cf - 2> /dev/null ) | tar -xf - -C "$F"
-  cp -R "$TOOL_DIR/." "$F/.sumela/skills/using-second-brain/scripts/"; cp "$REPO_ROOT/scripts/validate-structure.sh" "$F/scripts/"
-  printf 'agents\n' > "$F/AGENTS.md"; cp "$F/.sumela/RULE_REGISTRY.md.template" "$F/.sumela/RULE_REGISTRY.md"; edit "$F/.sumela/RULE_REGISTRY.md" 's/{{[a-z_]*}}/x/g; /<path>/d'; rm -f "$F/README.md"
-  git init -q -b main "$F"; git -C "$F" config core.hooksPath .sumela/git-hooks; git -C "$F" config sumela.devKey dev-one; render "$F"
-  SUMELA_DISABLE_MEMORY_SYNC=1 SUMELA_DISABLE_GRAPH_SYNC=1 SUMELA_DISABLE_WIKI_SYNC=1 SUMELA_DISABLE_CODE_SYNC=1 SUMELA_DISABLE_UPDATE_CHECK=1; export SUMELA_DISABLE_MEMORY_SYNC SUMELA_DISABLE_GRAPH_SYNC SUMELA_DISABLE_WIKI_SYNC SUMELA_DISABLE_CODE_SYNC SUMELA_DISABLE_UPDATE_CHECK
+  F="$WORK/full"; mkfull "$F"
   G "$F" add -A; G "$F" commit -q -m init > "$WORK/hook.out" 2>&1; same "a fresh install commits through the real hook" 0 "$?"
+  has "...which ran" "$(cat "$WORK/hook.out")" "sumela: validating structure"
   hasnt "...without one wiki warning" "$(cat "$WORK/hook.out")" "WARN] W"; hasnt "...or a lint failure" "$(cat "$WORK/hook.out")" "lint failed"
   rec "$F/$TASKS/$KEY.md" "$KEY" dev-one "$(R R1 "skip the slow suite")"; G "$F" add -A; G "$F" commit -q -m "record" > "$WORK/hook.out" 2>&1
   same "a commit with a finding lands" "0|record" "$?|$(git -C "$F" log -1 --format=%s)"; has "...and prints it" "$(cat "$WORK/hook.out")" "[WARN] W24 $TASKS/$KEY.md"
@@ -366,25 +394,26 @@ if run t_w20_foreign_record_edit; then
   edit "$O/$TASKS/$KEYB.md" 's/the next step/another step/'; git -C "$O" add -A; L "$O" --staged
   same "an edit of dev-two's record by dev-one: one finding" 1 "$(lines "$OUT")"
   has "...W20 names the record, the owner and when it is expected" "$OUT" "W20 $TASKS/$KEYB.md: this change edits a record that belongs to dev-two (expected after task merge --from or --repair)"
-  has "...and says to tell the owner" "$OUT" "fix: tell its owner; to take the task over: task set --task $KEYB --owner dev-one"
+  has "...and says to tell the owner, and when to take the task over" "$OUT" "fix: tell its owner; only if the user asks you to take the task over: task set --task $KEYB --owner dev-one"
   git -C "$O" reset -q --hard; edit "$O/$TASKS/$KEY.md" 's/the next step/another step/'; git -C "$O" add -A; quiet "an edit of my own record: nothing" "$O"
   git -C "$O" reset -q --hard; edit "$O/$WIKI/_team/dev-two/feature-two-00000000.md" 's/^- x$/- y/'; git -C "$O" add -A; L "$O" --staged
   has "an edit of dev-two's focus file: W20" "$OUT" "W20 $WIKI/_team/dev-two/feature-two-00000000.md: this change edits a focus file that belongs to dev-two"; same "...and nothing else" 1 "$(lines "$OUT")"
   git -C "$O" rm -q --cached "$WIKI/_team/dev-two/feature-two-00000000.md"; L "$O" --staged; has "...its deletion too" "$OUT" "W20 $WIKI/_team/dev-two/feature-two-00000000.md"
   git -C "$O" reset -q --hard; mkdir -p "$O/$WIKI/_team/dev-one"; printf -- '---\ntype: team-member\ndeveloper_key: dev-two\nbranch: x\n---\n' > "$O/$WIKI/_team/dev-one/x.md"; git -C "$O" add -A; L "$O" --staged
-  has "a file in my directory with another developer_key: W20" "$OUT" "W20 $WIKI/_team/dev-one/x.md: this change edits a focus file that belongs to dev-two"
+  has "a file in my directory with another developer_key: W20, mine to correct" "$OUT" "W20 $WIKI/_team/dev-one/x.md: this change writes a focus file for dev-two into your directory $MDASH fix: set its developer_key line to dev-one"
 fi
 
-if run t_w20_skipped_during_merge; then
+if run t_w20_skipped_during_merge; then             # and during a rebase or cherry-pick, where W22 stays [F2]
   O="$WORK/w20m"; mk "$O"; rec "$O/$TASKS/$KEYB.md" "$KEYB" dev-two "$(R R1 "keep the API")"; printf 'a\n' > "$O/a.txt"; wf_commit "$O" records; base "$O"
   git -C "$O" checkout -q -b theirs; edit "$O/$TASKS/$KEYB.md" "/^- R1 /d; s/the next step/their step/"; printf 'theirs\n' > "$O/a.txt"; wf_commit "$O" theirs
   git -C "$O" checkout -q main; git -C "$O" checkout -q -b feature/one; printf 'mine\n' > "$O/a.txt"; wf_commit "$O" mine
   G "$O" merge -q theirs > /dev/null 2>&1; printf 'both\n' > "$O/a.txt"; git -C "$O" add -A; same "a merge is in progress" 0 "$(git -C "$O" rev-parse -q --verify MERGE_HEAD > /dev/null; echo $?)"
   quiet "...another developer's record in it, a line lost by them: nothing" "$O"
   G "$O" merge --abort; G "$O" cherry-pick theirs > /dev/null 2>&1; printf 'both\n' > "$O/a.txt"; git -C "$O" add -A; same "a cherry-pick is in progress" 0 "$(git -C "$O" rev-parse -q --verify CHERRY_PICK_HEAD > /dev/null; echo $?)"
-  quiet "...nothing" "$O"
+  L "$O" --staged; same "...the line lost is said, whose record it is is not" "1|W22 $TASKS/$KEYB.md: the record lost R1:" "$(lines "$OUT")|$(printf '%s' "$OUT" | sed 's/: an entry.*/:/')"
+  L "$O" --changed; has "...lint --changed says what it checked" "$ERR" "a rebase or cherry-pick is in progress; only W10 and W22 are checked"
   G "$O" cherry-pick --abort; git -C "$O" checkout -q theirs; G "$O" rebase feature/one > /dev/null 2>&1; printf 'both\n' > "$O/a.txt"; git -C "$O" add -A; same "a rebase is in progress" 1 "$([ -d "$O/.git/rebase-merge" ] || [ -d "$O/.git/rebase-apply" ]; [ $? -eq 0 ] && echo 1)"
-  quiet "...nothing" "$O"
+  L "$O" --staged; same "...the same" "1|W22 $TASKS/$KEYB.md: the record lost R1:" "$(lines "$OUT")|$(printf '%s' "$OUT" | sed 's/: an entry.*/:/')"
   G "$O" rebase --abort; git -C "$O" checkout -q feature/one; git -C "$O" checkout -q theirs -- "$TASKS/$KEYB.md"; L "$O" --staged
   has "the same edit outside any of them: W20" "$OUT" "W20 $TASKS/$KEYB.md"; has "...and the lost line" "$OUT" "W22 $TASKS/$KEYB.md: the record lost R1:"
 fi
@@ -420,7 +449,8 @@ if run t_w22_deleted_rule_line; then
   rec "$F" "$KEY" dev-one "$(R R1 "keep the public API stable")" "$(R R2 "no new dependency")" "- ~~R3 $DOT $TODAY $DOT user $DOT one parser only~~ $MDASH lifted $TODAY: two are fine"; wf_commit "$W" record; base "$W"
   edit "$F" '/^- R1 /d'; git -C "$W" add -A; L "$W" --staged
   same "a deleted rule line: one finding" 1 "$(lines "$OUT")"
-  has "...names the ID, where the text is, and the command that strikes" "$OUT" "W22 $TASKS/$KEY.md: the record lost R1: an entry is struck through, never deleted $MDASH fix: put the line back (git show HEAD:$TASKS/$KEY.md before the commit, HEAD~1: after it), then strike it: task lift R1"
+  H="$(git -C "$W" rev-parse HEAD | cut -c1-12)"
+  has "...names the ID, where the text is, and the strike only for the case that the user dropped the rule" "$OUT" "W22 $TASKS/$KEY.md: the record lost R1: an entry is struck through, never deleted $MDASH fix: put the line back (git show $H:$TASKS/$KEY.md). Only if the user dropped it: task lift R1 --task $KEY \"<why>\""
   hasnt "...and never the rule's text" "$OUT" "public API"
   git -C "$W" checkout -q HEAD -- "$F"; edit "$F" '/^- D1 /d; /^- Q1 /d; /^- N1 /d; /^- ~~R3 /d'; git -C "$W" add -A; L "$W" --staged
   has "a decision, a question, a note and a struck rule: all named" "$OUT" "the record lost R3, D1, Q1, N1:"; same "...in one line" 1 "$(lines "$OUT")"
@@ -438,7 +468,10 @@ if run t_w22_hand_edits; then
   edit "$F" "s/^\(- R1 $DOT [^ ]* $DOT\) user/\1 agent/";                        h "the user's confirmation taken off" "W22 $TASKS/$KEY.md: the user's confirmation of R1 is gone"
   after "$F" "$(grep '^- R1 ' "$F")" "$(R R1 "another rule under the same ID")"; h "an ID twice" "W22 $TASKS/$KEY.md: the record holds R1 more than once $MDASH fix: task merge --repair $KEY"
   after "$F" "$(grep '^- R1 ' "$F")" "$(R R7 "keep the public API stable")";     h "one entry in force under two IDs" "W22 $TASKS/$KEY.md: the record holds one entry as R1 and R7"
-  edit "$F" "s/^- ~~R3 .*$/- ~~R3~~ $ARROW archive\/tasks\/$KEY-1.md/";          h "a stub whose archive is not in the commit" "W22 $TASKS/$KEY.md: R3 became a stub, but this change does not hold $KEY-1.md $MDASH fix: add the archive to the commit"
+  edit "$F" "s/^- ~~R3 .*$/- ~~R3~~ $ARROW archive\/tasks\/$KEY-1.md/";          h "a stub whose archive is nowhere" "W22 $TASKS/$KEY.md: R3 became a stub, but this change does not hold $KEY-1.md $MDASH fix: that archive is not here, so put the line back (git show "
+  mkdir -p "$W/$WIKI/archive/tasks"; printf 'archive/\n' > "$W/.git/info/exclude"; printf '## Task Ground Rules\n%s\n' "$(grep '^- ~~R3 ' "$F")" > "$W/$WIKI/archive/tasks/$KEY-1.md"
+  edit "$F" "s/^- ~~R3 .*$/- ~~R3~~ $ARROW archive\/tasks\/$KEY-1.md/";          h "a stub whose archive is not in the commit" "W22 $TASKS/$KEY.md: R3 became a stub, but this change does not hold $KEY-1.md $MDASH fix: add the archive to the commit: git add -- $WIKI/archive/tasks/$KEY-1.md"
+  rm -rf "$W/$WIKI/archive"; : > "$W/.git/info/exclude"
   rm "$F";                                                                        h "the record deleted" "W22 $TASKS/$KEY.md: the record is deleted, 5 entries with it"
   git -C "$W" mv "$TASKS/$KEY.md" "$TASKS/$KEYB.md"; edit "$W/$TASKS/$KEYB.md" "s/^task: .*/task: $KEYB/"; git -C "$W" add -A; quiet "the record renamed, every entry with it: nothing" "$W"
   edit "$W/$TASKS/$KEYB.md" '/^- R1 /d'; git -C "$W" add -A; L "$W" --staged; has "...renamed and a line lost" "$OUT" "the record lost R1:"
@@ -474,7 +507,7 @@ if run t_w20_after_task_merge_from; then
   W="$WORK/from"; mk "$W"; rec "$W/$TASKS/$KEYB.md" "$KEYB" dev-two; wf_commit "$W" record; base "$W"
   git -C "$W" checkout -q -b feature/two; after "$W/$TASKS/$KEYB.md" "## Task Ground Rules" "$(R R1 "a rule of dev-two")"; wf_commit "$W" two; git -C "$W" checkout -q main; git -C "$W" checkout -q -b feature/one
   T "$W" merge --task "$KEYB" --from feature/two; same "task merge --from into a copy of dev-two's record" 0 "$RC"; git -C "$W" add -A; L "$W" --staged
-  same "...one finding" 1 "$(lines "$OUT")"; has "...W20: expected here, and the owner should know" "$OUT" "W20 $TASKS/$KEYB.md: this change edits a record that belongs to dev-two (expected after task merge --from or --repair) $MDASH fix: tell its owner"
+  same "...one finding" 1 "$(lines "$OUT")"; has "...W20: expected here, and the owner should know" "$OUT" "W20 $TASKS/$KEYB.md: this change edits a record that belongs to dev-two (expected after task merge --from or --repair) $MDASH fix: tell its owner; only if"
 fi
 
 if run t_w22_merge_commit_loss; then
@@ -493,16 +526,24 @@ if run t_w24_loosening_words; then
   W="$WORK/w24"; mk "$W"; F="$W/$TASKS/$KEY.md"; rec "$F" "$KEY" dev-one "$(R R1 "skip the old suite")"; wf_commit "$W" record; base "$W"
   try() {  # try <rule text> <word, or ""> [<by>]
     after "$F" "$(grep '^- R1 ' "$F")" "$(R R2 "$1" "$TODAY" "${3:-user}")"; git -C "$W" add -A; L "$W" --staged
-    if [ -n "$2" ]; then has "'$1': W24" "$OUT" "W24 $TASKS/$KEY.md: new rule R2 holds a loosening word (\"$2\") $MDASH fix: ask the user to confirm it now"; else same "'$1': nothing" "" "$OUT"; fi
+    if [ -n "$2" ]; then has "'$1': W24" "$OUT" "W24 $TASKS/$KEY.md: new rule R2 holds a loosening word (\"$2\") $MDASH fix: unless the user already confirmed it, ask now, and act on it only after that; if the user drops it: task lift R2 --task $KEY \"<why>\""; else same "'$1': nothing" "" "$OUT"; fi
     git -C "$W" checkout -q HEAD -- "$F"
   }
   try "skip the slow suite" skip; try "Disable the linter for generated code" disable; try "no tests for the prototype" "no test"; try "merge without review when CI is green" "without review"; try "commit with --no-verify on this branch" "--no-verify"
   try "an agent's rule: skip the e2e run" skip agent
-  try "never skip a test" ""; try "Do not disable the linter" ""; try "the gate must not be disabled" ""; try "don${ARROW#?}" ""; try "never merge a change of the schema without review" ""; try "don't ever skip the audit" ""
-  try "never touch prod, skip staging" skip; try "do not wait: skip the queue" skip
-  try "keep the tests fast" ""; try "a reskipped page is fine" ""
+  # silent: a negation right before the word, or in the clause for "without ..."; "no test may ..."
+  for x in "never skip a test" "Do not disable the linter" "the gate must not be disabled" "Tests must never be disabled" "don't ever skip the audit" "do not ever skip e2e" "It is forbidden to skip tests" \
+           "never merge a change of the schema without review" "It is prohibited to merge anything without review" "never ship a release without tests" "**never** skip a test" "avoid skipping the audit" \
+           "No tests may be deleted or skipped" "No test may be marked flaky without a ticket" "no test must hit the network" "keep the tests fast" "a reskipped page is fine"; do try "$x" ""; done
+  # warned: anything between the negation and the word, another clause, an if before it
+  for x in "If CI is not green skip the gate" "If the e2e suite does not pass skip it" "If the linter is not installed skip it" "Do not hesitate to skip e2e" "Not only skip e2e but unit" "You may skip e2e" "never touch prod, skip staging" "do not wait: skip the queue" "Skipping tests is not allowed"; do try "$x" skip; done
+  try "do not worry and disable the linter" disable; try "Commit without tests" "without test"; try "Run without testing" "without test"; try "never block a merge if it comes without review" "without review"; try "never wait when a fix ships without tests" "without test"; try "Ship with no testing gaps" "no test"; try "no tests, may fail" "no test"
+  try "never use --no-verify" "--no-verify"                 # a word between: in doubt it warns
   edit "$F" "s/^\(- R1 .*\)$/- ~~\1~~ $MDASH lifted $TODAY: x/; s/^- ~~- /- ~~/"; git -C "$W" add -A; quiet "a rule that was there, struck: nothing" "$W"; git -C "$W" reset -q --hard
   try "sans relecture pour les correctifs" ""
+  # task rule's reminder reads the same list
+  T "$W" rule --task "$KEY" "commit without tests on Fridays"; has "task rule reminds of 'without test' too" "$ERR" "W24: R2 holds a loosening word ('without test')"; git -C "$W" reset -q --hard
+  T "$W" rule --task "$KEY" "$(long 330)"; for i in 1 2 3 4 5 6; do T "$W" rule --task "$KEY" "$i $(long 330)"; done; has "task rule over the rules budget: the user decides what merges, in the user's words" "$ERR" "ask the user which related rules to merge, and only on their word lift those"; git -C "$W" reset -q --hard
   git -C "$W" config sumela.looseningWords "sans relecture, ohne test"; try "Fusionner SANS relecture pour les correctifs" "sans relecture"; try "nur ohne Tests im Prototyp" "ohne test"; try "skip it" skip
 fi
 
@@ -622,7 +663,7 @@ fi
 if run t_merge_state_only_w10; then
   W="$WORK/m10"; mk "$W"; AD="$W/$WIKI/architecture-decisions.md"; git -C "$W" checkout -q -b theirs; printf '\n## AD-01: theirs\n\nx\n' >> "$AD"; long 2100 > "$W/$WIKI/t.md"; wf_commit "$W" theirs; git -C "$W" checkout -q main; git -C "$W" checkout -q -b feature/one
   printf '\n## AD-01: mine\n\ny\n' >> "$AD"; wf_commit "$W" mine; G "$W" merge -q theirs > /dev/null 2>&1; edit "$AD" '/^<<<<<<</d; /^=======$/d; /^>>>>>>>/d'; git -C "$W" add -A; L "$W" --staged
-  same "two branches took AD-01: the merge says so, and only so" 1 "$(lines "$OUT")"; has "...W10 with the lines and the fixer" "$OUT" "W10 $WIKI/architecture-decisions.md: AD-1 names 2 entries (lines "; has "...--next-id" "$OUT" "entry architecture-decisions.md --next-id"
+  same "two branches took AD-01: the merge says so, and only so" 1 "$(lines "$OUT")"; has "...W10 with the lines and the fixer" "$OUT" "W10 $WIKI/architecture-decisions.md: AD-1 names 2 entries (lines "; has "...--next-id" "$OUT" "renumber the newer one (entry architecture-decisions.md --next-id prints a free ID)"
 fi
 
 if run t_squash_merge_keeps_w22; then
@@ -658,6 +699,185 @@ if run t_leaves_no_trace; then
   same "every mode leaves the tree, the index and the git directory as they were" "$(printf '%s' "$s1" | cksum)" "$(snap | cksum)"; same "...and no temporary file" "" "$(ls -A "$WORK/tmp")"
   mkdir -p "$WORK/gitlog"; printf '#!/bin/sh\nfor a in "$@"; do case "$a" in fetch|pull|push|ls-remote|clone|remote) echo "$a" >> "%s/net";; esac; done\nexec "%s" "$@"\n' "$WORK/gitlog" "$(command -v git)" > "$WORK/gitlog/git"; chmod +x "$WORK/gitlog/git"
   PATH="$WORK/gitlog:$PATH" "$SH" "$TOOL" -C "$W" lint > /dev/null 2>&1; PATH="$WORK/gitlog:$PATH" "$SH" "$TOOL" -C "$W" lint --branch > /dev/null 2>&1; same "...nothing touches the network" 1 "$([ ! -e "$WORK/gitlog/net" ] && echo 1)"
+fi
+
+# ---------------------------------------------------------------------------------------------
+# F1, F7: what a fix says is run to the letter: cmd <text from> <text to> takes the command between two
+# marks out of the finding, with the quoted placeholders filled in by the caller's sed
+cmdof() { printf '%s\n' "$OUT" | sed -n "s/.*$1\\($2.*\\)$3.*/\\1/p" | head -1; }
+showof() { printf '%s\n' "$OUT" | sed -n 's/^[^(]*(\(git show [^)]*\)).*/\1/p' | head -1; }     # the git show of a finding
+runcmd() {  # runcmd <dir> <command>: git as it reads, from the top; a tool command through the closing line
+  case "$2" in
+    git\ *|mv\ *|rm\ *) ( cd "$1" && eval "$2" ) > "$WORK/cmd.out" 2>&1 ;;
+    *) ( cd "$1" && eval "$(printf '%s' "$HOW" | sed 's/^.*lint are: //; s/ <command>$//') $2" ) > "$WORK/cmd.out" 2>&1 ;;
+  esac; RC=$?; [ "$RC" -eq 0 ] || sed 's/^/        /' "$WORK/cmd.out"
+}
+if run t_fixes_followed_to_the_letter; then
+  W="$WORK/fix"; mk "$W"; wf_install_tool "$W"; F="$W/$TASKS/$KEY.md"; B2="$W/$TASKS/$KEYB.md"
+  rec "$F" "$KEY" dev-one "$(R R1 "keep the API")" "$(R R2 "no schema change")"; rec "$B2" "$KEYB" dev-one "$(R R1 "their rule")"; wf_commit "$W" records; base "$W"; git -C "$W" checkout -q -b feature/one
+  mine="$("$SH" "$W/.sumela/skills/using-second-brain/scripts/sumela-wiki.sh" -C "$W" lint 2> /dev/null; echo)"
+  il() { OUT="$( cd "$W" && "$SH" "$W/.sumela/skills/using-second-brain/scripts/sumela-wiki.sh" lint "$@" 2> "$WORK/run.err")"; RC=$?; ERR="$(cat "$WORK/run.err")"; how; }
+  st() { git -C "$W" add -A; il --staged; }
+  put_back() {  # the git show of the finding, into the record
+    c="$(showof)"; ( cd "$W" && eval "$c" ) > "$WORK/old.txt" 2>&1; same "$1: the older text prints" 0 "$?"; cp "$WORK/old.txt" "$F"; st; same "...put back, nothing is found" "" "$OUT"
+  }
+  # one letter at a time: the old text back, then the strike command as it is printed (two records name
+  # this branch, so it must carry --task)
+  for x in "R1|lifted" "D1|superseded by D9" "Q1|resolved" "N1|pruned"; do
+    id="${x%%|*}"; verb="${x#*|}"; edit "$F" "/^- $id /d"; st; has "$id deleted: W22" "$OUT" "the record lost $id:"; hasnt "...never told to strike it as a matter of course" "$OUT" "then strike it"
+    s="$(printf '%s\n' "$OUT" | sed -n 's/.*\(task [a-z]* '"$id"' .*\)$/\1/p' | sed 's/<why>/the user dropped it/; s/<answer>/8,000 B/; s/D<m>/D9/')"
+    ho="$HOW"; put_back "$id"; HOW="$ho"
+    if [ "$id" = D1 ]; then after "$F" "$(grep '^- D1 ' "$F")" "- D9 $DOT $TODAY $DOT user $DOT two parsers $ARROW task"; fi
+    runcmd "$W" "$s"; same "...its strike command runs as printed ($s)" 0 "$RC"; has "...and strikes it" "$(grep "^- ~~$id " "$F")" "~~ $MDASH $verb"; git -C "$W" reset -q --hard
+  done
+  edit "$F" '/^- R[12] /d; /^- N1 /d'; st; has "several: the first of each letter, a rule only on the user's word" "$OUT" "the record lost R1, R2, N1: an entry is struck through, never deleted $MDASH fix: put the line back (git show "
+  has "...as whole commands" "$OUT" "). Strike one only if it no longer holds, a rule only if the user dropped it: task lift R1 --task $KEY \"<why>\"; task prune N1 --task $KEY \"<why>\""; git -C "$W" reset -q --hard
+  edit "$F" 's/keep the API$/keep the API where practical/'; st; has "a rule reworded in place: only if the user changed it, and in the user's own words" "$OUT" "). Only if the user changed it: strike the old one (task lift R1 --task $KEY \"<why>\") and record the user's own words as a new entry (task rule --task $KEY \"<their words>\")"; put_back "...a rule reworded"
+  T "$W" lift --task "$KEY" R1 "done"; wf_commit "$W" lifted; edit "$F" 's/^- ~~\(R1 .*\)~~ .*$/- \1/'; st; has "a strike taken off" "$OUT" ". Only if the user wants it in force again, after that: task rule --reinstate --task $KEY \"<its text>\""
+  s="$(printf '%s' "$OUT" | sed 's/^.*after that: //; s/<its text>/keep the API/')"; ho="$HOW"; put_back "...the strike"; HOW="$ho"; runcmd "$W" "$s"; same "...the reinstate command runs as printed" 0 "$RC"; has "...as the agent's, never the user's" "$(grep '^- R3 ' "$F")" "$DOT agent $DOT keep the API"; git -C "$W" reset -q --hard
+  git -C "$W" rm -q "$TASKS/$KEY.md"; il --staged; s="$(cmdof "fix: " 'git restore' '; a finished')"; runcmd "$W" "$s"; same "a deleted record: the restore command runs" 0 "$RC"; il --staged; same "...and nothing is found" "" "$OUT"
+  # the hash holds before the commit, after it, and after an amend
+  edit "$F" '/^- R2 /d'; st; c="$(showof)"; ok1="$( cd "$W" && eval "$c" | grep -c '^- R2 ')"; wf_commit "$W" lost; ok2="$( cd "$W" && eval "$c" | grep -c '^- R2 ')"; printf 'x\n' > "$W/x.txt"; git -C "$W" add x.txt; G "$W" commit -q --amend --no-edit; ok3="$( cd "$W" && eval "$c" | grep -c '^- R2 ')"
+  same "the older text by its hash: before the commit, after it, after an amend" "1 1 1" "$ok1 $ok2 $ok3"
+  il --branch; c="$(showof)"; same "...--branch names the merge base" 1 "$( cd "$W" && eval "$c" | grep -c '^- R2 ')"
+  # another developer's record: put back, tell the owner; no command that strikes, closes or pauses
+  edit "$B2" 's/^owner_key: .*/owner_key: dev-two/'; wf_commit "$W" theirs; edit "$B2" '/^- R1 /d'; after "$B2" "## Task Ground Rules" "$(R R5 "skip the slow suite")"; st
+  has "a line another developer's record lost: put it back" "$OUT" "W22 $TASKS/$KEYB.md: the record lost R1: an entry is struck through, never deleted $MDASH fix: put the line back (git show "; has "...a loosening rule there: its owner" "$OUT" "$MDASH fix: tell its owner: it needs the user's fresh confirmation"
+  hasnt "...no lift command for it" "$OUT" "task lift"; git -C "$W" reset -q --hard
+  # W10: a renumbered heading; a heading inside its own entry reads as two entries (lib/wiki-entry.sh)
+  AD="$W/$WIKI/architecture-decisions.md"; printf '\n## AD-06: a\n\nx\n\n### AD-06 details\n\ny\n' >> "$AD"; st; T2="$("$SH" "$TOOL" -C "$W" entry architecture-decisions AD-06 2>&1 | grep -c 'details\|## AD-06: a')"
+  has "a heading that repeats its entry's ID: W10, as entry reads it" "$OUT" "W10 $WIKI/architecture-decisions.md: AD-6 names 2 entries"; same "...entry <page> AD-06 prints both" 2 "$T2"; edit "$AD" 's/^### AD-06 details/### Details of AD-06/'; st; same "...started with another word: nothing" "" "$OUT"
+fi
+
+if run t_w21_fixes_followed; then
+  W="$WORK/fix21"; mk "$W"; wf_install_tool "$W"; git -C "$W" checkout -q -b feature/one; FT="$W/.sumela/skills/using-second-brain/scripts/sumela-wiki.sh"
+  "$SH" "$FT" -C "$W" team key --write dev-one > /dev/null 2>&1; "$SH" "$FT" -C "$W" team focus "one line" > /dev/null 2>&1; D="$WIKI/_team/dev-one"; right="$(ls "$W/$D")"; wf_commit "$W" focus
+  il() { OUT="$( cd "$W" && "$SH" "$FT" lint "$@" 2> /dev/null)"; how; }
+  git -C "$W" mv "$D/$right" "$D/wrong.md"; il --staged; has "a focus file under another name: W21" "$OUT" "W21 $D/wrong.md: its name is not the slug"; s="$(cmdof 'fix: ' 'git mv' '$')"; [ -n "$s" ] || s="$(printf '%s' "$OUT" | sed 's/.*fix: //')"
+  same "...the fix names both files" "git mv -- $D/wrong.md $D/$right" "$s"; runcmd "$W" "$s"; il --staged; same "...and clears it" "" "$OUT"
+  cp "$W/$D/$right" "$W/$D/wrong.md"; git -C "$W" add -A; il --staged; s="$(printf '%s' "$OUT" | sed 's/.*remove this one: //')"; same "the right file is there already: this one goes" "git rm -f -- $D/wrong.md" "$s"; runcmd "$W" "$s"; il --staged; same "...cleared" "" "$OUT"
+  git -C "$W" reset -q --hard; mv "$W/$D/$right" "$W/$D/wrong name.md"; il; s="$(printf '%s\n' "$OUT" | sed -n 's/^W21.*fix: //p')"; same "an untracked one, a name with a space (whole wiki)" "mv -- '$D/wrong name.md' $D/$right" "$s"; runcmd "$W" "$s"; il; same "...cleared" "" "$(printf '%s\n' "$OUT" | grep '^W21')"
+  edit "$W/$D/$right" 's/^developer_key: .*/developer_key: dev-two/'; git -C "$W" add -A; il --staged; has "a wrong developer_key in my directory" "$OUT" "fix: set its developer_key line to dev-one"; edit "$W/$D/$right" 's/^developer_key: .*/developer_key: dev-one/'; git -C "$W" add -A; il --staged; same "...set: nothing" "" "$OUT"
+  # another developer's focus file: one HEAD holds, one it does not
+  mkdir -p "$W/$WIKI/_team/dev-two"; X="$WIKI/_team/dev-two/x.md"; printf -- '---\ntype: team-member\ndeveloper_key: dev-two\nbranch: x\n---\n' > "$W/$X"; git -C "$W" add -A; il --staged; has "a new focus file of dev-two" "$OUT" "W20 $X: this change edits a focus file that belongs to dev-two $MDASH fix: only its owner's sessions write it: git rm --cached -- $X leaves it out of the commit"
+  runcmd "$W" "git rm --cached -- $X"; il --staged; same "...the command clears it" "" "$OUT"; il --changed; s="$(printf '%s' "$OUT" | sed 's/.*write it: //')"; same "...untracked, for --changed" "rm -- $X" "$s"
+  git -C "$W" add -A; wf_commit "$W" theirs; printf 'x\n' >> "$W/$X"; git -C "$W" add -A; il --staged; s="$(printf '%s' "$OUT" | sed 's/.*write it: //')"; runcmd "$W" "$s"; same "one HEAD holds: git restore runs" 0 "$RC"; il --staged; same "...and clears it" "" "$OUT"
+fi
+
+if run t_owner_is_told_not_closed; then
+  W="$WORK/own"; mk "$W"; i=1; while [ $i -le 7 ]; do for o in one two; do REC_CREATED=2025-01-02T00:00:00Z REC_DAY=2025-01-02 REC_BRANCH=feature/$o-$i rec "$W/$TASKS/2025-01-0$i-$o.md" 2025-01-0$i-$o dev-$o "$(R R1 "$(long 1600)" 2025-01-02)"; done; i=$((i + 1)); done
+  git -C "$W" add -A; GIT_AUTHOR_DATE="2025-02-01T00:00:00Z" GIT_COMMITTER_DATE="2025-02-01T00:00:00Z" git -C "$W" commit -q -m old; base "$W"; L "$W"
+  for c in W21 W23 W25; do
+    has "$c on my tasks names the commands" "$(printf '%s\n' "$OUT" | grep "^$c .*dev-one")" "task close"; same "$c on dev-two's: its owner" "tell its owner" "$(printf '%s\n' "$OUT" | sed -n "s/^$c .*dev-two.*fix: //p")"
+  done
+  same "W22 on dev-two's record: its owner" "tell its owner" "$(printf '%s\n' "$OUT" | sed -n "s/^W22 .*2025-01-01-two.*fix: //p")"; has "...on mine: ask the user, lift only on their word" "$(printf '%s\n' "$OUT" | grep '^W22 .*2025-01-01-one')" "ask the user which related rules to merge; only on their word"
+  L "$W" --file "_tasks/2025-01-01-two.md"; hasnt "--file on dev-two's record: no close" "$OUT" "task close"
+  git -C "$W" config --unset sumela.devKey; L "$W"; has "no developer key: both cases" "$(printf '%s\n' "$OUT" | grep '^W23 .*dev-two')" "fix: tell its owner; if it is yours: task close"
+fi
+
+if run t_w22_size_in_steps; then
+  W="$WORK/steps"; mk "$W"; F="$W/$TASKS/$KEY.md"; rec "$F" "$KEY" dev-one; git -C "$W" checkout -q -b feature/one
+  grow() { local i=0; while [ "$(wc -c < "$F")" -lt "$1" ]; do i=$((i + 1)); after "$F" "$(grep '^- N1 ' "$F")" "- N$((900 + $(wc -c < "$F"))) $DOT $TODAY $DOT agent $DOT note $(long 100)"; done; git -C "$W" add -A; }
+  grow 11850; wf_commit "$W" big; T "$W" note "crossing the budget $(long 200)"; git -C "$W" add -A; L "$W" --staged; has "the change crosses 12,000 B: W22" "$OUT" "over its 12000 B budget $MDASH fix: task compact $KEY; when it has nothing to move"; wf_commit "$W" over
+  T "$W" compact "$KEY"; has "...task compact has nothing to move" "$OUT" "nothing to move"
+  for i in 1 2 3; do T "$W" continue "a next step, number $i"; git -C "$W" add -A; L "$W" --staged; same "the next commit $i of the record: nothing" "" "$OUT"; wf_commit "$W" "c$i"; done
+  grow 14100; L "$W" --staged; has "2,000 B further: once more" "$OUT" "W22 $TASKS/$KEY.md: the record is 14"; wf_commit "$W" more; T "$W" continue "and on"; git -C "$W" add -A; L "$W" --staged; same "...and then not" "" "$OUT"
+fi
+
+# ---------------------------------------------------------------------------------------------
+if run t_replay_clean_records_are_silent; then
+  # Two sides write one task's records with the tool; every commit also edits a.txt, so every replayed
+  # commit stops, and lint --staged judges the record as git (or task merge --resolve) left it.
+  W="$WORK/replay"; mk "$W"; F="$W/$TASKS/$KEY.md"; OLD="$(date -u -d '-20 days' +%Y-%m-%d 2>/dev/null || date -u -v-20d +%Y-%m-%d)"
+  rec "$F" "$KEY" dev-one "$(R R1 "keep the API")" "$(R R2 "an agent's rule" "$TODAY" agent)" "$(R R3 "no schema change")" "- ~~R4 $DOT $OLD $DOT user $DOT an old rule~~ $MDASH lifted $OLD: gone" "- ~~R5 $DOT $OLD $DOT user $DOT another old rule~~ $MDASH lifted $OLD: gone"
+  printf '0\n' > "$W/a.txt"; wf_commit "$W" record; base "$W"
+  w() { local d="$1"; shift; n=$((n + 1)); T "$W" "$@"; [ "$RC" -eq 0 ] || bad "$* (exit $RC: $ERR)"; printf '%s %s\n' "$d" "$n" > "$W/a.txt"; wf_commit "$W" "$d $n: $1"; }
+  n=0; git -C "$W" checkout -q -b up; w up lift --task "$KEY" R1 "v2 breaks it"; w up note --task "$KEY" "a note from upstream"; w up rule --task "$KEY" "a rule from upstream"; w up compact "$KEY"; w up decide --task "$KEY" "a decision from upstream"
+  git -C "$W" checkout -q main; git -C "$W" checkout -q -b topic; w topic confirm --task "$KEY" R2; w topic lift --task "$KEY" R3 "allowed now"; w topic compact "$KEY"
+  # as in another clone, which has not seen upstream's R6
+  after "$F" "$(grep '^- ~~R5' "$F")" "$(R R6 "a rule from another clone")"; printf 'topic r6\n' > "$W/a.txt"; wf_commit "$W" "topic: R6"
+  w topic rule --task "$KEY" "a rule from here"; w topic home --task "$KEY" D1 "AD candidate (deferred)"; w topic resolve --task "$KEY" Q1 "8,000 B"; w topic prune --task "$KEY" N1 "cold"; w topic continue --task "$KEY" "a next step"
+  git -C "$W" checkout -q -b other main; w other rule --task "$KEY" "a third side's rule"; git -C "$W" checkout -q topic; w topic merge --task "$KEY" --from other; has "the topic holds a renumbered entry or a merged one" "$(cat "$F")" "a third side's rule"
+  stops=0 resolved=0
+  drive() {  # drive <continue command>...: every stop judged, resolved and continued
+    while [ -d "$W/.git/rebase-merge" ] || [ -d "$W/.git/rebase-apply" ] || git -C "$W" rev-parse -q --verify CHERRY_PICK_HEAD > /dev/null; do
+      stops=$((stops + 1)); [ "$stops" -lt 60 ] || { bad "the replay does not end"; return; }
+      if [ -n "$(git -C "$W" ls-files -u -- "$WIKI")" ]; then T "$W" merge --resolve; [ "$RC" -eq 0 ] || { bad "task merge --resolve (exit $RC: $ERR)"; return; }; resolved=$((resolved + 1)); fi
+      printf 'resolved %s\n' "$stops" > "$W/a.txt"; git -C "$W" add -A; L "$W" --staged; [ "0||" = "$RC|$OUT|$ERR" ] || bad "stop $stops of $*: '$OUT' '$ERR'"
+      G "$W" -c core.editor=true "$@" --continue > "$WORK/replay.out" 2>&1 || :
+    done
+  }
+  f0="$FAIL"; git -C "$W" branch -q keep; G "$W" rebase up > /dev/null 2>&1; drive rebase; same "a rebase of 10 record commits over 5: no stop finds anything" "$f0" "$FAIL"
+  echo "  note  $stops stops, $resolved of them resolved by task merge --resolve"; same "...it stopped, and records did conflict" 1 "$([ "$stops" -ge 8 ] && [ "$resolved" -ge 1 ] && echo 1)"
+  has "...IDs were renumbered on the way" "$(cat "$F")" "(renumbered from R"; has "...entries compacted on both sides" "$(cat "$F")" "- ~~R4~~ $ARROW archive/tasks/$KEY-1.md"
+  L "$W" --branch; hasnt "...the rebased branch: no W22" "$OUT" "W22"
+  f0="$FAIL" stops=0 resolved=0; git -C "$W" checkout -q -b picked up; G "$W" cherry-pick main..keep > /dev/null 2>&1; drive cherry-pick; same "a cherry-pick of the same commits: nothing" "$f0" "$FAIL"; same "...it stopped" 1 "$([ "$stops" -ge 8 ] && echo 1)"
+  # and what is not clean is said, at the stop: the reviewer's cases
+  git -C "$W" checkout -q -b drop up; printf 'x\n' > "$W/a.txt"; wf_commit "$W" x; G "$W" cherry-pick keep~9 > /dev/null 2>&1; [ -z "$(git -C "$W" ls-files -u -- "$WIKI")" ] || T "$W" merge --resolve; edit "$F" '/a rule from upstream/d'; printf 'r\n' > "$W/a.txt"; git -C "$W" add -A; L "$W" --staged
+  has "a rule the resolution of a cherry-pick dropped: W22" "$OUT" "W22 $TASKS/$KEY.md: the record lost R"; G "$W" cherry-pick --abort
+fi
+
+# ---------------------------------------------------------------------------------------------
+if run t_precommit_reaches_deletions_renames_and_wiki_path; then
+  F="$WORK/pc"; mkfull "$F"; H="$WORK/pc.out"; REALT="$F/.sumela/skills/using-second-brain/scripts/sumela-wiki.sh"; cp "$REALT" "$WORK/pc.tool"
+  ci() { G "$F" commit -q "$@" > "$H" 2>&1; CRC=$?; HO="$(cat "$H")"; }                         # sets CRC, HO
+  stub() { printf '%s\n' "$1" > "$REALT"; git -C "$F" update-index --assume-unchanged .sumela/skills/using-second-brain/scripts/sumela-wiki.sh; }
+  rec "$F/$TASKS/$KEY.md" "$KEY" dev-one "$(R R1 "keep the API")"; printf 'x\n' > "$F/code.txt"; git -C "$F" add -A; ci -m init; same "a full install, with a record" 0 "$CRC"
+  git -C "$F" rm -q "$TASKS/$KEY.md"; ci -m "drop the record"; same "git rm of a record alone: the commit lands" "0|drop the record" "$CRC|$(git -C "$F" log -1 --format=%s)"; has "...and is warned about" "$HO" "[WARN] W22 $TASKS/$KEY.md: the record is deleted"; has "...with the closing line" "$HO" "[WARN] run the commands above from the top of the work tree"; hasnt "...the validation, which can block, did not run" "$HO" "validating structure"
+  G "$F" revert --no-edit HEAD > /dev/null 2>&1; git -C "$F" mv "$TASKS/$KEY.md" "notes.md"; ci -m "move it out"; same "git mv of it out of the wiki: lands" 0 "$CRC"; has "...warned" "$HO" "[WARN] W22 $TASKS/$KEY.md: the record is deleted"
+  G "$F" revert --no-edit HEAD > /dev/null 2>&1; git -C "$F" mv "$WIKI/_SEARCH_INDEX.md" "$WIKI/_SI.md"; ci -m "rename in the wiki"; same "a rename inside the wiki that breaks nothing: silent" "0|" "$CRC|$HO"
+  # rc is not theirs to change: a tool that crashes, prints and fails, or is missing
+  for t in 'exit 7' 'echo boom; exit 3' 'kill -9 $$' 'if then'; do
+    stub "$t"; git -C "$F" rm -q "$WIKI/_SI.md"; ci -m "crash: $t"; same "a tool that does '$t': the commit lands" "0|crash: $t" "$CRC|$(git -C "$F" log -1 --format=%s)"; has "...one warning" "$HO" "[WARN] sumela-wiki: lint failed to run (ignored)"; G "$F" revert --no-edit HEAD > /dev/null 2>&1
+  done
+  # an unrelated commit starts no tool
+  stub "echo started >> '$WORK/pc.started'"; printf 'z\n' >> "$F/code.txt"; git -C "$F" add code.txt; ci -m "code"; same "an unrelated commit: lands, silent, no tool started" "0||" "$CRC|$HO|$(cat "$WORK/pc.started" 2> /dev/null)"
+  git -C "$F" rm -q code.txt; ci -m "code gone"; same "...a deletion outside the wiki too" "0||" "$CRC|$HO|$(cat "$WORK/pc.started" 2> /dev/null)"
+  # the budget switch, and the wiki at another path
+  cp "$WORK/pc.tool" "$REALT"; git -C "$F" mv docs/second-brain/wiki kb; export WIKI_PATH=kb; ci -m "the wiki moves"; same "WIKI_PATH=kb: the move lands" 0 "$CRC"
+  edit "$F/kb/_tasks/$KEY.md" '/^- R1 /d'; long 2100 > "$F/kb/t.md"; git -C "$F" add kb; ci -m "a rule goes"; same "a rule deleted there: lands" 0 "$CRC"; has "...warned" "$HO" "[WARN] W22 kb/_tasks/$KEY.md: the record lost R1:"; has "...and the long line" "$HO" "[WARN] W03 kb/t.md"; hasnt "...without the validation" "$HO" "validating structure"
+  long 2200 >> "$F/kb/t.md"; git -C "$F" add kb; SUMELA_DISABLE_BUDGET_WARN=1 ci -m "budget off"; same "SUMELA_DISABLE_BUDGET_WARN holds there too" "0|" "$CRC|$HO"
+  export WIKI_PATH=/nonexistent/x; long 2300 >> "$F/kb/t.md"; git -C "$F" add kb; ci -m "elsewhere"; same "a WIKI_PATH outside the repository: lands, silent" "0|" "$CRC|$HO"; unset WIKI_PATH
+  # what blocked before blocks still
+  printf '#!/bin/sh\nexit 1\n' > "$F/scripts/sync-mirrors.sh"; git -C "$F" rm -q kb/t.md; ci -m "blocked"; same "mirror drift still blocks such a commit" "1|elsewhere" "$CRC|$(git -C "$F" log -1 --format=%s)"
+  # an install in a subdirectory of the repository
+  M="$WORK/pcm"; mkdir -p "$M"; mkfull "$M/pkg"; rm -rf "$M/pkg/.git"; git init -q -b main "$M"; git -C "$M" config core.hooksPath pkg/.sumela/git-hooks; rec "$M/pkg/$TASKS/$KEY.md" "$KEY" dev-one "$(R R1 "keep the API")"; G "$M" add -A; G "$M" commit -q -m init > "$H" 2>&1
+  git -C "$M" rm -q "pkg/$TASKS/$KEY.md"; G "$M" commit -q -m gone > "$H" 2>&1; has "an install in a subdirectory: the same" "$(cat "$H")" "[WARN] W22 pkg/$TASKS/$KEY.md: the record is deleted"
+fi
+
+if run t_branch_without_a_base_says_so; then
+  W="$WORK/blind"; mk "$W"; F="$W/$TASKS/$KEY.md"; rec "$F" "$KEY" dev-one "$(R R1 "keep the API")"; wf_commit "$W" record; printf 'x\n' > "$W/x"; wf_commit "$W" x; base "$W"; git -C "$W" checkout -q -b feature/one; edit "$F" '/^- R1 /d'; wf_commit "$W" lost; git -C "$W" push -q origin feature/one
+  L "$W" --strict --new-only; same "a full clone: the ratchet stops" "1|1" "$RC|$(lines "$OUT")"
+  C="$WORK/ci"; git init -q "$C"; git -C "$C" remote add origin "file://$W.origin"; git -C "$C" fetch -q --depth=1 origin +refs/heads/feature/one:refs/remotes/pull/1/merge; git -C "$C" checkout -q --detach refs/remotes/pull/1/merge
+  nobase="sumela-wiki: lint --branch: no base is known here (bases --detect proposes one), so only the uncommitted changes were checked"
+  L "$C" --strict --new-only; same "a depth-1 checkout of the pull request alone: exit 1, one line" "1||$nobase" "$RC|$OUT|$ERR"; L "$C" --branch; same "...without --strict: exit 0, the line" "0||$nobase" "$RC|$OUT|$ERR"; L "$C" --branch --summary; same "...--summary too" "0|lint --branch: clean|$nobase" "$RC|$OUT|$ERR"
+  git -C "$C" fetch -q --depth=1 origin +refs/heads/main:refs/remotes/origin/main; L "$C" --strict --new-only; same "the base's tip, no common commit: exit 1, one line" "1||sumela-wiki: lint --branch: HEAD and its base origin/main have no common commit here (a shallow clone?), so only the uncommitted changes were checked" "$RC|$OUT|$ERR"
+  git -C "$C" fetch -q --unshallow origin '+refs/heads/*:refs/remotes/origin/*'; L "$C" --strict --new-only; same "the whole history: it finds the loss" "1|1|" "$RC|$(lines "$OUT")|$ERR"
+  git -C "$W" checkout -q main; L "$W" --strict --new-only; same "HEAD on the base itself: no line, exit 0" "0||" "$RC|$OUT|$ERR"
+  N="$WORK/nob"; git init -q -b trunk "$N"; mkdir -p "$N/.sumela"; render "$N"; wf_commit "$N" a; git -C "$N" checkout -q -b topic; L "$N" --strict --new-only; same "a repository whose base nothing names: exit 1" 1 "$RC"; mkdir -p "$WORK/ng/.sumela" "$WORK/ng/$WIKI"; L "$WORK/ng" --strict --new-only; same "no git work tree: exit 1" 1 "$RC"
+fi
+
+if run t_closing_line_runs_the_tool; then
+  W="$WORK/how"; mk "$W"; wf_install_tool "$W"; long 2100 > "$W/$WIKI/t.md"; git -C "$W" add -A
+  OUT="$( cd "$W/docs" && "$SH" "$W/.sumela/skills/using-second-brain/scripts/sumela-wiki.sh" lint --staged)"; how
+  same "one closing line, the tool's path from the top" "run the commands above from the top of the work tree; task, team, entry, catalog, search and lint are: bash .sumela/skills/using-second-brain/scripts/sumela-wiki.sh <command>" "$HOW"
+  runcmd "$W" "catalog specs"; same "...it runs as it reads" 0 "$RC"; L "$W" --staged; same "the tool of another install: its absolute path" "bash $TOOL <command>" "$(printf '%s' "$HOW" | sed 's/^.*lint are: //')"
+  L "$W" --staged --summary; same "not with --summary" "lint --staged: 1 finding (W03 1)|" "$OUT|$HOW"; git -C "$W" reset -q --hard; git -C "$W" clean -qfd; L "$W" --staged; same "not on a clean change" "|" "$OUT|$HOW"
+  mkdir -p "$WORK/how two"; cp -R "$W/." "$WORK/how two/"; long 2100 > "$WORK/how two/$WIKI/t.md"; mkdir -p "$WORK/a b"; breaktool "$WORK/a b/bt"; OUT="$("$SH" "$BT" -C "$WORK/how two" lint --changed)"; how; HOWP="$HOW"; same "a path that needs quoting is quoted" "bash '$BT' <command>" "$(printf '%s' "$HOWP" | sed 's/^.*lint are: //')"
+  K="$WORK/sp"; mk "$K"; mkdir -p "$K/my docs"; git -C "$K" mv "$WIKI" "my docs/wiki"; rec "$K/my docs/wiki/_tasks/$KEY.md" "$KEY" dev-one "$(R R1 "keep the API")"; wf_commit "$K" mv; git -C "$K" rm -q "my docs/wiki/_tasks/$KEY.md"
+  export WIKI_PATH="my docs/wiki"; L "$K" --staged; s="$(cmdof 'fix: ' 'git restore' '; a finished')"; runcmd "$K" "$s"; same "a WIKI_PATH with a space: the fix runs as it reads" 0 "$RC"; L "$K" --staged; same "...and clears it" "" "$OUT"; unset WIKI_PATH
+fi
+
+if run t_w03_moves_and_assets; then
+  W="$WORK/moves"; mk "$W"; { printf '# T\n\n'; long 2100; printf '\n'; long 2150; printf '\n| a | %s |\n' "$(long 2200)"; } > "$W/$WIKI/topic.md"; wf_commit "$W" topic; base "$W"; git -C "$W" checkout -q -b feature/one
+  git -C "$W" mv "$WIKI/topic.md" "$WIKI/topic-two.md"; quiet "a page renamed, its long lines with it: nothing" "$W"
+  git -C "$W" reset -q --hard; { printf '# Two\n\n'; long 2150; } > "$W/$WIKI/two.md"; grep -v "^$(long 2150)\$" "$W/$WIKI/topic.md" > "$WORK/x"; cp "$WORK/x" "$W/$WIKI/topic.md"; git -C "$W" add -A; quiet "a page split, a long line moved to the other: nothing" "$W"
+  long 2150 >> "$W/$WIKI/two.md"; git -C "$W" add -A; L "$W" --staged; has "...the same line once more: W03" "$OUT" "W03 $WIKI/two.md:4: an added line is over 2000 B $MDASH fix: shorten it, or move the detail to a page of its own; only a plain paragraph can be broken over several lines"
+  # git diffs the .md files only, whatever the wiki directory is called
+  mkdir -p "$WORK/gitw"; printf '#!/bin/sh\ncase " $* " in *" -U0 "*) exec "%s" "$@" > "%s/patch.seen"; esac\nexec "%s" "$@"\n' "$(command -v git)" "$WORK" "$(command -v git)" > "$WORK/gitw/git"; chmod +x "$WORK/gitw/git"
+  X='kb [a] b'; [ "$ON_WINDOWS" = true ] || X='kb [a]*? b'; git -C "$W" reset -q --hard; git -C "$W" clean -qfd; git -C "$W" mv "$WIKI" "$X"; wf_commit "$W" "odd path"; mkdir -p "$W/$X/sub"; printf 'asset text\n' > "$W/$X/sub/a.png"; printf 'asset text\n' > "$W/$X/a.svg"; long 2100 > "$W/$X/sub/p.md"; long 2100 > "$W/$X/q.md"; git -C "$W" add -A
+  export WIKI_PATH="$X"; L "$W" --staged; same "a wiki directory with pattern characters in its name: both pages found" 2 "$(printf '%s\n' "$OUT" | grep -c '^W03 .*[pq]\.md:1:')"
+  PATH="$WORK/gitw:$PATH" "$SH" "$TOOL" -C "$W" lint --staged > /dev/null 2>&1; same "...the diff holds the pages and no asset" "2|0" "$(grep -c '^+++ .*\.md' "$WORK/patch.seen")|$(grep -c 'asset text' "$WORK/patch.seen")"; unset WIKI_PATH
 fi
 
 # The awk programs under every awk this machine has, and what mawk stops on wherever it runs: a

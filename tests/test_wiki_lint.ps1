@@ -4,8 +4,9 @@
 #   t_ps_lint_equals_bash_lint   every mode over the states of tests/lib/wiki-lint-fixture.sh
 #                                (wl_states): a clean wiki, every whole-file finding, every
 #                                diff-scoped one staged, committed, unstaged and untracked (odd names),
-#                                a CRLF checkout, a merge and a squash in progress, no commit yet, no
-#                                wiki, no git, an install in a subdirectory, no developer key;
+#                                a CRLF checkout, a merge, a cherry-pick and a squash in progress, a
+#                                base nothing names, pages renamed and split, no commit yet, no wiki, no
+#                                git, an install in a subdirectory, no developer key, another WIKI_PATH;
 #                                --all, --summary, --strict, --no-budget, --file; usage errors
 #   t_ps_last_run_record         the record of the last run: the same fields from either twin
 #   t_ps_errors_exit_0           no budgets table, a missing module: one line, exit 0; --strict 1; no
@@ -162,8 +163,8 @@ try {
         @('clean', '', '--summary', '--staged', '--branch'), @('nokey', '--summary', '--branch --summary'),
         @('whole', '', '--summary', '--strict', '--no-budget'),
         @('staged', '', '--staged', '--staged --all', '--staged --summary', '--staged --no-budget --all', '--changed --all', '--branch --all', '--strict --new-only'),
-        @('committed', '--staged', '--branch --all'), @('crlf', '', '--staged --all'), @('merge', '--staged', '--changed --all'), @('squash', '--staged', '--branch'),
-        @('orphan', '--staged --all', '--changed', '--branch'), @('nowiki', '', '--staged', '--summary'), @('plain', '', '--staged', '--changed'), @('sub/pkg', '', '--staged --all'))
+        @('committed', '--staged', '--branch --all'), @('crlf', '', '--staged --all'), @('merge', '--staged', '--changed --all'), @('squash', '--staged', '--branch'), @('pick', '--staged', '--changed --all'), @('nobase', '--branch', '--branch --summary', '--strict --new-only'), @('moved', '--staged', '--branch'),
+        @('orphan', '--staged --all', '--changed', '--branch'), @('nowiki', '', '--staged', '--summary'), @('plain', '', '--staged', '--changed', '--strict --new-only'), @('sub/pkg', '', '--staged --all'))
     $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     foreach ($st in $states) {
         $d = $st[0]
@@ -175,6 +176,9 @@ try {
     }
     $want = @('W01', 'W03', 'W04', 'W05', 'W06', 'W07', 'W08', 'W09', 'W10', 'W11', 'W12', 'W13', 'W14', 'W15', 'W16', 'W18', 'W20', 'W21', 'W22', 'W23', 'W24')
     Same 'the states bring out every check but W02, W17 and W25 (their own cases)' '' ([string]::Join(' ', @($want | Where-Object { -not $seen.Contains($_) })))
+    $env:WIKI_PATH = 'kb [a] b'
+    $x = Compare-Twins 'moved, WIKI_PATH with a space and brackets: lint --staged' @('-C', ($s + '/moved'), 'lint', '--staged'); Has '...its page is found' $x.Out 'W03 kb [a] b/sub/p.md:1:'
+    [Environment]::SetEnvironmentVariable('WIKI_PATH', [NullString]::Value)
     [void](Compare-Twins 'committed: lint --merges HEAD~1..HEAD' @('-C', ($s + '/committed'), 'lint', '--merges', 'HEAD~1..HEAD'))
     foreach ($f in @('_INDEX.md', 'docs/second-brain/wiki/insights/a-page.md', 'insights/b c.md', '_tasks/2026-01-08-old.md', '_team/dev-one/wrong.md', 'topic.md', 'architecture-decisions.md', 'nope.md')) { [void](Compare-Twins ('whole: lint --file ' + $f) @('-C', ($s + '/whole'), 'lint', '--file', $f)) }
     foreach ($u in @(@('--staged', '--changed'), @('--file'), @('--merges'), @('--merges', '--x'), @('--new-only'), @('--strict', '--new-only', '--merges', 'x'), @('--nope'), @('x'))) { [void](Compare-Twins ('usage: lint ' + ($u -join ' ')) (@('-C', ($s + '/clean'), 'lint') + $u)) }

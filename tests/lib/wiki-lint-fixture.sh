@@ -13,7 +13,10 @@
 #     staged/     on a task branch: every diff-scoped finding staged; more in the working tree;
 #                 untracked pages with odd names
 #     committed/  the same changes committed on the branch
-#     merge/, squash/, orphan/ (no commit yet), nowiki/, sub/pkg (an install in a subdirectory),
+#     merge/, squash/, pick/ (a cherry-pick stopped; a rule its resolution dropped), nobase/ (a base
+#                 nothing names), moved/ (a page renamed and one split, long lines with them; the
+#                 wiki also at "kb [a] b", for WIKI_PATH), orphan/ (no commit yet), nowiki/, sub/pkg
+#                 (an install in a subdirectory),
 #     crlf/       the staged state with every wiki file checked out with CRLF
 # -----------------------------------------------------------------------------
 
@@ -108,6 +111,11 @@ wl_states() {  # <dir>
   G "$d/merge" merge -q theirs > /dev/null 2>&1; edit "$d/merge/$WIKI/architecture-decisions.md" '/^<<<<<<</d; /^=======$/d; /^>>>>>>>/d'; git -C "$d/merge" add -A
   mk "$d/squash"; rec "$d/squash/$TASKS/2026-01-05-alpha.md" 2026-01-05-alpha dev-two "$(R R1 "keep the API")"; wf_commit "$d/squash" record; git -C "$d/squash" checkout -q -b theirs; edit "$d/squash/$TASKS/2026-01-05-alpha.md" '/^- R1 /d'; long 2100 > "$d/squash/$WIKI/t.md"; wf_commit "$d/squash" theirs
   git -C "$d/squash" checkout -q main; G "$d/squash" merge -q --squash theirs > /dev/null 2>&1
+  mk "$d/pick"; rec "$d/pick/$TASKS/2026-01-05-alpha.md" 2026-01-05-alpha dev-two "$(R R1 "keep the API")"; wf_commit "$d/pick" record; git -C "$d/pick" checkout -q -b theirs; printf 'theirs\n' > "$d/pick/a.txt"; long 2100 > "$d/pick/$WIKI/t.md"; wf_commit "$d/pick" theirs
+  git -C "$d/pick" checkout -q main; printf 'mine\n' > "$d/pick/a.txt"; wf_commit "$d/pick" mine; G "$d/pick" cherry-pick theirs > /dev/null 2>&1; printf 'both\n' > "$d/pick/a.txt"; edit "$d/pick/$TASKS/2026-01-05-alpha.md" '/^- R1 /d'; git -C "$d/pick" add -A
+  mkdir -p "$d/nobase/.sumela"; git init -q -b trunk "$d/nobase"; render "$d/nobase"; wf_commit "$d/nobase" init; git -C "$d/nobase" checkout -q -b topic; long 2100 > "$d/nobase/$WIKI/t.md"
+  mk "$d/moved"; { printf '# T\n\n'; long 2100; printf '\n'; long 2150; } > "$d/moved/$WIKI/topic.md"; { printf '# U\n\n'; long 2200; } > "$d/moved/$WIKI/other.md"; wf_commit "$d/moved" topic; base "$d/moved"; git -C "$d/moved" checkout -q -b feature/one
+  git -C "$d/moved" mv "$WIKI/other.md" "$WIKI/renamed.md"; { printf '# Two\n\n'; long 2150; long 2150; } > "$d/moved/$WIKI/two.md"; { printf '# T\n\n'; long 2100; } > "$d/moved/$WIKI/topic.md"; mkdir -p "$d/moved/kb [a] b/sub"; long 2300 > "$d/moved/kb [a] b/sub/p.md"; printf 'asset\n' > "$d/moved/kb [a] b/a.png"; git -C "$d/moved" add -A
   mkdir -p "$d/orphan/.sumela" "$d/nowiki/.sumela" "$d/plain/.sumela" "$d/sub/pkg"; git init -q -b main "$d/orphan"; render "$d/orphan"; printf 'x\n' > "$d/orphan/$WIKI/topic.md"; git -C "$d/orphan" add -A
   git init -q -b main "$d/nowiki"; render "$d/plain"; printf '[[no]]\n' > "$d/plain/$WIKI/a.md"
   git init -q -b main "$d/sub"; cp -R "$d/clean/docs" "$d/clean/.sumela" "$d/sub/pkg/"; wf_commit "$d/sub" init; git -C "$d/sub" checkout -q -b feature/one; wl_changes "$d/sub/pkg" 2> /dev/null; git -C "$d/sub" add -A
