@@ -5,6 +5,12 @@
 # Best-effort + scoped: only validates when relevant files are staged, so unrelated
 # commits are never slowed. Bypass a single commit with `git commit --no-verify`,
 # or disable entirely with `export SUMELA_DISABLE_PRECOMMIT=1`.
+#
+# What can BLOCK is the secret scan, mirror drift and that validation, on files added or
+# changed in place. A commit the validation does not look at (it only deletes or renames
+# wiki files, or the wiki is at another WIKI_PATH) still gets the wiki's own warnings:
+# `sumela-wiki.sh lint --staged`, printed as [WARN] lines, which never change the result.
+# A commit that touches no wiki file starts no tool.
 
 [ -n "${SUMELA_DISABLE_PRECOMMIT:-}" ] && exit 0
 
@@ -60,6 +66,17 @@ case "$staged" in
   *.sumela/*|*docs/second-brain/*|*AGENTS.md*|*RULE_REGISTRY.md*)
     echo "sumela: validating structure (pre-commit; bypass with 'git commit --no-verify')…"
     bash scripts/validate-structure.sh --check-placeholders || rc=1 ;;
+  *)
+    # Warn only: whatever this prints, and however it ends, rc stays as it is. Any kind of
+    # change counts here, a deletion and both sides of a rename included.
+    wiki_tool=".sumela/skills/using-second-brain/scripts/sumela-wiki.sh"
+    wiki_staged() { GIT_LITERAL_PATHSPECS=1 git diff --cached --quiet --no-ext-diff -- "$1" >/dev/null 2>&1; [ $? -eq 1 ]; }
+    if [ -f "$wiki_tool" ] && { wiki_staged docs/second-brain || { [ -n "${WIKI_PATH:-}" ] && wiki_staged "${WIKI_PATH//\\//}"; }; }; then
+      wiki_out="$(bash "$wiki_tool" lint --staged ${SUMELA_DISABLE_BUDGET_WARN:+--no-budget} 2>&1 || echo "sumela-wiki: lint failed to run (ignored)")"
+      if [ -n "$wiki_out" ]; then
+        printf '%s\n' "$wiki_out" | while IFS= read -r l; do printf '[WARN] %s\n' "$l"; done
+      fi
+    fi ;;
 esac
 
 if [ "$rc" -ne 0 ]; then
