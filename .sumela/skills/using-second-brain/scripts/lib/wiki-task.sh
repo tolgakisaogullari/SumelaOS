@@ -2109,12 +2109,20 @@ _wt_budget_report() {  # <file>: W22 at write time
   fi
 }
 
+# The loosening words of W24 (LOOSE_WORDS, "|" between them), and loose_find(t, w, from): where the
+# lowercased text t (a blank before its first word) holds the word w at or after position <from>, at
+# a word start (0: nowhere). lib/wiki-lint.sh reads new rules with both.
+_WT_AWK_LOOSE='
+BEGIN { LOOSE_WORDS = "skip|disable|no test|without review|--no-verify" }
+function loose_find(t, w, from,   p, q) {
+  p = from - 1
+  while ((q = index(substr(t, p + 1), w)) > 0) { p += q; if (w ~ /^-/ || substr(t, p - 1, 1) !~ /[a-z0-9]/) return p }
+  return 0 }
+'
 _wt_loosening() {  # <text>: prints the first loosening word, 0 when there is one (W24)
-  WIKI_T="$1" LC_ALL=C awk 'BEGIN { t = " " tolower(ENVIRON["WIKI_T"]) " "
-    n = split("skip|disable|no test|without review|--no-verify", w, "|")
-    for (i = 1; i <= n; i++) { p = index(t, w[i]); while (p) { c = substr(t, p - 1, 1)
-        if (w[i] ~ /^-/ || c !~ /[a-z0-9]/) { print w[i]; exit 0 }
-        q = index(substr(t, p + 1), w[i]); p = q ? p + q : 0 } }
+  WIKI_T="$1" LC_ALL=C awk "$_WT_AWK_LOOSE"'BEGIN { t = " " tolower(ENVIRON["WIKI_T"]) " "
+    n = split(LOOSE_WORDS, w, "|")
+    for (i = 1; i <= n; i++) if (loose_find(t, w[i], 1)) { print w[i]; exit 0 }
     exit 1 }'
 }
 _wt_w24() {  # <id> <text>

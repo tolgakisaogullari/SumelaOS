@@ -115,10 +115,11 @@ function ConvertTo-WikiArgText([string]$Value) {
     return $sb.ToString()
 }
 
-function Invoke-WikiGitRaw([string[]]$GitArgs, [string]$InputText) {
+function Invoke-WikiGitRaw([string[]]$GitArgs, [string]$InputText, [switch]$KeepIndex) {
     # git -C $WikiTop with Invoke-WikiTopGit's settings (a hook's GIT_* and GIT_CONFIG cleared,
     # literal pathspecs, no lazy fetch, hooks and the fsmonitor off, core.quotepath=off);
     # $InputText as UTF-8 on stdin; stdout kept as bytes, so a blob's size counts what git sent.
+    # -KeepIndex leaves a hook's GIT_INDEX_FILE in place (lint --staged judges the index it names).
     if (-not (Initialize-WikiWorkTree)) { Exit-WikiInternal ('wiki_git: ' + (ConvertTo-WikiSafe $script:WikiRoot) + ' is not in a git work tree') }
     if ($null -eq $script:WikiGitExe) {
         $g = @(Get-Command git -CommandType Application -ErrorAction SilentlyContinue)
@@ -137,6 +138,7 @@ function Invoke-WikiGitRaw([string[]]$GitArgs, [string]$InputText) {
     $psi.StandardErrorEncoding = $script:WikiUtf8
     $psi.WorkingDirectory = (Get-Location -PSProvider FileSystem).ProviderPath
     foreach ($n in @('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_PREFIX', 'GIT_CONFIG')) {
+        if ($KeepIndex -and [string]::Equals($n, 'GIT_INDEX_FILE', $script:WikiOrd)) { continue }
         if ($psi.EnvironmentVariables.ContainsKey($n)) { $psi.EnvironmentVariables.Remove($n) }
     }
     $psi.EnvironmentVariables['GIT_LITERAL_PATHSPECS'] = '1'

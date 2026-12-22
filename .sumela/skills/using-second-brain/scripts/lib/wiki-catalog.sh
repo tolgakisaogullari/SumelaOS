@@ -206,44 +206,52 @@ wiki_catalog_main() {
   return 0
 }
 
+# What makes a line a per-artifact one (catalog index leaves it out; lib/wiki-lint.sh's W04, W09 and
+# W18 read links with the same functions): per_artifact(s), a markdown link to a .md file under an
+# artifacts/ directory or into the session summaries; wiki_artifact(s), a wikilink to one;
+# arttarget(t), such a markdown target. The global sump names the summaries directory within the
+# wiki ("session-summaries/", "" when it lies outside). Needs _WIKI_AWK_LOOKUP.
+_WIKI_AWK_PERART='
+function arttarget(t) {
+  sub(/#.*/, "", t); sub(/^</, "", t); sub(/>$/, "", t); t = trim(t)
+  while (substr(t, 1, 2) == "./") t = substr(t, 3)
+  if (t ~ /(^|\/)artifacts\/.*\.md$/) return 1
+  return (sump != "" && index(t, sump) == 1 && length(t) > length(sump))
+}
+function per_artifact(s,   i, j, t) {
+  while ((i = index(s, "](")) > 0) {
+    s = substr(s, i + 2); j = index(s, ")"); if (!j) break
+    if (arttarget(substr(s, 1, j - 1))) return 1
+    s = substr(s, j + 1)
+  }
+  return 0
+}
+function wiki_artifact(s,   i, j, t) {
+  while ((i = index(s, "[[")) > 0) {
+    s = substr(s, i + 2); j = index(s, "]]"); if (!j) break
+    t = substr(s, 1, j - 1); sub(/[|#].*/, "", t); t = trim(t)
+    if (t ~ /(^|\/)artifacts\// || (sump != "" && index(t, sump) == 1 && length(t) > length(sump))) return 1
+    s = substr(s, j + 2)
+  }
+  return 0
+}
+# no_comments(s): s without its inline <!-- ... --> spans (an unclosed one runs to the end)
+function no_comments(s,   a, t, b) {
+  while ((a = index(s, "<!--")) > 0) {
+    t = substr(s, a + 4); b = index(t, "-->")
+    if (!b) return substr(s, 1, a - 1)
+    s = substr(s, 1, a - 1) " " substr(t, b + 3)
+  }
+  return s
+}
+'
+
 # _wiki_catalog_index <cap>: the page catalog; a legacy one without its per-artifact lines
 _wiki_catalog_index() {
   local cap="$1" f="$WIKI_DIR/_INDEX.md" sump=""
   wiki_regular_file "$f" || refuse "catalog index: no _INDEX.md in $(wiki_safe "$WIKI_REL") (WIKI_PATH), or it is not a regular file"
   case "$WIKI_SUMMARIES_REL" in "$WIKI_REL"/?*) sump="${WIKI_SUMMARIES_REL#"$WIKI_REL"/}/" ;; esac
-  WIKI_A_f="$f" WIKI_A_sump="$sump" WIKI_A_out="$RT/index.out" LC_ALL=C awk 'BEGIN { f = ENVIRON["WIKI_A_f"]; sump = ENVIRON["WIKI_A_sump"]; out = ENVIRON["WIKI_A_out"] }'"$_WIKI_AWK_LOOKUP$_WIKI_AWK_DOC"'
-    function arttarget(t) {
-      sub(/#.*/, "", t); sub(/^</, "", t); sub(/>$/, "", t); t = trim(t)
-      while (substr(t, 1, 2) == "./") t = substr(t, 3)
-      if (t ~ /(^|\/)artifacts\/.*\.md$/) return 1
-      return (sump != "" && index(t, sump) == 1 && length(t) > length(sump))
-    }
-    function per_artifact(s,   i, j, t) {
-      while ((i = index(s, "](")) > 0) {
-        s = substr(s, i + 2); j = index(s, ")"); if (!j) break
-        if (arttarget(substr(s, 1, j - 1))) return 1
-        s = substr(s, j + 1)
-      }
-      return 0
-    }
-    function wiki_artifact(s,   i, j, t) {
-      while ((i = index(s, "[[")) > 0) {
-        s = substr(s, i + 2); j = index(s, "]]"); if (!j) break
-        t = substr(s, 1, j - 1); sub(/[|#].*/, "", t); t = trim(t)
-        if (t ~ /(^|\/)artifacts\// || (sump != "" && index(t, sump) == 1 && length(t) > length(sump))) return 1
-        s = substr(s, j + 2)
-      }
-      return 0
-    }
-    # no_comments(s): s without its inline <!-- ... --> spans (an unclosed one runs to the end)
-    function no_comments(s,   a, t, b) {
-      while ((a = index(s, "<!--")) > 0) {
-        t = substr(s, a + 4); b = index(t, "-->")
-        if (!b) return substr(s, 1, a - 1)
-        s = substr(s, 1, a - 1) " " substr(t, b + 3)
-      }
-      return s
-    }
+  WIKI_A_f="$f" WIKI_A_sump="$sump" WIKI_A_out="$RT/index.out" LC_ALL=C awk 'BEGIN { f = ENVIRON["WIKI_A_f"]; sump = ENVIRON["WIKI_A_sump"]; out = ENVIRON["WIKI_A_out"] }'"$_WIKI_AWK_LOOKUP$_WIKI_AWK_DOC$_WIKI_AWK_PERART"'
     BEGIN {
       n = rd_all(f)
       if (RD_ERR) exit 2
