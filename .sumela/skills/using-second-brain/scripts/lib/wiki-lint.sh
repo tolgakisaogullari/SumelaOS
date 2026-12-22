@@ -9,17 +9,29 @@
 # (lib/wiki-task-merge.sh, as task verify-merge). Keep it bash 3.2 compatible; every awk, sort or
 # cut that compares or cuts text runs under LC_ALL=C; awk is POSIX.
 #
-# IT RUNS ON EVERY COMMIT (scripts/validate-structure.sh section 5b), so two rules come first:
+# IT RUNS ON EVERY COMMIT that touches the wiki (scripts/validate-structure.sh section 5b; for a
+# commit that script does not look at, .sumela/git-hooks/pre-commit), so two rules come first:
 #   Never in the way. The exit code is 0 whatever it finds and whatever breaks: an internal error,
 #   a crash, a missing file or tool prints one line, "sumela-wiki: lint failed to run (<why>)", and
 #   exits 0. The page checks and the record checks fail apart: one that breaks leaves the other's
 #   findings standing. It never reads stdin, never takes an optional git lock, never fetches.
 #   Never cry wolf. --staged judges only what the commit itself adds or changes. Nothing is said of
-#   a line that was there before, that moved, or that was edited in place without getting worse; of
-#   a boot file the commit creates (setup's templates); or, while a merge, rebase or cherry-pick is
-#   in progress, of anything but W10 (what the other side wrote was judged when it was written; task
-#   verify-merge judges the merge commit). The commit of git merge --squash has no such check after
-#   it, so W22's integrity part runs there too, and nothing else but W10.
+#   a line that was there before, that moved (W03: also to another page), or that was edited in
+#   place without getting worse; or of a boot file the commit creates (setup's templates).
+#   While another commit's work lands, what it holds was judged when it was written, so only this runs:
+#     a merge (MERGE_HEAD)       W10; task verify-merge judges the merge commit itself
+#     a rebase or cherry-pick (rebase-merge/, rebase-apply/, CHERRY_PICK_HEAD), and the commit of
+#     git merge --squash (SQUASH_MSG)
+#                                W10 and W22's integrity part: no later check sees a line that a
+#                                conflict's resolution dropped there
+#   git rebase --continue runs no pre-commit hook (git commit during the stop, and git cherry-pick
+#   --continue, do): run lint --staged before it.
+#
+# A FIX IS ADVICE AN AGENT FOLLOWS TO THE LETTER. Followed so, it clears its finding (W20 and W24 ask
+#   a person something; an info finding may need 0.20.2). It never retires a rule or decision the user
+#   made on the agent's own judgement, and never has the agent word one for the user: it puts the old
+#   text back first, and names the command that strikes it only for the case that the user dropped it.
+#   For another developer's record, task or focus file it says to tell the owner.
 #
 # USAGE   lint [<mode>] [--summary] [--strict [--new-only]] [--no-budget] [--all]
 #   (no mode)         the whole wiki as it stands in this checkout: the whole-file checks, all info
@@ -29,7 +41,9 @@
 #                     and commit <paths> are judged as they will land)
 #   --changed         the working tree, untracked files included, against HEAD
 #   --branch          the working tree against the merge base of HEAD and its base (lib/wiki-bases.sh
-#                     chooses it): everything this branch adds, committed or not
+#                     chooses it): everything this branch adds, committed or not. When no base is
+#                     known, or HEAD and its base have no common commit here (a shallow clone), one
+#                     line on stderr says so, and only the uncommitted changes are judged
 #   --merges <range>  W22 for the merge commits of a revision range: each line of task verify-merge
 #                     --unrepaired as a finding
 #   --summary         one line instead of the findings (THE SUMMARY, below)
@@ -38,7 +52,8 @@
 #   --strict --new-only
 #                     exit 1 on a diff-scoped finding (--branch unless a diff mode is given). W20 and
 #                     W24 do not count: both ask a person something, and no edit clears them. A run
-#                     that broke exits 1 too: a gate that could not look must not pass
+#                     that broke, or could not compare (--branch without a base, no git work tree),
+#                     exits 1 too: a gate that could not look must not pass
 #   --no-budget       leaves out the budget checks: W01-W05, W15 and the size parts of W21 and W22.
 #                     SUMELA_DISABLE_BUDGET_WARN=1 makes validate-structure.sh pass it. W20, W22's
 #                     integrity part and W24 always run [RQ-12]
@@ -51,7 +66,12 @@
 #   the top of the work tree. Every part that comes from a file, a name or a ref goes through
 #   lib/wiki-task.sh's san() (controls and invisible characters as "?", secret shapes as
 #   "[redacted]") and is cut to its width. Findings name files, entry IDs and link targets; they never
-#   print an entry's text.
+#   print an entry's text. An older text is named by its commit's abbreviated hash (HEAD's, or with
+#   --branch the merge base's, at the time of the run), so the command holds before the commit, after
+#   it and after an --amend; a path in a command is quoted when a shell needs it.
+#   After the findings (and beyond their limit), one closing line says how to run the commands they name: the tool's path from
+#   the top of the work tree (absolute when the tool belongs to another install), the .sh in both twins,
+#   as task show --payload names it.
 #
 # THE CHECKS (D diff modes, W whole-file modes; W findings are info until operation 10 ships in
 # 0.20.2 [same-release rule]; "budget": what --no-budget leaves out):
@@ -60,7 +80,8 @@
 #                    summaries have none
 #   W02 W    budget  a page over its line budget, for a page whose budgets row pins lines
 #   W03 D W  budget  an added line over the page's longest line: _INDEX.md 200 B, current state 300 B,
-#                    _LOG.md 500 B, curated pages 2,000 B. D: not when the lines it replaces were over too
+#                    _LOG.md 500 B, curated pages 2,000 B. D: not when the lines it replaces were over
+#                    too, nor for a line the same change removes from another page of the wiki
 #   W04 D W  budget  a line of _INDEX.md or current state that links one artifact or session summary.
 #                    D: only for a target the file did not link before; on a task branch it is W18
 #   W05 W    budget  "## Active Work" with "- @name" bullets (the per-developer section of 0.19)
@@ -71,7 +92,8 @@
 #                    row without 5 cells
 #   W10 D W          one ID on two entries of architecture-decisions.md or
 #                    tech-debt-and-known-issues.md (entries as lib/wiki-entry.sh reads them). D: a
-#                    duplicate HEAD did not have; also during a merge [RT-08]
+#                    duplicate HEAD did not have; also during a merge [RT-08]. "### AD-06 details"
+#                    under "## AD-06" is a second entry to that reader, so it is one here
 #   W11 W            parity: a curated page without a line in _INDEX.md, an index line whose page is
 #                    gone, an artifacts/ folder the index never links. _tasks/, _team/, archive/,
 #                    session summaries and _improvement-queue/ are no curated pages [RT-15]
@@ -96,7 +118,8 @@
 #                    owner_key changes: task set --owner), and without sumela.devKey (--summary says
 #                    so). It fires after task merge --from or --repair on another developer's
 #                    record: expected there, and the owner should know. With --branch: only what my
-#                    own commits (author: user.email) and working tree changed
+#                    own commits (author: user.email) and working tree changed. A file in my own
+#                    _team/<key>/ that names another developer_key counts, and is mine to correct
 #   W21 D W          a focus file (_team/<key>/<slug>.md) over 600 B [budget]; whose developer_key is
 #                    not its directory's; whose name is not its branch:'s slug. W: more than 5 active
 #                    tasks for one developer
@@ -105,14 +128,24 @@
 #                    identity, row by row, with task verify-merge's own functions, so compact's
 #                    stubs (their archive in the same change), a merge's renumbering, a fold and
 #                    --repair's dedupe are no loss. A deleted record is one
-#       D W  budget  a record over 12,000 B (D: and grown); its rules in force over 2,000 B (D: and
-#                    grown), or from 1,500 B (W)
+#       D W  budget  a record over 12,000 B (D: when the change crosses the budget, or one more step
+#                    of 2,000 B above it); its rules in force over 2,000 B (D: and grown), or from
+#                    1,500 B (W)
 #   W23 W            active tasks not updated for 30 days, one line per developer
 #   W24 D            a new rule in force that holds a loosening word: lib/wiki-task.sh's list (skip,
-#                    disable, no test, without review, --no-verify) and git config
+#                    disable, no test, without review, without test, --no-verify) and git config
 #                    sumela.looseningWords (any scope, comma-separated: the documentation
-#                    language's words). Not when the clause negates it ("never skip", "must not be
-#                    disabled", "never merge ... without review")
+#                    language's words). In doubt it warns. Silent only when
+#                    - a negation (never, not, no, cannot, don't, mustn't, shouldn't, won't, can't,
+#                      nobody, avoid, forbidden, prohibited) stands right before the word, with
+#                      nothing between them but be, been, ever, to, just or simply: "never skip",
+#                      "must not be disabled";
+#                    - "without review" or "without test" follows a negation anywhere in its clause,
+#                      with no if, when or unless between them: "never merge ... without review";
+#                    - "no test(s)" is followed by may, must, can or should ("no test may hit the
+#                      network"), and what comes after "no tests may be ..." in that clause
+#                    A clause ends at . ; : , ( ) and an em dash. "never use --no-verify" warns: a word
+#                    stands between
 #   W25 W            a zombie: a record still active on the first base, not updated for 7 days, whose
 #                    branches are all gone or merged, the last landing over 7 days ago [RT-05]; one
 #                    line per developer
@@ -139,7 +172,7 @@
 # -----------------------------------------------------------------------------
 
 WL_MODE="" WL_SUMMARY=false WL_STRICT=false WL_NEW=false WL_NOBUDGET=false WL_ALL=false WL_ROWS=false WL_RANGE="" WL_SEL=""
-WL_FROM="" WL_FROMNAME="" WL_DARGS=() WL_BUSY=false WL_SQUASH=false WL_FAILED=false
+WL_FROM="" WL_SPEC="" WL_DARGS=() WL_BUSY=false WL_LAND="" WL_FAILED=false WL_BLIND=false
 _wl_usage='lint takes at most one of --staged, --changed, --branch, --merges <rev-range>, --file <path>; and --summary, --strict [--new-only], --no-budget, --all'
 
 wiki_lint_main() {
@@ -239,7 +272,12 @@ _wl_body() {
   trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
   wiki_work_tree || :                   # outside git: WIKI_TOP_REL "", the page checks still read files
   case "$WL_MODE" in
-    staged|changed|branch) _wl_diff || { [ "$WL_SUMMARY" = false ] || echo "lint --$WL_MODE: clean"; return 0; } ;;   # nothing to judge
+    staged|changed|branch)
+      if ! _wl_diff; then                  # nothing to judge
+        [ "$WL_SUMMARY" = false ] || echo "lint --$WL_MODE: clean"
+        [ "$WL_STRICT" = true ] && [ "$WL_BLIND" = true ] && return 10
+        return 0
+      fi ;;
     merges) [ -d "$WIKI_DIR" ] || return 0; _wl_start; _wl_group "merge" _wl_merges ;;
     whole|file)
       [ -d "$WIKI_DIR" ] || { [ "$WL_SUMMARY" = false ] || echo "lint: no wiki"; return 0; }
@@ -249,6 +287,7 @@ _wl_body() {
   esac
   _wl_print; rc=$?
   [ "$WL_FAILED" = false ] || return 11
+  [ "$WL_STRICT" = true ] && [ "$WL_BLIND" = true ] && return 10
   return $rc
 }
 
@@ -309,6 +348,8 @@ function unq(s,   o, i, n, c, d) {
 function flat(s) { gsub(/[\t\n]/, "\001", s); return s }
 function row(rank, sev, code, cls, path, line, text, fix) {
   print rank "\t" sev "\t" code "\t" cls "\t" flat(path) "\t" line "\t" flat(text) "\t" flat(fix) }
+# shq(s): a word for a shell command line, single-quoted when it needs it (_wt_q)
+function shq(s) { if (s ~ /^[A-Za-z0-9_.\/:@%+=,-]+$/) return s; gsub(/\047/, "\047\\\\\047\047", s); return "\047" s "\047" }
 function plural(n, sg, pl) { return n " " (n == 1 ? sg : pl) }
 '
 
@@ -377,8 +418,10 @@ _wl_git() {
 # file, quoted path), then the two groups. 1: nothing in the wiki changed.
 _wl_diff() {
   local raw others="" p base f
-  wiki_work_tree || { wiki_err "lint --$WL_MODE: $(wiki_safe "$WIKI_ROOT") is not in a git work tree; nothing was checked"; return 1; }
+  wiki_work_tree || { WL_BLIND=true; wiki_err "lint --$WL_MODE: $(wiki_safe "$WIKI_ROOT") is not in a git work tree; nothing was checked"; return 1; }
   [ -n "$WIKI_TOP_REL" ] || return 1
+  # the wiki's .md files, at any depth: no check reads anything else, and git diffs no large asset
+  WL_SPEC="${WIKI_TOP_REL//\\/\\\\}"; WL_SPEC="${WL_SPEC//\*/\\*}"; WL_SPEC="${WL_SPEC//\?/\\?}"; WL_SPEC=":(glob)${WL_SPEC//\[/\\[}/**/*.md"
   case "$WL_MODE" in
     staged) WL_DARGS=(--cached) WL_FROM=HEAD ;;
     *)
@@ -388,27 +431,30 @@ _wl_diff() {
         _wl_load bases
         wiki_head_base_find || internal_error "cannot read HEAD and the bases"
         base="${HEAD_SELF_BASE:-$HEAD_BASE}"
-        if [ -n "$base" ] && p="$(_wl_git merge-base HEAD "$base")" && [ -n "$p" ]; then WL_FROM="$p"; fi
+        if [ -z "$base" ]; then
+          WL_BLIND=true; wiki_err "lint --branch: no base is known here (bases --detect proposes one), so only the uncommitted changes were checked"
+        elif p="$(_wl_git merge-base HEAD "$base")" && [ -n "$p" ]; then WL_FROM="$p"
+        else
+          WL_BLIND=true; wiki_err "lint --branch: HEAD and its base $(wiki_safe "$HEAD_BASE_NAME") have no common commit here (a shallow clone?), so only the uncommitted changes were checked"
+        fi
       fi
       WL_DARGS=("$WL_FROM")
-      others="$(_wl_git ls-files --others --exclude-standard -- "$WIKI_TOP_REL/")" || internal_error "git ls-files failed" ;;
+      others="$(_wl_git --no-literal-pathspecs ls-files --others --exclude-standard -- "$WL_SPEC")" || internal_error "git ls-files failed" ;;
   esac
-  raw="$(_wl_git diff "${WL_DARGS[@]}" --raw --no-renames --no-abbrev --no-color --no-ext-diff --no-textconv --ignore-submodules -- "$WIKI_TOP_REL/")" ||
+  raw="$(_wl_git --no-literal-pathspecs diff "${WL_DARGS[@]}" --raw --no-renames --no-abbrev --no-color --no-ext-diff --no-textconv --ignore-submodules -- "$WL_SPEC")" ||
     internal_error "git diff failed (the wiki's changes)"
   [ -n "$raw$others" ] || return 1
-  # what a fix names: where the text before this change is
-  case "$WL_MODE" in branch) WL_FROMNAME="${WL_FROM:0:12}:" ;; staged) WL_FROMNAME="HEAD: before the commit, HEAD~1: after it" ;; *) WL_FROMNAME="HEAD:" ;; esac
   _wl_start
   p="$(_wl_git rev-parse --path-format=absolute --git-path MERGE_HEAD --git-path CHERRY_PICK_HEAD --git-path rebase-merge --git-path rebase-apply --git-path SQUASH_MSG)" ||
     internal_error "git rev-parse failed (is a merge in progress?)"
   while IFS= read -r f; do
     [ -n "$f" ] && [ -e "$f" ] || continue
-    case "$f" in */SQUASH_MSG) WL_SQUASH=true ;; *) WL_BUSY=true ;; esac
+    case "$f" in */MERGE_HEAD) WL_BUSY=true ;; */SQUASH_MSG) WL_LAND="${WL_LAND:-a squash merge waits for its commit}" ;; *) WL_LAND="a rebase or cherry-pick is in progress" ;; esac
   done <<EOF
 $p
 EOF
-  if [ "$WL_BUSY" = true ]; then wiki_err "lint --$WL_MODE: a merge, rebase or cherry-pick is in progress; only W10 is checked"
-  elif [ "$WL_SQUASH" = true ]; then wiki_err "lint --$WL_MODE: a squash merge waits for its commit; only W10 and W22 are checked"; fi
+  if [ "$WL_BUSY" = true ]; then WL_LAND=""; wiki_err "lint --$WL_MODE: a merge is in progress; only W10 is checked"
+  elif [ -n "$WL_LAND" ]; then wiki_err "lint --$WL_MODE: $WL_LAND; only W10 and W22 are checked"; fi
   printf '%s\n' "$raw" > "$RT/raw"; printf '%s\n' "$others" > "$RT/others"
   WL_W="$WIKI_TOP_REL/" WL_SUMP="$(_wl_sump)" WL_TOP="$WIKI_TOP" WL_RT="$RT" WL_M="$WL_MODE" LC_ALL=C awk "$_WL_AWK"'
     BEGIN { W = ENVIRON["WL_W"]; SUMP = ENVIRON["WL_SUMP"]; TOP = ENVIRON["WL_TOP"]; staged = (ENVIRON["WL_M"] == "staged") }
@@ -451,16 +497,16 @@ _wl_diff_pages() {
   local br="" task=0 xidx xact xpag xlog ents
   LC_ALL=C grep -qE '^(index|active|search|log|reg|page)' "$RT/tab" || return 0
   _wl_load entry catalog
-  if [ "$WL_BUSY" = false ] && [ "$WL_SQUASH" = false ] && LC_ALL=C grep -qE "^(index|active)$WIKI_TAB" "$RT/tab"; then
+  if [ "$WL_BUSY" = false ] && [ -z "$WL_LAND" ] && LC_ALL=C grep -qE "^(index|active)$WIKI_TAB" "$RT/tab"; then
     _wt_branch_state
     if [ "$WT_TASKBR" = true ]; then task=1 br="$WT_BRANCH"; fi
   fi
   _wl_limit xidx wiki-page _INDEX.md max_line 200; _wl_limit xact wiki-page active-project-context.md max_line 300
   _wl_limit xlog wiki-page _LOG.md max_line 500; _wl_limit xpag wiki-page '*' max_line 2000
   _wl_limit ents wiki-record log-entry bytes 1500
-  _wl_git diff "${WL_DARGS[@]}" -U0 --inter-hunk-context=0 --text --no-renames --src-prefix=a/ --dst-prefix=b/ --no-color --no-ext-diff \
-    --no-textconv --ignore-submodules -- "$WIKI_TOP_REL/" > "$RT/patch" || internal_error "git diff failed (the wiki's added lines)"
-  WL_W="$WIKI_TOP_REL/" WL_SUMP="$(_wl_sump)" WL_RT="$RT" WL_BR="$br" WL_TOP="$WIKI_TOP" LC_ALL=C awk -v today="$(date -u +%Y-%m-%d)" -v task="$task" -v busy="$( [ "$WL_BUSY" = false ] && [ "$WL_SQUASH" = false ] || echo true)" \
+  _wl_git --no-literal-pathspecs diff "${WL_DARGS[@]}" -U0 --inter-hunk-context=0 --text --no-renames --src-prefix=a/ --dst-prefix=b/ --no-color --no-ext-diff \
+    --no-textconv --ignore-submodules -- "$WL_SPEC" > "$RT/patch" || internal_error "git diff failed (the wiki's added lines)"
+  WL_W="$WIKI_TOP_REL/" WL_SUMP="$(_wl_sump)" WL_RT="$RT" WL_BR="$br" WL_TOP="$WIKI_TOP" LC_ALL=C awk -v today="$(date -u +%Y-%m-%d)" -v task="$task" -v busy="$( [ "$WL_BUSY" = false ] && [ -z "$WL_LAND" ] || echo true)" \
     -v xidx="$xidx" -v xact="$xact" -v xlog="$xlog" -v xpag="$xpag" -v ents="$ents" \
     "$_WIKI_AWK_LOOKUP$_WIKI_AWK_DOC$_WIKI_AWK_ENTRY$_WIKI_AWK_PERART$_WL_AWK$_WL_AWK_TEXT$_WL_AWK_DIFF" "$RT/tab" "$RT/patch" >> "$RT/rows" ||
     internal_error "awk failed reading the wiki's added lines"
@@ -468,7 +514,8 @@ _wl_diff_pages() {
 
 # The diff-scoped page checks. ARGV: the table, then the patch (-U0). Per file f: AN[f] added lines
 # AL (physical number), AT, AH (hunk); RT_[f, text] removed lines not matched yet; per hunk, how many
-# removed lines already broke a check (HC[f, hunk, check]), so an edit in place is no news.
+# removed lines already broke a check (HC[f, hunk, check]), so an edit in place is no news. GONE_[text]:
+# the lines over the shortest limit that any page of the wiki lost (W03: a page renamed or split).
 _WL_AWK_DIFF='
 function maxof(k) { return k == "index" ? xidx : k == "active" ? xact : k == "log" ? xlog : (k == "page" || k == "reg") ? xpag : 0 }
 function num(s) { return (s == "" ? 1 : s + 0) }
@@ -489,7 +536,7 @@ function check(f,   k, n, i, s, a, j, h, T, c, nt, ADDED, OC, NC, OL, NL, OLDN, 
   k = KD[f]; old = (OB[f] == "-") ? "" : ENVIRON["WL_RT"] "/b." OB[f]
   if (k == "reg") {
     ids_of(NF_[f], NC, NL); split("", OC); if (old != "") ids_of(old, OC, OL)
-    for (u in NC) if (NC[u] > 1 && NC[u] > OC[u] + 0) row(40, "W", "W10", "-", P[f], 0, u " names " NC[u] " entries (lines " NL[u] ")", "renumber the newer one: entry " substr(P[f], length(W) + 1) " --next-id prints a free ID") }
+    for (u in NC) if (NC[u] > 1 && NC[u] > OC[u] + 0) row(40, "W", "W10", "-", P[f], 0, u " names " NC[u] " entries (lines " NL[u] ")", "renumber the newer one (entry " substr(P[f], length(W) + 1) " --next-id prints a free ID); a heading that only details its entry starts with another word than the ID") }
   if (busy == "true") return
   split("", OLDN); if (k == "search" && old != "") rows_of(old, OLDN)
   if (k != "page") { n = rd_all(NF_[f]); if (RD_ERR) return; doc_parse(n); for (i = 1; i <= n; i++) AT_[LN[i]] = i }
@@ -497,12 +544,13 @@ function check(f,   k, n, i, s, a, j, h, T, c, nt, ADDED, OC, NC, OL, NL, OLDN, 
   # a boot file this change creates comes from a template: nobody grew it
   if (ST[f] == "A" && k != "page" && k != "reg") return
   for (a = 1; a <= AN[f]; a++) { s = AT[f, a]
-    if (REM[f, s] > 0) { REM[f, s]--; continue }                 # moved within the file
+    if (REM[f, s] > 0) { REM[f, s]--; if (GONE_[s] > 0) GONE_[s]--; continue }                 # moved within the file
     ADDED[AL[f, a]] = 1
     c = (k == "page") ? "text" : K[AT_[AL[f, a]]]
     if (c == "fm" || c == "fm-open" || c == "fm-close" || c == "blank" || c == "comment") continue
-    if (length(s) > maxof(k) && maxof(k) > 0 && !credit(f, AH[f, a], "long"))
-      hit(f, 70, "W03", "B", AL[f, a], "an added line is over " maxof(k) " B", k == "index" ? "one line per page: shorten it to a one-line summary" : k == "log" ? "break the line, or keep the detail in the session summary" : k == "active" ? "shorten it, or move the detail to a topic page or the task record" : "break the line")
+    if (length(s) > maxof(k) && maxof(k) > 0 && !credit(f, AH[f, a], "long")) {
+      if (GONE_[s] > 0) GONE_[s]--
+      else hit(f, 70, "W03", "B", AL[f, a], "an added line is over " maxof(k) " B", k == "index" ? "one line per page: shorten it to a one-line summary" : k == "log" ? "shorten it, or keep the detail in the session summary" : k == "active" ? "shorten it, or move the detail to a topic page or the task record" : "shorten it, or move the detail to a page of its own; only a plain paragraph can be broken over several lines") }
     if (c == "fence") continue
     if (k == "index" || k == "active") {
       art = 0; nt = arts(no_comments(s), T)
@@ -533,7 +581,7 @@ FILENAME == ARGV[1] { if ($1 ~ /^(rec|focus|arch)$/) next
   if ($5 == "?") NF_[f] = ENVIRON["WL_TOP"] "/" P[f]
   if ($2 == "A" && $4 == "") UN[f] = 1
   next }
-inold > 0 && substr($0, 1, 1) == "-" { inold--; if (cur) { s = substr($0, 2); sub(/\r$/, "", s); removed(cur, s) }; next }
+inold > 0 && substr($0, 1, 1) == "-" { inold--; s = substr($0, 2); sub(/\r$/, "", s); if (length(s) > xidx + 0) GONE_[s]++; if (cur) removed(cur, s); next }
 innew > 0 && substr($0, 1, 1) == "+" { innew--; ln++; if (cur) { s = substr($0, 2); sub(/\r$/, "", s); a = ++AN[cur]; AL[cur, a] = ln; AT[cur, a] = s; AH[cur, a] = H }; next }
 /^\+\+\+ / { s = substr($0, 5); sub(/\t$/, "", s); s = unq(s); cur = (s ~ /^b\// && (substr(s, 3) in IX)) ? IX[substr(s, 3)] : 0; next }
 /^diff --git / { cur = 0; inold = 0; innew = 0; next }
@@ -549,11 +597,12 @@ END {
 # --- The record checks of a change (W20, W21, W22, W24) --------------------------------------------
 
 _wl_diff_records() {
-  local rec foc hard words mine="" email
+  local rec foc hard words mine="" email from
   LC_ALL=C grep -qE '^(rec|focus)' "$RT/tab" || return 0
   _wl_load task-merge
   _wt_me
-  [ "$WL_SQUASH" = false ] || WT_ME=""          # another branch's work lands here: whose edits these are was judged there
+  # what a fix names: the commit that holds the text before this change
+  from="$WL_FROM"; [ "$from" != HEAD ] || from="$(_wl_git rev-parse -q --verify HEAD^{commit})" || from=""
   _wl_limit rec wiki-record task bytes 12000; _wl_limit hard wiki-record rules-in-force bytes 2000; _wl_limit foc wiki-record focus bytes 600
   words="$(wiki_git config --get sumela.looseningWords)" || words=""
   # the archives a stub names: this side's (the index, or the working tree) and the old side's
@@ -562,7 +611,7 @@ _wl_diff_records() {
   LC_ALL=C awk -F '\t' '{ while ((getline s < $2) > 0) if (s ~ /^- ~~[RDQN][0-9]+~~ .*archive\/tasks\/[0-9a-z-]+\.md\r?$/) { sub(/\r$/, "", s); sub(/^.*archive\/tasks\//, "", s); if (!(($1, s) in S)) { S[$1, s] = 1; print $1 "\t" s } } close($2) }' "$RT/recf" > "$RT/stubs" ||
     internal_error "reading the task records' stubs failed"
   [ ! -s "$RT/stubs" ] || _wl_archives
-  if [ "$WL_MODE" = branch ] && [ -n "$WT_ME" ]; then
+  if [ "$WL_MODE" = branch ] && [ -n "$WT_ME" ] && [ -z "$WL_LAND" ]; then
     # W20 with --branch: only what my own commits and my working tree changed
     email="$(wiki_git config --get user.email)" || email=""
     { _wl_git log --first-parent --no-merges --format='@%ae' --name-only "$WL_FROM..HEAD" -- "$WIKI_TOP_REL/_tasks/" "$WIKI_TOP_REL/_team/" &&
@@ -571,8 +620,8 @@ _wl_diff_records() {
     WL_E="$email" LC_ALL=C awk '/^@/ { me = (substr($0, 2) == ENVIRON["WL_E"]); next } me && $0 != "" { print }' "$RT/log" > "$RT/mine"
     mine="$RT/mine"
   fi
-  WL_W="$WIKI_TOP_REL/" WL_RT="$RT" WL_ME="$WT_ME" WL_MINE="$mine" WL_WORDS="$words" WL_FROMNAME="$WL_FROMNAME" \
-    LC_ALL=C awk -v recb="$rec" -v hard="$hard" -v focb="$foc" -v squash="$WL_SQUASH" \
+  WL_W="$WIKI_TOP_REL/" WL_TOP="$WIKI_TOP" WL_RT="$RT" WL_ME="$WT_ME" WL_MINE="$mine" WL_WORDS="$words" WL_FROM="${from:0:12}" \
+    LC_ALL=C awk -v recb="$rec" -v hard="$hard" -v focb="$foc" -v land="${WL_LAND:+1}" -v staged="$( [ "$WL_MODE" = staged ] && echo 1)" \
     "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WT_AWK_LOOSE$_WTM_AWK_LIB$_WL_AWK$_WL_AWK_REC$_WL_AWK_RECDIFF" "$RT/tab" > "$RT/rec.out" ||
     internal_error "comparing the task records failed"
   _wl_slugs "$RT/rec.out" >> "$RT/rows"
@@ -582,21 +631,30 @@ _wl_diff_records() {
 # its W21 finding when the name is not the branch's slug (lib/wiki-team.sh's, in a subshell of its
 # own: that module and lib/wiki-task-merge.sh name helpers alike)
 _wl_slugs() {
-  local t p n b s
+  local t p n b d to fix sev=W rank=50
+  case "$WL_MODE" in whole|file) sev=I rank=121 ;; esac
   LC_ALL=C grep -v "^slug$WIKI_TAB" "$1"
   LC_ALL=C grep "^slug$WIKI_TAB" "$1" > "$RT/slugs" || return 0
   (
     . "$WIKI_TOOL_DIR/lib/wiki-team.sh" || internal_error "lib/wiki-team.sh cannot be read"
     while IFS="$WIKI_TAB" read -r t p n b; do
       _wtm_slug "$b"
-      [ "$WTM_SLUG.md" = "$n" ] || printf '50\t%s\tW21\t-\t%s\t0\tits name is not the slug of the branch it names\tteam focus --clear removes the file on that branch; team focus "<line>" writes it anew\n' \
-        "$( [ "$WL_MODE" = whole ] || [ "$WL_MODE" = file ] && printf I || printf W)" "$p"
+      [ "$WTM_SLUG.md" != "$n" ] || continue
+      d="${p%/*}"; to="$d/$WTM_SLUG.md"; d="${d##*/}"
+      if [ -n "${WT_ME:-}" ] && [ "$d" != "$WT_ME" ]; then fix="tell its owner"
+      elif if [ "$WL_MODE" = staged ]; then _wl_git ls-files --error-unmatch -- "$to" > /dev/null 2>&1; else [ -e "$WIKI_TOP/$to" ]; fi; then
+        fix="that branch has its focus file ($WTM_SLUG.md) already: remove this one"
+        if _wl_git ls-files --error-unmatch -- "$p" > /dev/null 2>&1; then fix="$fix: git rm -f -- $(_wt_q "$p")"; else fix="$fix: rm -- $(_wt_q "$p")"; fi
+      elif _wl_git ls-files --error-unmatch -- "$p" > /dev/null 2>&1; then fix="git mv -- $(_wt_q "$p") $(_wt_q "$to")"
+      else fix="mv -- $(_wt_q "$p") $(_wt_q "$to")"; fi
+      printf '%s\t%s\tW21\t-\t%s\t0\tits name is not the slug of the branch it names\t%s\n' "$rank" "$sev" "$p" "$fix"
     done < "$RT/slugs"
   )
 }
 
 # _wl_archives: $RT/arch, "<o|n><TAB><name><TAB><file>" for each archive a stub names that its side
-# holds: n the index (--staged) or the working tree, o the tree the change starts from
+# holds: n the index (--staged) or the working tree, o the tree the change starts from; and
+# "d<TAB><name>" for one the index lacks but the working tree holds
 _wl_archives() {
   local side name spec out
   : > "$RT/arch.q"
@@ -605,7 +663,7 @@ _wl_archives() {
       wiki_regular_file "$WIKI_DIR/archive/tasks/$name" && printf 'n\t%s\t%s\n' "$name" "$WIKI_DIR/archive/tasks/$name" >> "$RT/arch"
       continue
     fi
-    if [ "$side" = n ]; then spec=":0"; else spec="$WL_FROM"; fi
+    if [ "$side" = n ]; then spec=":0"; wiki_regular_file "$WIKI_DIR/archive/tasks/$name" && printf 'd\t%s\n' "$name" >> "$RT/arch"; else spec="$WL_FROM"; fi
     printf '%s\t%s\t%s:%s/archive/tasks/%s\n' "$side" "$name" "$spec" "$WIKI_TOP_REL" "$name" >> "$RT/arch.q"
   done < "$RT/stubs"
   [ -s "$RT/arch.q" ] || return 0
@@ -622,6 +680,7 @@ _wl_archives() {
 _WL_AWK_REC='
 function rdline(s) { sub(/\r$/, "", s); return s }
 function loadarch(   r, f, s, lt) { while ((getline r < (ENVIRON["WL_RT"] "/arch")) > 0) { split(r, f, "\t"); lt = ""
+    if (f[1] == "d") { ONDISK[f[2]] = 1; continue }
     while ((getline s < f[3]) > 0) { s = rdline(s); if (s ~ /^## /) { lt = letter(s); continue }
       if (!isentry(s, lt)) continue; parse(s, lt); if (!P_STUB && !((f[1], f[2], lt, P_ID) in ARID)) ARID[f[1], f[2], lt, P_ID] = P_IDENT }
     close(f[3]) }
@@ -650,6 +709,9 @@ function loadfocus(file,   s, n, fm, k, sn) { FK_ = ""; FB_ = ""; FZ_ = 0; n = 0
     k = fmkey(s); if (k in sn) continue; sn[k] = 1
     if (k == "developer_key") FK_ = fmval(s); else if (k == "branch") FB_ = fmval(s) }
   close(file) }
+# the two size advices: no rule is retired, and none reworded, but on the user'"'"'s word
+function COMPACTFIX(key) { return "task compact " key "; when it has nothing to move, no more is needed now: prune notes that no longer help (task prune N<n> --task " key " \"<why>\"), and task compact moves them 7 days on" }
+function MERGEFIX() { return "ask the user which related rules to merge; only on their word lift those (task lift) and record the merged rule as the user words it (task rule)" }
 function join(l, s) { return l == "" ? s : l ", " s }
 # idlist(l): at most 8 IDs of a ", " list
 function idlist(l,   n, a, i, o) { n = split(l, a, ", "); if (n <= 8) return l; o = a[1]; for (i = 2; i <= 8; i++) o = o ", " a[i]; return o ", +" (n - 8) " more" }
@@ -658,31 +720,55 @@ function idlist(l,   n, a, i, o) { n = split(l, a, ", "); if (n <= 8) return l; 
 # The change, record by record. The pairing is verify-merge's (ematch): a row of the old text that
 # no row of the new one pairs with is lost.
 _WL_AWK_RECDIFF='
-function fixof(ids,   v, L) { L = substr(ids, 1, 1); v = L == "R" ? "task lift" : L == "D" ? "task supersede" : L == "Q" ? "task resolve" : "task prune"
-  return ids ~ /, [^RDQN]*[RDQN]/ ? "task lift, supersede, resolve or prune" : v " " ids }
-function was(p) { return "git show " FROMN_A p FROMN_B }
+# was(p): the older text of the file p, as a command that prints it
+function was(p) { return "git show " shq(FROMC ":" p) }
 function mine(p) { return MINEF == "" || (p in MINE) }
-# negated(t, p): a negation just before position p of the lowercased rule t, within its clause: up to
-# three words before, or anywhere before for "without review"
-function negated(t, p, w,   u, n, a, i, k) { u = substr(t, 1, p - 1); gsub(/\342\200\231/, "\047", u); sub(/^.*[.;:,()]/, "", u); sub(/^.*\342\200\224/, "", u)
-  n = split(u, a, /[ \t]+/); k = (w == "without review") ? n : 4
-  for (i = n; i >= 1 && i > n - k; i--) if (a[i] ~ /^(never|not|no|cannot|don\047t|dont|mustn\047t|can\047t|shouldn\047t|won\047t|nobody|avoid)$/) return 1
+function owned(o) { return ME == "" || o == "" || o == "-" || o == ME }
+# strikecmd(id, key): the command that strikes one entry, runnable as it reads but for what only a
+# person can fill in
+function strikecmd(id, key,   L, k) { L = substr(id, 1, 1); k = " --task " key
+  return L == "R" ? "task lift " id k " \"<why>\"" : L == "D" ? "task supersede " id " --by D<m>" k " \"<why>\"" : L == "Q" ? "task resolve " id k " \"<answer>\"" : "task prune " id k " \"<why>\"" }
+# letters(l): the letters of a ", " list of IDs; FIRSTID[letter] its first ID
+function letters(l,   n, a, i, c, o) { split("", FIRSTID); o = ""; n = split(l, a, ", ")
+  for (i = 1; i <= n; i++) { c = substr(a[i], 1, 1); if (!(c in FIRSTID)) { FIRSTID[c] = a[i]; o = o c } }
+  return o }
+# strikes(l, key): the strike command of the first ID of each letter
+function strikes(l, key,   ls, i, o) { ls = letters(l); o = ""; for (i = 1; i <= length(ls); i++) o = o (i > 1 ? "; " : "") strikecmd(FIRSTID[substr(ls, i, 1)], key); return o }
+# afterlost(l, key), afterrew(l, key): what comes after the old text is back, and on whose word
+function afterlost(l, key,   ls) { ls = letters(l)
+  return ". " (ls == "R" ? "Only if the user dropped it: " : ls == "D" ? "Only if a later decision replaced it: " : ls == "Q" ? "Only if it is answered: " : ls == "N" ? "Only if it no longer helps: " : "Strike one only if it no longer holds, a rule only if the user dropped it: ") strikes(l, key) }
+function afterrew(l, key,   ls) { ls = letters(l)
+  return ". " (ls == "N" ? "Only if it no longer helps: " strikes(l, key) ", then the new note: task note --task " key " \"<text>\"" : \
+    "Only if the user changed it: strike the old one (" strikes(l, key) ") and record the user'"'"'s own words as a new entry (" (ls == "R" ? "task rule" : ls == "D" ? "task decide, before the supersede" : ls == "Q" ? "task question" : "task rule, decide, question or note") " --task " key " \"<their words>\")") }
+# negated(t, p, w): whether a negation takes back the loosening word w at position p of the
+# lowercased rule t (THE CHECKS, W24)
+function negated(t, p, w,   u, n, a, i, k, wide) { u = substr(t, 1, p - 1); gsub(/\342\200\231/, "\047", u); sub(/^.*[.;:,()]/, "", u); sub(/^.*\342\200\224/, "", u)
+  if (match(u, /(^|[^a-z])no tests? (may|must|can|should) (ever |never |not )?be /)) return 1
+  n = split(u, a, /[ \t]+/); wide = (w ~ /^without /)
+  for (i = n; i >= 1; i--) { k = a[i]; gsub(/^[^a-z]+|[^a-z]+$/, "", k); if (k == "") continue
+    if (k ~ /^(never|not|no|cannot|don\047t|dont|mustn\047t|can\047t|shouldn\047t|won\047t|nobody|avoid|forbidden|prohibited)$/) return 1
+    if (wide ? k ~ /^(if|when|unless)$/ : k !~ /^(be|been|ever|to|just|simply)$/) return 0 }
   return 0 }
 function loosein(txt,   t, i, p) { t = " " tolower(txt) " "
-  for (i = 1; i <= NLW; i++) { p = 1; while ((p = loose_find(t, LW[i], p)) > 0) { if (!negated(t, p, LW[i])) return LW[i]; p++ } }
+  for (i = 1; i <= NLW; i++) { p = 1; while ((p = loose_find(t, LW[i], p)) > 0) {
+      if (!(LW[i] == "no test" && substr(t, p) ~ /^no tests? (may|must|can|should)[^a-z]/) && !negated(t, p, LW[i])) return LW[i]
+      p++ } }
   return "" }
-function dorec(i,   o, n, p, q, j, m, id, L, lost, rew, strk, by, arc, dup, twice, key, cnt, w, path, x, z, c, mx, zz, l1) {
-  o = "o" i; n = "n" i; path = P[i]; key = path; sub(/^.*\//, "", key); sub(/\.md$/, "", key)
+# over(z): how many 2,000 B steps a record of z bytes is over its budget (1: just over)
+function over(z) { return z > recb + 0 ? 1 + int((z - recb) / 2000) : 0 }
+function dorec(i,   o, n, p, q, j, m, id, lost, rew, strk, by, arc, dup, key, cnt, w, path, x, z, c, mx, zz, l1, old, own) {
+  o = "o" i; n = "n" i; path = P[i]; old = path; key = path; sub(/^.*\//, "", key); sub(/\.md$/, "", key)
   if (OF[i] != "") loadrec(o, "o", OF[i]); else { EN[o] = 0; NIDL[o] = 0; RO[o] = ""; RZ[o] = 0; RB[o] = 0 }
   if (NW[i] != "") loadrec(n, "n", NW[i]); else { EN[n] = 0; NIDL[n] = 0; RO[n] = ""; RZ[n] = 0; RB[n] = 0
     # deleted: a record of the same task added beside it is its new name
-    for (j = 1; j <= NR_; j++) if (KN[j] == "rec" && ST[j] == "A" && !(j in TAKEN)) { if (!(j in LOADED)) { LOADED[j] = 1; loadrec("t" j, "n", NW[j]) }; if (RC["t" j] != "" && RC["t" j] == RC[o]) { TAKEN[j] = 1; n = "t" j; break } }
+    for (j = 1; j <= NR_; j++) if (KN[j] == "rec" && ST[j] == "A" && !(j in TAKEN)) { if (!(j in LOADED)) { LOADED[j] = 1; loadrec("t" j, "n", NW[j]) }; if (RC["t" j] != "" && RC["t" j] == RC[o]) { TAKEN[j] = 1; n = "t" j; path = P[j]; key = path; sub(/^.*\//, "", key); sub(/\.md$/, "", key); break } }
     if (n == "n" i) { cnt = 0; for (q = 1; q <= EN[o]; q++) if (!((o, q) in EDEAD)) cnt++
-      row(10, "W", "W22", "-", path, 0, "the record is deleted, " plural(cnt, "entry", "entries") " with it", "restore it (" was(path) "); a finished task is closed (task close " key "), never deleted") } }
+      row(10, "W", "W22", "-", path, 0, "the record is deleted, " plural(cnt, "entry", "entries") " with it", "git restore --source=" FROMC " --staged --worktree -- " shq(path) "; a finished task is closed (task close " key "), never deleted") } }
   # W20: whose record; a change of owner_key is the handover itself
   x = (OF[i] == "") ? RO[n] : RO[o]
-  if (ME != "" && mine(path) && x != "" && x != "-" && x != ME && (OF[i] == "" || NW[i] == "" || RO[n] == RO[o]))
-    row(20, "W", "W20", "A", path, 0, "this change edits a record that belongs to " wiki_cut(san(u8fix(x)), 40) " (expected after task merge --from or --repair)", "tell its owner; to take the task over: task set --task " key " --owner " ME)
+  own = owned(x)
+  if (!land && !own && (mine(path) || mine(old)) && (OF[i] == "" || NW[i] == "" || RO[n] == RO[o]))
+    row(20, "W", "W20", "A", path, 0, "this change edits a record that belongs to " wiki_cut(san(u8fix(x)), 40) " (expected after task merge --from or --repair)", "tell its owner; only if the user asks you to take the task over: task set --task " key " --owner " ME)
   if (n == "n" i && NW[i] == "") return
   if (OF[i] != "") {
     p = o "|" n; ematch(o, n, p)
@@ -696,44 +782,48 @@ function dorec(i,   o, n, p, q, j, m, id, L, lost, rew, strk, by, arc, dup, twic
       m = PA[p, q]; rowstate(o, q); z = RST; c = RUSER; rowstate(n, m)
       if (z && !RST) strk = join(strk, id)
       if (c && !RUSER && !RSTUB) by = join(by, id) }
-    if (lost != "") row(10, "W", "W22", "-", path, 0, "the record lost " idlist(lost) ": an entry is struck through, never deleted", "put the line back (" was(path) "), then strike it: " fixof(idlist(lost)))
-    if (rew != "") row(11, "W", "W22", "-", path, 0, "the text of " idlist(rew) " was rewritten in place", "put the old line back (" was(path) ") and strike it; the new text is a new entry (task rule, decide, question or note)")
-    if (arc != "") row(12, "W", "W22", "-", path, 0, idlist(arc) " became a stub, but this change does not hold " ARCN, "add the archive to the commit: git add -- " W "archive/tasks/" ARCN)
-    if (strk != "") row(13, "W", "W22", "-", path, 0, "the strike of " idlist(strk) " is gone: a lifted entry reads as in force", "put the struck line back (" was(path) "); --reinstate records it anew")
-    if (by != "") row(14, "W", "W22", "-", path, 0, "the user'"'"'s confirmation of " idlist(by) " is gone", "put the line back (" was(path) ")") }
+    if (lost != "") row(10, "W", "W22", "-", path, 0, "the record lost " idlist(lost) ": an entry is struck through, never deleted", "put the line back (" was(old) ")" (own ? afterlost(lost, key) : ""))
+    if (rew != "") row(11, "W", "W22", "-", path, 0, "the text of " idlist(rew) " was rewritten in place", "put the old line back (" was(old) ")" (own ? afterrew(rew, key) : ""))
+    if (arc != "") row(12, "W", "W22", "-", path, 0, idlist(arc) " became a stub, but this change does not hold " ARCN, (ARCN in ONDISK) ? "add the archive to the commit: git add -- " shq(W "archive/tasks/" ARCN) : "that archive is not here, so put the line back (" was(old) "); task compact --task " key " writes a stub and its archive together")
+    if (strk != "") row(13, "W", "W22", "-", path, 0, "the strike of " idlist(strk) " is gone: a lifted entry reads as in force", "put the struck line back (" was(old) ")" (own ? ". Only if the user wants it in force again, after that: " (substr(strk, 1, 1) == "R" ? "task rule" : substr(strk, 1, 1) == "D" ? "task decide" : substr(strk, 1, 1) == "Q" ? "task question" : "task note") " --reinstate --task " key " \"<its text>\"" : ""))
+    if (by != "") row(14, "W", "W22", "-", path, 0, "the user'"'"'s confirmation of " idlist(by) " is gone", "put the line back (" was(old) ")") }
   # an ID twice, or one entry in force under two IDs, that the old text did not have so
   for (q = 1; q <= NIDL[n]; q++) { id = IDL[n, q]; if (CNTL[n, id] > 1 && CNTL[n, id] > CNTL[o, id] + 0) dup = join(dup, id) }
   if (dup != "") row(15, "W", "W22", "-", path, 0, "the record holds " idlist(dup) " more than once", "task merge --repair " key)
   for (m = 1; m <= EN[n]; m++) { if ((n, m) in EDEAD) continue; c = split(EIDS[n, m], zz, " "); if (c < 2) continue
     mx = 1; for (q = 1; q <= EN[o]; q++) if (!((o, q) in EDEAD) && EL[o, q] == EL[n, m] && EX[o, q] == EX[n, m] && split(EIDS[o, q], zz, " ") > mx) mx = split(EIDS[o, q], zz, " ")
     if (c > mx) { l1 = EIDS[n, m]; gsub(/ /, " and ", l1); row(16, "W", "W22", "-", path, 0, "the record holds one entry as " l1, "task merge --repair " key) } }
-  if (squash == "true") return
+  if (land) return
   # W24: a rule in force that the old text did not hold
   for (m = 1; m <= EN[n]; m++) { if (((n, m) in EDEAD) || EL[n, m] != "R" || EU[n, m] || (OF[i] != "" && ((p, m) in PB))) continue
     rowstate(n, m); if (RST) continue
     parse(ELN[n, m, 1], "R"); x = loosein(P_TXT); if (x == "") continue
-    row(30, "W", "W24", "A", path, 0, "new rule " EID[n, m] " holds a loosening word (\"" x "\")", "ask the user to confirm it now, and act on it only after that; if it does not hold: task lift " EID[n, m] " \"<why>\"") }
+    row(30, "W", "W24", "A", path, 0, "new rule " EID[n, m] " holds a loosening word (\"" x "\")", own ? "unless the user already confirmed it, ask now, and act on it only after that; if the user drops it: " strikecmd(EID[n, m], key) : "tell its owner: it needs the user'"'"'s fresh confirmation") }
   # sizes: only when this change made them so
-  if (RZ[n] > recb + 0 && RZ[n] > RZ[o]) row(55, "W", "W22", "B", path, 0, "the record is " RZ[n] " B, over its " recb " B budget", "task compact " key)
-  if (RB[n] > hard + 0 && RB[n] > RB[o]) row(56, "W", "W22", "B", path, 0, "its rules in force are " RB[n] " B, over the " hard " B the digest prints whole", "lift two related rules and add one merged rule (task lift, task rule)") }
-function dofocus(i,   path, d, nm, ok, os) { path = P[i]; nm = path; sub(/^.*\//, "", nm); d = substr(path, 1, length(path) - length(nm) - 1); sub(/^.*\//, "", d)
+  if (over(RZ[n]) > over(RZ[o])) row(55, "W", "W22", "B", path, 0, "the record is " RZ[n] " B, over its " recb " B budget", own ? COMPACTFIX(key) : "tell its owner")
+  if (RB[n] > hard + 0 && RB[n] > RB[o]) row(56, "W", "W22", "B", path, 0, "its rules in force are " RB[n] " B, over the " hard " B the digest prints whole", own ? MERGEFIX() : "tell its owner") }
+# A focus file: whose directory it is in decides whose it is; in my own, another developer_key is a
+# line to correct
+function dofocus(i,   path, d, nm, ok, os, q) { path = P[i]; q = shq(path); nm = path; sub(/^.*\//, "", nm); d = substr(path, 1, length(path) - length(nm) - 1); sub(/^.*\//, "", d)
   ok = ""; os = 0; if (OF[i] != "") { loadfocus(OF[i]); ok = FK_; os = FZ_ }
   FK_ = ""; FB_ = ""; FZ_ = 0; if (NW[i] != "") loadfocus(NW[i])
-  if (ME != "" && mine(path) && (d != ME || (NW[i] != "" && FK_ != "" && FK_ != ME) || (NW[i] == "" && ok != "" && ok != ME))) {
-    row(21, "W", "W20", "A", path, 0, "this change edits a focus file that belongs to " wiki_cut(san(u8fix(d != ME ? d : NW[i] != "" ? FK_ : ok)), 40), "put it back (" was(path) "): only its owner'"'"'s sessions write it, with team focus"); return }
+  if (d != ME && ME != "" && mine(path)) {
+    row(21, "W", "W20", "A", path, 0, "this change edits a focus file that belongs to " wiki_cut(san(u8fix(d)), 40), "only its owner'"'"'s sessions write it: " (OF[i] != "" ? "git restore --source=" FROMC " --staged --worktree -- " q : staged ? "git rm --cached -- " q " leaves it out of the commit" : UNT[i] ? "rm -- " q : "git rm -f -- " q)); return }
   if (NW[i] == "") return
-  if (FK_ != d) row(50, "W", "W21", "-", path, 0, "its developer_key is not its directory'"'"'s name: the team view leaves it out", "team focus \"<line>\" writes the file anew")
+  if (ME != "" && d == ME && FK_ != "" && FK_ != ME && mine(path)) {
+    row(21, "W", "W20", "A", path, 0, "this change writes a focus file for " wiki_cut(san(u8fix(FK_)), 40) " into your directory", "set its developer_key line to " ME); return }
+  if (FK_ != d) row(50, "W", "W21", "-", path, 0, "its developer_key is not its directory'"'"'s name: the team view leaves it out", owned(d) ? "set its developer_key line to " d : "tell its owner")
   else if (FB_ != "") print "slug\t" flat(path) "\t" flat(nm) "\t" flat(FB_)
-  if (FZ_ > focb + 0 && FZ_ > os) row(51, "W", "W21", "B", path, 0, "the focus file is " FZ_ " B, over its " focb " B budget", "team focus \"<one short line>\" replaces it") }
+  if (FZ_ > focb + 0 && FZ_ > os) row(51, "W", "W21", "B", path, 0, "the focus file is " FZ_ " B, over its " focb " B budget", owned(d) ? "on its branch: team focus \"<one short line>\" replaces it" : "tell its owner") }
 BEGIN { FS = "\t"; entinit(); W = ENVIRON["WL_W"]; ME = ENVIRON["WL_ME"]; MINEF = ENVIRON["WL_MINE"]; loadarch()
-  FROMN_A = ENVIRON["WL_FROMNAME"]; FROMN_B = ""; if (match(FROMN_A, / /)) { FROMN_B = substr(FROMN_A, RSTART); FROMN_A = substr(FROMN_A, 1, RSTART - 1) }
+  FROMC = ENVIRON["WL_FROM"]
   if (MINEF != "") while ((getline s < MINEF) > 0) MINE[unq(s)] = 1
   NLW = split(LOOSE_WORDS, LW, "|")
   n = split(ENVIRON["WL_WORDS"], a, ","); for (i = 1; i <= n; i++) { s = tolower(a[i]); sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); if (s != "") LW[++NLW] = s } }
-$1 == "rec" || $1 == "focus" { i = ++NR_; KN[i] = $1; ST[i] = $2; OF[i] = ($3 == "-") ? "" : ENVIRON["WL_RT"] "/b." $3; NW[i] = ($5 == "-") ? "" : $5; P[i] = unq($6) }
+$1 == "rec" || $1 == "focus" { i = ++NR_; KN[i] = $1; ST[i] = $2; OF[i] = ($3 == "-") ? "" : ENVIRON["WL_RT"] "/b." $3; NW[i] = ($5 == "-") ? "" : $5; P[i] = unq($6); UNT[i] = ($4 == ""); if ($5 == "?") NW[i] = ENVIRON["WL_TOP"] "/" P[i] }
 END { for (i = 1; i <= NR_; i++) if (KN[i] == "rec" && ST[i] == "D") dorec(i)
   for (i = 1; i <= NR_; i++) if (KN[i] == "rec" && ST[i] != "D" && !(i in TAKEN)) dorec(i)
-  for (i = 1; i <= NR_; i++) if (KN[i] == "focus") dofocus(i) }'
+  for (i = 1; i <= NR_; i++) if (KN[i] == "focus" && !land) dofocus(i) }'
 
 # --- The merges of a range ------------------------------------------------------------------------
 
@@ -878,7 +968,7 @@ function page(f,   k, n, i, s, sz, over, ov1, lim, bud, lb, T, art, art1, dn, dn
     if (sz > breg) info(16, "W16", "-", f, 0, "the register is " sz " B, over " breg " B", "read it with entry " REL[f] " --list and entry " REL[f] " <ID>, never whole")
     parse(DIR REL[f]); ids = ""; dupn = 0
     for (i = 1; i <= ne; i++) { if (EID[i] !~ /^(AD|ADR|TD)-/) continue; u = idnorm(EID[i]); if (C1["i" u]++ == 1) { dupn++; if (dupn <= 3) ids = ids (ids == "" ? "" : ", ") u } }
-    if (dupn) info(10, "W10", "-", f, 0, plural(dupn, "ID names", "IDs name") " more than one entry: " many(dupn, ids), "renumber the newer one: entry " REL[f] " --next-id prints a free ID") }
+    if (dupn) info(10, "W10", "-", f, 0, plural(dupn, "ID names", "IDs name") " more than one entry: " many(dupn, ids), "renumber the newer one (entry " REL[f] " --next-id prints a free ID); a heading that only details its entry starts with another word than the ID") }
   if (k == "active" && !heads) info(17, "W17", "-", f, 0, "none of the headings the digest reads by is there", "use the template'"'"'s: ## Focus, ## Next, ## Risks & Blockers, ## Pointers") }
 BEGIN { DIR = ENVIRON["WL_D"]; W = ENVIRON["WL_W"]; SUMP = ENVIRON["WL_SUMP"]; sump = SUMP; TODAY = today; LINKS = ENVIRON["WL_RT"] "/links"; UPD = ENVIRON["WL_RT"] "/upd"
   while ((getline s < (ENVIRON["WL_RT"] "/artd")) > 0) ARTD[s] = 1 }
@@ -920,7 +1010,7 @@ END { W = ENVIRON["WL_W"]; SEL = ENVIRON["WL_SEL"]
 
 # The whole-file record checks: W21, W22's sizes, W23, W25; and whether a developer key is set
 _wl_whole_records() {
-  local rec hard info foc cut30 cut7 b f
+  local rec hard info foc cut30 cut7 f
   [ -d "$WIKI_DIR/_tasks" ] || [ -d "$WIKI_DIR/_team" ] || return 0
   _wl_load bases task-merge
   if wiki_work_tree; then
@@ -936,7 +1026,7 @@ _wl_whole_records() {
   for f in "$WIKI_DIR"/_team/*/*.md; do wiki_regular_file "$f" && printf '%s\n' "$f" >> "$RT/focs"; done
   : > "$RT/zombies"
   if [ "$WL_MODE" = whole ] && [ -n "$WIKI_TOP_REL" ] && wiki_head_base_find && [ -n "$FIRST_BASE" ]; then _wl_zombies "$FIRST_BASE" "$cut7"; fi
-  WL_W="$(_wl_wrel)" WL_D="$WIKI_DIR/" WL_RT="$RT" WL_SEL="$WL_SEL" LC_ALL=C awk -v recb="$rec" -v hard="$hard" -v inf="$info" -v focb="$foc" -v cut30="$cut30" \
+  WL_W="$(_wl_wrel)" WL_D="$WIKI_DIR/" WL_RT="$RT" WL_SEL="$WL_SEL" WL_ME="${WT_ME:-}" LC_ALL=C awk -v recb="$rec" -v hard="$hard" -v inf="$info" -v focb="$foc" -v cut30="$cut30" \
     "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB$_WL_AWK$_WL_AWK_REC$_WL_AWK_RECWHOLE" < /dev/null > "$RT/rec.out" ||
     internal_error "reading the task records failed"
   _wl_slugs "$RT/rec.out" >> "$RT/rows"
@@ -972,27 +1062,29 @@ _wl_zombies() {
 _WL_AWK_RECWHOLE='
 function keep(owner, key, T, C,   n) { n = ++C[owner]; if (!(owner in OSEEN)) { OSEEN[owner] = 1; OWN[++NOWN] = owner }; if (n <= 3) T[owner] = T[owner] (n > 1 ? ", " : "") key }
 function many(owner, T, C) { return T[owner] (C[owner] > 3 ? ", +" (C[owner] - 3) " more" : "") }
+# toowner(o, fix): the fix for a task or file of developer o: the owner'"'"'s to do
+function toowner(o, fix) { return o == ME ? fix : ME == "" ? "tell its owner; if it is yours: " fix : "tell its owner" }
 function who(o) { return o == "-" ? "(no owner_key)" : wiki_cut(san(u8fix(o)), 40) }
-BEGIN { FS = "\t"; entinit(); W = ENVIRON["WL_W"]; D = ENVIRON["WL_D"]; RT = ENVIRON["WL_RT"]; SEL = ENVIRON["WL_SEL"]; TD = W "_tasks/"
+BEGIN { FS = "\t"; entinit(); W = ENVIRON["WL_W"]; D = ENVIRON["WL_D"]; RT = ENVIRON["WL_RT"]; SEL = ENVIRON["WL_SEL"]; ME = ENVIRON["WL_ME"]; TD = W "_tasks/"
   while ((getline r < (RT "/recs")) > 0) { split(r, f, "\t"); k = f[1]; sub(/^[a-z]*:/, "", k); if (k == "") continue
     if (SEL != "" && SEL != "_tasks/" k ".md") continue
     if (f[3] != "active" && f[3] != "paused") continue
     loadsize(D "_tasks/" k ".md")
-    if (SZ > recb + 0) row(122, "I", "W22", "B", TD k ".md", 0, "the record is " SZ " B, over its " recb " B budget", "task compact " k)
-    if (RB_ > hard + 0) row(122, "I", "W22", "B", TD k ".md", 0, "its rules in force are " RB_ " B, over the " hard " B the digest prints whole", "lift two related rules and add one merged rule (task lift, task rule)")
-    else if (RB_ >= inf + 0) row(122, "I", "W22", "B", TD k ".md", 0, "its rules in force are " RB_ " B (reported from " inf " B)", "consider consolidating: lift two related rules, add one merged rule (task lift, task rule)")
+    if (SZ > recb + 0) row(122, "I", "W22", "B", TD k ".md", 0, "the record is " SZ " B, over its " recb " B budget", toowner(f[4], COMPACTFIX(k)))
+    if (RB_ > hard + 0) row(122, "I", "W22", "B", TD k ".md", 0, "its rules in force are " RB_ " B, over the " hard " B the digest prints whole", toowner(f[4], MERGEFIX()))
+    else if (RB_ >= inf + 0) row(122, "I", "W22", "B", TD k ".md", 0, "its rules in force are " RB_ " B (reported from " inf " B)", toowner(f[4], MERGEFIX()))
     if (f[3] != "active") continue
     keep(f[4], k, NT, NC)
-    if (f[6] != "-" && f[6] < cut30) { if (SEL != "") row(123, "I", "W23", "-", TD k ".md", 0, "an active task not updated since " substr(f[6], 1, 10), "task close " k ", or task set --task " k " --status paused"); else keep(f[4], k, OT, OC) } }
+    if (f[6] != "-" && f[6] < cut30) { if (SEL != "") row(123, "I", "W23", "-", TD k ".md", 0, "an active task not updated since " substr(f[6], 1, 10), toowner(f[4], "task close " k ", or task set --task " k " --status paused")); else keep(f[4], k, OT, OC) } }
   while ((getline r < (RT "/zombies")) > 0) { split(r, f, "\t"); keep(f[1], f[2], ZT, ZC) }
   for (i = 1; i <= NOWN && SEL == ""; i++) { o = OWN[i]
-    if (NC[o] > 5) row(121, "I", "W21", "-", TD, 0, who(o) " has " NC[o] " active tasks (over 5)", "pause the ones at rest (task set --task <key> --status paused) or close them (task close <key>)")
-    if (OC[o]) row(123, "I", "W23", "-", TD, 0, plural(OC[o], "active task of ", "active tasks of ") who(o) " not updated for 30 days: " many(o, OT, OC), "task close <key>, or task set --task <key> --status paused")
-    if (ZC[o]) row(125, "I", "W25", "-", TD, 0, plural(ZC[o], "task of ", "tasks of ") who(o) " still active on the base over 7 days after its last branch landed: " many(o, ZT, ZC), "close it on a docs-only branch: task close <key>, then the memory commit it prints") }
+    if (NC[o] > 5) row(121, "I", "W21", "-", TD, 0, who(o) " has " NC[o] " active tasks (over 5)", toowner(o, "pause the ones at rest (task set --task <key> --status paused) or close them (task close <key>)"))
+    if (OC[o]) row(123, "I", "W23", "-", TD, 0, plural(OC[o], "active task of ", "active tasks of ") who(o) " not updated for 30 days: " many(o, OT, OC), toowner(o, "task close <key>, or task set --task <key> --status paused"))
+    if (ZC[o]) row(125, "I", "W25", "-", TD, 0, plural(ZC[o], "task of ", "tasks of ") who(o) " still active on the base over 7 days after its last branch landed: " many(o, ZT, ZC), toowner(o, "close it on a docs-only branch: task close <key>, then the memory commit it prints")) }
   while ((getline r < (RT "/focs")) > 0) { p = substr(r, length(D) + 1); if (SEL != "" && SEL != p) continue
     n = p; sub(/^.*\//, "", n); d = substr(p, 7, length(p) - length(n) - 7); loadfocus(r)
-    if (FZ_ > focb + 0) row(121, "I", "W21", "B", W p, 0, "the focus file is " FZ_ " B, over its " focb " B budget", "team focus \"<one short line>\" replaces it")
-    if (FK_ != d) row(121, "I", "W21", "-", W p, 0, "its developer_key is not its directory'"'"'s name: the team view leaves it out", "team focus \"<line>\" writes the file anew")
+    if (FZ_ > focb + 0) row(121, "I", "W21", "B", W p, 0, "the focus file is " FZ_ " B, over its " focb " B budget", toowner(d, "on its branch: team focus \"<one short line>\" replaces it"))
+    if (FK_ != d) row(121, "I", "W21", "-", W p, 0, "its developer_key is not its directory'"'"'s name: the team view leaves it out", toowner(d, "set its developer_key line to " d))
     else if (FB_ != "") print "slug\t" flat(W p) "\t" flat(n) "\t" flat(FB_) } }
 function loadsize(file,   s, fm, sec) { SZ = 0; RB_ = 0; sec = 0
   while ((getline s < file) > 0) { s = rdline(s); SZ += length(s) + 1; if (s ~ /^## /) { sec = (letter(s) == "R"); continue }; if (sec && s ~ /^- R[0-9]+ \302\267 /) RB_ += length(s) + 1 }
@@ -1009,7 +1101,7 @@ _wl_print() {
     BEGIN { nb = (ENVIRON["WL_NB"] == "true"); only = ENVIRON["WL_ONLY"] }
     nb && $4 == "B" { next }
     only != "" && $2 != "N" && $5 != only { next }
-    { print $1 "\t" $2 "\t" $3 "\t" $4 "\t" c($5, 200) "\t" $6 "\t" c($7, 300) "\t" c($8, 420) }' "$RT/rows" |
+    { print $1 "\t" $2 "\t" $3 "\t" $4 "\t" c($5, 200) "\t" $6 "\t" c($7, 300) "\t" c($8, 700) }' "$RT/rows" |
     LC_ALL=C sort -t "$WIKI_TAB" -k1,1n -k5,5 -k6,6n -k3,3 -k7,7 -k8,8 > "$RT/sorted" || internal_error "ordering the findings failed"
   if [ "$WL_ROWS" = true ]; then cat "$RT/sorted"; return 0; fi
   _wl_summary > "$RT/summary" || internal_error "counting the findings failed"
@@ -1021,9 +1113,9 @@ _wl_print() {
       staged) more="lint --staged --all lists them before the commit, lint --branch --all after it" ;;
       *) more="the same command with --all lists them" ;;
     esac
-    WL_MORE="$more" LC_ALL=C awk -F '\t' -v cap="$cap" '$2 == "N" { next }
+    WL_MORE="$more" WL_HOW="$(_wl_how)" LC_ALL=C awk -F '\t' -v cap="$cap" '$2 == "N" { next }
       { n++; if (n <= cap) print $3 ($2 == "I" ? " (info)" : "") " " $5 ($6 + 0 > 0 ? ":" $6 : "") ": " $7 " \342\200\224 fix: " $8 }
-      END { if (n > cap) print "+" (n - cap) " more \342\200\224 " ENVIRON["WL_MORE"] }' "$RT/sorted" || internal_error "printing the findings failed"
+      END { if (n > cap) print "+" (n - cap) " more \342\200\224 " ENVIRON["WL_MORE"]; if (n) print ENVIRON["WL_HOW"] }' "$RT/sorted" || internal_error "printing the findings failed"
   fi
   if [ "$WL_MODE" = whole ] && [ "$WL_NOBUDGET" = false ] && [ "$WL_FAILED" = false ]; then _wl_record_run; fi
   [ "$WL_STRICT" = true ] || return 0
@@ -1031,6 +1123,13 @@ _wl_print() {
     $2 == "N" { next } w ? ($3 ~ /^W0[1-5]$/ || $3 == "W15") : $4 != "A" { n++ } END { print n + 0 }' "$RT/sorted")"
   [ "$strict" = 0 ] || return 10
   return 0
+}
+
+# _wl_how: the closing line: how to run the commands the findings name
+_wl_how() {
+  local t="$WIKI_TOOL_DIR/sumela-wiki.sh"
+  if [ -n "$WIKI_TOP" ] && [ "$WIKI_TOOL_ROOT" = "$WIKI_ROOT" ]; then t="$WIKI_PREFIX.sumela/skills/using-second-brain/scripts/sumela-wiki.sh"; fi
+  printf 'run the commands above from the top of the work tree; task, team, entry, catalog, search and lint are: bash %s <command>' "$(_wt_q "$(_wt_san_str "$t")")"
 }
 
 # _wl_summary: THE SUMMARY (header), then the codes with their counts, by number, "-" when none, then

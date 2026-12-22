@@ -222,9 +222,11 @@ function Get-WlGitLines([string]$T) { if ([string]::IsNullOrEmpty($T)) { return 
 
 function Read-WlDiff {
     # _wl_diff: $script:WlTab (the changed files); $false when nothing in the wiki changed
-    if (-not (Initialize-WikiWorkTree)) { $script:WlErr.Add('sumela-wiki: lint --' + $script:WlMode + ': ' + (ConvertTo-WikiSafe $script:WikiRoot) + ' is not in a git work tree; nothing was checked'); return $false }
+    if (-not (Initialize-WikiWorkTree)) { $script:WlBlind = $true; $script:WlErr.Add('sumela-wiki: lint --' + $script:WlMode + ': ' + (ConvertTo-WikiSafe $script:WikiRoot) + ' is not in a git work tree; nothing was checked'); return $false }
     if (-not $script:WikiTopRel) { return $false }
     $rel = $script:WikiTopRel + '/'
+    # the wiki's .md files, at any depth: no check reads anything else, and git diffs no large asset
+    $script:WlSpec = ':(glob)' + $script:WikiTopRel.Replace('\', '\\').Replace('*', '\*').Replace('?', '\?').Replace('[', '\[') + '/**/*.md'
     $others = [string[]]@()
     if (Test-WlEq $script:WlMode 'staged') { $script:WlDiffArgs = @('--cached') }
     else {
@@ -234,22 +236,29 @@ function Read-WlDiff {
         if (Test-WlEq $script:WlMode 'branch') {
             if (-not (Find-WikiHeadBase)) { Exit-WikiInternal 'cannot read HEAD and the bases' }
             $base = $script:WikiHeadSelfBase; if (-not $base) { $base = $script:WikiHeadBase }
-            if ($base) { $mb = Invoke-WlGit @('merge-base', 'HEAD', (Get-WlText $base)) '' ''; if ($mb) { $from = $mb.TrimEnd([char]10).Split([char]10)[0] } }
+            if (-not $base) { $script:WlBlind = $true; $script:WlErr.Add('sumela-wiki: lint --branch: no base is known here (bases --detect proposes one), so only the uncommitted changes were checked') }
+            else {
+                $mb = Invoke-WlGit @('merge-base', 'HEAD', $base) '' ''
+                if ($mb) { $from = $mb.TrimEnd([char]10).Split([char]10)[0] }
+                else { $script:WlBlind = $true; $script:WlErr.Add('sumela-wiki: lint --branch: HEAD and its base ' + (ConvertTo-WikiSafe $script:WikiHeadBaseName) + ' have no common commit here (a shallow clone?), so only the uncommitted changes were checked') }
+            }
         }
         $script:WlDiffArgs = @($from)
-        $others = Get-WlGitLines (Invoke-WlGit @('ls-files', '--others', '--exclude-standard', '--', $rel) '' 'git ls-files failed')
+        $others = Get-WlGitLines (Invoke-WlGit @('--no-literal-pathspecs', 'ls-files', '--others', '--exclude-standard', '--', $script:WlSpec) '' 'git ls-files failed')
     }
-    $raw = Get-WlGitLines (Invoke-WlGit (@('diff') + $script:WlDiffArgs + @('--raw', '--no-renames', '--no-abbrev', '--no-color', '--no-ext-diff', '--no-textconv', '--ignore-submodules', '--', $rel)) '' 'git diff failed (the wiki''s changes)')
+    $raw = Get-WlGitLines (Invoke-WlGit (@('--no-literal-pathspecs', 'diff') + $script:WlDiffArgs + @('--raw', '--no-renames', '--no-abbrev', '--no-color', '--no-ext-diff', '--no-textconv', '--ignore-submodules', '--', $script:WlSpec)) '' 'git diff failed (the wiki''s changes)')
     if (($raw.Length -eq 0) -and ($others.Length -eq 0)) { return $false }
     Import-WikiBudgets
     $g = Invoke-WikiTopGit @('rev-parse', '--path-format=absolute', '--git-path', 'MERGE_HEAD', '--git-path', 'CHERRY_PICK_HEAD', '--git-path', 'rebase-merge', '--git-path', 'rebase-apply', '--git-path', 'SQUASH_MSG')
     if ($g.ExitCode -ne 0) { Exit-WikiInternal 'git rev-parse failed (is a merge in progress?)' }
     foreach ($f in $g.Out.Split([char]10)) {
         if (($f.Length -eq 0) -or -not ([IO.File]::Exists($f) -or [IO.Directory]::Exists($f))) { continue }
-        if ($f.EndsWith('/SQUASH_MSG', $script:WikiOrd)) { $script:WlSquash = $true } else { $script:WlBusy = $true }
+        if ($f.EndsWith('/MERGE_HEAD', $script:WikiOrd)) { $script:WlBusy = $true }
+        elseif ($f.EndsWith('/SQUASH_MSG', $script:WikiOrd)) { if (-not $script:WlLand) { $script:WlLand = 'a squash merge waits for its commit' } }
+        else { $script:WlLand = 'a rebase or cherry-pick is in progress' }
     }
-    if ($script:WlBusy) { $script:WlErr.Add('sumela-wiki: lint --' + $script:WlMode + ': a merge, rebase or cherry-pick is in progress; only W10 is checked') }
-    elseif ($script:WlSquash) { $script:WlErr.Add('sumela-wiki: lint --' + $script:WlMode + ': a squash merge waits for its commit; only W10 and W22 are checked') }
+    if ($script:WlBusy) { $script:WlErr.Add('sumela-wiki: lint --' + $script:WlMode + ': a merge is in progress; only W10 is checked') }
+    elseif ($script:WlLand) { $script:WlErr.Add('sumela-wiki: lint --' + $script:WlMode + ': ' + $script:WlLand + '; only W10 and W22 are checked') }
     $w = Get-WlBytes $rel
     foreach ($l in $raw) {
         if (-not $l.StartsWith(':', $script:WikiOrd)) { continue }
@@ -339,7 +348,7 @@ function Test-WlFile($F, [bool]$Quiet, [bool]$Task) {
         if ($F.Ob) { $old = Get-WlIds (Get-WlLines ([byte[]]$script:WlBlobs[$F.Ob]) -Blob) }
         foreach ($u in $new.Keys) {
             $n = $new[$u].Count; $o = 0; if ($old.ContainsKey($u)) { $o = $old[$u].Count }
-            if (($n -gt 1) -and ($n -gt $o)) { Add-WlRow 40 'W' 'W10' '-' $F.P 0 ($u + ' names ' + $n + ' entries (lines ' + [string]::Join(', ', $new[$u].ToArray()) + ')') ('renumber the newer one: entry ' + $F.P.Substring($w) + ' --next-id prints a free ID') }
+            if (($n -gt 1) -and ($n -gt $o)) { Add-WlRow 40 'W' 'W10' '-' $F.P 0 ($u + ' names ' + $n + ' entries (lines ' + [string]::Join(', ', $new[$u].ToArray()) + ')') ('renumber the newer one (entry ' + $F.P.Substring($w) + ' --next-id prints a free ID); a heading that only details its entry starts with another word than the ID') }
         }
     }
     if ($Quiet) { return }
@@ -352,15 +361,16 @@ function Test-WlFile($F, [bool]$Quiet, [bool]$Task) {
     foreach ($a in $F.Added) {
         $s = [string]$a[1]; $ln = [int]$a[0]; $h = [int]$a[2]
         $n = Get-WlCount $F.Rem $s
-        if ($n -gt 0) { $F.Rem[$s] = $n - 1; continue }
+        $g = 0; if ($s.Length -gt $script:WlXidx) { $g = Get-WlCount $script:WlGone $s }
+        if ($n -gt 0) { $F.Rem[$s] = $n - 1; if ($g -gt 0) { $script:WlGone[$s] = $g - 1 }; continue }
         [void]$fresh.Add($ln)
         $c = 'text'
         if (-not $isPage) { $i = $ln - 1 - $r.Off; $c = ''; if (($i -ge 0) -and ($i -lt $p.K.Length)) { $c = $p.K[$i] } }
         if (@('fm', 'fm-open', 'fm-close', 'blank', 'comment') -ccontains $c) { continue }
         if (($lim -gt 0) -and ($s.Length -gt $lim) -and -not (Test-WlCredit $F $h 'long')) {
-            $x = 'break the line'
-            if (Test-WlEq $k 'index') { $x = 'one line per page: shorten it to a one-line summary' } elseif (Test-WlEq $k 'log') { $x = 'break the line, or keep the detail in the session summary' } elseif ($act) { $x = 'shorten it, or move the detail to a topic page or the task record' }
-            Add-WlHit $F 70 'W03' 'B' $ln ('an added line is over ' + $lim + ' B') $x ''
+            $x = 'shorten it, or move the detail to a page of its own; only a plain paragraph can be broken over several lines'
+            if (Test-WlEq $k 'index') { $x = 'one line per page: shorten it to a one-line summary' } elseif (Test-WlEq $k 'log') { $x = 'shorten it, or keep the detail in the session summary' } elseif ($act) { $x = 'shorten it, or move the detail to a topic page or the task record' }
+            if ($g -gt 0) { $script:WlGone[$s] = $g - 1 } else { Add-WlHit $F 70 'W03' 'B' $ln ('an added line is over ' + $lim + ' B') $x '' }
         }
         if (Test-WlEq $c 'fence') { continue }
         if ($act -or (Test-WlEq $k 'index')) {
@@ -408,7 +418,7 @@ function Test-WlFile($F, [bool]$Quiet, [bool]$Task) {
 function Invoke-WlDiffPages {
     $pages = @($script:WlTab | Where-Object { @('index', 'active', 'search', 'log', 'reg', 'page') -ccontains $_.Kind })
     if ($pages.Count -eq 0) { return }
-    $quiet = ($script:WlBusy -or $script:WlSquash); $task = $false; $script:WlBranch = ''
+    $quiet = ($script:WlBusy -or [bool]$script:WlLand); $task = $false; $script:WlBranch = ''
     if (-not $quiet -and (@($pages | Where-Object { (Test-WlEq $_.Kind 'index') -or (Test-WlEq $_.Kind 'active') }).Count -gt 0)) {
         Initialize-WtBranch
         if ($script:WtTaskBr) { $task = $true; $script:WlBranch = Get-WlBytes $script:WtBranch }
@@ -423,10 +433,10 @@ function Invoke-WlDiffPages {
     }
     $script:WlBlobs = Read-WlBlobs ([string[]]@($ids))
     $ix = New-WlMap; foreach ($f in $pages) { $ix[$f.P] = $f }
-    $patch = Invoke-WlGit (@('diff') + $script:WlDiffArgs + @('-U0', '--inter-hunk-context=0', '--text', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', '--no-color', '--no-ext-diff', '--no-textconv', '--ignore-submodules', '--', ($script:WikiTopRel + '/'))) '' 'git diff failed (the wiki''s added lines)'
+    $patch = Invoke-WlGit (@('--no-literal-pathspecs', 'diff') + $script:WlDiffArgs + @('-U0', '--inter-hunk-context=0', '--text', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', '--no-color', '--no-ext-diff', '--no-textconv', '--ignore-submodules', '--', $script:WlSpec)) '' 'git diff failed (the wiki''s added lines)'
     $cur = $null; $inold = 0; $innew = 0; $ln = 0; $h = 0
     foreach ($raw in $patch.Split([char]10)) {
-        if (($inold -gt 0) -and $raw.StartsWith('-', $script:WikiOrd)) { $inold--; if ($null -ne $cur) { $s = $raw.Substring(1); if ($s.EndsWith([string][char]13, $script:WikiOrd)) { $s = $s.Substring(0, $s.Length - 1) }; Add-WlRemoved $cur $s $h }; continue }
+        if (($inold -gt 0) -and $raw.StartsWith('-', $script:WikiOrd)) { $inold--; $s = $raw.Substring(1); if ($s.EndsWith([string][char]13, $script:WikiOrd)) { $s = $s.Substring(0, $s.Length - 1) }; if ($s.Length -gt $script:WlXidx) { Add-WlCount $script:WlGone $s }; if ($null -ne $cur) { Add-WlRemoved $cur $s $h }; continue }
         if (($innew -gt 0) -and $raw.StartsWith('+', $script:WikiOrd)) { $innew--; $ln++; if ($null -ne $cur) { $s = $raw.Substring(1); if ($s.EndsWith([string][char]13, $script:WikiOrd)) { $s = $s.Substring(0, $s.Length - 1) }; $cur.Added.Add([object[]]@($ln, $s, $h)) }; continue }
         if ($raw.StartsWith('+++ ', $script:WikiOrd)) {
             $s = $raw.Substring(4); if ($s.EndsWith([string][char]9, $script:WikiOrd)) { $s = $s.Substring(0, $s.Length - 1) }
@@ -589,7 +599,7 @@ function Test-WlPage($F, $B) {
             $u = [WikiEntryParse]::IdNorm($e.EID[$j]); Add-WlCount $cn $u
             if ((Get-WlCount $cn $u) -eq 2) { $dupn++; if ($dupn -le 3) { if ($ids.Length -gt 0) { $ids += ', ' }; $ids += $u } }
         }
-        if ($dupn) { Add-WlInfo 10 'W10' '-' $F 0 ((Get-WlPlural $dupn 'ID names' 'IDs name') + ' more than one entry: ' + (Get-WlMany $dupn $ids)) ('renumber the newer one: entry ' + $F.Rel + ' --next-id prints a free ID') }
+        if ($dupn) { Add-WlInfo 10 'W10' '-' $F 0 ((Get-WlPlural $dupn 'ID names' 'IDs name') + ' more than one entry: ' + (Get-WlMany $dupn $ids)) ('renumber the newer one (entry ' + $F.Rel + ' --next-id prints a free ID); a heading that only details its entry starts with another word than the ID') }
     }
     if ($act -and ($heads -eq 0)) { Add-WlInfo 17 'W17' '-' $F 0 'none of the headings the digest reads by is there' 'use the template''s: ## Focus, ## Next, ## Risks & Blockers, ## Pointers' }
 }
@@ -706,6 +716,14 @@ function Get-WlSafe([string]$S, [int]$W) {
     if ($b.Length -le $W) { return $u }
     return ($script:WikiUtf8.GetString((Get-WikiUtf8Cut $b $W)) + '...')
 }
+function Get-WlHow {
+    # _wl_how: the closing line; the .sh in both twins, as task show --payload names the tool
+    $t = (Get-WikiLookupSlash $script:WikiToolDir).TrimEnd('/') + '/sumela-wiki.sh'
+    if ($script:WikiTop -and (Test-WlEq (Get-WikiLookupSlash $script:WikiToolRoot).TrimEnd('/') (Get-WikiLookupSlash $script:WikiRoot).TrimEnd('/'))) { $t = $script:WikiPrefix + '.sumela/skills/using-second-brain/scripts/sumela-wiki.sh' }
+    $t = ConvertTo-WtSan $t
+    if (-not ($t -cmatch '\A[A-Za-z0-9_./:@%+=,-]+\z')) { $t = "'" + $t.Replace("'", "'\''") + "'" }
+    return ('run the commands above from the top of the work tree; task, team, entry, catalog, search and lint are: bash ' + $t + ' <command>')
+}
 function Get-WlRowKey($R) {
     # the order of the bash twin's sort, as one ordinal key
     $sep = [string][char]1
@@ -717,7 +735,7 @@ function Write-WlFindings {
     foreach ($r in $script:WlRows) {
         if ($script:WlNoBudget -and (Test-WlEq $r[3] 'B')) { continue }
         if ($only -and -not (Test-WlEq $r[4] $only)) { continue }
-        $script:WlSafe.Add([object[]]@($r[0], $r[1], $r[2], $r[3], (Get-WlSafe $r[4] 200), $r[5], (Get-WlSafe $r[6] 300), (Get-WlSafe $r[7] 420)))
+        $script:WlSafe.Add([object[]]@($r[0], $r[1], $r[2], $r[3], (Get-WlSafe $r[4] 200), $r[5], (Get-WlSafe $r[6] 300), (Get-WlSafe $r[7] 700)))
     }
     $rows = $script:WlSafe.ToArray(); $keys = New-Object string[] $rows.Length
     for ($i = 0; $i -lt $rows.Length; $i++) { $keys[$i] = Get-WlRowKey $rows[$i] }
@@ -738,6 +756,7 @@ function Write-WlFindings {
         $more = 'the same command with --all lists them'; if (Test-WlEq $script:WlMode 'staged') { $more = 'lint --staged --all lists them before the commit, lint --branch --all after it' }
         [void]$sb.Append('+' + ($n - $cap) + ' more ' + [string][char]0x2014 + ' ' + $more).Append([char]10)
     }
+    if ($n -gt 0) { [void]$sb.Append((Get-WlHow)).Append([char]10) }
     $codes = [string[]]@($cnt.Keys); [Array]::Sort($codes, [StringComparer]::Ordinal)
     $all = [string]::Join(' ', @($codes | ForEach-Object { $_ + '=' + $cnt[$_] })); if ($all.Length -eq 0) { $all = '-' }
     # by count, then by number: an insertion sort, stable as the bash twin's
@@ -820,7 +839,7 @@ function Invoke-WikiLint([string[]]$Arguments) {
     if (Test-WlEq $script:WlMode 'file') { Set-WlFileArg $file }
     $script:WlErr = New-Object System.Collections.Generic.List[string]; $script:WlRows = New-Object System.Collections.Generic.List[object]; $script:WlSafe = New-Object System.Collections.Generic.List[object]
     $script:WlTab = New-Object System.Collections.Generic.List[object]; $script:WlHits = New-WlMap; $script:WlHitList = New-Object System.Collections.Generic.List[object]
-    $script:WlBusy = $false; $script:WlSquash = $false; $script:WlFailed = $false; $script:WlBranch = ''
+    $script:WlBusy = $false; $script:WlLand = ''; $script:WlBlind = $false; $script:WlFailed = $false; $script:WlGone = New-WlMap; $script:WlBranch = ''
     $script:WlToday = [DateTime]::UtcNow.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
     $script:WlSump = ''
     if ($script:WikiSummariesRel.StartsWith($script:WikiRel + '/', $script:WikiOrd) -and ($script:WikiSummariesRel.Length -gt $script:WikiRel.Length + 1)) { $script:WlSump = Get-WlBytes ($script:WikiSummariesRel.Substring($script:WikiRel.Length + 1) + '/') }
@@ -842,6 +861,7 @@ function Invoke-WikiLint([string[]]$Arguments) {
             if (-not (Read-WlDiff)) {
                 if ($script:WlSummary) { Write-WikiOut ('lint --' + $script:WlMode + ': clean' + $script:WikiLf) }
                 if (-not (Test-WlEq $script:WlMode 'staged')) { foreach ($l in $script:WlErr) { Write-WikiErrRaw $l } }
+                if ($script:WlStrict -and $script:WlBlind) { return 1 }
                 return 0
             }
             try { Invoke-WlDiffPages } catch { Add-WlFailure 'page' $_ }
@@ -854,7 +874,7 @@ function Invoke-WikiLint([string[]]$Arguments) {
     }
     if ($why) { Write-WikiErrRaw (ConvertTo-WikiSafe $why); if ($script:WlStrict) { return 1 }; return 0 }
     if (-not (Test-WlEq $script:WlMode 'staged')) { foreach ($l in $script:WlErr) { Write-WikiErrRaw $l } }
-    if ($stop) { return 1 }
+    if ($stop -or ($script:WlStrict -and $script:WlBlind)) { return 1 }
     return 0
 }
 function Get-WlWhy($E) { $t = [string]$E.Exception.Message; if ($t.Length -gt 300) { $t = $t.Substring(0, 300) }; return $t }
