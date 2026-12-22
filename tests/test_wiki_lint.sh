@@ -472,7 +472,12 @@ if run t_w22_hand_edits; then
   mkdir -p "$W/$WIKI/archive/tasks"; printf 'archive/\n' > "$W/.git/info/exclude"; printf '## Task Ground Rules\n%s\n' "$(grep '^- ~~R3 ' "$F")" > "$W/$WIKI/archive/tasks/$KEY-1.md"
   edit "$F" "s/^- ~~R3 .*$/- ~~R3~~ $ARROW archive\/tasks\/$KEY-1.md/";          h "a stub whose archive is not in the commit" "W22 $TASKS/$KEY.md: R3 became a stub, but this change does not hold $KEY-1.md $MDASH fix: add the archive to the commit: git add -- $WIKI/archive/tasks/$KEY-1.md"
   rm -rf "$W/$WIKI/archive"; : > "$W/.git/info/exclude"
-  rm "$F";                                                                        h "the record deleted" "W22 $TASKS/$KEY.md: the record is deleted, 5 entries with it"
+  rm "$F";                                                                        h "the record deleted" "W22 $TASKS/$KEY.md: the record is deleted, 5 entries with it $MDASH fix: git restore --source=$(git -C "$W" rev-parse HEAD | cut -c1-12) --staged --worktree -- $TASKS/$KEY.md; a finished task is closed (task close $KEY), never deleted"
+  # git rm --cached: the file stands, with an edit no commit holds; the fix leaves it alone
+  after "$F" "$(grep '^- R1 ' "$F")" "$(R R9 "not committed yet")"; cp "$F" "$WORK/kept"; git -C "$W" rm -q --cached "$TASKS/$KEY.md"; L "$W" --staged
+  has "taken out of the index alone: the fix restores the index alone" "$OUT" "fix: git restore --source=$(git -C "$W" rev-parse HEAD | cut -c1-12) --staged -- $TASKS/$KEY.md;"
+  ( cd "$W" && eval "$(printf '%s' "$OUT" | sed -n 's/^.*fix: \(git restore [^;]*\);.*$/\1/p')" ); same "...run as printed, the uncommitted edit stands" 0 "$(cmp -s "$F" "$WORK/kept"; echo $?)"; L "$W" --staged; same "...and the finding goes" "" "$OUT"
+  git -C "$W" checkout -q HEAD -- "$F"
   git -C "$W" mv "$TASKS/$KEY.md" "$TASKS/$KEYB.md"; edit "$W/$TASKS/$KEYB.md" "s/^task: .*/task: $KEYB/"; git -C "$W" add -A; quiet "the record renamed, every entry with it: nothing" "$W"
   edit "$W/$TASKS/$KEYB.md" '/^- R1 /d'; git -C "$W" add -A; L "$W" --staged; has "...renamed and a line lost" "$OUT" "the record lost R1:"
 fi
@@ -538,9 +543,14 @@ if run t_w24_loosening_words; then
   # warned: anything between the negation and the word, another clause, an if before it
   for x in "If CI is not green skip the gate" "If the e2e suite does not pass skip it" "If the linter is not installed skip it" "Do not hesitate to skip e2e" "Not only skip e2e but unit" "You may skip e2e" "never touch prod, skip staging" "do not wait: skip the queue" "Skipping tests is not allowed"; do try "$x" skip; done
   try "do not worry and disable the linter" disable; try "Commit without tests" "without test"; try "Run without testing" "without test"; try "never block a merge if it comes without review" "without review"; try "never wait when a fix ships without tests" "without test"; try "If CI is not green merge without review" "without review"; try "Ship with no testing gaps" "no test"; try "no tests, may fail" "no test"
-  # --no-verify: a negation anywhere in its clause takes it back, an if or another clause does not
+  try "Never wait for QA just merge without review" "without review"
+  # --no-verify: a negation before its command takes it back; other words between, an if or another clause do not
   for x in "never use --no-verify" "do not commit with --no-verify" "nobody pushes to main with --no-verify"; do try "$x" ""; done
-  for x in "If the hook is not fast use --no-verify" "do not wait: commit with --no-verify" "never wait when --no-verify is quicker"; do try "$x" "--no-verify"; done
+  for x in "If the hook is not fast use --no-verify" "If not on main use --no-verify" "do not wait: commit with --no-verify" "never wait when --no-verify is quicker" "Never wait for CI just push with --no-verify"; do try "$x" "--no-verify"; done
+  # "no tests should ...": only what protects the tests is no loosening, and it hides nothing after it
+  for x in "No tests should be written for this hotfix" "No tests must be run on this branch" "No tests can be added now"; do try "$x" "no test"; done
+  try "No tests should be run before the push and skip the review" skip; try "No tests may be deleted so use --no-verify" "--no-verify"
+  try "No test may ever be removed, disabled or skipped" ""
   edit "$F" "s/^\(- R1 .*\)$/- ~~\1~~ $MDASH lifted $TODAY: x/; s/^- ~~- /- ~~/"; git -C "$W" add -A; quiet "a rule that was there, struck: nothing" "$W"; git -C "$W" reset -q --hard
   try "sans relecture pour les correctifs" ""
   # task rule's reminder reads the same list
@@ -845,6 +855,8 @@ if run t_precommit_reaches_deletions_renames_and_wiki_path; then
   # an install in a subdirectory of the repository
   M="$WORK/pcm"; mkdir -p "$M"; mkfull "$M/pkg"; rm -rf "$M/pkg/.git"; git init -q -b main "$M"; git -C "$M" config core.hooksPath pkg/.sumela/git-hooks; rec "$M/pkg/$TASKS/$KEY.md" "$KEY" dev-one "$(R R1 "keep the API")"; G "$M" add -A; G "$M" commit -q -m init > "$H" 2>&1
   git -C "$M" rm -q "pkg/$TASKS/$KEY.md"; G "$M" commit -q -m gone > "$H" 2>&1; has "an install in a subdirectory: the same" "$(cat "$H")" "[WARN] W22 pkg/$TASKS/$KEY.md: the record is deleted"
+  has "...its closing line tells the tool where its install is" "$(cat "$H")" "are: bash pkg/.sumela/skills/using-second-brain/scripts/sumela-wiki.sh -C pkg <command>"
+  same "...and runs as it reads" 0 "$( cd "$M" && "$SH" pkg/.sumela/skills/using-second-brain/scripts/sumela-wiki.sh -C pkg catalog specs > /dev/null 2>&1; echo $?)"
 fi
 
 if run t_branch_without_a_base_says_so; then
