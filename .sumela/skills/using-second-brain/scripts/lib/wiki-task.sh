@@ -197,7 +197,7 @@
 #       superseded here is refused (exit 3) unless --reinstate; one of a resolved question or a
 #       pruned note is reported (nothing written) and --reinstate asks it again (a text task
 #       compact moved to this checkout's archive/tasks/<key>-<n>.md counts as struck here). A rule with a
-#       loosening word (skip, disable, no test(s), without review, --no-verify; ASCII, any case)
+#       loosening word (skip, disable, no test(s), without review, without test(s), --no-verify; ASCII, any case)
 #       prints the W24 fresh-confirmation reminder [RQ-10]. A write on an ID that appears twice in
 #       the record exits 3 (task merge --repair).
 #       ADOPTION (R-4) [R1-19 review 2]: what is not in this copy but in force in a copy of the
@@ -2100,9 +2100,9 @@ _wt_budget_report() {  # <file>: W22 at write time
   size="$(strip_cr "$1" | wc -c | tr -d ' ')"
   rules="$(strip_cr "$1" | LC_ALL=C awk '/^## / { s = ($0 == "## Task Ground Rules"); next } s && /^- R[0-9]+ \302\267 / { n += length($0) + 1 } END { print n + 0 }')"
   if [ "$rules" -gt "$hard" ]; then
-    wiki_err "W22 warning: the rules in force are $rules B, over the $hard B the digest prints whole; consolidate now: lift two related rules and add one merged rule (task lift, task rule)"
+    wiki_err "W22 warning: the rules in force are $rules B, over the $hard B the digest prints whole; ask the user which related rules to merge, and only on their word lift those (task lift) and record the merged rule as the user words it (task rule)"
   elif [ "$rules" -ge "$info" ]; then
-    wiki_err "W22 info: the rules in force are $rules B (lint reports from $info B; the digest prints up to $hard B): consider consolidating (lift two, add one merged rule)"
+    wiki_err "W22 info: the rules in force are $rules B (lint reports from $info B; the digest prints up to $hard B): consider asking the user which related rules to merge"
   fi
   if [ "$size" -gt "$rec" ]; then
     wiki_err "W22 warning: the record is $size B, over its $rec B budget: run task compact --task $WT_KEY to move struck entries and older Sessions lines to the archive"
@@ -2113,7 +2113,7 @@ _wt_budget_report() {  # <file>: W22 at write time
 # lowercased text t (a blank before its first word) holds the word w at or after position <from>, at
 # a word start (0: nowhere). lib/wiki-lint.sh reads new rules with both.
 _WT_AWK_LOOSE='
-BEGIN { LOOSE_WORDS = "skip|disable|no test|without review|--no-verify" }
+BEGIN { LOOSE_WORDS = "skip|disable|no test|without review|without test|--no-verify" }
 function loose_find(t, w, from,   p, q) {
   p = from - 1
   while ((q = index(substr(t, p + 1), w)) > 0) { p += q; if (w ~ /^-/ || substr(t, p - 1, 1) !~ /[a-z0-9]/) return p }
