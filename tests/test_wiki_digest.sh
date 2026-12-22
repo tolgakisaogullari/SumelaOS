@@ -833,6 +833,7 @@ else
     timed "digest, scale, a task branch without one" "$WORK/wsf/wt-02" 2000
     timed "digest, scale, the base checkout" "$WSF_MAIN" 2000
     timed "digest --branch, scale (the checkout hook)" "$WORK/wsf/wt-01" 1000 --branch --if-record
+    timed "digest --branch, scale (the checkout hook, a branch without a record)" "$WORK/wsf/wt-02" 1000 --branch --if-record
     timed "digest --wip, scale" "$WSF_MAIN" 2000 --wip
     timed "digest --team, scale" "$WSF_MAIN" 2000 --team
     DG "$WORK/wsf/wt-01"; whole "the scale fixture's page" 8000
