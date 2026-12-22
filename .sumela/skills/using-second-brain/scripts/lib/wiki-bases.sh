@@ -184,6 +184,12 @@
 #                          (an earlier ref holds the same one) is left out; worktree copies always
 #                          print. For a caller that needs only, say, the highest ID over the
 #                          copies: identical copies of a large page are read and printed once.
+#   _wiki_frame_files <files, one per line>, _wiki_frame_blobs <"<ref><TAB><blob>" lines> [distinct]
+#                          the two readers wiki_copies_framed is built on, for a module that has its
+#                          own list of files or blobs (R1-20's team view): the same frames, bytes
+#                          and failure contract; the "<ref>" of a blob may be any label. In
+#                          PowerShell: Get-WikiCopyLines over the bytes of one Invoke-WikiGitRaw
+#                          cat-file --batch.
 # -----------------------------------------------------------------------------
 
 if [ -z "${WIKI_BASES_LIB:-}" ]; then

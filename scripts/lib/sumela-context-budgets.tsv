@@ -20,7 +20,8 @@
 # Kinds read by .sumela/skills/using-second-brain/scripts/sumela-wiki.{sh,ps1} (lib/wiki-common),
 # beside .sumela/context-budgets.local.tsv of the install it reads (same format, consumer-owned):
 #   wiki-output  <form>  the most bytes one subcommand prints: digest, digest-branch, digest-wip,
-#                        digest-team, catalog, search, entry-list (entry <page> --list) and
+#                        digest-team, digest-team-section (the digest's own), catalog, search,
+#                        entry-list (entry <page> --list) and
 #                        entry-id (entry <page> <ID>)
 #   wiki-page    <path>  a wiki page, by its path under the wiki directory (WIKI_PATH); max_line
 #                        is the longest line it should hold
@@ -51,6 +52,7 @@ wiki-output	digest	8000	-	-	no	the digest (STEP 2), sentinel included: every ses
 wiki-output	digest-branch	2900	-	-	no	digest --branch: your work (section 3), as the post-checkout hook prints it
 wiki-output	digest-wip	4000	-	-	yes	digest --wip
 wiki-output	digest-team	4000	-	-	yes	digest --team
+wiki-output	digest-team-section	400	-	-	no	digest section 6 (R1-20's --section; never exceeded)
 wiki-output	catalog	16000	-	-	yes	catalog <kind>: one line per document, newest first, then a cut marker
 wiki-output	search	4000	20	-	yes	search: at most 20 result lines
 wiki-output	entry-list	8000	-	-	yes	entry <page> --list: one line per entry, then a cut marker

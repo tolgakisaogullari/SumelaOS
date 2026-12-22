@@ -37,7 +37,8 @@ $script:WtmCpHead = New-Object Regex ('\A- [^ ]+ ' + [char]0x00B7 + ' ')
 $script:WtmCk = ' ' + [char]0x00B7 + ' checkpoint: '
 $script:WtmHdrRe = New-Object Regex '\A[0-9a-f]+ [0-9a-f]+\z'
 $script:WtmMaxBlob = 262144
-$script:WtmSectionCap = 400
+$script:WtmSectionCap = 400        # the budget wiki-output digest-team-section (Get-WikiTeamText reads it)
+$script:WtmOwnOut = $null          # a List: the reader's own open tasks (lib/wiki-team.sh: WTM_OWN_OUT)
 
 function Test-WtmKey([string]$K) { return ($script:WtmKeyRe.IsMatch($K) -and ($K.Length -le 40)) }
 function Test-WtmSlug([string]$N) { return ($script:WtmSlugRe.IsMatch($N) -and ($N.Length -le 52)) }
@@ -634,7 +635,9 @@ function Get-WtmLocalRows([string]$Me, [string[]]$Known, [string[]]$Worktrees) {
     $marks = New-Object System.Collections.Generic.List[string]
     $places = New-Object System.Collections.Generic.List[string]
     $wo = New-WtmMap
-    foreach ($dd in $dirs) { if (-not $wo.ContainsKey([string]$dd[1])) { $wo[[string]$dd[1]] = $wo.Count } }
+    $wol = New-Object System.Collections.Generic.List[string]
+    foreach ($dd in $dirs) { if (-not $wo.ContainsKey([string]$dd[1])) { $wo[[string]$dd[1]] = $wo.Count; $wol.Add([string]$dd[1]) } }
+    $script:WtmWtOrder = $wol.ToArray()
     if ($dirs.Count -gt 0) {
         # one pass, no function call per file (7,500 files in a large clone): the join with the
         # stat cache; misses are read for the key and hashed after it; the cache is written only
@@ -875,6 +878,7 @@ function Get-WtmView($Win, $Ovd, [string[]]$Rows, [string]$Me, [string]$Mode, [i
     foreach ($nm in $names) {
         $ix = $tg[$nm]; $w = $null; $own = $false
         foreach ($i in $ix) { if ($Me -and ($i.O -ceq $Me)) { $own = $true } }
+        $bq = $null; $ra = ''; $rx = [long]0
         if ($own -and $pg.ContainsKey($nm)) {
             $bt = -1; $bd = ''; $bx = [long]0; $bw = ''
             foreach ($q in $pg[$nm]) {
@@ -883,6 +887,10 @@ function Get-WtmView($Win, $Ovd, [string[]]$Rows, [string]$Me, [string]$Mode, [i
                 $i = $tk[$kk]
                 if ($q.R) { $x = [long]0; if ($rtm.ContainsKey($q.W)) { $x = $rtm[$q.W] } } else { $x = $q.X }
                 if (($script:WtmEpoch -gt 0) -and ($x -gt $script:WtmEpoch)) { $x = [long]$script:WtmEpoch }
+                if ((-not $q.R) -or $q.W.StartsWith('refs/heads/', $script:WikiOrd)) {
+                    $c = Compare-WtmCp $i.Rk $ra
+                    if (($ra.Length -eq 0) -or ($c -gt 0) -or (($c -eq 0) -and ($x -gt $rx))) { $ra = $i.Rk; $rx = $x }
+                }
                 $better = $false
                 if ($bt -lt 0) { $better = $true }
                 elseif ($q.T -ne $bt) { $better = ($q.T -lt $bt) }
@@ -892,7 +900,7 @@ function Get-WtmView($Win, $Ovd, [string[]]$Rows, [string]$Me, [string]$Mode, [i
                     elseif ($x -ne $bx) { $better = ($x -gt $bx) }
                     else { $better = ((Compare-WtmCp $q.W $bw) -lt 0) }
                 }
-                if ($better) { $w = $i; $bt = $q.T; $bd = $i.Rk; $bx = $x; $bw = $q.W }
+                if ($better) { $w = $i; $bt = $q.T; $bd = $i.Rk; $bx = $x; $bw = $q.W; $bq = $q }
             }
         }
         if ($null -eq $w) { foreach ($i in $ix) { if (($null -eq $w) -or (Test-WtmTBeats $i $w $own)) { $w = $i } } }
@@ -911,6 +919,13 @@ function Get-WtmView($Win, $Ovd, [string[]]$Rows, [string]$Me, [string]$Mode, [i
         if (($st -ceq 'done') -or ($st -ceq 'abandoned')) { continue }
         $mine = ($Me -and ($w.O -ceq $Me)); $r = Get-WtmRk $w.Un; $stl = $false
         if (-not $mine) { if (($r.Length -eq 0) -or ((Compare-WtmCp $r $c30) -lt 0)) { continue }; if ((Compare-WtmCp $r $c14) -lt 0) { $stl = $true } }
+        if ($mine -and ($null -ne $script:WtmOwnOut)) {
+            if ($null -eq $bq) { $ot = $w.Ti; $ok = '-'; $op = '-' } else { $ot = $bq.T; $op = $bq.W; if ($bq.R) { $ok = 'r' } else { $ok = 'w'; $op = $script:WtmWtOrder[[int]$bq.W] } }
+            if ($ra.Length -eq 0) { $ra = $w.Rk }
+            $cps = New-Object System.Collections.Generic.List[object]
+            if ($pg.ContainsKey($nm)) { foreach ($q in $pg[$nm]) { if ($q.R -or -not $tk.ContainsKey($nm + [char]28 + $q.B)) { continue }; $i = $tk[$nm + [char]28 + $q.B]; if ($i.Os -cne '-') { $cps.Add(@($script:WtmWtOrder[[int]$q.W], $i.Os, $i.Ob)) } } }
+            $script:WtmOwnOut.Add([pscustomobject]@{ Places = $cps; Key = $nm; Status = $st; Tier = $ot; Kind = $ok; Place = $op; Blob = $w.B; RDate = $ra; RSec = $rx; CpS = $w.Os; CpB = $w.Ob; CpN = $w.On; Title = $w.Tt })
+        }
         $d = '-'; if (Test-WtmKey $w.O) { $d = $w.O }
         $cbb = '-'; $cnn = '-'; if ($null -ne $cb) { if ($own) { $cbb = $cb.Ob; $cnn = $cb.On } else { $cbb = $cb.Cb; $cnn = $cb.Cn } }
         $v = [pscustomobject]@{ D = $d; N = $nm; R = $r; S = $st; Stl = $stl; T = $w.Tt; Cb = $cbb; Cn = $cnn }
@@ -1065,6 +1080,7 @@ function Get-WikiTeamText([string]$Mode, [bool]$All, [string[]]$ForEachRef, [str
     if ($CommonDir) { $script:WtmCommon = $CommonDir }
     if ($GitPath) { $script:WtmGitPath = $GitPath }
     [void](Get-WikiBudget 'wiki-output' 'digest-team')
+    $script:WtmSectionCap = [int](Get-WikiBudget 'wiki-output' 'digest-team-section')
     [void](Get-WikiRT)
     $script:WtmEpoch = Get-WikiUnixNow
     $script:WtNow = Get-WtmIso $script:WtmEpoch

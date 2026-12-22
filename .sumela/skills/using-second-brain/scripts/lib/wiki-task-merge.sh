@@ -1738,9 +1738,16 @@ _wtm_scan() {
       LC_ALL=C grep -v '^need' "$RT/v.items" > "$RT/v.items2"; mv -f -- "$RT/v.items2" "$RT/v.items"
     fi
   fi
-  # what this checkout's copy holds already: each key's record and archives, as they are here
+  _wtm_judge "$RT/v.items" "$RT/v.find"
+}
+
+# _wtm_judge <findings> <out>: the findings ("item ..." rows) with the last field, repaired 1|0, that
+# this checkout's copies give them now: each key's record and archives, as they are here. No git
+# (R1-21's digest judges the losses it remembers with it)
+_wtm_judge() {
+  local k
   : > "$RT/v.cur"
-  LC_ALL=C awk -F '\t' '$1 == "item" && !s[$3]++ { print $3 }' "$RT/v.items" > "$RT/v.keys"
+  LC_ALL=C awk -F '\t' '$1 == "item" && !s[$3]++ { print $3 }' "$1" > "$RT/v.keys"
   while IFS= read -r k; do
     [ -n "$k" ] || continue
     printf '\001K %s\n' "$k" >> "$RT/v.cur"
@@ -1749,7 +1756,7 @@ _wtm_scan() {
     printf '\001R\n' >> "$RT/v.cur"
     if wiki_regular_file "$WIKI_DIR/_tasks/$k.md"; then strip_cr "$WIKI_DIR/_tasks/$k.md" >> "$RT/v.cur"; fi
   done < "$RT/v.keys"
-  WTM_CUR="$RT/v.cur" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB$_WTM_AWK_REPAIRED" < "$RT/v.items" > "$RT/v.find" ||
+  WTM_CUR="$RT/v.cur" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB$_WTM_AWK_REPAIRED" < "$1" > "$2" ||
     internal_error "comparing the findings with this checkout's records failed"
 }
 

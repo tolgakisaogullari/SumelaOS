@@ -389,6 +389,7 @@ WT_BOOT="" WT_BREAK_EMPTY=0 WT_FILE_TOP="" WT_SCOPE_KEY="" WT_CP_REFS="" WT_AD="
 WT_VIEW_COPIES="" WT_VIEW_FILE="" WT_VIEW_LOCAL=false WT_PARENTS="" WT_OTHER_ROWS="" WT_CARRIED=""
 WT_VIEW_PICK="" WT_VIEW_TARGET="" WT_VIEW_TIER=0 WT_VIEW_LABEL="" WT_VIEW_DIFFN=0 WT_VIEW_DIFFERS=0 WT_PICKED="" WT_STAT=""
 WT_SRC="" WT_SRCT4="" WT_SRCPICK="" WT_SRCDIFF="" WT_DIFFON="" WT_DIFFAT=""
+WT_SCAN_FEW=false WT_HOW="" WT_HOW_N="" WT_HOW_L1B="" WT_HOW_L2="" WT_RES_ROWS=""
 AD_X="" AD_XI="" AD_AW="" AD_AI="" AD_AL="" AD_SW="" AD_SI="" AD_SL="" AD_SO="" AD_SY=""
 WT_MARK="$(printf '\001')"     # marks an argument given after "--": text, never an option
 
@@ -1031,6 +1032,8 @@ _wt_no_links_here() {
 
 # _wt_scan_here: sets WT_ROWS, the fields of every record file in this checkout's _tasks/, the
 # label being "<tracked|untracked>:<file>" (from one git ls-files), and the key the file's name.
+# WT_SCAN_FEW=true (R1-21's digest): only the records a rule of _wt_resolve_pick can pick, the files
+# that hold the current branch's block heading or the reader's key (one grep), are parsed.
 _wt_scan_here() {
   local dir="$WIKI_DIR/_tasks" f n rows
   wiki_rt; _wt_clock
@@ -1045,6 +1048,18 @@ _wt_scan_here() {
       _wt_key_ok "$n" || continue
       printf '%s\t%s\n' "$n" "$f"
     done > "$RT/here.files"
+    if [ "$WT_SCAN_FEW" = true ] && [ -s "$RT/here.files" ]; then
+      set --
+      [ -n "${WT_CUR:-}" ] && set -- "$@" -e "### $WT_CUR"
+      [ -n "$WT_ME" ] && set -- "$@" -e "$WT_ME"
+      : > "$RT/here.hold"
+      if [ $# -gt 0 ]; then
+        LC_ALL=C cut -f2- "$RT/here.files" | LC_ALL=C tr '\n' '\000' | xargs -0 grep -l -F "$@" -- > "$RT/here.hold" 2> "$RT/here.err"
+        [ ! -s "$RT/here.err" ] || internal_error "reading the task records failed"
+      fi
+      LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { h[$0] = 1; next } ($2 in h)' "$RT/here.hold" "$RT/here.files" > "$RT/here.few" && mv -f -- "$RT/here.few" "$RT/here.files" ||
+        internal_error "reading the task records failed"
+    fi
     WIKI_P="$WIKI_TOP_REL/_tasks/" LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { t[$0] = 1; next }
       { print ((ENVIRON["WIKI_P"] $1 ".md") in t ? "tracked:" : "untracked:") $0 }' "$RT/here.tracked" "$RT/here.files" > "$RT/here.list" ||
       internal_error "reading the task records failed"
@@ -1522,12 +1537,15 @@ EOF
   WT_OTHER_ROWS="$(WIKI_ME="$WT_ME" LC_ALL=C awk -F '\t' '($3 == "active" || $3 == "paused") && $4 == ENVIRON["WIKI_ME"] && $8 == 0' < "$RT/op.fields")"
 }
 
-# _wt_resolve <write: yes|no>: sets WT_KEY and WT_FILE (this checkout's file) and WT_ATTACH
-# (true when a write must add this branch's block). Exit 3 with the candidates when it is not
-# exactly one record.
-_wt_resolve() {
-  local rows pick how n where cands l1b l2 dn dk ds
-  WT_ATTACH=false
+# _wt_resolve_pick: WHICH RECORD's rules (header) without a message or an exit (_wt_resolve prints
+# them; R1-21's digest shows the outcome in its own words). Sets WT_HOW, the rule that picked (1,
+# 1b, 2 or 3: then WT_KEY, WT_FILE and WT_ATTACH too, and 0 is returned), or why none did (1):
+# many1, many2, many3 (WT_HOW_N records), many1b (WT_HOW_L1B, their keys), both (WT_HOW_L1B and
+# WT_HOW_L2) or none (WT_HOW_N "<closed records with this branch's block><TAB><them><TAB><the last
+# one's key><TAB><its status>"); and WT_RES_ROWS, the records looked at.
+_wt_resolve_pick() {
+  local rows pick how n l1b="" l2=""
+  WT_ATTACH=false WT_HOW="" WT_HOW_N="" WT_HOW_L1B="" WT_HOW_L2=""
   _wt_branch_state
   _wt_me
   WT_CUR="$WT_BRANCH" _wt_scan_here
@@ -1569,12 +1587,23 @@ _wt_resolve() {
       fi
       if [ -n "$l2" ]; then how=both; else n="${n%%"$WIKI_TAB"*}"; fi ;;
   esac
+  WT_HOW="$how" WT_HOW_N="$n" WT_HOW_L1B="$l1b" WT_HOW_L2="$l2" WT_RES_ROWS="$rows"
   case "$how" in
     1|1b|2|3)
       WT_KEY="$n"; WT_FILE="$WIKI_DIR/_tasks/$n.md"
       case "$how" in 1b|2) WT_ATTACH=true ;; esac
       return 0 ;;
   esac
+  return 1
+}
+
+# _wt_resolve <write: yes|no>: sets WT_KEY and WT_FILE (this checkout's file) and WT_ATTACH
+# (true when a write must add this branch's block). Exit 3 with the candidates when it is not
+# exactly one record.
+_wt_resolve() {
+  local how n where cands l1b l2 dn dk ds
+  _wt_resolve_pick && return 0
+  how="$WT_HOW" n="$WT_HOW_N" l1b="$WT_HOW_L1B" l2="$WT_HOW_L2"
   if [ -n "$WT_BRANCH" ]; then where="branch $(wiki_safe "$WT_BRANCH")"; else where="a detached HEAD"; fi
   cands="Candidates (key $_WT_DOT status $_WT_DOT branch $_WT_DOT updated):"
   case "$how" in
@@ -1595,7 +1624,7 @@ _wt_resolve() {
         wiki_err "task: no record for $where in this checkout. Pass --task <key> (task list --mine shows yours; task attach --task <key> brings one here), or create one with task new. $cands"
       fi ;;
   esac
-  _wt_candidates "$rows"
+  _wt_candidates "$WT_RES_ROWS"
   WIKI_EXITING=true; exit 3
 }
 

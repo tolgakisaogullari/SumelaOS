@@ -812,7 +812,8 @@ function Get-WtMe {
     return [string]$r.Out
 }
 
-function Get-WtHereRows([string]$Cur) {
+$script:WtScanFew = $false       # the digest (R1-21): _wt_scan_here's WT_SCAN_FEW
+function Get-WtHereRows([string]$Cur, [string]$Me) {
     # _wt_scan_here: one row per record file in this checkout's _tasks/ (Label: tracked|untracked:<key>)
     $rows = New-Object System.Collections.Generic.List[object]
     $dir = [IO.Path]::Combine($script:WikiDir, '_tasks')
@@ -828,7 +829,12 @@ function Get-WtHereRows([string]$Cur) {
         if (-not $fi.Name.EndsWith('.md', $script:WikiOrd)) { continue }
         $n = $fi.Name.Substring(0, $fi.Name.Length - 3)
         if (-not (Test-WtKey $n)) { continue }
-        $x = Get-WtFields (Read-WtLines $fi.FullName) $Cur
+        $data = [IO.File]::ReadAllBytes($fi.FullName)
+        if ($script:WtScanFew) {
+            $txt = $script:WikiUtf8.GetString($data)
+            if (-not (($Cur -and ($txt.IndexOf('### ' + $Cur, [StringComparison]::Ordinal) -ge 0)) -or ($Me -and ($txt.IndexOf($Me, [StringComparison]::Ordinal) -ge 0)))) { continue }
+        }
+        $x = Get-WtFields (ConvertTo-WtLines $data) $Cur
         $t = $tracked.Contains($script:WikiTopRel + '/_tasks/' + $n + '.md')
         $x | Add-Member -NotePropertyName Name -NotePropertyValue $n
         $x | Add-Member -NotePropertyName Tracked -NotePropertyValue $t
@@ -964,11 +970,14 @@ function Join-WtSorted($List) {
     return [string]::Join(', ', [string[]]$a)
 }
 
-function Resolve-WtRecord {
-    # _wt_resolve no: sets $script:WtKey and $script:WtFile, or exits 3 with the candidates
+function Find-WtRecord {
+    # _wt_resolve_pick: sets $script:WtHow (the rule that picked: '1', '1b', '2' or '3', then
+    # $script:WtKey and $script:WtFile too and $true is returned; else why none did), WtHowN,
+    # WtHowL1b, WtHowL2, WtHowDead (the closed records with this branch's block: Text, Key, Status)
+    # and WtResRows, the records looked at. No message, no exit.
     Initialize-WtBranch
     $me = Get-WtMe
-    $rows = Get-WtHereRows $script:WtBranch
+    $rows = Get-WtHereRows $script:WtBranch $me
     $par = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     if ($script:WtTaskBr -and -not ($script:WikiHeadBaseHow -ceq 'unborn')) { $par = Get-WtStackParents $rows $me }
     $r1 = @(); $r1b = @(); $r2 = @(); $r3 = @(); $dead = @(); $dk = ''; $ds = ''
@@ -982,7 +991,7 @@ function Resolve-WtRecord {
         if ((-not $script:WtTaskBr) -and (-not $x.Tracked) -and $live -and $mine) { $r3 += $x.Name }
     }
     $pick = $null; $how = 'none'; $n = ''; $l1b = Join-WtSorted $r1b; $l2 = Join-WtSorted $r2
-    if ($r1.Count -eq 1) { $pick = $r1[0] }
+    if ($r1.Count -eq 1) { $pick = $r1[0]; $how = '1' }
     elseif ($r1.Count -gt 1) { $how = 'many1'; $n = [string]$r1.Count }
     elseif ($script:WtTaskBr -and ($r1b.Count -ge 1)) {
         # rule 1b yields to a record made before any branch existed, here or in another worktree
@@ -995,16 +1004,24 @@ function Resolve-WtRecord {
             $rows = @($rows) + @($other)
         }
         if ($l2) { $how = 'both' }
-        elseif ($r1b.Count -eq 1) { $pick = $r1b[0] }
+        elseif ($r1b.Count -eq 1) { $pick = $r1b[0]; $how = '1b' }
         else { $how = 'many1b'; $n = $l1b }
     }
-    elseif ($script:WtTaskBr) { if ($r2.Count -eq 1) { $pick = $r2[0] } elseif ($r2.Count -gt 1) { $how = 'many2'; $n = [string]$r2.Count } }
-    else { if ($r3.Count -eq 1) { $pick = $r3[0] } elseif ($r3.Count -gt 1) { $how = 'many3'; $n = [string]$r3.Count } }
-    if ($null -ne $pick) {
-        $script:WtKey = $pick
-        $script:WtFile = [IO.Path]::Combine([IO.Path]::Combine($script:WikiDir, '_tasks'), $pick + '.md')
-        return
-    }
+    elseif ($script:WtTaskBr) { if ($r2.Count -eq 1) { $pick = $r2[0]; $how = '2' } elseif ($r2.Count -gt 1) { $how = 'many2'; $n = [string]$r2.Count } }
+    else { if ($r3.Count -eq 1) { $pick = $r3[0]; $how = '3' } elseif ($r3.Count -gt 1) { $how = 'many3'; $n = [string]$r3.Count } }
+    $script:WtHow = $how; $script:WtHowN = $n; $script:WtHowL1b = $l1b; $script:WtHowL2 = $l2; $script:WtResRows = $rows; $script:WtResMe = $me
+    $script:WtHowDead = [pscustomobject]@{ Count = $dead.Count; Text = (Join-WtSorted $dead); Key = $dk; Status = $ds }
+    if ($null -eq $pick) { return $false }
+    $script:WtKey = $pick
+    $script:WtFile = [IO.Path]::Combine([IO.Path]::Combine($script:WikiDir, '_tasks'), $pick + '.md')
+    return $true
+}
+
+function Resolve-WtRecord {
+    # _wt_resolve no: sets $script:WtKey and $script:WtFile, or exits 3 with the candidates
+    if (Find-WtRecord) { return }
+    $how = $script:WtHow; $n = $script:WtHowN; $l1b = $script:WtHowL1b; $l2 = $script:WtHowL2; $rows = $script:WtResRows; $me = $script:WtResMe
+    $dead = $script:WtHowDead; $dk = $dead.Key; $ds = $dead.Status
     if ($script:WtBranch) { $where = 'branch ' + (ConvertTo-WikiSafe $script:WtBranch) } else { $where = 'a detached HEAD' }
     $cands = 'Candidates (key ' + $script:WtDot + ' status ' + $script:WtDot + ' branch ' + $script:WtDot + ' updated):'
     if ($how -ceq 'many1') { Write-WikiErr ('task: which record? ' + $n + ' active or paused records have a Continue Point block for ' + $where + '. Pass --task <key>. ' + $cands) }
@@ -1012,7 +1029,7 @@ function Resolve-WtRecord {
     elseif ($how -ceq 'many1b') { Write-WikiErr ('task: which record? ' + $where + ' is stacked on a branch that records of yours continue: ' + (ConvertTo-WikiSafe $n) + '. Pass --task <key>. ' + $cands) }
     elseif (($how -ceq 'many2') -or ($how -ceq 'many3')) { Write-WikiErr ('task: which record? ' + $n + ' untracked active or paused records of yours are in this checkout. Pass --task <key>. ' + $cands) }
     elseif ($dead.Count -eq 1) { Write-WikiErr ('task: no active or paused record for ' + $where + ' in this checkout: ' + $dk + ' has this branch''s Continue Point block but is ' + $ds + '. Pass --task ' + $dk + ' to read it (a write with --task ' + $dk + ' reopens it). ' + $cands) }
-    elseif ($dead.Count -gt 1) { Write-WikiErr ('task: no active or paused record for ' + $where + ' in this checkout: the records with this branch''s Continue Point block are closed (' + (Join-WtSorted $dead) + '). Pass --task <key> to read one (a write with --task <key> reopens it). ' + $cands) }
+    elseif ($dead.Count -gt 1) { Write-WikiErr ('task: no active or paused record for ' + $where + ' in this checkout: the records with this branch''s Continue Point block are closed (' + $dead.Text + '). Pass --task <key> to read one (a write with --task <key> reopens it). ' + $cands) }
     elseif (-not $me) { Write-WikiErr ('task: no record for ' + $where + ' in this checkout, and sumela.devKey is not set, so no record counts as yours. Pass --task <key> (task list shows the keys), or set your key: choose a key with the user (team key --detect proposes two), then run team key --write <key>; if focus files or task records of that key exist already, it asks you to confirm with the user that they are theirs (team key --write <key> --confirm). ' + $cands) }
     else { Write-WikiErr ('task: no record for ' + $where + ' in this checkout. Pass --task <key> (task list --mine shows yours; task attach --task <key> brings one here), or create one with task new. ' + $cands) }
     Write-WtCandidates $rows $me

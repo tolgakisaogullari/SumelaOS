@@ -267,7 +267,7 @@ if [ "$n_rows" -gt 0 ] && [ -z "$row_bad" ]; then ok "every wiki row of the tabl
 else bad "wiki rows read back ($n_rows rows):$row_bad"; fi
 # The rows the plan names, with the plan's numbers (a KB is 1,000 B).
 for want in "wiki-output digest 8000 no" "wiki-output digest-branch 2900 no" "wiki-output digest-wip 4000 yes" \
-            "wiki-output digest-team 4000 yes" "wiki-output catalog 16000 yes" "wiki-output search 4000 yes" \
+            "wiki-output digest-team 4000 yes" "wiki-output digest-team-section 400 no" "wiki-output catalog 16000 yes" "wiki-output search 4000 yes" \
             "wiki-output entry-list 8000 yes" "wiki-output entry-id 16000 yes" "wiki-page active-project-context.md 3000 no" \
             "wiki-page _INDEX.md 8000 yes" "wiki-record task 12000 yes" "wiki-record rules-in-force 2000 no" \
             "wiki-record rules-in-force-info 1500 yes" "wiki-record focus 600 yes"; do
@@ -295,8 +295,8 @@ same "…one line: sumela-wiki: <sub> failed to run (<reason>)" "sumela-wiki: te
 # ---------------------------------------------------------------------------------------------
 echo "== t_non_overridable_rows_refuse_override"
 got="$(LC_ALL=C awk -F '\t' '{ sub(/\r$/, "") } !/^#/ && $1 ~ /^wiki-/ && $6 == "no" { printf "%s:%s ", $1, $2 }' "$TSV")"
-same "the rows that cannot be overridden: the digest, its section 3, current state, the rules in force" \
-  "wiki-output:digest wiki-output:digest-branch wiki-page:active-project-context.md wiki-record:rules-in-force " "$got"
+same "the rows that cannot be overridden: the digest, its sections 3 and 6, current state, the rules in force" \
+  "wiki-output:digest wiki-output:digest-branch wiki-output:digest-team-section wiki-page:active-project-context.md wiki-record:rules-in-force " "$got"
 printf 'wiki-output\tdigest\t9000\t-\t-\tyes\tmore room\nwiki-page\tactive-project-context.md\t5000\t-\t-\tno\tbigger page\nwiki-record\trules-in-force\t2000\t-\t-\tno\tsame value\nwiki-output\tcatalog\t12000\t-\t-\tyes\tallowed\n' > "$B/.sumela/context-budgets.local.tsv"
 same "the digest keeps 8,000 B" 8000 "$(lib "$B" pb wiki-output digest 2>"$WORK/n.err")"
 NOTICE1="sumela-wiki: notice: .sumela/context-budgets.local.tsv line 1 changes the budget wiki-output digest, which cannot be overridden; 8000 B stands"

@@ -231,6 +231,20 @@
 # base.*, ref.*, frame.*, ov.*, log.*, attr.tsv, merged, myp, refp, refown, oversize* and
 # pending.* in it are this module's. Timing (tests/test_wiki_team.ps1 on R1-21's wsf_build): the
 # PowerShell twin's first call in a process 0.6-0.9 s, a second 0.4 s; bash about 0.75 s a run.
+#   WTM_OWN_OUT (R1-21's digest, section 3): when set, a file the view also writes the reader's own
+#   open tasks to, one row each, in no order, as the view bound them:
+#     <task key> <status> <tier of the copy that binds: 0-4> <w | r> <its place: the worktree's
+#     place among those that hold a _tasks/ or _team/<key>/ directory ($RT/loc.wt's order, ten
+#     digits) | the full refname> <blob> <rank-date> <seconds> <the bound copy's newest Continue Point
+#     stamp | -> <its branch | -> <its next step | -> <title>
+#   tab-separated, the text fields as the parse gives them (san() them before printing). <rank-date>
+#   and <seconds> say when the task was last updated here: the newest rank-date over its copies in
+#   the worktrees and on the local branches (the bound copy's when it has none there), and that
+#   copy's file mtime or tip commit time. After it, per worktree copy that has a Continue Point
+#   line: "@ <task key> <the worktree's place> <that copy's newest Continue Point stamp> <its
+#   branch>" (the worktree that has that branch checked out is where the task goes on). PowerShell:
+#   $script:WtmOwnOut, a List the view adds an object per task to (the "@" rows are its Places; the
+#   place of a worktree is its path there).
 #
 # EARLY VISIBILITY [RT-05]. wiki_team_push_offer <worktree> <branch> <key>: task attach
 # (lib/wiki-task.sh's _wt_cmd_attach) sources this file after its own output and calls it; this
@@ -264,9 +278,9 @@ fi
 
 WTM_ME="" WTM_ME_RAW="" WTM_CLAIMED="" WTM_PROV="" WTM_CFG_DONE=false WTM_TEAMREMOTES="" WTM_PULLREFS=false
 WTM_EPOCH="" WTM_C14="" WTM_C30="" WTM_FETCH="" WTM_HDR="" WTM_SHDR="" WTM_CAP=8 WTM_WROTE=false
-WTM_COMMON="${WTM_COMMON:-}" WTM_GITPATH="${WTM_GITPATH:-}" WTM_IN_REFS="${WTM_IN_REFS:-}" WTM_IN_WORKTREES="${WTM_IN_WORKTREES:-}"
+WTM_COMMON="${WTM_COMMON:-}" WTM_GITPATH="${WTM_GITPATH:-}" WTM_IN_REFS="${WTM_IN_REFS:-}" WTM_IN_WORKTREES="${WTM_IN_WORKTREES:-}" WTM_OWN_OUT="${WTM_OWN_OUT:-}"
 WTM_PFILE="" WTM_P_KEY="" WTM_P_UPD="" WTM_P_L1="" WTM_P_L2="" WTM_FEEDS="" WTM_SLUG="" WTM_STATFL=""
-WTM_SECTION_CAP=400     # digest section 6's cap: R1-21's DIGEST_SECTIONS "team:400:cut" (the plan's table)
+WTM_SECTION_CAP=400     # digest section 6's cap: the budget wiki-output digest-team-section (wiki_team_text reads it)
 WTM_MAXBLOB=262144      # a record or focus file larger than this is left out of the view
 WTM_CACHE_FORMAT=4
 _wtm_usage="team takes: key --detect | key --write <key> [--confirm] | focus \"<text>\" [\"<second line>\"] | focus --flush | focus --clear | show [--all] [--mine | --section]; lib/wiki-team.sh documents them"
@@ -1582,7 +1596,7 @@ function addev(d, r) { if (!(d in DV)) { DV[d] = 1; DEVS[++ND] = d; ACT[d] = r }
 function dlab(d) { return d == "-" ? "(no valid owner_key)" : d }
 function keyok(k) { return k ~ /^[a-z0-9][a-z0-9-]*$/ && length(k) <= 40 }
 BEGIN { FS = "\t"; ME = ENVIRON["WTM_ME"]; NOW = ENVIRON["WTM_NOW"]; C14 = ENVIRON["WTM_C14"]; C30 = ENVIRON["WTM_C30"]
-  NOWE = ENVIRON["WTM_NOWE"] + 0; MODE = ENVIRON["WTM_MODE"]; HDR = ENVIRON["WTM_HDR"]; SHDR = ENVIRON["WTM_SHDR"]; TOP = ENVIRON["WTM_TOPREL"] "/"; SCAP = ENVIRON["WTM_SCAP"] + 0
+  NOWE = ENVIRON["WTM_NOWE"] + 0; MODE = ENVIRON["WTM_MODE"]; HDR = ENVIRON["WTM_HDR"]; SHDR = ENVIRON["WTM_SHDR"]; TOP = ENVIRON["WTM_TOPREL"] "/"; SCAP = ENVIRON["WTM_SCAP"] + 0; OWNF = ENVIRON["WTM_OWNF"]
   DOT = "\302\267"; MD = "\342\200\224" }
 FILENAME == ARGV[1] { if ($3 == "p") { PR[++NPR] = $1 }; RTM[$1] = $4 + 0; next }
 FILENAME == ARGV[2] { if ($0 != "" && index($0, TOP) != 1) MY[$0] = 1; next }
@@ -1601,10 +1615,12 @@ END {
   # tasks
   for (j = 1; j <= NN; j++) { nm = NAMES[j]; k = split(substr(TI[nm], 2), ix, " "); w = 0; own = 0
     for (q = 1; q <= k; q++) if (ME != "" && TO[ix[q]] == ME) own = 1
+    bp = 0; ra = ""; rx = 0
     if (own) { np = split(substr(PI[nm], 2), pq, " "); bt = ""
       for (q = 1; q <= np; q++) { p = pq[q]; if (!((nm, PLB[p]) in TK)) continue; i = TK[nm, PLB[p]]
         x = (PLX[p] == "r") ? xcap(RTM[PLW[p]]) : xcap(PLX[p])
-        if (bt == "" || pbet(PLT[p], TRK[i], x, PLW[p], bt, bd, bx, bw)) { w = i; bt = PLT[p]; bd = TRK[i]; bx = x; bw = PLW[p] } } }
+        if ((PLX[p] != "r" || index(PLW[p], "refs/heads/") == 1) && (ra == "" || TRK[i] > ra || (TRK[i] == ra && x > rx))) { ra = TRK[i]; rx = x }
+        if (bt == "" || pbet(PLT[p], TRK[i], x, PLW[p], bt, bd, bx, bw)) { w = i; bt = PLT[p]; bd = TRK[i]; bx = x; bw = PLW[p]; bp = p } } }
     if (!w) for (q = 1; q <= k; q++) { i = ix[q]; if (!w || tbeats(i, w, own)) w = i }
     cb = 0
     if (own) { if (TOS[w] != "-") cb = w }
@@ -1612,6 +1628,8 @@ END {
     st = TST[w]; if (st == "done" || st == "abandoned") continue
     mine = (ME != "" && TO[w] == ME); r = rk(TUN[w]); stl = 0
     if (!mine) { if (r == "" || r < C30) continue; if (r < C14) stl = 1 }
+    if (mine && OWNF != "") print nm "\t" st "\t" (bp ? PLT[bp] : TTI[w]) "\t" (!bp ? "-" : (PLX[bp] == "r") ? "r" : "w") "\t" (bp ? PLW[bp] : "-") "\t" TB[w] "\t" (ra == "" ? TRK[w] : ra) "\t" rx + 0 "\t" TOS[w] "\t" TOB[w] "\t" TON[w] "\t" TT[w] > OWNF
+    if (mine && OWNF != "") for (q = 1; q <= np; q++) { p = pq[q]; if (PLX[p] == "r" || !((nm, PLB[p]) in TK)) continue; i = TK[nm, PLB[p]]; if (TOS[i] != "-") print "@\t" nm "\t" PLW[p] "\t" TOS[i] "\t" TOB[i] > OWNF }
     d = keyok(TO[w]) ? TO[w] : "-"
     v = ++NV; VD[v] = d; VN[v] = nm; VR[v] = r; VS[v] = st; VST[v] = stl; VT[v] = TT[w]
     VCB[v] = !cb ? "-" : own ? TOB[cb] : TCB[cb]; VCN[v] = !cb ? "-" : own ? TON[cb] : TCN[cb]
@@ -1682,7 +1700,7 @@ function section(   i, d, k, q, v, ts, na, np, nx, ns, line, ns_, ov, tot, drop,
 # _wtm_view <rows file> <mode>: the view of the rows ($RT/refs.win, $RT/myp, $RT/refp and $RT/refown beside them)
 _wtm_view() {
   WTM_ME="$WTM_ME" WTM_NOW="$WT_NOW" WTM_NOWE="$WTM_EPOCH" WTM_C14="$WTM_C14" WTM_C30="$WTM_C30" WTM_MODE="$2" WTM_HDR="$WTM_HDR" WTM_SHDR="$WTM_SHDR" \
-    WTM_TOPREL="$WIKI_TOP_REL" WTM_SCAP="$WTM_SECTION_CAP" \
+    WTM_TOPREL="$WIKI_TOP_REL" WTM_SCAP="$WTM_SECTION_CAP" WTM_OWNF="$WTM_OWN_OUT" \
     LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WTM_AWK_VIEW" "$RT/refs.win" "$RT/myp" "$RT/refp" "$RT/refown" "$1"
 }
 
@@ -1754,6 +1772,7 @@ wiki_team_text() {
   [ "${2:-}" = all ] && WTM_CAP=20
   _wtm_need_wiki show
   wiki_budgets_load; wiki_rt; _wtm_clock
+  wiki_budget WTM_SECTION_CAP wiki-output digest-team-section
   _wtm_cfg
   if [ "$mode" = mine ] && [ -z "$WTM_ME" ]; then
     refuse "team show --mine: sumela.devKey is not set (or not a key), so nothing counts as yours: team key --detect, then team key --write <key>"

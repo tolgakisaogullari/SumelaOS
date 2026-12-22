@@ -461,21 +461,22 @@ try {
 
     # ------------------------------------------------------------------------------------------
     Write-Host '== t_non_overridable_rows_refuse_override'
-    Write-Text (Join-Path $B '.sumela/context-budgets.local.tsv') ("wiki-output`tdigest`t9000`t-`t-`tyes`tmore" + $LF + "wiki-page`tactive-project-context.md`t5000`t-`t-`tno`tbigger" + $LF)
+    Write-Text (Join-Path $B '.sumela/context-budgets.local.tsv') ("wiki-output`tdigest`t9000`t-`t-`tyes`tmore" + $LF + "wiki-page`tactive-project-context.md`t5000`t-`t-`tno`tbigger" + $LF + "wiki-output`tdigest-team-section`t900`t-`t-`tyes`twider" + $LF)
     $p = Invoke-PsScript $psRead $B
     Has 'the digest keeps 8000' $p.Out ('wiki-output digest 8000/-/-' + $LF)
+    Has 'its team section keeps 400' $p.Out ('wiki-output digest-team-section 400/-/-' + $LF)
     Has 'current state keeps 3000' $p.Out ('wiki-page active-project-context.md 3000/-/-' + $LF)
     $n1 = 'sumela-wiki: notice: .sumela/context-budgets.local.tsv line 1 changes the budget wiki-output digest, which cannot be overridden; 8000 B stands'
     Has '...with a notice' $p.Err $n1
     $sd = Get-SumelaStateDir -Root $B
     $notices = Join-Path $sd 'wiki-notices'
     $count = @([IO.File]::ReadAllLines($notices) | Where-Object { $_.StartsWith('budget-override-refused', [StringComparison]::Ordinal) }).Count
-    Same '...recorded in the state directory, once each' 2 $count
+    Same '...recorded in the state directory, once each' 3 $count
     if ($bash) {
         $s = Invoke-ShScript $shRead $B
         Same '...bash prints the same notices' $s.Err $p.Err
         $count = @([IO.File]::ReadAllLines($notices) | Where-Object { $_.StartsWith('budget-override-refused', [StringComparison]::Ordinal) }).Count
-        Same '...and the twins share the record: still once each' 2 $count
+        Same '...and the twins share the record: still once each' 3 $count
     } else { Skip '...bash prints the same notices (no bash)' }
 
     # ------------------------------------------------------------------------------------------
