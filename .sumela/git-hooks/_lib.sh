@@ -26,10 +26,10 @@
 # past decision from memory).
 #
 # Opt out / tune per developer. This list names every SUMELA_* variable a hook in this
-# directory reads, including the two `pre-commit:` lines (that hook reads them itself; it
-# does not source this file). The one central table, with defaults and the setup,
-# plugin and tool variables too, is the Configuration section of
-# .sumela/git-hooks/README.md. In the SumelaOS source repository (its tests/ directory
+# directory reads, including the three `pre-commit:` lines (that hook, or
+# scripts/validate-structure.sh for it, reads them; it does not source this file). The one
+# central table, with defaults and the setup, plugin and tool variables too, is the
+# Configuration section of .sumela/git-hooks/README.md. In the SumelaOS source repository (its tests/ directory
 # is not installed into projects), tests/test_env_tables.sh fails when a variable the
 # code reads is missing from either list. Every switch below except SUMELA_GRAPHIFY_VIZ
 # is on for ANY non-empty value, 0 and false included: unset it to turn it off.
@@ -48,6 +48,8 @@
 #                                         # the secret scan) — a control weakening: ask first
 #   export SUMELA_DISABLE_SECRET_SCAN=1   # pre-commit: skip only the gitleaks scan — a control
 #                                         # weakening: ask first (.sumela/rules/security_protocol.md)
+#   export SUMELA_DISABLE_BUDGET_WARN=1   # pre-commit: no wiki size and format warnings (lint W01-W05,
+#                                         # W15, W21/W22 sizes); the record checks always warn
 # Override paths/endpoints: SUMELA_SUMMARIES_DIR, WIKI_PATH, QDRANT_HOST, QDRANT_PORT
 
 # Git's well-known empty-tree object (lets us diff a fresh clone's HEAD against

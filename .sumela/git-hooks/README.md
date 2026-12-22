@@ -33,7 +33,7 @@ This directory holds two independent concerns: **enforcement** (`pre-commit`) an
 
 | Hook | Fires on | What it does |
 |---|---|---|
-| `pre-commit` | `git commit` | Runs `scripts/validate-structure.sh --check-placeholders` when the commit touches the agent-control surface / second-brain. Blocks on failure. Bypass: `git commit --no-verify`; disable: `export SUMELA_DISABLE_PRECOMMIT=1`. Same check as CI. |
+| `pre-commit` | `git commit` | Runs `scripts/validate-structure.sh --check-placeholders` when the commit touches the agent-control surface / second-brain. Blocks on failure. Bypass: `git commit --no-verify`; disable: `export SUMELA_DISABLE_PRECOMMIT=1`. Same check as CI. What `sumela-wiki.sh lint --staged` finds in the wiki prints as `[WARN]` lines and never blocks. |
 | `post-merge` | `git merge`, merge step of `git pull` (clean merges only) | Re-ingest session summaries / wiki / code changed in `ORIG_HEAD..HEAD` into local Qdrant + refresh the code graph. Self-gates: no-op without the Qdrant plugin. |
 | `post-checkout` | `git checkout`/`switch`, `git clone`, `git worktree add` | Same, for `prev..new` (empty-tree on clone). On **`git worktree add`** the Qdrant syncs are skipped — the collections are per-project and `graphify-out/` belongs to the main checkout, whose tree did not change, so every sync is skipped (only the rate-limited update check runs). See *Worktrees* below. |
 | `post-commit` | `git commit` (acts only on **merge commits**) | Safety net for **conflicted** merges: git skips `post-merge` on a conflict and runs commit hooks on the manual resolution commit instead. On a merge commit (≥2 parents) runs the same syncs for `HEAD^1..HEAD`; on any ordinary commit it is a cheap no-op (immediate `exit 0`). |
@@ -105,6 +105,7 @@ names, which nobody sets by hand, is exempt.
 |---|---|---|---|
 | `SUMELA_DISABLE_PRECOMMIT` | hook | (unset) | Set to `1` to disable the whole pre-commit hook for your clone: structure validation, the mirror-drift check **and** the secret scan. Because it also skips the secret scan, it weakens a security control just as `SUMELA_DISABLE_SECRET_SCAN` does: ask first and say what you verified by hand (`.sumela/rules/security_protocol.md`) |
 | `SUMELA_DISABLE_SECRET_SCAN` | hook | (unset) | Set to `1` to skip only the pre-commit gitleaks scan of staged changes. This weakens a security control: ask first and say what you verified by hand (`.sumela/rules/security_protocol.md`). Any non-empty value skips the scan, `0` and `false` included: unset the variable to scan again |
+| `SUMELA_DISABLE_BUDGET_WARN` | hook | (unset) | Set to `1` to leave the wiki's size and format budgets (lint W01-W05, W15 and the size parts of W21 and W22) out of the warnings `scripts/validate-structure.sh` prints at commit time. The checks that protect task records always run, still as warnings: another developer's record edited (W20), a lost rule or decision (W22) and a new rule with a loosening word (W24). None of them ever blocks a commit |
 | `SUMELA_DISABLE_MEMORY_SYNC` | hook | (unset) | Set to `1` to disable the memory-sync hooks for your clone |
 | `SUMELA_DISABLE_GRAPH_SYNC` | hook | (unset) | Set to `1` to stop the pull-time graphify code-graph refresh |
 | `SUMELA_DISABLE_WIKI_SYNC` | hook | (unset) | Set to `1` to stop re-ingesting changed wiki pages into `wiki_pages` |

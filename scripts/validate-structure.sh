@@ -254,6 +254,19 @@ else
 fi
 
 # -----------------------------------------------------------------------------
+# 5b. Wiki discipline (warn only, diff-scoped). Never blocks: a crash, a missing tool or a finding
+#     all leave the exit status untouched. SUMELA_DISABLE_BUDGET_WARN=1 silences the BUDGET checks
+#     only; the record-integrity and ownership checks always run.
+# -----------------------------------------------------------------------------
+WIKI_TOOL=".sumela/skills/using-second-brain/scripts/sumela-wiki.sh"
+if [ -f "$WIKI_TOOL" ] && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  WIKI_LINT_OUT="$(bash "$WIKI_TOOL" lint --staged ${SUMELA_DISABLE_BUDGET_WARN:+--no-budget} 2>&1 || echo "sumela-wiki: lint failed to run (ignored)")"
+  if [ -n "$WIKI_LINT_OUT" ]; then
+    printf '%s\n' "$WIKI_LINT_OUT" | while IFS= read -r l; do warn "$l"; done || true
+  fi
+fi
+
+# -----------------------------------------------------------------------------
 # 6. Rule templates
 # -----------------------------------------------------------------------------
 EXPECTED_RULE_TEMPLATES=(
