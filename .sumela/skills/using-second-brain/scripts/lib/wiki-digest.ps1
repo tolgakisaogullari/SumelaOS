@@ -1274,6 +1274,8 @@ function Invoke-WikiDigest([string[]]$Arguments) {
         # what needs neither the team view nor the record, while git answers the rest
         Read-WdgPages; $cur = Get-WdgCurrent; $cat = Get-WdgCatalog; $land = Get-WdgLanded; $lg = Get-WdgLogLines
     }
+    # --if-record: done, without the team view, when no record fits the branch
+    if ($script:WdgIfRec -and (-not (Test-WdgPick)) -and ($script:WtHow -ceq 'none')) { return 0 }
     $own = [object[]]@(); $team = $null
     if ($script:WdgHave -and (($mode -cne 'branch') -or (-not $script:WdgTaskBr) -or -not (Test-WdgPick))) {
         $script:WtmOwnOut = New-Object System.Collections.Generic.List[object]

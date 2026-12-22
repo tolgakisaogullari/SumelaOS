@@ -1287,6 +1287,9 @@ wiki_digest_main() {
     _wdg_beside pages _wdg_current _wdg_catalog _wdg_landed_log
     _wdg_beside int _wdg_int_job
   fi
+  # --if-record: done, without the team view, when no record fits the branch (the checkout hook's
+  # most common case)
+  if [ "$WDG_IFREC" = true ] && ! _wdg_pick && [ "$WT_HOW" = none ]; then _wdg_join; return 0; fi
   # the team view first: it lists the reader's own tasks, which "Your work" needs. On a task branch
   # --branch shows the current task alone and does without it.
   if [ "$WDG_HAVE_WIKI" = true ] && { [ "$mode" != branch ] || [ "$WDG_TASKBR" = false ] || ! _wdg_pick; }; then
