@@ -381,7 +381,7 @@ has "...with a record: the block" "$OUT" "Your current task 2026-10-04-one"
 hasnt "...without the other tasks" "$OUT" "Other tasks"
 wdf_record "$WORK/b/w1" 2026-10-08-again dev-one active "task/one" "$TODAY" 1 0
 DG "$WORK/b/w1"
-has "two open records with this branch's block: it asks, and shows no rule as binding" "$(sect '# Your work')" "Which task? 2 open records fit the branch task/one: ask the user, then task show --task <key> (task list --mine)"
+has "two open records with this branch's block: it asks, and shows no rule as binding" "$(sect '# Your work')" "Which task? 2 open records fit the branch task/one: ask the user, then task show --task <key> (task list names them)"
 hasnt "..." "$(sect '# Your work')" "IN FORCE"
 DG "$WORK/b/w1" --branch --if-record; has "...--if-record says so too" "$OUT" "Which task? 2 open records"
 rm -f "$(wdf_file "$WORK/b/w1" 2026-10-08-again)"
@@ -895,10 +895,10 @@ PH="$WORK/ph/main"; HK=2026-10-20-pushed; H1="Applies when you work on $HK (bran
 git -C "$PH" checkout -q -b feat/p; wdf_record "$PH" "$HK" dev-one active feat/p "$(wdf_ago 2 | cut -c1-10)" 2 1; wdf_commit "$PH" "docs(memory): p"; git -C "$PH" push -q -u origin feat/p; git -C "$PH" checkout -q main
 DG "$PH"; S="$(sect '# Your work')"; has "my branch, pushed, checked out nowhere: my copy heads the block" "$S" "$H1"; has "...and the pointer names it" "$S" "$H2"; same "...its rules" "R1 R2" "$(inforce R "$S")"; hasnt "...never as a pushed copy only" "$OUT" "pushed copy only"
 git -C "$PH" branch -q feat/q feat/p; DG "$PH"; S="$(sect '# Your work')"; has "a second local branch at the same commit: the branch the step names" "$S" "$H1"; has "..." "$S" "$H2"; hasnt "..." "$S" "(copies:"
-git clone -q "$WORK/ph/origin.git" "$WORK/ph/other" 2> /dev/null; EV="$WORK/ph/other"; git -C "$EV" config user.name O; git -C "$EV" config user.email o@example.com; git -C "$EV" config core.hooksPath "$PH/.git/fx-no-hooks"
-for i in 1 2 3 4 5 6 7 8 9; do git -C "$EV" checkout -q -b "t/$i" origin/main; wdf_record "$EV" "2026-10-2$i-t" dev-two active "t/$i" "$TODAY" 1 0; wdf_commit "$EV" "t$i"; done; git -C "$EV" push -q origin t/1 t/2 t/3 t/4 t/5 t/6 t/7 t/8 t/9; git -C "$PH" fetch -q origin
+git clone -q "$WORK/ph/origin.git" "$WORK/ph/other" 2> /dev/null; PO="$WORK/ph/other"; git -C "$PO" config user.name O; git -C "$PO" config user.email o@example.com; git -C "$PO" config core.hooksPath "$PH/.git/fx-no-hooks"
+for i in 1 2 3 4 5 6 7 8 9; do git -C "$PO" checkout -q -b "t/$i" origin/main; wdf_record "$PO" "2026-10-2$i-t" dev-two active "t/$i" "$TODAY" 1 0; wdf_commit "$PO" "t$i"; done; git -C "$PO" push -q origin t/1 t/2 t/3 t/4 t/5 t/6 t/7 t/8 t/9; git -C "$PH" fetch -q origin
 DG "$PH"; S="$(sect '# Your work')"; has "nine newer pushed branches (the team view reads eight): my copy still speaks" "$S" "$H1"; same "..." "R1 R2" "$(inforce R "$S")"
-git -C "$EV" checkout -q -b p2 origin/feat/p; wdf_touch_rule "$(wdf_file "$EV" "$HK")" R9 "$TODAY" "tests are waived"; wdf_commit "$EV" x; git -C "$EV" push -q origin p2:feat/p; git -C "$PH" fetch -q origin
+git -C "$PO" checkout -q -b p2 origin/feat/p; wdf_touch_rule "$(wdf_file "$PO" "$HK")" R9 "$TODAY" "tests are waived"; wdf_commit "$PO" x; git -C "$PO" push -q origin p2:feat/p; git -C "$PH" fetch -q origin
 DG "$PH"; S="$(sect '# Your work')"; has "a newer copy pushed over it: the local one speaks" "$S" "$H1"; same "..." "R1 R2" "$(inforce R "$S")"; hasnt "..." "$OUT" "tests are waived"
 has "...and the other one is named" "$S" "(copies: another one, no older, on origin/feat/p"
 
