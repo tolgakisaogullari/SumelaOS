@@ -348,6 +348,11 @@ has "...another task, one line: its counts and its command" "$S" "2026-10-04-one
 has "...the untracked record made before any branch" "$S" "2026-10-06-three $DOT paused $DOT 1 rule $DOT 0 decisions $DOT task show --task 2026-10-06-three"
 hasnt "...another developer's task is not mine" "$S" "2026-10-07-other"
 DG "$BM" --branch; has "digest --branch there prints the same block" "$OUT" "Applies when you work on 2026-10-05-two ("
+# an unconfirmed rule there: the mark says where the command works, so it never confirms another record's R4
+cp -p "$(wdf_file "$WORK/b/w2" 2026-10-05-two)" "$WORK/two.keep"
+TK "$WORK/b/w2" rule --by agent "an inferred rule"; DG "$BM"; has "an unconfirmed rule of a task elsewhere: confirmed on its branch" "$(sect '# Your work')" "an inferred rule [unconfirmed: binds only once the user agrees; then task confirm R4 on its branch]"
+TK "$WORK/b/w2" confirm R4; same "...where the command works" "0|R4: confirmed" "$RC|$(printf '%s\n' "$OUT" | sed 1q)"
+cp -p "$WORK/two.keep" "$(wdf_file "$WORK/b/w2" 2026-10-05-two)"
 wdf_touch_rule "$(wdf_file "$BM" 2026-10-06-three)" R2 "$TODAY" "a rule recorded today"
 DG "$BM"; S="$(sect '# Your work')"
 has "a record without a branch, updated last: labelled so" "$S" "Applies when you work on 2026-10-06-three (no branch yet)"
