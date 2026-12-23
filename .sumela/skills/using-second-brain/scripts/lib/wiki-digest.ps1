@@ -1052,7 +1052,7 @@ function Get-WdgWork([string]$Variant, [int]$Cap, $Own) {
                 if ($oldwork) { $x = ''; if ($meRaw) { $x = ' --mine' }; & $add ('Work begun before task records existed, if any is left: task list --legacy-pending' + $x) }
             }
         }
-        elseif (($how -ceq 'many1') -or ($how -ceq 'many2')) { & $add ('Which task? ' + $script:WtHowN + ' open records fit the branch ' + $co + ': ask the user, then task show --task <key> (task list --mine)') }
+        elseif (($how -ceq 'many1') -or ($how -ceq 'many2')) { & $add ('Which task? ' + $script:WtHowN + ' open records fit the branch ' + $co + ': ask the user, then task show --task <key> (task list names them)') }
         elseif (($how -ceq 'both') -or ($how -ceq 'many1b')) {
             $s = $script:WtHowL1b; if ($how -ceq 'both') { $s += ', ' + $script:WtHowL2 }
             & $add ('Which task? Several of your records could be the one of ' + $co + ': ' + (Get-WdgEll (ConvertTo-WtSan $s) 240) + $md + 'ask the user, then task show --task <key>')

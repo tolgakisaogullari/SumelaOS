@@ -133,8 +133,8 @@
 #   that has the section, one whose branch: names this branch before one that names none, never one of
 #   another branch; when no summary has one, a plan's (docs/second-brain/artifacts/plans/, "##" or "###").
 #   Next to a summary's, a plan that has the section too is named. Then the branch's newest summary and the
-#   newest handoff. Several records that fit: their keys, and task show --task. No open task on a base
-#   checkout: says so, and names task list --legacy-pending when there is any summary or plan here.
+#   newest handoff. Several records that fit: how many, task list (it names them, whoever
+#   owns them) and task show --task. No open task on a base checkout: says so, and names task list --legacy-pending when there is any summary or plan here.
 #
 # CURRENT STATE. A page with "## Focus" and no "## Active Work" or "## Active Sprint" is the new
 # format: its sections without the frontmatter, the H1, the ">" header, comments, rules and blank
@@ -1133,7 +1133,7 @@ function none(   how, s, n, f, z, i, m, co, q, imp, kind, rc, k) { how = ENVIRON
     else putl("No task record of yours is open here (a new task: task new \"<title>\")")
     if (ENVIRON["WDG_LP"] != "") putl("Work begun before task records existed, if any is left: task list --legacy-pending" (me == "" ? "" : " --mine"))
     return }
-  if (how == "many1" || how == "many2") { split(ENVIRON["WDG_HN"], f, "\t"); putl("Which task? " f[1] " open records fit the branch " co ": ask the user, then task show --task <key> (task list --mine)"); return }
+  if (how == "many1" || how == "many2") { split(ENVIRON["WDG_HN"], f, "\t"); putl("Which task? " f[1] " open records fit the branch " co ": ask the user, then task show --task <key> (task list names them)"); return }
   if (how == "both" || how == "many1b") { s = ENVIRON["WDG_L1"] (how == "both" ? ", " ENVIRON["WDG_L2"] : ""); putl("Which task? Several of your records could be the one of " co ": " ell(cl(s), 240) MD "ask the user, then task show --task <key>"); return }
   n = split(ENVIRON["WDG_HN"], f, "\t")
   if (f[1] + 0 > 0) putl("The record of " co " is closed: " ell(cl(f[2]), 160) MD "task show --task " (f[1] == 1 ? f[3] : "<key>") " reads it")
