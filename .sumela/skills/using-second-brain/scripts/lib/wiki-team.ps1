@@ -197,6 +197,7 @@ function Get-WtmParse($Copies, [string]$What) {
     foreach ($c in $Copies) {
         if (-not ($c.File -ceq '-')) { continue }
         if ($size.ContainsKey($c.Blob) -and ([long]$size[$c.Blob] -gt $script:WtmMaxBlob)) {
+            if ($c.Src -ceq 'held') { continue }
             $script:WtmOversize.Add('O' + $script:WtmTab + $c.Src + $script:WtmTab + $c.Where + $script:WtmTab + $c.Name + $script:WtmTab + [string]$size[$c.Blob]); continue
         }
         $blobs.Add($c)
@@ -532,8 +533,9 @@ function Get-WtmBaseRows {
 }
 
 function Get-WtmRefRows($Refs, [int]$Cap) {
-    # _wtm_ref_rows: what the windowed refs' own commits changed; $script:WtmWin, the window
-    $script:WtmWin = [object[]]@()
+    # _wtm_ref_rows: what the windowed refs' own commits changed; $script:WtmWin, the window; for the
+    # digest $script:WtmHeld, the rows of the copies local branches hold whose commits a pushed ref holds too
+    $script:WtmWin = [object[]]@(); $script:WtmHeld = [string[]]@()
     $rows = [string[]]@()
     if (@($Refs).Count -eq 0) { return ,$rows }
     $top = $script:WikiTopRel
@@ -563,7 +565,13 @@ function Get-WtmRefRows($Refs, [int]$Cap) {
         foreach ($p in $na[$x.Ref]) { $attr.Add(@($x.Ref, $p)) }
     }
     $script:WtmWin = $win.ToArray()
-    if ($attr.Count -eq 0) { return ,$rows }
+    $held = New-Object System.Collections.Generic.List[string]; $locals = [object[]]@()
+    if ($null -ne $script:WtmOwnOut) {
+        $hs = New-WtmSet
+        foreach ($l in $lg) { if ($l.StartsWith($top + '/_tasks/', $script:WikiOrd) -and $hs.Add($l) -and ((Get-WtmKind $l ($top + '/')) -ceq 'T')) { $held.Add($l) } }
+        if ($hs.Count -gt 0) { $locals = [object[]]@($Refs | Where-Object { $_.Kind -ceq 'l' }) }
+    }
+    if (($attr.Count -eq 0) -and ($locals.Count -eq 0)) { return ,$rows }
     $treeOf = New-WtmMap; $kindOf = New-WtmMap
     foreach ($x in $win) { $treeOf[$x.Ref] = $x.Tree; $kindOf[$x.Ref] = $x.Kind }
     $bt = $script:WikiBaseTrees[0]
@@ -573,6 +581,7 @@ function Get-WtmRefRows($Refs, [int]$Cap) {
         $tr = [string]$treeOf[$a[0]]
         if (($tr.Length -gt 0) -and $seenT.Add($tr)) { [void]$sb.Append($bt).Append(' ').Append($tr).Append([char]10) }
     }
+    foreach ($x in $locals) { if ($x.Tree -and $seenT.Add([string]$x.Tree)) { [void]$sb.Append($bt).Append(' ').Append($x.Tree).Append([char]10) } }
     $dt = Get-WtmGitLines @('diff-tree', '--stdin', '-r', '--raw', '--no-relative', '--no-renames', '--', ($top + '/_tasks/'), ($top + '/_team/')) $sb.ToString() 'git diff-tree failed (the refs'' records)'
     $bl = New-WtmMap
     $t = ''
@@ -586,7 +595,9 @@ function Get-WtmRefRows($Refs, [int]$Cap) {
     }
     $copies = New-Object System.Collections.Generic.List[object]
     $n = 0
+    $done = New-WtmSet
     foreach ($a in $attr) {
+        [void]$done.Add($a[0] + [char]28 + $a[1])
         $k = [string]$treeOf[$a[0]] + [char]28 + $a[1]
         if (-not $bl.ContainsKey($k)) { continue }
         $n++
@@ -594,7 +605,32 @@ function Get-WtmRefRows($Refs, [int]$Cap) {
         $kd = Get-WtmKind $a[1] ($top + '/')
         $copies.Add((New-WtmCopy ([string]$n) $kd $src $a[0] (Get-WtmName $a[1] $kd) ([string]$bl[$k]) '0' '4' '-'))
     }
-    return ,(Get-WtmParse $copies.ToArray() 'the refs'' records')
+    foreach ($x in $locals) {
+        foreach ($q in $held) {
+            $k = [string]$x.Tree + [char]28 + $q
+            if ($done.Contains($x.Ref + [char]28 + $q) -or -not $bl.ContainsKey($k)) { continue }
+            $n++; $copies.Add((New-WtmCopy ([string]$n) 'T' 'held' $x.Ref (Get-WtmName $q 'T') ([string]$bl[$k]) '0' '4' '-'))
+        }
+    }
+    $all = Get-WtmParse $copies.ToArray() 'the refs'' records'
+    if ($locals.Count -eq 0) { return ,$all }
+    $keep = New-Object System.Collections.Generic.List[string]; $hr = New-Object System.Collections.Generic.List[string]
+    foreach ($x in $all) { if ($x.Split([char]9)[1] -ceq 'held') { $hr.Add($x) } else { $keep.Add($x) } }
+    $script:WtmHeld = $hr.ToArray()
+    return ,($keep.ToArray())
+}
+function Add-WtmHeld([string]$Me, $Refs) {
+    # _wtm_held_out: the places in $script:WtmHeld of the reader's own tasks, into $script:WtmOwnOut
+    if (($null -eq $script:WtmOwnOut) -or (-not $Me) -or ($script:WtmHeld.Length -eq 0)) { return }
+    $sec = New-WtmMap; $own = New-WtmSet
+    foreach ($x in @($Refs)) { if ($x.Kind -ceq 'l') { $d = [long]$x.Date; if (($script:WtmEpoch -gt 0) -and ($d -gt $script:WtmEpoch)) { $d = [long]$script:WtmEpoch }; $sec[[string]$x.Ref] = $d } }
+    foreach ($o in $script:WtmOwnOut) { [void]$own.Add($o.Key) }
+    $r = New-Object System.Collections.Generic.List[object]
+    foreach ($x in $script:WtmHeld) { $f = $x.Split([char]9); if ($f[0] -cne 'T') { continue }; if ($f[8] -ceq $Me) { [void]$own.Add($f[3]) }; $r.Add($f) }
+    foreach ($f in $r) {
+        if (-not $own.Contains($f[3])) { continue }
+        $script:WtmOwnOut.Add([pscustomobject]@{ Key = $f[3]; Kind = 'h'; Place = $f[2]; Ord = $f[2]; Blob = $f[4]; Status = $f[7]; Owner = $f[8]; Upd = $f[10]; RDate = $f[17]; Sec = [long]$sec[$f[2]]; CpS = $f[18]; CpB = $f[19]; CpN = $f[20]; Title = $f[11] })
+    }
 }
 
 function Get-WtmWorktrees([string[]]$Worktrees) {
@@ -1184,6 +1220,7 @@ function Get-WikiTeamText([string]$Mode, [bool]$All, [string[]]$ForEachRef, [str
     if ($script:WtmFuture -gt 0) { $nl.Add('team: ' + $script:WtmFuture + ' pushed ref(s) dated after tomorrow are left out of the view') }
     foreach ($t in $nl) { Write-WikiNotice 'team-view' $t }
     $text = Get-WtmView $win $ov ([string[]](@($rowsOut.ToArray()) + @($pl.ToArray()))) $me $Mode $script:WtmSectionCap
+    Add-WtmHeld $me $refs
     if ($Mode -ceq 'section') {
         if ($script:WikiUtf8.GetByteCount($text) -gt $script:WtmSectionCap) { Exit-WikiInternal ('the team section broke its bound (' + $script:WtmSectionCap + ' B)') }
         return $text

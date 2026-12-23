@@ -242,8 +242,10 @@
 #     ten digits), else the full refname> <blob> <status> <owner_key> <updated up to now | ->
 #     <rank-date> <seconds: the file's mtime or the tip's commit time, 0 when not read> <the copy's
 #     newest Continue Point stamp | -> <its branch | -> <its next step | -> <title>
-#   tab-separated, the text fields as the parse gives them (san() them before printing). Which copy
-#   speaks for the task is the caller's choice. PowerShell: $script:WtmOwnOut, a List the view adds
+#   tab-separated, the text fields as the parse gives them (san() them before printing). A local
+#   branch counts also when a pushed ref holds the same commits (git log --source names one ref per
+#   commit, the pushed one) or that ref is past the window: $RT/rows.held. Which copy speaks for the
+#   task is the caller's choice. PowerShell: $script:WtmOwnOut, a List the view adds
 #   an object per place to (Place: a worktree's path there).
 #
 # EARLY VISIBILITY [RT-05]. wiki_team_push_offer <worktree> <branch> <key>: task attach
@@ -1188,7 +1190,7 @@ _wtm_frame() {
     printf '%s\n' "$blobs" | LC_ALL=C cut -f2 | LC_ALL=C awk '!s[$0]++' |
       wiki_git cat-file --batch-check='%(objectname) %(objectsize)' > "$RT/frame.sz" || internal_error "git cat-file --batch-check failed ($2)"
     blobs="$(LC_ALL=C awk -F '\t' -v max="$WTM_MAXBLOB" -v ov="$RT/oversize" 'FILENAME == ARGV[1] { split($0, a, " "); if (a[2] ~ /^[0-9]+$/) sz[a[1]] = a[2] + 0; next }
-        $9 == "-" { if (($6 in sz) && sz[$6] > max) { print "O\t" $3 "\t" $4 "\t" $5 "\t" sz[$6] >> ov; next } print $1 "\t" $6 }' "$RT/frame.sz" "$1")" ||
+        $9 == "-" { if (($6 in sz) && sz[$6] > max) { if ($3 != "held") print "O\t" $3 "\t" $4 "\t" $5 "\t" sz[$6] >> ov; next } print $1 "\t" $6 }' "$RT/frame.sz" "$1")" ||
       internal_error "reading $2 failed"
   fi
   files="$(LC_ALL=C awk -F '\t' '$9 != "-" { print $9 }' < "$1")" || internal_error "reading $2 failed"
@@ -1329,10 +1331,13 @@ _wtm_base() {
   return 0
 }
 
-# _wtm_ref_rows: the rows of what the windowed refs' own commits changed (header: Sources); $RT/rows.ref
+# _wtm_ref_rows: the rows of what the windowed refs' own commits changed (header: Sources); $RT/rows.ref.
+# For WTM_OWN_OUT also $RT/rows.held: git names one ref per commit, so a local branch whose commits a
+# pushed ref holds too (it was pushed) has no row there; these are the copies such branches hold of the
+# records any ref changed, read in the same calls (source "held") [R1-21 review: B1]
 _wtm_ref_rows() {
   local b bt
-  : > "$RT/rows.ref"; : > "$RT/attr.tsv"; : > "$RT/refs.win"
+  : > "$RT/rows.ref"; : > "$RT/rows.held"; : > "$RT/attr.tsv"; : > "$RT/refs.win"; : > "$RT/held.tr"
   [ -s "$RT/refs.tsv" ] || return 0
   { LC_ALL=C cut -f1 "$RT/refs.tsv"; for b in $BASE_REFS; do printf '^%s\n' "$b"; done; } > "$RT/log.revs"
   wiki_git log --stdin --no-renames --name-only --source --format='%x01%S' -- "$WIKI_TOP_REL/_tasks/" "$WIKI_TOP_REL/_team/" < "$RT/log.revs" > "$RT/log.out" ||
@@ -1348,9 +1353,14 @@ _wtm_ref_rows() {
       print > win
       for (i = 1; i <= na[$1]; i++) print $1 "\t" A[$1, i] }' "$RT/log.out" "$RT/refs.tsv" > "$RT/attr.tsv" ||
     internal_error "reading git log failed"
-  [ -s "$RT/attr.tsv" ] || { : > "$RT/refs.win"; return 0; }
+  if [ -n "$WTM_OWN_OUT" ]; then
+    LC_ALL=C awk -v t="$WIKI_TOP_REL/_tasks/" '!/^\001/ && index($0, t) == 1 && !s[$0]++' < "$RT/log.out" > "$RT/held.p" &&
+      LC_ALL=C awk -F '\t' -v some="$( [ -s "$RT/held.p" ] && echo 1)" 'some && $3 == "l"' < "$RT/refs.tsv" > "$RT/held.tr" || internal_error "reading git log failed"
+  fi
+  [ -s "$RT/attr.tsv" ] || : > "$RT/refs.win"
+  [ -s "$RT/attr.tsv" ] || [ -s "$RT/held.tr" ] || return 0
   bt="${WIKI_BASES_TREES%% *}"
-  LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { t[$1] = $2; next } { print t[$1] }' "$RT/refs.win" "$RT/attr.tsv" |
+  LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { t[$1] = $2; next } FILENAME == ARGV[2] { print t[$1]; next } { print $2 }' "$RT/refs.win" "$RT/attr.tsv" "$RT/held.tr" |
     LC_ALL=C awk -v b="$bt" '$0 != "" && !s[$0]++ { print b " " $0 }' |
     wiki_git diff-tree --stdin -r --raw --no-relative --no-renames -- "$WIKI_TOP_REL/_tasks/" "$WIKI_TOP_REL/_team/" > "$RT/ref.dt" ||
     internal_error "git diff-tree failed (the refs' records)"
@@ -1361,13 +1371,30 @@ _wtm_ref_rows() {
       if (substr($0, 1, 1) != ":") next
       split($1, m, " "); if (m[2] != "100644" && m[2] != "100755") next
       bl[tr, $2] = m[4]; next }
-    FILENAME == ARGV[3] { k = kindof($2, pre); x = t[$1]
+    FILENAME == ARGV[3] { k = kindof($2, pre); x = t[$1]; at[$1, $2] = 1
       if (!((x, $2) in bl)) next
-      print ++n "\t" k "\t" (kd[$1] == "p" ? "ref" : "head") "\t" $1 "\t" nameof($2, k) "\t" bl[x, $2] "\t0\t4\t-" }' \
-    "$RT/refs.win" "$RT/ref.dt" "$RT/attr.tsv" > "$RT/ref.meta" || internal_error "reading the refs' records failed"
+      print ++n "\t" k "\t" (kd[$1] == "p" ? "ref" : "head") "\t" $1 "\t" nameof($2, k) "\t" bl[x, $2] "\t0\t4\t-"; next }
+    FILENAME == ARGV[4] { if (kindof($0, pre) == "T") hp[++nh] = $0; next }
+    { for (i = 1; i <= nh; i++) if (!(($1, hp[i]) in at) && (($2, hp[i]) in bl)) print ++n "\tT\theld\t" $1 "\t" nameof(hp[i], "T") "\t" bl[$2, hp[i]] "\t0\t4\t-" }' \
+    "$RT/refs.win" "$RT/ref.dt" "$RT/attr.tsv" "$([ -s "$RT/held.tr" ] && echo "$RT/held.p" || echo /dev/null)" "$RT/held.tr" > "$RT/ref.meta" || internal_error "reading the refs' records failed"
   [ -s "$RT/ref.meta" ] || return 0
   _wtm_frame "$RT/ref.meta" "the refs' records" > "$RT/ref.framed"
   _wtm_parse "$RT/ref.meta" "$RT/ref.framed" "$RT/rows.ref"
+  [ -s "$RT/held.tr" ] || return 0
+  LC_ALL=C awk -F '\t' -v h="$RT/rows.held" '$2 == "held" { print > h; next } { print }' < "$RT/rows.ref" > "$RT/rows.ref2" && mv -f -- "$RT/rows.ref2" "$RT/rows.ref" ||
+    internal_error "reading the refs' records failed"
+}
+
+# _wtm_held_out: the places in $RT/rows.held of the reader's own tasks, into WTM_OWN_OUT (header)
+_wtm_held_out() {
+  [ -n "$WTM_OWN_OUT" ] && [ -n "$WTM_ME" ] && [ -s "$RT/rows.held" ] || return 0
+  WTM_ME="$WTM_ME" WTM_NOWE="$WTM_EPOCH" LC_ALL=C awk -F '\t' -v OFS='\t' 'BEGIN { me = ENVIRON["WTM_ME"]; now = ENVIRON["WTM_NOWE"] + 0 }
+    FILENAME == ARGV[1] { sec[$1] = (now > 0 && $4 + 0 > now) ? now : $4 + 0; next }
+    FILENAME == ARGV[2] { own[$1] = 1; next }
+    $1 != "T" { next }
+    { if ($9 == me) own[$4] = 1; r[++n] = $0; next }
+    END { for (i = 1; i <= n; i++) { split(r[i], f, "\t"); if (f[4] in own) print f[4], "h", f[3], f[5], f[8], f[9], f[11], f[18], sec[f[3]], f[19], f[20], f[21], f[12] } }' \
+    "$RT/held.tr" "$WTM_OWN_OUT" "$RT/rows.held" > "$RT/held.out" && cat "$RT/held.out" >> "$WTM_OWN_OUT" || internal_error "reading the refs' records failed"
 }
 
 # _wtm_worktree_list: $RT/wt.tsv "<path><TAB><branch ref or ->" from WTM_IN_WORKTREES or git
@@ -1817,6 +1844,7 @@ wiki_team_text() {
   _wtm_overlap
   _wtm_merge
   _wtm_view "$RT/rows" "$mode" > "$RT/view.out" || internal_error "rendering the team view failed"
+  _wtm_held_out
   if [ "$mode" = section ]; then
     [ "$(LC_ALL=C wc -c < "$RT/view.out" | tr -d ' ')" -le "$WTM_SECTION_CAP" ] || internal_error "the team section broke its bound ($WTM_SECTION_CAP B)"
     cat "$RT/view.out"
