@@ -74,8 +74,8 @@
 #   log 120       "# Log": the 2 newest "## [<date>] <type> | <topic>" headers of the base's
 #                 _LOG.md, by date
 #   health 120    "Health: records ok | records: <n> not repaired | ... (INTEGRITY); <the last lint run |
-#                 lint not run>; last lint entry <the log's | never>; pages <n>, specs <n>, plans <n>,
-#                 summaries <n>": what does not fit goes from the end
+#                 lint not run>; last lint entry <the log's | never> (left out when neither happened);
+#                 pages <n>, specs <n>, plans <n>, summaries <n>": what does not fit goes from the end
 #   "The base" is the one chosen for HEAD (bases --show). Its pages are read with one cat-file; a
 # page the base does not hold, or no base, or no git: this checkout's file, labelled so.
 #
@@ -102,25 +102,37 @@
 #   path of the record's newest "## Sessions" line, only when it is a regular file in the summaries
 #   directory of the worktree the record was read in; the handoff that worktree's newest latest-*.md.
 #   Rules over the rules-in-force budget (2,000 B) end "continues: ..."; decisions that do not fit,
-#   "[cut: +<n> decisions in force - task show ...]"; other tasks, "+<n> more - digest --wip". What gives
-#   way when names are long, in this order: the copies line, the title, the next step's text, the paths of
+#   "[cut: +<n> decisions in force - ...]"; each with task show's command on the task's branch; elsewhere
+#   "in the record named above", because task show reads by its own order there (its READ VIEW), which can be
+#   another copy [R1-21 review 2: C1]. Other tasks, "+<n> more - digest --wip". What gives way when names are
+#   long, in this order: the lines on the other copies, the title, the next step's text, the paths of
 #   the label; never a rule within the budget.
 #   On a base checkout or a detached HEAD: the same block for the first of the reader's open tasks, headed
 #   "Applies when you work on <key> (branch <b>, worktree <w>)" and "Then read <the copy it shows> first",
 #   its rules "they bind when you work on that task", never "IN FORCE". Without a base: the one record of
 #   rule 3.
 #   WHICH COPY speaks for a task there [R1-21 review: A2, B1]: one copy gives the rules, the lifted ones, the
-#   next step, the decisions and the counts, and the pointer leads to that copy (that worktree's file, or
-#   git show <ref>:<path>): the one where the task goes on, the copy in the worktree, or on the local
-#   branch, that its newest Continue Point line names (several: the newest line). Without one, the most
-#   recently updated copy here: this checkout's, a worktree's, a base's, a local branch's (in that order
-#   when alike). A copy that is only on a pushed ref never speaks and is never read: anyone who can push
-#   wrote it. "(copies: another one, no older, on ...)" when there is one. A task is closed when the
-#   newest word of a copy here says so; a copy that names another owner is not the reader's.
+#   next step, the decisions and the counts, and the pointer and every command of the block and of the lists
+#   lead to that copy (that worktree's file, or git show <ref>:<path>). Of the copies here, in order
+#   [R1-21 review 2: D1]: the newest Continue Point line; the most recent update (the derived updated); the
+#   one in the worktree, or on the local branch, that this line names; this checkout's, a worktree's, a
+#   base's, a local branch's. So a branch or worktree a merged PR left behind never beats a base's newer copy.
+#   Known limit: entries carry a day only, so with one Continue Point line in two copies that both changed the
+#   same day, the copy where the branch is alive speaks. That is never silent: "(copies: another one differs,
+#   on ...)" names a local copy with other text that is no older, or that is alive.
+#   A copy that is only on a pushed ref never speaks and is never read: anyone who can push wrote it; one that
+#   is newer is told: "(a copy at least as new is on origin/<x>, pushed, unauthenticated)". Known limit: a
+#   stranger's branch fetched INTO a local branch is a local branch: a record on it that names the reader's
+#   key speaks as the reader's own until that branch is deleted [R1-21 review 2: C6].
+#   A task is closed when the newest word of a copy here says so; a copy that names another owner is not the
+#   reader's.
 #   THE OTHERS, and the choice of the first: the tasks that go on, the most recently updated first (by the
 #   date of the newest stamp in the worktrees and on the local branches, then by that copy's mtime or commit
 #   time); then the finished ones, whose branch is merged or gone and in no worktree ("branch <b> merged or
-#   gone: if finished, offer task close <key>") [B8]; last, never as the block, those with a pushed copy only:
+#   gone: if finished, offer ...") [B8]: task close <key> when the copy is in this checkout; "git pull, then
+#   task close <key>" when it is on the remote's branch of the one checked out; else that command and where to
+#   run it (in <worktree>, on <branch>[ after git pull]) [R1-21 review 2: C3]; not offered for a task the
+#   branch checked out worked on (it was renamed); last, never as the block, those with a pushed copy only:
 #     <key> · <status> · <n> rules · <m> decisions · digest --branch in <worktree> | task show ...
 #     <key> · pushed copy only (<remote>/<branch>), unauthenticated
 #   stale [RT-01]: a commit of that branch, or a change in its worktree (when it has one), more than a
@@ -132,18 +144,20 @@
 #   first-parent, no merge) or holds untracked: the "## Task Ground Rules" of the newest session summary
 #   that has the section, one whose branch: names this branch before one that names none, never one of
 #   another branch; when no summary has one, a plan's (docs/second-brain/artifacts/plans/, "##" or "###").
-#   Next to a summary's, a plan that has the section too is named. Then the branch's newest summary and the
-#   newest handoff. Several records that fit: how many, task list (it names them, whoever
+#   Next to a summary's, a plan that has the section too is named. Then the branch's newest summary (when it
+#   is not the one named above) and the newest handoff. Several records that fit: how many, task list (it names them, whoever
 #   owns them) and task show --task. No open task on a base checkout: says so, and names task list --legacy-pending when there is any summary or plan here.
 #
 # CURRENT STATE. A page with "## Focus" and no "## Active Work" or "## Active Sprint" is the new
 # format: its sections without the frontmatter, the H1, the ">" header, comments, rules and blank
 # lines, so a page within its budget (3,000 B) is whole; one over it is cut with a marker, and
 # a notice (W01) says so. Any other page is a legacy one (v0.19): a line names it, says what is left out
-# and how to see it; of its "## Active Work", a line per developer or branch, only the reader's lines show
-# (at most 2, 300 B each: a bullet that names this task branch or "@<the developer key>"; from this
-# checkout's copy when that differs from the base's and holds one: the 0.19 handoff wrote it on the branch)
-# [R1-21 review: B2]; the other sections share 2,500 B, or what the lines above leave of the cap (the short
+# and how to see it; of its "## Active Work", a line per developer or branch, only the reader's lines show:
+# a bullet that names this task branch, else one that names "@<the developer key>", at most 2, each with the
+# lines indented under it joined by " / " and cut at 300 B ("[cut]"), then how many more there are; from this
+# checkout's copy when that differs from the base's and holds one: the 0.19 handoff wrote it on the branch
+# [R1-21 review: B2]. Another form (a table, sub-headings, a handle that is not the key) is not recognized, so
+# the page says that the reader's line may be there [R1-21 review 2: C2]; the other sections share 2,500 B, or what the lines above leave of the cap (the short
 # ones whole, the long ones an equal part each, 220 B at least, else the last ones are counted); each cut
 # marker names the section and the page. When the whole page is at most 16,000 B, 2,000 lines and
 # 2,000 B a line, a line adds that it may be Read whole later [RQ-24]. Of a page over 32,000 B
@@ -155,12 +169,12 @@
 # NOTICES, in this order: record-integrity losses (INTEGRITY; on every run until repaired; those of the
 # task shown first; the ones that do not fit are counted, with the command that lists them all); the record
 # shown when it is in conflict (a merge not finished: task merge --resolve) or holds an ID twice (task merge
-# --repair), once [R1-21 review: A12, A13, B15]; a current state over its budget; pending developer
+# --repair, where that copy is), once [R1-21 review: A12, A13, B15]; a current state over its budget; pending developer
 # migration steps (scripts/sumela-migrations/ against <state dir>/migrations.log); IDs renumbered
 # by a merge in the last 14 days (the Close-out lines "· renumbered ·" of the records read; an "also
 # struck" line gets none); a pending focus line; pending /evolve entries; raw sources without a
 # summary; sumela.baseRefs trouble; and the one-time offers (sumela.baseRefs unset, sumela.devKey
-# unset, legacy rules without a record). Losses, a doubled ID and renumberings show on every run;
+# unset; legacy rules without a record are offered in "Your work"). Losses, a doubled ID and renumberings show on every run;
 # the others once per developer and size band (the counts 1, 5, 10, 25, 50 and 100; for the page,
 # its budget and each doubling of it), remembered in <state dir>/digest-notices
 # ("<code><TAB><band><TAB><UTC>"; a count back to none forgets its bands). A notice that did not fit
@@ -322,6 +336,15 @@ function page(f,   s, n, i, k, fence, inc, o, a, b, lastc) {
 function cutmark(n, hint) { return "[cut: +" n " line" (n == 1 ? "" : "s") " \342\200\224 " hint "]" }
 function weight(s) { return (substr(s, 1, 1) == "\002") ? substr(s, 2) + 0 : 1 }
 function shown(s, hint) { return (substr(s, 1, 1) == "\002") ? cutmark(substr(s, 2) + 0, hint) : s }
+# where a task whose copy is on the ref r can be closed: "pull" when git pull brings that copy here (r is the
+# current branch on a remote), else the branch to be on; closed(): what to run, for a list line (w: the copy
+# is here, H, in the worktree q, W, or on a ref, held: heldby()) [R1-21 review 2: C3]
+function heldby(r,   c, l) { c = ENVIRON["WDG_CO"]
+  if (r !~ /^refs\/remotes\//) { sub(/^refs\/heads\//, "", r); return ell(cl(r), 40) }
+  l = length(r) - length(c); if (c != "" && l > 0 && substr(r, l) == "/" c) return "pull"
+  sub(/^refs\/remotes\/[^\/]*\//, "", r); return ell(cl(r), 40) " after git pull" }
+function closed(key, w, q, held) { if (held == "pull") return "git pull, then task close " key
+  return "task close " key (w == "H" ? "" : w == "W" ? " in " (q == "" ? "its worktree (git worktree list)" : q) : " on " held) }
 function capfit(L, a, b, cap, hint,   i, tot, used, k, left, some) {
   tot = 0; left = 0; some = 0; for (i = a; i <= b; i++) { tot += length(shown(L[i], hint)) + 1; left += weight(L[i]); if (weight(L[i]) != 1 || substr(L[i], 1, 1) == "\002") some = 1 }
   if (tot <= cap) { for (i = a; i <= b; i++) print shown(L[i], hint); return some }
@@ -473,19 +496,22 @@ _wdg_pages() {
   fi
   [ "$WDG_TASKBR" = false ] || br="$WT_BRANCH"
   WDG_RAW="$raw" WDG_DIR="$WIKI_DIR" WDG_RT="$RT" WDG_HAS="$has" WDG_KEY="$WTM_ME" WDG_BR="$br" LC_ALL=C awk '
-    # the bullets of "## Active Work" that name this branch or "@<the developer key>"; w: 1 the base, 2 this checkout
+    # the bullets of "## Active Work" that name this branch (2) or "@<the developer key>" (1), each with the lines
+    # indented under it; w: 1 the base, 2 this checkout
     function named(s,   l, p, q, a, b) { l = " " s " "
-      if (KEY != "" && tolower(l) ~ ("@" KEY "[^a-z0-9_-]")) return 1
-      if (BR == "") return 0
-      q = 1; while ((p = index(substr(l, q), BR)) > 0) { p = q + p - 1; a = substr(l, p - 1, 1); b = substr(l, p + length(BR), 1)
-        if (a !~ /[A-Za-z0-9_.\/-]/ && b !~ /[A-Za-z0-9_\/-]/) return 1; q = p + 1 }
-      return 0 }
-    function active(s, w) {
-      if (s ~ /^##? /) { ain[w] = (s ~ /^## Active Work/); return }
+      if (BR != "") { q = 1; while ((p = index(substr(l, q), BR)) > 0) { p = q + p - 1; a = substr(l, p - 1, 1); b = substr(l, p + length(BR), 1)
+        if (a !~ /[A-Za-z0-9_.\/-]/ && b !~ /[A-Za-z0-9_\/-]/) return 2; q = p + 1 } }
+      return (KEY != "" && tolower(l) ~ ("@" KEY "[^a-z0-9_-]")) ? 1 : 0 }
+    function active(s, w,   d, h) {
+      if (s ~ /^##? /) { ain[w] = (s ~ /^## Active Work/); acur[w] = 0; return }
       if (!ain[w]) return
       if (ac[w]) { if (index(s, "-->")) ac[w] = 0; return }
       if (index(s, "<!--")) { if (!index(s, "-->")) ac[w] = 1; return }
-      if (an[w] < 2 && s ~ /^[ \t]*[-*+][ \t]/ && named(s)) AL[w, ++an[w]] = s }
+      if (s ~ /^[ \t]*$/) return
+      match(s, /^[ \t]*/); d = RLENGTH
+      if (acur[w] && d > aind[w]) { if (length(AL[w, an[w]]) < 900) { sub(/^[ \t]+([-*+][ \t]+)?/, "", s); AL[w, an[w]] = AL[w, an[w]] " / " s }; return }
+      acur[w] = 0; if (s !~ /^[ \t]*[-*+][ \t]/ || !(h = named(s))) return
+      acur[w] = 1; aind[w] = d; AL[w, ++an[w]] = substr(s, d + 1); AB[w, an[w]] = h }
     function out(n, s) {
       if (n == 1) active(s, 1)
       if (n == 3) {
@@ -534,8 +560,8 @@ _wdg_pages() {
         close(f); left_out(n) }
       if (dif && (KEY != "" || BR != "")) { while ((getline s < own) > 0) { sub(/\r$/, "", s); active(s, 2) }; close(own) }
       printf "" > (rt "/active.txt"); w = an[2] ? 2 : 1
-      if (w == 2) print "here" > (rt "/active.txt"); else if (an[1]) print "page" > (rt "/active.txt")
-      for (i = 1; i <= an[w]; i++) print AL[w, i] > (rt "/active.txt")
+      if (an[w]) { print (w == 2 ? "here" : "page") > (rt "/active.txt"); print (an[w] > 2 ? an[w] - 2 : 0) > (rt "/active.txt")
+        k = 0; for (h = 2; h > 0; h--) for (i = 1; i <= an[w] && k < 2; i++) if (AB[w, i] == h) { k++; print AL[w, i] > (rt "/active.txt") } }
       for (n = 1; n <= 4; n++) print n "\t" sz[n] "\t" where[n] > (rt "/pages.tsv")
       print "lint\t" (lint == "" ? "-" : lint) > (rt "/pages.tsv"); if (dif) print "differs\t1" > (rt "/pages.tsv")
       printf "" > (rt "/log.tsv"); if (d1 != "") print d1 "\t" t1 > (rt "/log.tsv"); if (d2 != "") print d2 "\t" t2 > (rt "/log.tsv")
@@ -632,11 +658,13 @@ _wdg_current() {
       for (k = 0; k <= ns; k++) { if (SH[k] ~ /^## Active Work/) { skip = 1; continue }
         if (SN[k] == 0) continue
         m++; KS[m] = k; z = (k ? length(SH[k]) + 1 : 0); for (i = 1; i <= SN[k]; i++) { SL[k, i] = ell(SL[k, i], 400); z += (substr(SL[k, i], 1, 1) == "\002") ? 2500 : length(SL[k, i]) + 1 }; Z[m] = z; got[m] = 0; tot += z }
-      na = 0; if ((getline s < ENVIRON["WDG_ACT"]) > 0) { from = s; while ((getline s < ENVIRON["WDG_ACT"]) > 0) { sub(/^[ \t]+/, "", s); A[++na] = ell(cl(s), 300) } }
+      na = 0; if ((getline s < ENVIRON["WDG_ACT"]) > 0) { from = s; getline more < ENVIRON["WDG_ACT"]
+        while ((getline s < ENVIRON["WDG_ACT"]) > 0) { sub(/^[ \t]+/, "", s); s = cl(s); A[++na] = (length(s) > 300) ? ell(s, 294) " [cut]" : s }
+        if (more + 0 > 0) A[++na] = "+" (more + 0) " more line" (more + 0 == 1 ? "" : "s") " of yours in that section" }
       l1 = "[" rel ", a page of the 0.19 layout, " SZ " B, until it is compacted."
-      if (skip) l1 = l1 (na ? " Of its \"## Active Work\" only your lines are here" : " Its \"## Active Work\", a line per developer or branch, is left out") ": to see the others, read that section of the file (grep -n \"^## \" finds it)."
+      if (skip) l1 = l1 (na ? " Of its \"## Active Work\", a line per developer or branch, only what names you or this branch is here: the rest is in" : " Its \"## Active Work\", a line per developer or branch, is left out, and yours may be there: read") " that section of the file (grep -n \"^## \" finds it)."
       l2 = (SZ <= 16000 && nraw <= 2000 && mx <= 2000) ? "[when the task needs the rest, you may Read that file whole, later]" : ""
-      la = na ? "Your line" (na > 1 ? "s" : "") " of its \"## Active Work\"" (from == "here" ? ", from this checkout\047s copy" : "") ":" : ""
+      la = na ? "From its \"## Active Work\"" (from == "here" ? ", in this checkout\047s copy" : "") ":" : ""
       need = length(l1) + 1 + (l2 == "" ? 0 : length(l2) + 1); if (na) { need += length(la) + 1; for (i = 1; i <= na; i++) need += length(A[i]) + 1 }
       room = CAP - USED - need; c1 = " Its sections are cut to fit."
       cutn = (tot > 2500 || tot > room); if (cutn) { room -= length(c1); l1 = l1 c1 }
@@ -723,19 +751,19 @@ _wdg_own() {
   : > "$RT/own.sorted"
   [ -s "$RT/own.tsv" ] || return 0
   [ -f "$RT/loc.wt" ] || : > "$RT/loc.wt"
-  WDG_TOP="$WIKI_TOP" WDG_W="$WIKI_TOP_REL" WDG_ME="$WTM_ME" WDG_RM="$WIKI_REMOTES" LC_ALL=C awk -F '\t' -v OFS='\t' '
+  WDG_TOP="$WIKI_TOP" WDG_W="$WIKI_TOP_REL" WDG_ME="$WTM_ME" WDG_RM="$WIKI_REMOTES" WDG_HR="$([ "$WDG_TASKBR" = true ] && printf '%s' "$HEAD_REF")" LC_ALL=C awk -F '\t' -v OFS='\t' '
     function closed(j) { return ST[j] == "done" || ST[j] == "abandoned" }
     function ord(j) { return KD[j] == "w" ? (WT[j] == TOP ? 0 : 1) : KD[j] == "b" ? 2 : 3 }
     function lt(a, b) { return (a == "-" ? "" : a) < (b == "-" ? "" : b) }
     function better(i, j) {
-      if (LV[i] != LV[j]) return LV[i]
-      if (LV[i] && CS[i] != CS[j]) return CS[i] > CS[j]
+      if (CS[i] != CS[j]) return lt(CS[j], CS[i])
       if (UP[i] != UP[j]) return lt(UP[j], UP[i])
+      if (LV[i] != LV[j]) return LV[i]
       if (ord(i) != ord(j)) return ord(i) < ord(j)
       if (SC[i] != SC[j]) return SC[i] > SC[j]
       return PL[i] < PL[j] }
     function name(j,   r) { if (KD[j] == "w") return "worktree " WT[j]; r = PL[j]; sub(/^refs\/(heads|remotes)\//, "", r); return r }
-    BEGIN { TOP = ENVIRON["WDG_TOP"]; W = ENVIRON["WDG_W"]; ME = ENVIRON["WDG_ME"]; nr_ = split(ENVIRON["WDG_RM"], RM, "\n") }
+    BEGIN { TOP = ENVIRON["WDG_TOP"]; W = ENVIRON["WDG_W"]; ME = ENVIRON["WDG_ME"]; HR = ENVIRON["WDG_HR"]; nr_ = split(ENVIRON["WDG_RM"], RM, "\n") }
     FILENAME == ARGV[1] { t = index($0, "\t"); w = substr($0, t + 1); if (!(w in s)) { s[w] = 1; P[n++] = w }; next }
     FILENAME == ARGV[2] { br[$1] = $2; if ($2 != "-") held[$2] = 1; next }
     FILENAME == ARGV[3] { if ($3 != "") next
@@ -748,19 +776,21 @@ _wdg_own() {
       if (!($1 in at)) { at[$1] = 1; KEYS[++nk] = $1 }; IX[$1] = IX[$1] " " j }
     END { for (q = 1; q <= nk; q++) { k = KEYS[q]; c = split(substr(IX[k], 2), a, " "); w = 0; r = 0
         for (i = 1; i <= c; i++) { j = a[i]; if (KD[j] == "r") { if (OW[j] == ME && !closed(j) && (!r || better(j, r))) r = j } else if (!w || better(j, w)) w = j }
-        if (!w) { if (r) print 2, RD[r], sprintf("%020d", SC[r]), k, ST[r], "R", PL[r], "-", "-", "P", "-", "-", "-", TI[r], BL[r], "-", 0; continue }
+        if (!w) { if (r) print 2, RD[r], sprintf("%020d", SC[r]), k, ST[r], "R", PL[r], "-", "-", "P", "-", "-", "-", TI[r], BL[r], "-", 0, "-", 0; continue }
         # the newest word of a copy here on whether the task is open; a task handed over is not the reader'"'"'s
         done_ = closed(w); for (i = 1; i <= c; i++) { j = a[i]; if (KD[j] != "r" && closed(j) && !lt(UP[j], UP[w])) done_ = 1 }
         if (done_ || OW[w] != ME) continue
-        rd = ""; sc = 0; ol = "-"; on = 0; split("", so)
+        rd = ""; sc = 0; ol = "-"; on = 0; pl = "-"; pn = 0; here_ = 0; split("", so)
         for (i = 1; i <= c; i++) { j = a[i]
           if ((KD[j] == "w" || KD[j] == "h") && (rd == "" || RD[j] > rd || (RD[j] == rd && SC[j] > sc))) { rd = RD[j]; sc = SC[j] }
-          if (j == w || BL[j] == BL[w] || (BL[j] in so)) continue
-          if (lt(UP[w], UP[j]) || (KD[j] != "r" && (LV[j] || (!LV[w] && UP[j] == UP[w])))) { so[BL[j]] = 1; if (!on++) ol = name(j) } }
+          if (KD[j] == "h" && PL[j] == HR) here_ = 1
+          if (j == w || KD[j] == "r" || BL[j] == BL[w] || (BL[j] in so)) continue
+          if (LV[j] || !lt(UP[j], UP[w])) { so[BL[j]] = 1; if (!on++) ol = name(j) } }
+        for (i = 1; i <= c; i++) { j = a[i]; if (KD[j] == "r" && BL[j] != BL[w] && !(BL[j] in so) && lt(UP[w], UP[j])) { so[BL[j]] = 1; if (!pn++) pl = name(j) } }
         if (rd == "") { rd = RD[w]; sc = SC[w] }
         wh = (KD[w] == "w") ? (WT[w] == TOP ? "H" : "W") : (KD[w] == "h") ? "L" : "B"; b = CB[w]
-        fl = LV[w] ? "A" : (b == "-") ? "N" : (("refs/heads/" b) in held || (b in alive)) ? "O" : (b in pushed) ? "P" : "F"
-        print (fl == "F") ? 1 : 0, rd, sprintf("%020d", sc), k, ST[w], wh, (KD[w] == "w") ? WT[w] "/" W "/_tasks/" k ".md" : PL[w], (KD[w] == "w") ? WT[w] : "-", b, fl, CS[w], CB[w], CN[w], TI[w], BL[w], ol, on } }' \
+        fl = LV[w] ? "A" : (b == "-") ? "N" : (("refs/heads/" b) in held || (b in alive)) ? "O" : (b in pushed) ? "P" : here_ ? "O" : "F"
+        print (fl == "F") ? 1 : 0, rd, sprintf("%020d", sc), k, ST[w], wh, (KD[w] == "w") ? WT[w] "/" W "/_tasks/" k ".md" : PL[w], (KD[w] == "w") ? WT[w] : "-", b, fl, CS[w], CB[w], CN[w], TI[w], BL[w], ol, on, pl, pn } }' \
     "$RT/loc.wt" "$RT/wt.tsv" "$RT/fer.out" "$RT/own.tsv" > "$RT/own.raw" &&
     LC_ALL=C sort -t "$WIKI_TAB" -k1,1 -k2,2r -k3,3r -k4,4r "$RT/own.raw" > "$RT/own.o" && LC_ALL=C cut -f4- "$RT/own.o" > "$RT/own.sorted" || internal_error "ordering the reader's tasks failed"
 }
@@ -889,14 +919,14 @@ _wdg_one() {
 # _wdg_work <variant: full | branch> <cap>: the section's facts, then its text into $RT/s.wip; WDG_MAIN is
 # the record it shows ("" when none)
 _wdg_work() {
-  local variant="$1" key="" file="" label=current where="" b="" wd="" flag="" ref="" blob="" note=- noten=0 stamp="" cb="" sm="" handoff="" n f root="" legacy=""
-  WDG_MAIN="" WDG_STALE="" WDG_CONFLICT=false
+  local variant="$1" key="" file="" label=current where="" b="" wd="" flag="" ref="" blob="" note=- noten=0 pnote=- pnoten=0 stamp="" cb="" sm="" handoff="" n f root="" legacy=""
+  WDG_MAIN="" WDG_STALE="" WDG_CONFLICT=false WDG_THERE=""
   if [ "$WDG_TASKBR" = true ] || { [ "$WDG_ONBR" = true ] && _wdg_pick && [ "$WT_HOW" = 1 ]; }; then
     if _wdg_pick; then key="$WT_KEY" file="$WT_FILE" where=H b="$WT_BRANCH" wd="$WIKI_TOP"; fi
   elif [ "$WDG_HAVE_WIKI" = true ]; then
     label=applies
-    LC_ALL=C awk -F '\t' 'NR == 1 { print $1; print $3; print $4; print $5; print $6; print $7; print $12; print $13; print $14 }' < "$RT/own.sorted" > "$RT/head.own" || internal_error "reading the reader's tasks failed"
-    { IFS= read -r key; IFS= read -r where; IFS= read -r file; IFS= read -r wd; IFS= read -r b; IFS= read -r flag; IFS= read -r blob; IFS= read -r note; IFS= read -r noten; } < "$RT/head.own" || key=""
+    LC_ALL=C awk -F '\t' 'NR == 1 { print $1; print $3; print $4; print $5; print $6; print $7; print $12; print $13; print $14; print $15; print $16 }' < "$RT/own.sorted" > "$RT/head.own" || internal_error "reading the reader's tasks failed"
+    { IFS= read -r key; IFS= read -r where; IFS= read -r file; IFS= read -r wd; IFS= read -r b; IFS= read -r flag; IFS= read -r blob; IFS= read -r note; IFS= read -r noten; IFS= read -r pnote; IFS= read -r pnoten; } < "$RT/head.own" || key=""
     if [ "$where" = R ]; then key=""; fi
     if [ -n "$key" ]; then
       ref="$file"; [ "$b" != - ] || b=""; [ "$wd" != - ] || wd=""
@@ -907,6 +937,7 @@ _wdg_work() {
   fi
   if [ -n "$key" ]; then
     WDG_MAIN="$key"
+    [ "$where" = H ] || WDG_THERE=", where that copy is"
     if [ "$label" = current ]; then _wdg_view "$key" "$file"; else _wdg_one "$key" "$where" "$file" "$blob"; fi
     # the Continue Point line: this branch's on a task branch, else the newest; each stamp capped at
     # now, one past now plus a day left out; then the path of the newest "## Sessions" line
@@ -962,7 +993,7 @@ _wdg_work() {
     WDG_K="$key" LC_ALL=C awk -F '\t' '$1 != ENVIRON["WDG_K"]' < "$RT/own.sorted" > "$RT/others.tsv" || internal_error "reading the reader's tasks failed"
   else : > "$RT/others.tsv"; fi
   _wdg_counts "$RT/others.tsv" 6 > "$RT/others.n"
-  WDG_KEY="$key" WDG_LB="$label" WDG_B="$b" WDG_CO="$WT_BRANCH" WDG_WH="$where" WDG_WT="$wd" WDG_FL="$flag" WDG_FILE="$file" WDG_REF="$ref" WDG_HM="$WDG_HOME" WDG_REL_="$([ -n "$key" ] && _wt_rel "$key")" WDG_NL="$note" WDG_NN="$noten" \
+  WDG_KEY="$key" WDG_LB="$label" WDG_B="$b" WDG_CO="$WT_BRANCH" WDG_WH="$where" WDG_WT="$wd" WDG_FL="$flag" WDG_FILE="$file" WDG_REF="$ref" WDG_HM="$WDG_HOME" WDG_REL_="$([ -n "$key" ] && _wt_rel "$key")" WDG_NL="$note" WDG_NN="$noten" WDG_PL="$pnote" WDG_PN="$pnoten" \
     WDG_ME="${WTM_ME_RAW:-}" WDG_V="$RT/view.md" WDG_CP="$RT/cp.txt" WDG_ST="$WDG_STALE" WDG_SM="$sm" WDG_HO="$handoff" WDG_O="$RT/others.n" WDG_HOW="$WT_HOW" WDG_HN="$WT_HOW_N" WDG_L1="$WT_HOW_L1B" WDG_L2="$WT_HOW_L2" \
     WDG_LEG="$RT/legacy.txt" WDG_LEGP="$RT/legacy.plan" WDG_LP="$legacy" WDG_SRC4="${WT_SRCT4:-}" WDG_S="${WT_SRC:-}" WDG_DN="${WT_VIEW_DIFFN:-0}" WDG_DO="${WT_DIFFAT:-}" WDG_C7="$(_wt_days_ago 7)" WDG_TB="$WDG_TASKBR" WDG_GT="$WDG_GIT" \
     WDG_CAP="$2" WDG_RCAP="$WDG_RULES" WDG_CUTF="$RT/s.wip.cut" _wdg_awk "$_WDG_AWK_WORK" > "$RT/s.wip" || internal_error "rendering your work failed"
@@ -983,8 +1014,9 @@ _wdg_summary() {
 # _wdg_counts <own.sorted rows> <max>: the first <max> rows as "<key> <status> <where> <worktree | the copy's
 # name> <branch> <flag> <rules in force> <decisions in force> <superseded> <Continue Point stamp, branch,
 # next> <title>", then "+<n>" for the rest; the entries read as the read view reads one copy (an ID struck in
-# any line is struck). A copy that is only on a ref here is read with one cat-file --batch; a pushed-only one
-# is never read
+# any line is struck). After the title, for a copy on a ref: "pull" when git pull brings it (the current
+# branch on a remote), else that branch. A copy that is only on a ref here is read with one cat-file --batch; a
+# pushed-only one is never read
 _wdg_counts() {
   : > "$RT/cnt.raw"
   LC_ALL=C awk -F '\t' -v m="$2" 'NR <= m && ($3 == "L" || $3 == "B") { print $12 }' < "$1" > "$RT/cnt.in" || internal_error "reading the reader's tasks failed"
@@ -992,7 +1024,7 @@ _wdg_counts() {
     wiki_git cat-file --batch < "$RT/cnt.in" > "$RT/cnt.cf" || internal_error "git cat-file failed (the reader's tasks)"
     LC_ALL=C tr '\000' '\001' < "$RT/cnt.cf" > "$RT/cnt.raw" || internal_error "reading the reader's tasks failed"
   fi
-  WDG_RAW="$RT/cnt.raw" _wdg_awk '
+  WDG_RAW="$RT/cnt.raw" WDG_CO="$WT_BRANCH" _wdg_awk '
     function count(c,   j, id, q) { split("", F1); split("", S1); scan(c); for (j = 1; j <= NID[c]; j++) { id = IDS[c, j]; for (q = 1; q <= NCL[c, id]; q++) { if (ST[c, id, q]) S1[LT[c, id]]++; else F1[LT[c, id]]++ } } }
     BEGIN { FS = "\t"; entinit(); raw = ENVIRON["WDG_RAW"] }
     { if (NR > '"$2"') { more++; next }
@@ -1001,7 +1033,7 @@ _wdg_counts() {
           while (need > 0 && (getline s < raw) > 0) { need -= length(s) + 1; if (need > 0 || s != "") { sub(/\r$/, "", s); T[NR, ++N[NR]] = u8fix(s) } } } }
       else if ($3 != "R") { while ((getline s < $4) > 0) { sub(/\r$/, "", s); T[NR, ++N[NR]] = u8fix(s) }; close($4) }
       count(NR); w = ($5 == "-") ? $4 : $5; sub(/^refs\/(heads|remotes)\//, "", w)
-      print $1 "\t" $2 "\t" $3 "\t" w "\t" $6 "\t" $7 "\t" F1["R"] + 0 "\t" F1["D"] + 0 "\t" S1["D"] + 0 "\t" $8 "\t" $9 "\t" $10 "\t" $11 }
+      print $1 "\t" $2 "\t" $3 "\t" w "\t" $6 "\t" $7 "\t" F1["R"] + 0 "\t" F1["D"] + 0 "\t" S1["D"] + 0 "\t" $8 "\t" $9 "\t" $10 "\t" $11 "\t" (($3 == "L" || $3 == "B") ? heldby($4) : "") }
     END { if (more) print "+" more }' < "$1" || internal_error "reading the reader's tasks failed"
 }
 
@@ -1024,12 +1056,15 @@ function headline(s,   t, h, by) { t = s; sub(/^- D[0-9]+ \302\267 [^ ]+ \302\26
 # where a digest --branch is run: the worktree as a word that can be pasted, "" when it has none
 function dirword(p,   h) { h = home(p); if (h ~ /^~?[A-Za-z0-9_.\/:@%+=,-]+$/ && length(h) <= 120) return h; h = pasteq(p); return (length(h) <= 240) ? h : "" }
 function refname(r) { sub(/^refs\/(heads|remotes)\//, "", r); return r }
+# how a finished task is closed: where its copy is [R1-21 review 2: C3]
+function closing(   q) { q = heldby(ENVIRON["WDG_REF"])
+  return (wh == "H" ? ":" : wh == "W" ? " in its worktree:" : q == "pull" ? ": git pull, then" : " on " q ":") " task close " key }
 # the label (1) and where the record is (2), in the form f: 1 whole, 2 the file by its path in the
 # worktree, 3 without a path
 function lbl(n, f,   p, br, wt, q, fl) {
   br = (b == "") ? "no branch yet" : "branch " ell(cl(b), 60); wt = tailcut(ENVIRON["WDG_WT"], f == 3 ? 40 : 90); fl = ENVIRON["WDG_FL"]
   if (n == 1) {
-    if (fl == "F") p = br ", merged or gone: if finished, offer to close it: task close " key
+    if (fl == "F") p = br ", merged or gone: if finished, offer to close it" closing()
     else if (fl == "A") p = br (wh == "W" ? ", worktree " wt : wh == "L" ? ", no worktree" : "")
     else p = br (fl == "P" ? ", pushed, not in this clone" : "") (wh == "W" ? "; its record is in " wt : wh == "L" ? "; its record is on " ell(cl(refname(ENVIRON["WDG_REF"])), 40) : "")
     return "Applies when you work on " key " (" p ")" }
@@ -1037,16 +1072,13 @@ function lbl(n, f,   p, br, wt, q, fl) {
   if (wh == "W") { p = cl(home(ENVIRON["WDG_FILE"])); if (f == 1 && length(p) <= 220) return "Then read " p " first"
     return (f == 3) ? "Then read its record in that worktree first" : "Then read, in that worktree, " rel " first" }
   q = ENVIRON["WDG_REF"]; sub(/^refs\//, "", q); q = pasteq(q ":" ENVIRON["WDG_REL_"])
-  return (f < 3 && q != "" && length(q) <= 240) ? "Then read it first: git show " q : "Then read its record on that branch first (task show --task " key " --copies names it)" }
+  return (f < 3 && q != "" && length(q) <= 240) ? "Then read it first: git show " q : "Then read its record on " ell(cl(refname(ENVIRON["WDG_REF"])), 40) " first (task show --task " key " --copies names it)" }
 BEGIN {
   entinit(); CAP = ENVIRON["WDG_CAP"] + 0; RCAP = ENVIRON["WDG_RCAP"] + 0; MD = " \342\200\224 "; SD = " " DOT " "; CUTF = ENVIRON["WDG_CUTF"]; cut = 0; REST = 0
   key = ENVIRON["WDG_KEY"]; lb = ENVIRON["WDG_LB"]; me = ENVIRON["WDG_ME"]; b = ENVIRON["WDG_B"]; wh = ENVIRON["WDG_WH"]
   no = 0; while ((getline s < ENVIRON["WDG_O"]) > 0) { if (substr(s, 1, 1) == "+") { omore = substr(s, 2) + 0; continue }; OR[++no] = s }
   ntot = no + omore; oo = ntot ? length(omark(ntot)) + 1 : 0
-  sm = ENVIRON["WDG_SM"]; ho = ENVIRON["WDG_HO"]; lines_ = ""
-  if (sm != "") lines_ = "Last summary: " ell(cl(sm), 120)
-  if (ho != "") lines_ = lines_ (lines_ == "" ? "Newest handoff" : "; newest handoff") " (of any task): " ell(cl(ho), 90)
-  if (lines_ != "" && wh == "W") lines_ = "In that worktree: " lines_
+  sm = ENVIRON["WDG_SM"]; ho = ENVIRON["WDG_HO"]; lines_ = lastline()
   putl("# Your work")
   if (key == "") { none(); others(1); flush(); exit }
   # the record, as the read view gives it
@@ -1066,7 +1098,7 @@ BEGIN {
     if (lt == "D" && s ~ /^- ~~D[0-9]+/) ns++ }
   for (i = 1; i <= nr; i++) if (C["R", RI[i]] > 1) R[i] = R[i] twice(RI[i])
   for (i = 1; i <= nd; i++) if (C["D", DI[i]] > 1) D[i] = D[i] twice(DI[i])
-  rel = cl(ENVIRON["WDG_REL_"]); if (length(rel) > 160) rel = "its record (task show --task " key " names it)"
+  rel = cl(ENVIRON["WDG_REL_"]); if (length(rel) > 160) rel = (lb == "current") ? "its record (task show --task " key " names it)" : "\342\200\246/_tasks/" key ".md"
   st = ""; cb = ""; cn = ""; if ((getline st < ENVIRON["WDG_CP"]) > 0) { getline cb < ENVIRON["WDG_CP"]; getline cn < ENVIRON["WDG_CP"] }
   # what must follow the label
   rh = (nr == 0) ? (stray ? "Task Ground Rules: none with an ID" : "Task Ground Rules: none in force") : lb == "current" ? "Task Ground Rules (IN FORCE):" : "Task Ground Rules (they bind when you work on that task):"
@@ -1079,14 +1111,15 @@ BEGIN {
     L1 = "Your current task " key ((me != "" && own != me) ? " (owner " (own == "" ? "none" : ell(cl(own), 40)) ", not you: do not continue it unless the user asks)" : "") MD "read " rel " before the first edit"; putl(L1) }
   else { for (f = 1; f < 3; f++) if (USED + length(lbl(1, f)) + length(lbl(2, f)) + 2 + REST <= CAP) break
     putl(lbl(1, f)); putl(lbl(2, f)) }
-  # what the other copies say: on its branch as task show says it (TASK_SOURCE, TASK_COPIES); else where
-  # another copy as new as this one is
+  # what the other copies say: on its branch as task show says it (TASK_SOURCE, TASK_COPIES); else that another
+  # local copy differs, and that a pushed one is newer (never read, so no command opens it)
   tl = ""
   if (lb == "current") { src = ENVIRON["WDG_S"]; dn = ENVIRON["WDG_DN"] + 0; na = split(ENVIRON["WDG_DO"], at, "\t")
     if (src != "") tl = "source " lab(src) (ENVIRON["WDG_SRC4"] != "" ? ", an unmerged branch outside this branch'"'"'s line" : "")
     if (dn > 0) tl = tl (tl == "" ? "" : "; ") plural(dn, "difference") " on " lab(at[1]) (na > 1 ? " and " (na - 1) " more" : "") MD "task show --task " key " --copies" }
-  else if (ENVIRON["WDG_NN"] + 0 > 0) tl = "another one, no older, on " lab(cl(ENVIRON["WDG_NL"])) (ENVIRON["WDG_NN"] > 1 ? " and " (ENVIRON["WDG_NN"] - 1) " more" : "") MD "task show --task " key " --copies"
+  else if (ENVIRON["WDG_NN"] + 0 > 0) tl = "another one differs, on " lab(cl(ENVIRON["WDG_NL"])) (ENVIRON["WDG_NN"] > 1 ? " and " (ENVIRON["WDG_NN"] - 1) " more" : "") MD "task show --task " key " --copies"
   if (tl != "") putopt("(copies: " tl ")")
+  if (lb != "current" && ENVIRON["WDG_PN"] + 0 > 0) putopt("(a copy at least as new is on " lab(cl(ENVIRON["WDG_PL"])) (ENVIRON["WDG_PN"] > 1 ? " and " (ENVIRON["WDG_PN"] - 1) " more" : "") ", pushed, unauthenticated)")
   putopt("Title: " ell(cl(F["title"]), 80) SD ell(cl(F["status"]), 20))
   # the rules: whole lines up to the budget, else a line that says they continue
   putl(rh); REST -= length(rh) + 1 + (z > RCAP ? RCAP : z)
@@ -1099,9 +1132,9 @@ BEGIN {
   if (st != "") { REST -= length(nh) + 21; left = CAP - USED - REST - length(nh) - 1; w = (left < 200) ? left : 200; if (w >= 20) putl(nh ell(cl(cn), w)); else cut = 1 }
   # lifted in the last 7 days: the reader may still have them in context
   if (nl) { h = "Lifted in the last 7 days (no longer binding):"; z = length(h) + 1; for (i = 1; i <= nl && i <= 3; i++) { X[i] = stru(X[i], 140); z += length(X[i]) + 1 }
-    m = (nl > 3) ? "+" (nl - 3) " more" MD "task show --task " key " --rules" : ""; if (m != "") z += length(m) + 1
+    m = (nl > 3) ? "+" (nl - 3) " more" MD whole("--rules") : ""; if (m != "") z += length(m) + 1
     if (USED + REST + z <= CAP) { putl(h); for (i = 1; i <= nl && i <= 3; i++) putl(X[i]); if (m != "") putl(m) }
-    else { putopt("+" plural(nl, "rule") " lifted in the last 7 days" MD "task show --task " key " --rules"); cut = 1 } }
+    else { putopt("+" plural(nl, "rule") " lifted in the last 7 days" MD whole("--rules")); cut = 1 } }
   REST = oo
   if (nd) { h = "Decisions in force" (ns ? " (+" ns " superseded)" : "") ":"; z = length(h) + 1; for (i = 1; i <= nd; i++) z += length(D[i]) + 1
     if (USED + oo + z <= CAP) { putl(h); for (i = 1; i <= nd; i++) putl(D[i]) }
@@ -1110,17 +1143,25 @@ BEGIN {
   else if (ns) putopt("Decisions: none in force (+" ns " superseded)")
   putopt(lines_)
   others(0); flush() }
-function cmark(n) { return "continues" MD (n ? "+" plural(n, "rule") " in force: " : "") "task show --task " key " --rules" }
-function dmark(n) { return "[cut: +" plural(n, "decision") " in force" MD "task show --task " key " --decisions]" }
+# where the rest of the record is: the command on its branch; elsewhere the copy the label names, which is not
+# the one task show reads there [R1-21 review 2: C1]
+function whole(o) { return (lb == "current") ? "task show --task " key " " o : "in the record named above" }
+function cmark(n) { return "continues" MD (n ? "+" plural(n, "rule") " in force" (lb == "current" ? ": " : ", ") : "") whole("--rules") }
+function dmark(n) { return "[cut: +" plural(n, "decision") " in force" MD whole("--decisions") "]" }
+function lastline(   l) { l = ""
+  if (sm != "") l = "Last summary: " ell(cl(sm), 120)
+  if (ho != "") l = l (l == "" ? "Newest handoff" : "; newest handoff") " (of any task): " ell(cl(ho), 90)
+  return (l != "" && wh == "W") ? "In that worktree: " l : l }
 function omark(n) { return "+" n " more open " (n == 1 ? "task" : "tasks") " of yours" MD "digest --wip" }
 function others(first,   i, a, l, h, r, q) { if (!ntot) return
   h = (first ? "Open tasks of yours:" : "Other tasks of yours:")
   for (i = 1; i <= no; i++) { split(OR[i], a, "\t")
     if (a[3] == "R") l = a[1] SD "pushed copy only (" ell(cl(a[4]), 80) "), unauthenticated"
     else { l = a[1] SD ell(cl(a[2]), 12) SD plural(a[7] + 0, "rule") SD plural(a[8] + 0, "decision") SD
-      if (a[6] == "F") l = l "branch " ell(cl(a[5]), 50) " merged or gone: if finished, offer task close " a[1]
-      else if (a[3] == "W") { q = dirword(a[4]); l = l (a[6] == "A" ? "digest --branch" : "task show --task " a[1]) " in " (q == "" ? "its worktree (git worktree list)" : q) }
-      else { q = (a[3] == "H") ? "" : pasteq(a[4]); l = l "task show --task " a[1] ((q != "" && length(q) <= 120) ? " --copy " q : "") } }
+      q = (a[3] == "W") ? dirword(a[4]) : ""
+      if (a[6] == "F") l = l "branch " ell(cl(a[5]), 50) " merged or gone: if finished, offer " closed(a[1], a[3], q, a[14])
+      else if (a[3] == "W") { l = l (a[6] == "A" ? "digest --branch" : "task show --task " a[1]) " in " (q == "" ? "its worktree (git worktree list)" : q) }
+      else { q = (a[3] == "H") ? "" : pasteq(a[4]); l = l "task show --task " a[1] ((q != "" && length(q) <= 120) ? " --copy " q : a[3] == "H" ? "" : " --copies") } }
     r = (ntot > i) ? length(omark(ntot - i)) + 1 : 0
     if (USED + (i == 1 ? length(h) + 1 : 0) + length(l) + 1 + r > CAP) break
     if (i == 1) putl(h); putl(l) }
@@ -1150,6 +1191,7 @@ function none(   how, s, n, f, z, i, m, co, q, imp, kind, rc, k) { how = ENVIRON
     putl("Task Ground Rules of this branch, from its " (kind == "plan" ? "plan " : "newest session summary ") tailcut(LP, 120) " (IN FORCE until a record holds them):")
     z = 0; for (i = 1; i < n; i++) z += length(LG[i]) + 1
     if (s != "") REST += length(s) + 1
+    if (kind == "summary" && LP == sm) { sm = ""; lines_ = lastline() }          # named already [R1-21 review 2: C4]
     m = "continues" MD "read that " (kind == "plan" ? "plan" : "summary") "'"'"'s Task Ground Rules"; rc = CAP - USED - REST; if (rc > RCAP) rc = RCAP
     if (z <= rc) for (i = 1; i < n; i++) putl(LG[i])
     else { cut = 1; z = 0; for (i = 1; i < n; i++) { if (z + length(LG[i]) + 1 + length(m) + 1 > rc) break; putl(LG[i]); z += length(LG[i]) + 1 }; if (i == 1) putl(ell(LG[1], rc - length(m) - 2)); putl(m) }
@@ -1356,7 +1398,8 @@ _wdg_health() {
   for f in "$art/plans/"*.md; do [ -f "$f" ] && plans=$((plans + 1)); done
   for f in "$WIKI_SUMMARIES_DIR/"*.md; do [ -f "$f" ] && sums=$((sums + 1)); done
   # what does not fit goes from the end: the counts, the log's lint entry, the codes of the lint summary
-  WDG_1="Health: $WDG_RECORDS" WDG_2="; $lint" WDG_S="; ${short:-$lint}" WDG_3="; last lint entry $last" WDG_4="; pages $pages, specs $specs, plans $plans, summaries $sums" LC_ALL=C awk 'BEGIN {
+  if [ -z "$short" ] && [ "$last" = never ]; then last=""; else last="; last lint entry $last"; fi
+  WDG_1="Health: $WDG_RECORDS" WDG_2="; $lint" WDG_S="; ${short:-$lint}" WDG_3="$last" WDG_4="; pages $pages, specs $specs, plans $plans, summaries $sums" LC_ALL=C awk 'BEGIN {
     l = ENVIRON["WDG_1"]; x = ENVIRON["WDG_2"]; if (length(l) + length(x) > 119) x = ENVIRON["WDG_S"]; if (length(l) + length(x) <= 119) l = l x
     for (i = 3; i <= 4; i++) { x = ENVIRON["WDG_" i]; if (length(l) + length(x) > 119) break; l = l x }
     print substr(l, 1, 119) }' > "$RT/s.health" || internal_error "rendering the health line failed"
@@ -1407,7 +1450,7 @@ _wdg_notices() {
   # (--repair), once [R1-21 review: A12]
   if [ -n "$WDG_MAIN" ]; then
     if [ "$WDG_CONFLICT" = true ]; then _wdg_note dup ! "record $WDG_MAIN is in conflict, a merge is not finished: before anything else, task merge --resolve --task $WDG_MAIN"
-    elif LC_ALL=C grep -q "^task-dup$WIKI_TAB" "$RT/wn"; then _wdg_note dup ! "record $WDG_MAIN holds an ID twice $MDASH_ task merge --repair $WDG_MAIN"; fi
+    elif LC_ALL=C grep -q "^task-dup$WIKI_TAB" "$RT/wn"; then _wdg_note dup ! "record $WDG_MAIN holds an ID twice $MDASH_ task merge --repair $WDG_MAIN$WDG_THERE"; fi
   fi
   if [ -n "${WDG_W01:-}" ]; then
     k=3000; while [ "$WDG_W01" -gt $((k * 2)) ]; do k=$((k * 2)); done
@@ -1449,7 +1492,6 @@ EOF
     if [ -n "$WIKI_BASES_SKIPPED" ]; then _wdg_note bases "$WIKI_BASES_SKIPPED" "sumela.baseRefs names what is no branch here $MDASH_ bases --show"; else _wdg_note bases 0 ""; fi
     if [ "$BASE_SOURCE" = fallback ]; then _wdg_note offer-bases 1 "sumela.baseRefs is not set; $(_wtm_say 40 "$(_wiki_bases_short "$HEAD_BASE")") is assumed $MDASH_ offer bases --detect"; fi
     [ -n "$WTM_ME" ] || _wdg_note offer-key 1 "sumela.devKey is $([ -z "$WTM_ME_RAW" ] && printf 'not set' || printf 'no valid key'), so no task counts as yours $MDASH_ offer team key --detect"
-    [ ! -s "$RT/legacy.txt" ] || _wdg_note offer-legacy "$(_wtm_say 80 "$WT_BRANCH")" "this branch has legacy ground rules and no record $MDASH_ offer task import-legacy"
   fi
   l=/dev/null
   [ "$WIKI_STATE_DIR" = - ] || ! wiki_regular_file "$WIKI_STATE_DIR/digest-notices" || l="$WIKI_STATE_DIR/digest-notices"
@@ -1551,8 +1593,8 @@ _wdg_wip() {
         else { l = l plural(a[7] + 0, "rule") SD plural(a[8] + 0, "decision") (a[9] > 0 ? " (+" a[9] " superseded)" : "") SD
           if (a[3] == "H") l = l "in this checkout"
           else if (a[3] == "W") { q = dirword(a[4]); l = l (a[6] == "A" ? "digest --branch" : "task show --task " a[1]) " in " (q == "" ? "its worktree (git worktree list)" : q) }
-          else { q = pasteq(a[4]); l = l "on " ell(cl(a[4]), 80) ", no worktree" (q != "" && length(q) <= 120 ? ": task show --task " a[1] " --copy " q : "") }
-          if (a[6] == "F") l = l "\n  branch " ell(cl(a[5]), 60) " merged or gone: if finished, offer task close " a[1]
+          else { q = pasteq(a[4]); l = l "on " ell(cl(a[4]), 80) ", no worktree: task show --task " a[1] (q != "" && length(q) <= 120 ? " --copy " q : " --copies") }
+          if (a[6] == "F") l = l "\n  branch " ell(cl(a[5]), 60) " merged or gone: if finished, offer " closed(a[1], a[3], a[3] == "W" ? dirword(a[4]) : "", a[14])
           if (a[10] != "-" && a[10] != "") l = l "\n  next (" ell(cl(a[11]), 40) SD substr(a[10], 1, 16) "Z): " ell(cl(a[12]), 120) }
         r = n - i + more; m = r ? length("+" r " more" MD "task list --mine") + 1 : 0
         if (used + length(l) + 1 + m > CAP) break
