@@ -304,6 +304,23 @@ function Test-WtmCacheDir {
     if (-not [IO.Directory]::Exists($script:WtmGitPath)) { try { [void][IO.Directory]::CreateDirectory($script:WtmGitPath) } catch { return $false } }
     return ([IO.Directory]::Exists($script:WtmGitPath) -and -not (Test-WikiIsLink $script:WtmGitPath))
 }
+function Set-WtmFetchTime {
+    # _wtm_fetch_time: the newer FETCH_HEAD of the common directory and of this worktree's own [R1-21 review: A10]
+    $script:WtmFetch = 'no fetch yet'; $t = $null
+    $own = $script:WtmGitPath; $i = $own.LastIndexOf([char]'/'); if ($i -ge 0) { $own = $own.Substring(0, $i) }
+    foreach ($f in @(($script:WtmCommon + '/FETCH_HEAD'), ($own + '/FETCH_HEAD'))) {
+        if ([IO.File]::Exists($f)) { $x = [IO.File]::GetLastWriteTimeUtc($f); if (($null -eq $t) -or ($x -gt $t)) { $t = $x } }
+    }
+    if ($null -ne $t) { $script:WtmFetch = Get-WtmIso (Get-WtmEpoch $t) }
+}
+function Get-WtmSeed([string]$Name) {
+    # _wtm_seed: the main worktree's cache of that name, '' when there is none to read [R1-21 review: A14]
+    $d = $script:WtmCommon + '/sumela-wiki'
+    if (($d -ceq $script:WtmGitPath) -or -not [IO.Directory]::Exists($d) -or (Test-WikiIsLink $d)) { return '' }
+    $f = $d + '/' + $Name
+    if (Test-WikiRegularFile $f) { return $f }
+    return ''
+}
 function Write-WtmCacheFile([string]$Path, [string]$Text) {
     # write_lf 2>/dev/null: a temporary file beside it and a rename, silently skipped on a failure
     $tmp = $Path + '.sumela-tmp.' + [IO.Path]::GetRandomFileName().Replace('.', '')
@@ -437,9 +454,10 @@ function Get-WtmBaseRows {
     $key = 'sumela-wiki team cache' + $script:WtmTab + '4' + $script:WtmTab + $ver + $script:WtmTab + $script:WikiTopRel + $script:WtmTab + [string]::Join(' ', $parts.ToArray())
     $cache = $null
     if (Test-WtmCacheDir) { $cache = [IO.Path]::Combine($script:WtmGitPath, 'team-cache.tsv') }
-    if ($cache -and (Test-WikiRegularFile $cache)) {
+    foreach ($from in @($cache, (Get-WtmSeed 'team-cache.tsv'))) {
+        if ((-not $from) -or -not (Test-WikiRegularFile $from)) { continue }
         $ok = $true
-        try { $txt = $script:WikiUtf8.GetString([IO.File]::ReadAllBytes($cache)) } catch { $ok = $false; $txt = '' }
+        try { $txt = $script:WikiUtf8.GetString([IO.File]::ReadAllBytes($from)) } catch { $ok = $false; $txt = '' }
         if ($txt.EndsWith([string][char]10, $script:WikiOrd)) { $txt = $txt.Substring(0, $txt.Length - 1) }
         $ls = $txt.Split([char]10)
         if ((-not $ok) -or ($txt.Length -eq 0) -or -not $ls[0].StartsWith($key + $script:WtmTab, $script:WikiOrd)) { $ok = $false }
@@ -452,6 +470,7 @@ function Get-WtmBaseRows {
         if ($ok) {
             $rows = New-Object System.Collections.Generic.List[string]
             for ($i = 1; $i -lt $ls.Length; $i++) { $rows.Add($ls[$i]) }
+            if ($cache -and ($from -cne $cache)) { Write-WtmCacheFile $cache ($txt + "`n") }
             return ,($rows.ToArray())
         }
     }
@@ -642,17 +661,18 @@ function Get-WtmLocalRows([string]$Me, [string[]]$Known, [string[]]$Worktrees) {
         # one pass, no function call per file (7,500 files in a large clone): the join with the
         # stat cache; misses are read for the key and hashed after it; the cache is written only
         # when a file was new, changed or gone (lib/wiki-team.sh: _wtm_local_rows)
-        $sc = $null; $fl = $null; $wr = 0L; $nc = 0
+        $sc = $null; $fl = $null; $wr = 0L; $nc = 0; $seeded = $false
         # keyed by "<path><TAB><size><TAB><mtime>", each holding "<blob><TAB><holds the key>": a hit is
         # one lookup, and its row needs no parts until a cache is written
         $C = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
         if (Test-WtmCacheDir) { $sc = [IO.Path]::Combine($script:WtmGitPath, 'team-stat.tsv') }
-        if ($sc -and (Test-WikiRegularFile $sc)) {
-            $ls = Read-WikiLines $sc
+        foreach ($sf in @($sc, (Get-WtmSeed 'team-stat.tsv'))) {
+            if ($fl -or (-not $sf) -or -not (Test-WikiRegularFile $sf)) { continue }
+            $ls = Read-WikiLines $sf
             if ($ls.Count -gt 0) {
                 $h = $ls[0].Split([char]9)
                 if (($h.Length -eq 5) -and ($h[0] -ceq 'sumela-wiki team stat') -and ($h[1] -ceq '2') -and ($h[2] -ceq $Me) -and (($h[3] -ceq 'gnu') -or ($h[3] -ceq 'bsd') -or ($h[3] -ceq '-')) -and $script:WtmDigitsRe.IsMatch($h[4])) {
-                    $fl = $h[3]; $wr = [long]$h[4]
+                    $fl = $h[3]; $wr = [long]$h[4]; $seeded = ($sf -cne $sc)
                     $rre = New-Object Regex '\A[^\t]*\t[0-9]+\t[0-9]+\t(-|[0-9a-f]{40}|[0-9a-f]{64})\t[01]\z'
                     for ($i = 1; $i -lt $ls.Count; $i++) {
                         $a = $ls[$i]
@@ -662,6 +682,7 @@ function Get-WtmLocalRows([string]$Me, [string[]]$Known, [string[]]$Worktrees) {
                 }
             }
         }
+        if ($seeded) { $nc = -1 }          # read from the main worktree: this one writes its own
         if (-not $fl) { $fl = '-' }
         $ep = New-Object DateTime 1970, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc)
         $tre = $script:WtmTaskRe; $sre = $script:WtmSlugRe; $skip = [int]([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Directory)
@@ -882,7 +903,6 @@ function Get-WtmView($Win, $Ovd, [string[]]$Rows, [string]$Me, [string]$Mode, [i
     foreach ($nm in $names) {
         $ix = $tg[$nm]; $w = $null; $own = $false
         foreach ($i in $ix) { if ($Me -and ($i.O -ceq $Me)) { $own = $true } }
-        $bq = $null; $ra = ''; $rx = [long]0
         if ($own -and $pg.ContainsKey($nm)) {
             $bt = -1; $bd = ''; $bx = [long]0; $bw = ''
             foreach ($q in $pg[$nm]) {
@@ -891,9 +911,10 @@ function Get-WtmView($Win, $Ovd, [string[]]$Rows, [string]$Me, [string]$Mode, [i
                 $i = $tk[$kk]
                 if ($q.R) { $x = [long]0; if ($rtm.ContainsKey($q.W)) { $x = $rtm[$q.W] } } else { $x = $q.X }
                 if (($script:WtmEpoch -gt 0) -and ($x -gt $script:WtmEpoch)) { $x = [long]$script:WtmEpoch }
-                if ((-not $q.R) -or $q.W.StartsWith('refs/heads/', $script:WikiOrd)) {
-                    $c = Compare-WtmCp $i.Rk $ra
-                    if (($ra.Length -eq 0) -or ($c -gt 0) -or (($c -eq 0) -and ($x -gt $rx))) { $ra = $i.Rk; $rx = $x }
+                if ($null -ne $script:WtmOwnOut) {
+                    # a place of a copy of an own task (lib/wiki-team.sh: WTM_OWN_OUT)
+                    if (-not $q.R) { $ok = 'w'; $op = $script:WtmWtOrder[[int]$q.W] } else { $op = $q.W; if ($q.T -eq 2) { $ok = 'b' } elseif ($q.W.StartsWith('refs/heads/', $script:WikiOrd)) { $ok = 'h' } else { $ok = 'r' } }
+                    $script:WtmOwnOut.Add([pscustomobject]@{ Key = $nm; Kind = $ok; Place = $op; Ord = $q.W; Blob = $i.B; Status = $i.St; Owner = $i.O; Upd = $i.Un; RDate = $i.Rk; Sec = $x; CpS = $i.Os; CpB = $i.Ob; CpN = $i.On; Title = $i.Tt })
                 }
                 $better = $false
                 if ($bt -lt 0) { $better = $true }
@@ -904,7 +925,7 @@ function Get-WtmView($Win, $Ovd, [string[]]$Rows, [string]$Me, [string]$Mode, [i
                     elseif ($x -ne $bx) { $better = ($x -gt $bx) }
                     else { $better = ((Compare-WtmCp $q.W $bw) -lt 0) }
                 }
-                if ($better) { $w = $i; $bt = $q.T; $bd = $i.Rk; $bx = $x; $bw = $q.W; $bq = $q }
+                if ($better) { $w = $i; $bt = $q.T; $bd = $i.Rk; $bx = $x; $bw = $q.W }
             }
         }
         if ($null -eq $w) { foreach ($i in $ix) { if (($null -eq $w) -or (Test-WtmTBeats $i $w $own)) { $w = $i } } }
@@ -923,13 +944,6 @@ function Get-WtmView($Win, $Ovd, [string[]]$Rows, [string]$Me, [string]$Mode, [i
         if (($st -ceq 'done') -or ($st -ceq 'abandoned')) { continue }
         $mine = ($Me -and ($w.O -ceq $Me)); $r = Get-WtmRk $w.Un; $stl = $false
         if (-not $mine) { if (($r.Length -eq 0) -or ((Compare-WtmCp $r $c30) -lt 0)) { continue }; if ((Compare-WtmCp $r $c14) -lt 0) { $stl = $true } }
-        if ($mine -and ($null -ne $script:WtmOwnOut)) {
-            if ($null -eq $bq) { $ot = $w.Ti; $ok = '-'; $op = '-' } else { $ot = $bq.T; $op = $bq.W; if ($bq.R) { $ok = 'r' } else { $ok = 'w'; $op = $script:WtmWtOrder[[int]$bq.W] } }
-            if ($ra.Length -eq 0) { $ra = $w.Rk }
-            $cps = New-Object System.Collections.Generic.List[object]
-            if ($pg.ContainsKey($nm)) { foreach ($q in $pg[$nm]) { if ($q.R -or -not $tk.ContainsKey($nm + [char]28 + $q.B)) { continue }; $i = $tk[$nm + [char]28 + $q.B]; if ($i.Os -cne '-') { $cps.Add(@($script:WtmWtOrder[[int]$q.W], $i.Os, $i.Ob)) } } }
-            $script:WtmOwnOut.Add([pscustomobject]@{ Places = $cps; Key = $nm; Status = $st; Tier = $ot; Kind = $ok; Place = $op; Blob = $w.B; RDate = $ra; RSec = $rx; CpS = $w.Os; CpB = $w.Ob; CpN = $w.On; Title = $w.Tt })
-        }
         $d = '-'; if (Test-WtmKey $w.O) { $d = $w.O }
         $cbb = '-'; $cnn = '-'; if ($null -ne $cb) { if ($own) { $cbb = $cb.Ob; $cnn = $cb.On } else { $cbb = $cb.Cb; $cnn = $cb.Cn } }
         $v = [pscustomobject]@{ D = $d; N = $nm; R = $r; S = $st; Stl = $stl; T = $w.Tt; Cb = $cbb; Cn = $cnn }
@@ -1104,9 +1118,7 @@ function Get-WikiTeamText([string]$Mode, [bool]$All, [string[]]$ForEachRef, [str
         else { Write-WikiNotice 'team-no-key' 'team: sumela.devKey is not set, so your local work is not in the team view: team key --detect, then team key --write <key>' }
     }
     Initialize-WtmPaths
-    $script:WtmFetch = 'no fetch yet'
-    $fh = $script:WtmCommon + '/FETCH_HEAD'
-    if ([IO.File]::Exists($fh)) { $script:WtmFetch = Get-WtmIso (Get-WtmEpoch ([IO.File]::GetLastWriteTimeUtc($fh))) }
+    Set-WtmFetchTime
     Get-WtmFeeds
     $refs = Get-WtmRefs $ForEachRef
     $base = Get-WtmBaseRows

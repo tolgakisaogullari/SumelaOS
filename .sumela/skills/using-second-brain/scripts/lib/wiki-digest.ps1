@@ -3,10 +3,11 @@
 # by the dispatcher.
 #   - Every variant is a full twin: the same stdout, byte for byte, and the same exit codes. The
 #     two twins share the caches and the notices' state.
-#   - The merges the integrity cache has not checked yet, and a remembered finding whose record file
-#     changed, are judged by lib/wiki-task-merge.sh through Git Bash (sumela-wiki.sh digest
-#     --integrity, silent on stdout): one implementation of the merge rules. Nothing is run when the
-#     cache is up to date, the usual case. Without Git Bash the Health line says so.
+#   - The merges the integrity cache has not checked yet, and a remembered loss whose record file changed
+#     or that another HEAD may bring back, are judged by lib/wiki-task-merge.sh through Git Bash
+#     (sumela-wiki.sh digest --integrity, silent on stdout; its answer comes through the file
+#     $env:SUMELA_DIGEST_INT_OUT names): one implementation of the merge rules. Nothing is run when no merge
+#     since the last run changed a record, the usual case. Without Git Bash the Health line says so.
 #   - Invoke-WikiGit and Write-WikiNotice are redefined here, for this process only: a git call that
 #     was started ahead (Start-WdgGit) answers the helper that asks for it; the helpers' notices are
 #     collected.
@@ -31,7 +32,12 @@ $script:WdgPicked = $null; $script:WdgHome = ''; $script:WdgIfRec = $false
 $script:WdgFenceRe = New-Object Regex '\A {0,3}(```|~~~)'
 $script:WdgRuleRe = New-Object Regex '\A {0,3}(-{3,}|\*{3,}|_{3,})[ \t]*\z'
 $script:WdgBlankRe = New-Object Regex '\A[ \t]*\z'
-$script:WdgGuardRe = New-Object Regex '\A(# |Your current task|Applies when you work on|Task Ground Rules|-- end of wiki digest|tool: )'
+$script:WdgGuardRe = New-Object Regex '\A(your current task|applies when you work on|then read |task ground rules|next \(|lifted in the last|decisions in force|(open|other) tasks of yours|no (open )?task record|which task|last summary|pointers:|core pages:|health:|team:|tool(:| \()|\[cut:|(sumelaos wiki )?digest:|--+ *end of wiki digest)'
+$script:WdgHideRe = New-Object Regex '[\u00AD\u200C\u200D\uFE00-\uFE0F]'
+$script:WdgSpaceRe = New-Object Regex '[\u00A0\u2000-\u200A\u202F\u205F\u3000]'
+$script:WdgHashRe = New-Object Regex '\A#(\z|[ \t?])'
+$script:WdgMarksRe = New-Object Regex '\A#+[ \t]*'
+$script:WdgPlainRe = New-Object Regex '\A~?[A-Za-z0-9_./:@%+=,-]+\z'
 $script:WdgDateRe = New-Object Regex '\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z'
 $script:WdgShaRe = New-Object Regex '\A([0-9a-f]{40}|[0-9a-f]{64})\z'
 
@@ -123,7 +129,14 @@ function Get-WdgEll([string]$S, [int]$N) {
     if ($N -lt 4) { return '' }
     return ((Get-WtmCut $S ($N - 3)) + $script:WdgEll)
 }
-function Get-WdgGuard([string]$S) { if ($script:WdgGuardRe.IsMatch($S)) { return '| ' + $S }; return $S }
+function Get-WdgGuard([string]$S) {
+    # guard(): judged without the characters that do not show, the blanks before it and its heading marks
+    $t = $script:WdgHideRe.Replace((ConvertTo-WtLowerAscii $S), '')
+    $t = $script:WdgSpaceRe.Replace($t, ' ').TrimStart(' ', [char]9, '?')
+    if ($script:WdgHashRe.IsMatch($t)) { return '| ' + $S }
+    if ($script:WdgGuardRe.IsMatch($script:WdgMarksRe.Replace($t, '', 1))) { return '| ' + $S }
+    return $S
+}
 function Get-WdgPlural([int]$N, [string]$W) { if ($N -eq 1) { return '1 ' + $W }; return [string]$N + ' ' + $W + 's' }
 function Get-WdgHomePath([string]$P) { if ($script:WdgHome -and $P.StartsWith($script:WdgHome + '/', $script:WikiOrd)) { return '~' + $P.Substring($script:WdgHome.Length) }; return $P }
 function Get-WdgTail([string]$P, [int]$N) {
@@ -199,12 +212,51 @@ function Add-WdgCapped($Out, $L, [int]$Cap, [string]$Hint) {
     if ($tot -le $Cap) { foreach ($x in $L) { if (Test-WdgLeft $x) { $Out.Add((Get-WdgCutMark ([int]$x.Substring(1)) $Hint)) } else { $Out.Add($x) } }; return $some }
     $used = 0; $k = 0
     while (($k -lt $L.Count) -and (-not (Test-WdgLeft $L[$k])) -and ($used + $len[$k] + (Get-WdgLen (Get-WdgCutMark ($left - 1) $Hint)) + 1 -le $Cap)) { $used += $len[$k]; $Out.Add($L[$k]); $left--; $k++ }
-    $Out.Add((Get-WdgEll (Get-WdgCutMark $left $Hint) ($Cap - $used - 1)))
+    if ($Cap - $used -gt 4) { $Out.Add((Get-WdgEll (Get-WdgCutMark $left $Hint) ($Cap - $used - 1))) }
     return $true
 }
 
 # --- Inputs -------------------------------------------------------------------------------------------------------
 
+function Test-WdgRepoHere {
+    # _wdg_repo_here: a .git at the install or above it, where git would look [R1-21 review: A3]
+    $d = ([string]$script:WikiRoot).Replace('\', '/')
+    $ceil = New-WtmSet; foreach ($c in ([string]$env:GIT_CEILING_DIRECTORIES).Split([IO.Path]::PathSeparator)) { if ($c) { [void]$ceil.Add($c.Replace('\', '/')) } }
+    while ($true) {
+        if ([IO.Directory]::Exists($d + '/.git') -or [IO.File]::Exists($d + '/.git')) { return $true }
+        $i = $d.LastIndexOf([char]'/'); if ($i -lt 0) { return $false }
+        $u = $d.Substring(0, $i); if (-not $u) { $u = '/' }
+        if (($u -ceq $d) -or $ceil.Contains($u)) { return $false }
+        if ($u -ceq '/') { return ([IO.Directory]::Exists('/.git') -or [IO.File]::Exists('/.git')) }
+        $d = $u
+    }
+}
+function Update-WdgWorktreeSelf {
+    # _wdg_worktree_self: this worktree's entry in git worktree list, under git's own top path [R1-21 review: A6]
+    [void](Get-WdgOut 'worktree list --porcelain' 'git worktree list failed')
+    $h = Get-WdgHit 'worktree list --porcelain'
+    $ls = [string[]](Get-WikiTextLines (ConvertTo-WdgText $h.Bytes)); $at = New-Object System.Collections.Generic.List[int]; $k = -1
+    for ($i = 0; $i -lt $ls.Length; $i++) {
+        if (-not $ls[$i].StartsWith('worktree ', $script:WikiOrd)) { continue }
+        if ($ls[$i].Substring(9) -ceq $script:WikiTop) { return }
+        $at.Add($i)
+    }
+    $t = ConvertTo-WtLowerAscii $script:WikiTop
+    foreach ($i in $at) { if ((ConvertTo-WtLowerAscii $ls[$i].Substring(9)) -ceq $t) { $k = $i; break } }
+    if (($k -lt 0) -and ($at.Count -gt 0) -and ($script:WtmGitPath -ceq ($script:WtmCommon + '/sumela-wiki'))) { $k = $at[0] }
+    if ($k -lt 0) { return }
+    $ls[$k] = 'worktree ' + $script:WikiTop
+    $h.Bytes = $script:WikiUtf8.GetBytes([string]::Join("`n", $ls) + "`n")
+}
+function Get-WdgOut([string]$Key, [string]$What) {
+    # _wdg_out: the bytes of a call started ahead, $null when it was never started. A failed one ends the run,
+    # naming $What; without it, $false
+    if (-not $script:WdgRun.ContainsKey($Key)) { return $null }
+    $h = Get-WdgHit $Key
+    if ($h.ExitCode -eq 0) { return ,([byte[]]$h.Bytes) }
+    if (-not $What) { return $false }
+    Write-WikiGitErr $h; Exit-WikiInternal ($What + ' (git''s message is above)')
+}
 function Initialize-WdgInputs {
     # _wdg_inputs
     $r = $script:WikiRoot
@@ -218,14 +270,20 @@ function Initialize-WdgInputs {
             , [string[]]@('rev-parse', '--path-format=absolute', '--git-common-dir', '--git-path', 'sumela-wiki'))) {
         Start-WdgGit ([string]::Join(' ', $x)) $r $x
     }
-    $script:WdgGit = $false; $script:WdgHave = $false; $script:WdgTaskBr = $false; $script:WdgHead = ''; $script:WtBranch = ''; $script:WtTaskBr = $false
+    $script:WdgGit = $false; $script:WdgHave = $false; $script:WdgTaskBr = $false; $script:WdgOnBr = $false; $script:WdgHead = ''; $script:WtBranch = ''; $script:WtTaskBr = $false
     $script:WtmMeRaw = ''; $script:WtmMe = ''
     $script:WtmEpoch = Get-WikiUnixNow
     $script:WtNow = Get-WtmIso $script:WtmEpoch
     $script:WtNow1 = Get-WtmIso ($script:WtmEpoch + 86400)
     $script:WtmC14 = Get-WtmIso ($script:WtmEpoch - 14 * 86400)
-    if (-not (Initialize-WikiWorkTree)) { return }
+    if (-not (Initialize-WikiWorkTree)) {
+        if (-not (Test-WdgRepoHere)) { return }
+        $h = Get-WdgHit ('plain ' + $r + ' ' + [string]::Join(' ', $a)); $m = 'no message'; if (($null -ne $h) -and (@($h.Err).Count -gt 0)) { $m = [string]@($h.Err)[0] }
+        Exit-WikiInternal ('there is a .git here, and git cannot read the repository: ' + (Get-WtmCx $m 300))
+    }
     $script:WdgGit = $true
+    Initialize-WtmPaths
+    Update-WdgWorktreeSelf
     $script:WdgWts = New-Object System.Collections.Generic.List[object]
     $cur = $null
     foreach ($l in (Get-WikiTextLines (Invoke-WikiTopGit @('worktree', 'list', '--porcelain')).Out)) {
@@ -234,12 +292,14 @@ function Initialize-WdgInputs {
         elseif ($l.StartsWith('HEAD ', $script:WikiOrd)) { $cur.H = $l.Substring(5) }
         elseif ($l.StartsWith('branch ', $script:WikiOrd)) { $cur.B = $l.Substring(7) }
     }
+    $selfAt = $false
     foreach ($w in $script:WdgWts) {
         if (($w.P -cne $script:WikiTop) -or -not $w.H) { continue }
         if ($w.B -cne '-') { Set-WdgAnswer 'symbolic-ref -q HEAD' 0 $w.B } else { Set-WdgAnswer 'symbolic-ref -q HEAD' 1 '' }
         if ($w.H.Trim('0').Length -gt 0) { $script:WdgHead = $w.H; Set-WdgAnswer 'rev-parse -q --verify HEAD^{commit}' 0 $w.H }
-        break
+        $selfAt = $true; break
     }
+    if (-not $selfAt) { $o = Invoke-WikiTopGit @('rev-parse', '-q', '--verify', 'HEAD^{commit}'); if ($o.ExitCode -eq 0) { $script:WdgHead = ([string]$o.Out).Trim() } }
     Initialize-WtmCfg
     if ($script:WtmMeRaw) { Set-WdgAnswer 'config --local --get sumela.devKey' 0 $script:WtmMeRaw } else { Set-WdgAnswer 'config --local --get sumela.devKey' 1 '' }
     if (-not (Import-WikiBases)) { Exit-WikiInternal 'cannot read the bases (git''s message is above)' }
@@ -247,6 +307,7 @@ function Initialize-WdgInputs {
     Initialize-WtBranch
     $script:WdgTaskBr = $script:WtTaskBr
     $script:WdgHave = [bool]$script:WikiTopRel -and [bool]$script:WikiFirstBase
+    $script:WdgOnBr = [bool]$script:WikiHeadRef -and -not $script:WikiFirstBase
     if ($script:WikiTopRel -and ($script:WdgTaskBr -or -not $script:WikiFirstBase) -and [IO.Directory]::Exists([IO.Path]::Combine($script:WikiDir, '_tasks'))) {
         $x = [string[]]@('ls-files', '--', ($script:WikiTopRel + '/_tasks'))
         Start-WdgGit ([string]::Join(' ', $x)) $script:WikiTop $x
@@ -262,11 +323,12 @@ function Start-WdgRefs {
     foreach ($y in @('for-each-ref', '--sort=-committerdate', '--format=%(refname)%09%(committerdate:unix)%09%(symref)%09%(tree)')) { $x.Add($y) }
     foreach ($b in $script:WikiBaseRefs) { $x.Add('--no-merged=' + $b) }
     $x.Add('refs/heads'); $x.Add('refs/remotes')
-    Start-WdgGit ([string]::Join(' ', $x.ToArray())) $script:WikiTop $x.ToArray()
+    $script:WdgFerKey = [string]::Join(' ', $x.ToArray())
+    Start-WdgGit $script:WdgFerKey $script:WikiTop $x.ToArray()
 }
-function Start-WdgBranch([string]$Dir, [string]$Rev) {
+function Start-WdgBranch([string]$Dir, [string]$Rev, [bool]$Status) {
     Start-WdgGit 'wdg-commits' $Dir (@('log', '--no-merges', '--no-renames', '--name-only', '--format=%x01%ct', '-n', '100', $Rev) + (Get-WdgNotBases))
-    Start-WdgGit 'wdg-status' $Dir @('--no-optional-locks', 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=normal')
+    if ($Status) { Start-WdgGit 'wdg-status' $Dir @('--no-optional-locks', 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=normal') }
 }
 $script:WdgPageNames = @('active-project-context', '_INDEX', '_LOG', 'architecture-decisions')
 function Start-WdgPages {
@@ -275,18 +337,43 @@ function Start-WdgPages {
     foreach ($p in $script:WdgPageNames) { $t += $script:WikiHeadBase + ':' + $script:WikiTopRel + '/' + $p + '.md' + "`n" }
     Start-WdgGit 'wdg-pages' $script:WikiTop @('cat-file', '--batch=%(objecttype) %(objectsize)') $t
 }
+function Get-WdgActive([string[]]$Lines, [string]$Key, [string]$Br) {
+    # the bullets of "## Active Work" that name this branch or "@<the developer key>", at most two (_wdg_pages: active())
+    $o = New-Object System.Collections.Generic.List[string]; $on = $false; $inc = $false; $kr = $null; $bc = $null
+    if ($Key) { $kr = New-Object Regex ('@' + [regex]::Escape($Key) + '[^a-z0-9_-]') }
+    if ($Br) { $bc = New-Object Regex ('(?<![A-Za-z0-9_./-])' + [regex]::Escape($Br) + '(?![A-Za-z0-9_/-])') }
+    foreach ($s in $Lines) {
+        if ($s -cmatch '\A##? ') { $on = $s.StartsWith('## Active Work', $script:WikiOrd); continue }
+        if (-not $on) { continue }
+        if ($inc) { if ($s.IndexOf('-->', $script:WikiOrd) -ge 0) { $inc = $false }; continue }
+        if ($s.IndexOf('<!--', $script:WikiOrd) -ge 0) { if ($s.IndexOf('-->', $script:WikiOrd) -lt 0) { $inc = $true }; continue }
+        if (($o.Count -ge 2) -or -not ($s -cmatch '\A[ \t]*[-*+][ \t]')) { continue }
+        if ((($null -ne $kr) -and $kr.IsMatch((ConvertTo-WtLowerAscii $s) + ' ')) -or (($null -ne $bc) -and $bc.IsMatch($s))) { $o.Add($s) }
+    }
+    return ,$o
+}
 function Read-WdgPages {
-    # _wdg_pages: WdgPage (per page: Size, Where, Data), WdgLint, WdgLog (the 2 newest headers), WdgAds
+    # _wdg_pages: WdgPage (per page: Size, Where, Data), WdgDiffers, WdgActive (Here, Lines), WdgLint, WdgLog
+    # (the 2 newest headers), WdgAds
     $pg = New-Object object[] 4
-    $h = Get-WdgHit 'wdg-pages'
-    if ($null -ne $h) {
-        $d = $h.Bytes; $pos = 0
+    $d = Get-WdgOut 'wdg-pages' 'cannot read the base''s pages'
+    if ($null -ne $d) {
+        $pos = 0; $whole = $true
         for ($n = 0; $n -lt 4; $n++) {
-            if ($pos -ge $d.Length) { break }
-            $e = [Array]::IndexOf($d, [byte]10, $pos); if ($e -lt 0) { break }
+            $e = -1; if ($pos -lt $d.Length) { $e = [Array]::IndexOf($d, [byte]10, $pos) }
+            if ($e -lt 0) { $whole = $false; break }
             $hd = $script:WikiUtf8.GetString($d, $pos, $e - $pos); $pos = $e + 1
-            if ($hd -cmatch '\Ablob [0-9]+\z') { $sz = [int]$hd.Substring(5); $pg[$n] = @{ Size = $sz; Where = 'base'; Data = (Get-WtSlice $d $pos $sz) }; $pos += $sz + 1 }
+            if ($hd -cmatch '\Ablob [0-9]+\z') { $sz = [int]$hd.Substring(5); if ($pos + $sz + 1 -gt $d.Length) { $whole = $false; break }; $pg[$n] = @{ Size = $sz; Where = 'base'; Data = (Get-WtSlice $d $pos $sz) }; $pos += $sz + 1 }
         }
+        if (-not $whole) { Exit-WikiInternal 'git''s answer with the base''s pages is not whole' }
+    }
+    $script:WdgDiffers = $false; $mine = $null
+    $f = [IO.Path]::Combine($script:WikiDir, $script:WdgPageNames[0] + '.md')
+    if (($null -ne $pg[0]) -and (Test-WikiCopyFile $script:WikiDir ($script:WdgPageNames[0] + '.md'))) {
+        # this checkout's copy against the base's, line ends aside
+        $raw = { param([byte[]]$b) $t = $script:WikiUtf8.GetString($b); if ($t.EndsWith("`n", $script:WikiOrd)) { $t = $t.Substring(0, $t.Length - 1) }; $o = $t.Split([char]10); for ($i = 0; $i -lt $o.Length; $i++) { if ($o[$i].EndsWith("`r", $script:WikiOrd)) { $o[$i] = $o[$i].Substring(0, $o[$i].Length - 1) } }; return [string]::Join("`n", $o) }
+        $own = [IO.File]::ReadAllBytes($f)
+        if ((& $raw $own) -cne (& $raw $pg[0].Data)) { $script:WdgDiffers = $true; $mine = ConvertTo-WtLines $own }
     }
     for ($n = 0; $n -lt 4; $n++) {
         if ($null -ne $pg[$n]) { continue }
@@ -299,6 +386,12 @@ function Read-WdgPages {
         }
     }
     $script:WdgPage = $pg
+    $br = ''; if ($script:WdgTaskBr) { $br = $script:WtBranch }
+    $script:WdgActive = @{ Here = $false; Lines = (New-Object System.Collections.Generic.List[string]) }
+    if ($script:WtmMe -or $br) {
+        if ($null -ne $mine) { $a = Get-WdgActive $mine $script:WtmMe $br; if ($a.Count -gt 0) { $script:WdgActive = @{ Here = $true; Lines = $a } } }
+        if ((-not $script:WdgActive.Here) -and ($pg[0].Size -ge 0)) { $script:WdgActive.Lines = Get-WdgActive (ConvertTo-WtLines $pg[0].Data) $script:WtmMe $br }
+    }
     # the log's headers
     $script:WdgLint = ''; $d1 = ''; $d2 = ''; $t1 = ''; $t2 = ''
     $b = $pg[2].Data; $o = Get-WikiBodyStart $b
@@ -343,14 +436,20 @@ function Initialize-WdgTool {
 }
 function Get-WdgHeader {
     $dot = $script:WdgSep
-    $t = ConvertTo-WtSan (Get-WdgHomePath $script:WdgTool)
-    if ((Get-WdgLen $t) -gt 160) {
-        $e = $t
-        while ((Get-WdgLen $e) -gt 100) { $k = $e.IndexOf([char]'/', 1); if ($k -lt 0) { break }; $e = $e.Substring($k) }
-        if ((Get-WdgLen $e) -gt 110) { $e = '' }
-        $t = (Get-WtmCut $t (157 - (Get-WdgLen $e) - 27)) + $script:WdgEll + $e + ' (digest --fallback: whole)'
+    # the path runs as it is printed: with $HOME as ~, or whole and quoted; a long one is shortened, and says so
+    $p = [string]$script:WdgTool; $t = Get-WdgHomePath $p
+    if (-not $script:WdgPlainRe.IsMatch($t)) { $t = Get-WtPasteQ $p }
+    if ((-not $t) -or ((Get-WdgLen $t) -gt 150)) {
+        $t = ConvertTo-WtSan $p
+        if ((Get-WdgLen $t) -gt 120) {
+            $e = $t
+            while ((Get-WdgLen $e) -gt 70) { $k = -1; if ($e.Length -gt 1) { $k = $e.IndexOf([char]'/', 1) }; if ($k -lt 0) { break }; $e = $e.Substring($k) }
+            if ((Get-WdgLen $e) -gt 80) { $e = '' }
+            $t = (Get-WtmCut $t (117 - (Get-WdgLen $e))) + $script:WdgEll + $e
+        }
+        $t += ' (digest --fallback: whole)'
     }
-    $t2 = 'tool: ' + $t + ' (PowerShell: .ps1)'
+    $t2 = 'tool (runs the commands below): ' + $t + ' (PowerShell: .ps1)'
     if (-not $script:WdgGit) { $l = 'SumelaOS wiki digest: not a git work tree' }
     else {
         if ($script:WtBranch) { $b = Get-WdgEll (ConvertTo-WtSan $script:WtBranch) 60 } else { $b = 'detached HEAD' }
@@ -383,7 +482,7 @@ function Get-WdgHeader {
 
 function Get-WdgCurrent {
     $out = New-Object System.Collections.Generic.List[string]
-    $pg = $script:WdgPage[0]; $sz = [int]$pg.Size; $bud = [int](Get-WikiBudget 'wiki-page' 'active-project-context.md')
+    $pg = $script:WdgPage[0]; $sz = [int]$pg.Size; $bud = [int](Get-WikiBudget 'wiki-page' 'active-project-context.md'); $cap = 3040
     $rel = Get-WdgEll (ConvertTo-WtSan ($script:WikiRel + '/active-project-context.md')) 120
     if ($sz -lt 0) { $out.Add('# Current state'); $out.Add('(no active-project-context.md on the base or in this checkout)'); return ,$out }
     $raw = Get-WdgReduced $pg.Data $sz
@@ -391,7 +490,14 @@ function Get-WdgCurrent {
     $p = Read-WdgPage $raw
     $src = 'this checkout'; if ($pg.Where -ceq 'base') { $src = 'base' }
     $l = '# Current state (' + $src; if ($p.Du) { $l += ', ' + $p.Du }
-    $out.Add($l + ')')
+    # the heading, and what it says when this checkout holds another text
+    $hds = New-Object System.Collections.Generic.List[string]; $hds.Add($l + ')')
+    if ($script:WdgDiffers) {
+        $hds.Add($l + '; this checkout''s copy differs)')
+        $tr = $script:WikiTopRel + '/active-project-context.md'; if ($script:WikiPrefix) { $tr = ':/' + $tr }
+        $a = Get-WtPasteQ (Get-WikiShortRef $script:WikiHeadBase); $b = Get-WtPasteQ $tr
+        if ($a -and $b -and ((Get-WdgLen $a) + (Get-WdgLen $b) -le 200)) { $hds.Add($l + '; this checkout''s copy differs: git diff ' + $a + ' -- ' + $b + ')') }
+    }
     $heads = New-Object System.Collections.Generic.List[string]; $secs = New-Object System.Collections.Generic.List[object]
     $heads.Add(''); $secs.Add((New-Object System.Collections.Generic.List[string]))
     $focus = $false; $old = $false
@@ -400,7 +506,7 @@ function Get-WdgCurrent {
         if (-not $p.F[$i]) {
             if ($s.StartsWith('# ', $script:WikiOrd)) { continue }
             if ($s.StartsWith('## ', $script:WikiOrd)) {
-                $heads.Add((ConvertTo-WtSan $s)); $secs.Add((New-Object System.Collections.Generic.List[string]))
+                $heads.Add((Get-WdgGuard (Get-WdgEll (ConvertTo-WtSan $s) 120))); $secs.Add((New-Object System.Collections.Generic.List[string]))
                 if ($s -cmatch '\A## Focus[ \t]*\z') { $focus = $true }
                 if ($s -cmatch '\A## Active (Work|Sprint)') { $old = $true }
                 continue
@@ -410,48 +516,72 @@ function Get-WdgCurrent {
         if (Test-WdgLeft $s) { $secs[$secs.Count - 1].Add($s) } else { $secs[$secs.Count - 1].Add((Get-WdgGuard (ConvertTo-WtSan $s))) }
     }
     if ($focus -and -not $old) {
-        $L2 = New-Object System.Collections.Generic.List[string]
-        for ($k = 0; $k -lt $heads.Count; $k++) { if ($k -gt 0) { $L2.Add($heads[$k]) }; foreach ($x in $secs[$k]) { $L2.Add($x) } }
-        $tot = 0; foreach ($x in $L2) { if (Test-WdgLeft $x) { $tot += $bud } else { $tot += (Get-WdgLen $x) + 1 } }
-        if ($tot -gt $bud) { for ($i = 0; $i -lt $L2.Count; $i++) { $L2[$i] = Get-WdgEll $L2[$i] 400 } }
-        if ($L2.Count -eq 0) { $out.Add('(the page is empty)') }
-        if (Add-WdgCapped $out $L2 $bud ('over the page budget (W01): ' + $rel)) { [void]$script:WdgCut.Add('current') }
+        $sl = New-Object System.Collections.Generic.List[string]
+        for ($k = 0; $k -lt $heads.Count; $k++) { if ($k -gt 0) { $sl.Add($heads[$k]) }; foreach ($x in $secs[$k]) { $sl.Add($x) } }
+        $tot = 0; foreach ($x in $sl) { if (Test-WdgLeft $x) { $tot += $bud } else { $tot += (Get-WdgLen $x) + 1 } }
+        # a page within its budget is whole: the longest heading that leaves it room
+        $w = [Math]::Min($tot, $bud); $h = $hds.Count - 1
+        while (($h -gt 0) -and ((Get-WdgLen $hds[$h]) + 1 + $w -gt $cap)) { $h-- }
+        $out.Add($hds[$h]); $room = [Math]::Min($bud, $cap - (Get-WdgLen $hds[$h]) - 1)
+        if ($tot -gt $room) { for ($i = 0; $i -lt $sl.Count; $i++) { $sl[$i] = Get-WdgEll $sl[$i] 400 } }
+        if ($sl.Count -eq 0) { $out.Add('(the page is empty)') }
+        $hint = $rel; if ($sz -gt $bud) { $hint = 'over the page budget (W01): ' + $rel }
+        if (Add-WdgCapped $out $sl $room $hint) { [void]$script:WdgCut.Add('current') }
         if ($sz -gt $bud) { $script:WdgW01 = $sz }
         return ,$out
     }
-    # a legacy page
-    $skip = $false; $ks = New-Object System.Collections.Generic.List[int]; $z = New-Object System.Collections.Generic.List[int]
+    # a legacy page: Active Work left out but for the lines of the reader, the other sections within 2,500 B and the cap
+    $out.Add($hds[$hds.Count - 1]); $used = (Get-WdgLen $hds[$hds.Count - 1]) + 1
+    $skip = $false; $ks = New-Object System.Collections.Generic.List[int]; $z = New-Object System.Collections.Generic.List[int]; $tot = 0
     for ($k = 0; $k -lt $heads.Count; $k++) {
         if ($heads[$k].StartsWith('## Active Work', $script:WikiOrd)) { $skip = $true; continue }
         if ($secs[$k].Count -eq 0) { continue }
         $n = 0; if ($k -gt 0) { $n = (Get-WdgLen $heads[$k]) + 1 }
         for ($i = 0; $i -lt $secs[$k].Count; $i++) { $secs[$k][$i] = Get-WdgEll $secs[$k][$i] 400; if (Test-WdgLeft $secs[$k][$i]) { $n += 2500 } else { $n += (Get-WdgLen $secs[$k][$i]) + 1 } }
-        $ks.Add($k); $z.Add($n)
+        $ks.Add($k); $z.Add($n); $tot += $n
     }
-    $m = $ks.Count; $got = New-Object int[] $m; $left = 2500; $open = $m; $cutn = 0
+    $act = New-Object System.Collections.Generic.List[string]
+    foreach ($x in $script:WdgActive.Lines) { $act.Add((Get-WdgEll (ConvertTo-WtSan $x.TrimStart(' ', [char]9)) 300)) }
+    $l1 = '[' + $rel + ', a page of the 0.19 layout, ' + $sz + ' B, until it is compacted.'
+    if ($skip) {
+        if ($act.Count -gt 0) { $l1 += ' Of its "## Active Work" only your lines are here' } else { $l1 += ' Its "## Active Work", a line per developer or branch, is left out' }
+        $l1 += ': to see the others, read that section of the file (grep -n "^## " finds it).'
+    }
+    $l2 = ''; if (($sz -le 16000) -and ($raw.Length -le 2000) -and ($mx -le 2000)) { $l2 = '[when the task needs the rest, you may Read that file whole, later]' }
+    $need = (Get-WdgLen $l1) + 1; if ($l2) { $need += $l2.Length + 1 }
+    if ($act.Count -gt 0) {
+        $la = 'Your line'; if ($act.Count -gt 1) { $la += 's' }; $la += ' of its "## Active Work"'; if ($script:WdgActive.Here) { $la += ', from this checkout''s copy' }; $la += ':'
+        $need += $la.Length + 1; foreach ($x in $act) { $need += (Get-WdgLen $x) + 1 }
+    }
+    $room = $cap - $used - $need; $c1 = ' Its sections are cut to fit.'
+    $cutn = ($tot -gt 2500) -or ($tot -gt $room); if ($cutn) { $room -= $c1.Length; $l1 += $c1 }
+    if ($room -gt 2500) { $room = 2500 }
+    if ($skip -or $cutn) { $out.Add($l1 + ']'); if ($l2) { $out.Add($l2) }; [void]$script:WdgCut.Add('current') }
+    if ($act.Count -gt 0) { $out.Add($la); foreach ($x in $act) { $out.Add($x) } }
+    $m = $ks.Count
+    if (($m -eq 0) -and -not $skip) { $out.Add('(the page is empty)') }
+    # the sections shown: as many, from the first, as can have $min bytes or all of theirs
+    $min = 220; $drop = 0
+    if ($tot -gt $room) {
+        $r = $room - 60; $n = 0; $i = 0
+        for (; $i -lt $m; $i++) { $n += [Math]::Min($z[$i], $min); if ($n -gt $r) { break } }
+        if ($i -lt $m) { $drop = $m - $i; $m = $i; $room = $r }
+    }
+    $got = New-Object int[] $m; $left = $room; $open = $m
     while ($open -gt 0) {
         $share = [int][Math]::Floor($left / $open); $hit = $false
         for ($i = 0; $i -lt $m; $i++) { if (($got[$i] -eq 0) -and ($z[$i] -le $share)) { $got[$i] = $z[$i]; $left -= $z[$i]; $open--; $hit = $true } }
-        if (-not $hit) { for ($i = 0; $i -lt $m; $i++) { if ($got[$i] -eq 0) { $got[$i] = $share; $cutn++ } }; break }
+        if (-not $hit) { for ($i = 0; $i -lt $m; $i++) { if ($got[$i] -eq 0) { $got[$i] = $share } }; break }
     }
-    if ($skip -or ($cutn -gt 0)) {
-        $x = '[a legacy page, ' + $sz + ' B: '
-        if ($skip) { $x += 'its per-developer section is left out'; if ($cutn -gt 0) { $x += ' and ' } }
-        if ($cutn -gt 0) { $x += 'the rest is cut to 2,500 B' }
-        $out.Add($x + ' until it is compacted]')
-        if (($sz -le 16000) -and ($raw.Length -le 2000) -and ($mx -le 2000)) { $out.Add('[when the task needs the rest, you may Read ' + $rel + ' whole, later]') }
-        [void]$script:WdgCut.Add('current')
-    }
-    if (($m -eq 0) -and -not $skip) { $out.Add('(the page is empty)') }
     for ($j = 0; $j -lt $m; $j++) {
-        $L2 = New-Object System.Collections.Generic.List[string]
-        if ($ks[$j] -gt 0) { $L2.Add($heads[$ks[$j]]) }
-        foreach ($x in $secs[$ks[$j]]) { $L2.Add($x) }
-        [void](Add-WdgCapped $out $L2 $got[$j] 'the page')
+        $sl = New-Object System.Collections.Generic.List[string]; $hint = 'the top of ' + $rel
+        if ($ks[$j] -gt 0) { $sl.Add($heads[$ks[$j]]); $hint = '"' + (Get-WdgEll $heads[$ks[$j]].Replace('"', "'") 50) + '" of ' + $rel }
+        foreach ($x in $secs[$ks[$j]]) { $sl.Add($x) }
+        [void](Add-WdgCapped $out $sl $got[$j] $hint)
     }
+    if ($drop -gt 0) { $x = '[+' + $drop + ' more section'; if ($drop -ne 1) { $x += 's' }; $out.Add($x + ' of that page]') }
     return ,$out
 }
-
 # --- Sections 5, 7 and 8: the catalog head, recently landed, the log ----------------------------------------------------
 
 function Get-WdgCatalog {
@@ -510,9 +640,9 @@ function Get-WdgCatalog {
 }
 function Get-WdgLanded {
     $out = New-Object System.Collections.Generic.List[string]
-    $h = Get-WdgHit 'wdg-landed'
+    $h = Get-WdgOut 'wdg-landed' 'cannot read what landed on the base'
     if ($null -eq $h) { return ,$out }
-    $t = ConvertTo-WdgText $h.Bytes
+    $t = ConvertTo-WdgText $h
     foreach ($l in (Get-WikiTextLines $t)) {
         $k = $l.IndexOf([char]9); if ($k -lt 0) { continue }
         if ($out.Count -eq 0) { $out.Add('# Recently landed') }
@@ -524,7 +654,7 @@ function Get-WdgLanded {
             if (-not $m.Success) { $m = [regex]::Match($x, '\AMerged in (?<2>[^ ]+) \(pull request (?<1>#[0-9]+)\)\z') }
             if ($m.Success) { $x = $m.Groups[2].Value + ' (' + $m.Groups[1].Value + ')' }
         }
-        $out.Add((Get-WdgEll ('- ' + $l.Substring(0, $k) + ' ' + (ConvertTo-WtSan $x)) 59))
+        $out.Add((Get-WdgEll ('- ' + (Get-WtmIso ([long]$l.Substring(0, $k))).Substring(0, 10) + ' ' + (ConvertTo-WtSan $x)) 59))
     }
     return ,$out
 }
@@ -537,19 +667,77 @@ function Get-WdgLogLines {
 # --- Section 3: your work --------------------------------------------------------------------------------------------------
 
 function Get-WdgOwn {
-    # _wdg_own: the reader's open tasks, the most recently updated first, with where each goes on
+    # _wdg_own: the reader's open tasks, the copy that speaks for each and where it is
     $rows = New-Object System.Collections.Generic.List[object]
-    $br = New-WtmMap; foreach ($w in $script:WdgWts) { $br[$w.P] = $w.B }
+    if ($script:WtmOwnOut.Count -eq 0) { return ,($rows.ToArray()) }
+    $br = New-WtmMap; $held = New-WtmSet; $alive = New-WtmSet; $pushed = New-WtmSet
+    foreach ($w in $script:WdgWts) { $br[$w.P] = [string]$w.B; if ($w.B -cne '-') { [void]$held.Add($w.B) } }
+    $fer = Get-WdgOut $script:WdgFerKey 'git for-each-ref failed (the refs merged into no base)'
+    foreach ($l in (Get-WikiTextLines (ConvertTo-WdgText $fer))) {
+        $f = $l.Split([char]9); if (($f.Length -lt 3) -or $f[2]) { continue }
+        if ($f[0].StartsWith('refs/heads/', $script:WikiOrd)) { [void]$alive.Add($f[0].Substring(11)) }
+        elseif ($f[0].StartsWith('refs/remotes/', $script:WikiOrd)) {
+            $x = $f[0].Substring(13); $best = ''
+            foreach ($r in $script:WikiRemotes) { if ($r -and $x.StartsWith($r + '/', $script:WikiOrd) -and ($r.Length -gt $best.Length)) { $best = $r } }
+            if ($best) { [void]$pushed.Add($x.Substring($best.Length + 1)) }
+        }
+    }
+    $me = $script:WtmMe; $by = New-WtmMap; $keys = New-Object System.Collections.Generic.List[string]
     foreach ($o in $script:WtmOwnOut) {
-        $as = ''; $aw = ''; $ab = ''
-        foreach ($c in $o.Places) { if ($br.ContainsKey($c[0]) -and ([string]$br[$c[0]] -ceq ('refs/heads/' + $c[2])) -and ([string]::CompareOrdinal($c[1], $as) -gt 0)) { $as = $c[1]; $aw = $c[0]; $ab = $c[2] } }
-        $k = 'r'; $f = $o.Place; $wt = ''; $b = ''
-        if ($o.Kind -ceq 'w') { $wt = $o.Place; $f = $wt + '/' + $script:WikiTopRel + '/_tasks/' + $o.Key + '.md'; $k = 'b'; if ($wt -ceq $script:WikiTop) { $k = 'h' } }
-        if ($as) { $wt = $aw; $b = $ab; $k = 'w'; if ($wt -ceq $script:WikiTop) { $k = 'h' }; $f = $wt + '/' + $script:WikiTopRel + '/_tasks/' + $o.Key + '.md' }
-        $rows.Add([pscustomobject]@{ Key = $o.Key; Status = $o.Status; Where = $k; File = $f; Wt = $wt; Br = $b; CpS = $o.CpS; CpB = $o.CpB; CpN = $o.CpN; Title = $o.Title; Blob = $o.Blob; RDate = $o.RDate; RSec = $o.RSec })
+        $lv = $false
+        if ($o.CpS -cne '-') {
+            if ($o.Kind -ceq 'w') { $lv = $br.ContainsKey($o.Place) -and ([string]$br[$o.Place] -ceq ('refs/heads/' + $o.CpB)) }
+            elseif ($o.Kind -ceq 'h') { $lv = ($o.Place -ceq ('refs/heads/' + $o.CpB)) }
+        }
+        $od = 3; if ($o.Kind -ceq 'w') { $od = 1; if ($o.Place -ceq $script:WikiTop) { $od = 0 } } elseif ($o.Kind -ceq 'b') { $od = 2 }
+        $up = $o.Upd; if ($up -ceq '-') { $up = '' }
+        $c = [pscustomobject]@{ O = $o; Lv = $lv; Od = $od; Up = $up; Cl = (($o.Status -ceq 'done') -or ($o.Status -ceq 'abandoned')) }
+        if (-not $by.ContainsKey($o.Key)) { $by[$o.Key] = New-Object System.Collections.Generic.List[object]; $keys.Add($o.Key) }
+        $by[$o.Key].Add($c)
+    }
+    $better = { param($i, $j)
+        if ($i.Lv -ne $j.Lv) { return $i.Lv }
+        if ($i.Lv) { $c = Compare-WtmCp $i.O.CpS $j.O.CpS; if ($c -ne 0) { return ($c -gt 0) } }
+        $c = Compare-WtmCp $i.Up $j.Up; if ($c -ne 0) { return ($c -gt 0) }
+        if ($i.Od -ne $j.Od) { return ($i.Od -lt $j.Od) }
+        if ($i.O.Sec -ne $j.O.Sec) { return ($i.O.Sec -gt $j.O.Sec) }
+        return ((Compare-WtmCp $i.O.Ord $j.O.Ord) -lt 0) }
+    foreach ($k in $keys) {
+        $w = $null; $r = $null
+        foreach ($c in $by[$k]) {
+            if ($c.O.Kind -ceq 'r') { if (($c.O.Owner -ceq $me) -and (-not $c.Cl) -and (($null -eq $r) -or (& $better $c $r))) { $r = $c } }
+            elseif (($null -eq $w) -or (& $better $c $w)) { $w = $c }
+        }
+        if ($null -eq $w) {
+            if ($null -ne $r) { $o = $r.O; $rows.Add([pscustomobject]@{ G = 2; RDate = $o.RDate; RSec = $o.Sec; Key = $k; Status = $o.Status; Where = 'R'; File = $o.Place; Wt = ''; Br = ''; Fl = 'P'; CpS = '-'; CpB = '-'; CpN = '-'; Title = $o.Title; Blob = $o.Blob; Note = ''; NoteN = 0 }) }
+            continue
+        }
+        # the newest word of a copy here on whether the task is open; a task handed over is not the reader's
+        $cl = $w.Cl; foreach ($c in $by[$k]) { if (($c.O.Kind -cne 'r') -and $c.Cl -and ((Compare-WtmCp $c.Up $w.Up) -ge 0)) { $cl = $true } }
+        if ($cl -or ($w.O.Owner -cne $me)) { continue }
+        $rd = ''; $sc = [long]0; $ol = ''; $on = 0; $so = New-WtmSet
+        foreach ($c in $by[$k]) {
+            $o = $c.O
+            if (($o.Kind -ceq 'w') -or ($o.Kind -ceq 'h')) { $x = Compare-WtmCp $o.RDate $rd; if ((-not $rd) -or ($x -gt 0) -or (($x -eq 0) -and ($o.Sec -gt $sc))) { $rd = $o.RDate; $sc = $o.Sec } }
+            if ([object]::ReferenceEquals($c, $w) -or ($o.Blob -ceq $w.O.Blob) -or $so.Contains($o.Blob)) { continue }
+            $x = Compare-WtmCp $c.Up $w.Up
+            if (($x -gt 0) -or (($o.Kind -cne 'r') -and ($c.Lv -or ((-not $w.Lv) -and ($x -eq 0))))) {
+                [void]$so.Add($o.Blob)
+                if ($on -eq 0) { if ($o.Kind -ceq 'w') { $ol = 'worktree ' + $o.Place } else { $ol = $o.Place -creplace '\Arefs/(heads|remotes)/', '' } }
+                $on++
+            }
+        }
+        $o = $w.O; if (-not $rd) { $rd = $o.RDate; $sc = $o.Sec }
+        $wh = 'B'; $f = $o.Place; $wt = ''
+        if ($o.Kind -ceq 'w') { $wh = 'W'; $wt = $o.Place; if ($wt -ceq $script:WikiTop) { $wh = 'H' }; $f = $wt + '/' + $script:WikiTopRel + '/_tasks/' + $k + '.md' } elseif ($o.Kind -ceq 'h') { $wh = 'L' }
+        $b = $o.CpB; if ($b -ceq '-') { $b = '' }
+        if ($w.Lv) { $fl = 'A' } elseif (-not $b) { $fl = 'N' } elseif ($held.Contains('refs/heads/' + $b) -or $alive.Contains($b)) { $fl = 'O' } elseif ($pushed.Contains($b)) { $fl = 'P' } else { $fl = 'F' }
+        $g = 0; if ($fl -ceq 'F') { $g = 1 }
+        $rows.Add([pscustomobject]@{ G = $g; RDate = $rd; RSec = $sc; Key = $k; Status = $o.Status; Where = $wh; File = $f; Wt = $wt; Br = $b; Fl = $fl; CpS = $o.CpS; CpB = $o.CpB; CpN = $o.CpN; Title = $o.Title; Blob = $o.Blob; Note = $ol; NoteN = $on })
     }
     $a = $rows.ToArray()
     [Array]::Sort($a, [Comparison[object]]{ param($x, $y)
+        if ($x.G -ne $y.G) { return ($x.G - $y.G) }
         $c = Compare-WtmCp $y.RDate $x.RDate; if ($c -ne 0) { return $c }
         if ($x.RSec -ne $y.RSec) { if ($y.RSec -gt $x.RSec) { return 1 }; return -1 }
         return [string]::CompareOrdinal($y.Key, $x.Key) })
@@ -559,7 +747,7 @@ function Get-WdgCounts($Rows, [int]$Max) {
     # _wdg_counts: N (each with Rules, Decisions, Superseded and its place) and More
     $n = [Math]::Min($Rows.Count, $Max)
     $need = New-Object System.Text.StringBuilder; $nb = 0
-    for ($i = 0; $i -lt $n; $i++) { if ($Rows[$i].File -cnotmatch '\A(/|[A-Za-z]:/)') { [void]$need.Append($Rows[$i].Blob).Append("`n"); $nb++ } }
+    for ($i = 0; $i -lt $n; $i++) { if (($Rows[$i].Where -ceq 'L') -or ($Rows[$i].Where -ceq 'B')) { [void]$need.Append($Rows[$i].Blob).Append("`n"); $nb++ } }
     $data = $null; $pos = 0
     if ($nb -gt 0) {
         $r = Invoke-WikiGitRaw @('cat-file', '--batch') $need.ToString()
@@ -569,89 +757,114 @@ function Get-WdgCounts($Rows, [int]$Max) {
     $out = New-Object System.Collections.Generic.List[object]
     for ($i = 0; $i -lt $n; $i++) {
         $x = $Rows[$i]; $ls = [string[]]@()
-        if ($x.File -cmatch '\A(/|[A-Za-z]:/)') { if ([IO.File]::Exists($x.File)) { $ls = Read-WtLines $x.File } }
-        else {
+        if (($x.Where -ceq 'L') -or ($x.Where -ceq 'B')) {
             $e = [Array]::IndexOf($data, [byte]10, $pos)
             if ($e -ge 0) { $m = [regex]::Match($script:WikiUtf8.GetString($data, $pos, $e - $pos), ' blob ([0-9]+)\z'); $pos = $e + 1; if ($m.Success) { $sz = [int]$m.Groups[1].Value; $ls = ConvertTo-WtLines (Get-WtSlice $data $pos $sz); $pos += $sz + 1 } }
-        }
+        } elseif ($x.Where -cne 'R') { if ([IO.File]::Exists($x.File)) { $ls = Read-WtLines $x.File } }
         $sc = Get-WtScan $ls; $nr = 0; $nd = 0; $ns = 0
         foreach ($id in $sc.Ids) { $lt = $sc.Lt[$id]; foreach ($c in $sc.Cl[$id]) { if ($lt -ceq 'R') { if (-not $c.St) { $nr++ } } elseif ($lt -ceq 'D') { if ($c.St) { $ns++ } else { $nd++ } } } }
-        $w = $x.Wt; if ($x.Where -ceq 'r') { $w = Get-WikiShortRef $x.File }
-        $out.Add([pscustomobject]@{ Key = $x.Key; Status = $x.Status; Where = $x.Where; Place = $w; R = $nr; D = $nd; S = $ns; CpS = $x.CpS; CpB = $x.CpB; CpN = $x.CpN; Title = $x.Title })
+        $w = $x.Wt; if (-not $w) { $w = $x.File -creplace '\Arefs/(heads|remotes)/', '' }
+        $out.Add([pscustomobject]@{ Key = $x.Key; Status = $x.Status; Where = $x.Where; Place = $w; Br = $x.Br; Fl = $x.Fl; R = $nr; D = $nd; S = $ns; CpS = $x.CpS; CpB = $x.CpB; CpN = $x.CpN; Title = $x.Title })
     }
     return @{ N = $out; More = ($Rows.Count - $n) }
 }
 function Test-WdgStale([string]$Dir, [string]$Stamp) {
-    # _wdg_stale
-    if (-not $script:WtmStampRe.IsMatch($Stamp)) { return $false }
+    # _wdg_stale: '1', '' or '?' (git could not say)
+    if (-not $script:WtmStampRe.IsMatch($Stamp)) { return '' }
     $t0 = [DateTime]::ParseExact($Stamp, "yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture, ([Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal))
     $lim = (Get-WtmEpoch $t0) + 60; $pre = $script:WikiTopRel + '/'
-    $h = Get-WdgHit 'wdg-commits'
-    if ($null -ne $h) {
+    $o = Get-WdgOut 'wdg-commits' ''
+    if ($o -is [bool]) { return '?' }
+    if ($null -ne $o) {
         $new = $false
-        foreach ($l in (Get-WikiTextLines (ConvertTo-WdgText $h.Bytes))) {
+        foreach ($l in (Get-WikiTextLines (ConvertTo-WdgText $o))) {
             if ($l.StartsWith([string][char]1, $script:WikiOrd)) { $v = 0L; [void][long]::TryParse($l.Substring(1), [ref]$v); $new = ($v -gt $lim); continue }
-            if ($new -and ($l.Length -gt 0) -and -not $l.StartsWith($pre, $script:WikiOrd)) { return $true }
+            if ($new -and ($l.Length -gt 0) -and -not $l.StartsWith($pre, $script:WikiOrd)) { return '1' }
         }
     }
-    if (-not $Dir) { return $false }
-    $h = Get-WdgHit 'wdg-status'
-    if ($null -eq $h) { return $false }
+    if (-not $Dir) { return '' }
+    $o = Get-WdgOut 'wdg-status' ''
+    if ($o -is [bool]) { return '?' }
+    if ($null -eq $o) { return '' }
     $n = 0
-    foreach ($e in $script:WikiUtf8.GetString($h.Bytes).Split([char]0)) {
+    foreach ($e in $script:WikiUtf8.GetString($o).Split([char]0)) {
         if (($e.Length -lt 4) -or ($e[2] -ne ' ')) { continue }
         $x = $e.Substring(0, 2); $p = $e.Substring(3)
         if ($x.EndsWith('D', $script:WikiOrd) -or ($x -ceq 'D ') -or $p.StartsWith($pre, $script:WikiOrd)) { continue }
         $n++; if ($n -gt 300) { break }
         $f = $Dir + '/' + $p
-        if ([IO.File]::Exists($f) -or [IO.Directory]::Exists($f)) { if ((Get-WtmEpoch ([IO.File]::GetLastWriteTimeUtc($f))) -gt $lim) { return $true } }
+        if ([IO.File]::Exists($f) -or [IO.Directory]::Exists($f)) { if ((Get-WtmEpoch ([IO.File]::GetLastWriteTimeUtc($f))) -gt $lim) { return '1' } }
     }
-    return $false
+    return ''
+}
+function Get-WdgRules($Pg) {
+    # rules(): the lines of a page's ground-rules section, $null when it has none
+    $on = $false; $lv = 0; $t = New-Object System.Collections.Generic.List[string]
+    for ($i = 0; $i -lt $Pg.T.Length; $i++) {
+        $x = $Pg.T[$i]
+        if ((-not $Pg.F[$i]) -and ($x -cmatch '\A##?#? ')) {
+            $n = $x.IndexOf([char]' ')
+            if ($on) { if ($n -le $lv) { break } }
+            elseif ($x -cmatch '\A###? Task Ground Rules') { $on = $true; $lv = $n; continue }
+            else { continue }
+        }
+        if ($on) { $t.Add($x) }
+    }
+    if (-not $on) { return $null }
+    return ,$t
 }
 function Get-WdgLegacy {
-    # _wdg_legacy: Path and Lines of this branch's newest legacy ground rules, $null when there are none
-    if ((-not $script:WdgTaskBr) -or ($script:WikiHeadBaseHow -ceq 'unborn')) { return $null }
-    $sr = $script:WikiSummariesRel
-    if ($sr.StartsWith($script:WikiRel + '/', $script:WikiOrd)) { if (-not $script:WikiTopRel) { return $null }; $rel = $script:WikiTopRel + $sr.Substring($script:WikiRel.Length) }
-    elseif (Test-WikiAbsolute $sr) { return $null }
-    else { $rel = $script:WikiPrefix + $sr }
-    if (-not [IO.Directory]::Exists($script:WikiSummariesDir) -or (Test-WikiIsLink $script:WikiSummariesDir)) { return $null }
-    Start-WdgGit 'wdg-sum-added' $script:WikiTop @('log', '--first-parent', '--no-merges', '--no-renames', '--diff-filter=A', '--name-only', '--format=', ($script:WikiHeadBase + '..HEAD'), '--', ($rel + '/'))
-    Start-WdgGit 'wdg-sum-new' $script:WikiTop @('ls-files', '-o', '--', ($rel + '/'))
-    $names = New-WtmSet
+    # _wdg_legacy: Kind, Path and Lines of this branch's legacy ground rules (Kind '' when there are none), Plan
+    # (another plan with such a section) and Summary (the branch's newest)
+    $res = @{ Kind = ''; Path = ''; Lines = $null; Plan = ''; Summary = '' }
+    if ((-not $script:WdgTaskBr) -or ($script:WikiHeadBaseHow -ceq 'unborn')) { return $res }
+    $sr = $script:WikiSummariesRel; $srel = ''; $art = 'docs/second-brain/artifacts/plans'
+    if ($sr.StartsWith($script:WikiRel + '/', $script:WikiOrd)) { if ($script:WikiTopRel) { $srel = $script:WikiTopRel + $sr.Substring($script:WikiRel.Length) } }
+    elseif (-not (Test-WikiAbsolute $sr)) { $srel = $script:WikiPrefix + $sr }
+    if ((-not [IO.Directory]::Exists($script:WikiSummariesDir)) -or (Test-WikiIsLink $script:WikiSummariesDir)) { $srel = '' }
+    $pd = [IO.Path]::Combine($script:WikiRoot, $art); $prel = $script:WikiPrefix + $art
+    if ((-not [IO.Directory]::Exists($pd)) -or (Test-WikiIsLink $pd)) { $prel = '' }
+    $ps = [string[]]@(@($srel, $prel) | Where-Object { $_ } | ForEach-Object { $_ + '/' })
+    if ($ps.Length -eq 0) { return $res }
+    Start-WdgGit 'wdg-sum-added' $script:WikiTop (@('log', '--first-parent', '--no-merges', '--no-renames', '--diff-filter=A', '--name-only', '--format=', ($script:WikiHeadBase + '..HEAD'), '--') + $ps)
+    Start-WdgGit 'wdg-sum-new' $script:WikiTop (@('ls-files', '-o', '--') + $ps)
+    $names = @{ s = (New-WtmSet); p = (New-WtmSet) }
     foreach ($k in @('wdg-sum-added', 'wdg-sum-new')) {
-        $h = Get-WdgHit $k
-        if ($h.ExitCode -ne 0) { Write-WikiGitErr $h; Exit-WikiInternal 'git could not list this branch''s session summaries' }
-        foreach ($l in (Get-WikiTextLines (ConvertTo-WdgText $h.Bytes))) {
-            if (-not $l.StartsWith($rel + '/', $script:WikiOrd)) { continue }
-            $n = $l.Substring($rel.Length + 1)
-            if ($n.EndsWith('.md', $script:WikiOrd) -and ($n.IndexOf([char]'/') -lt 0)) { [void]$names.Add($n) }
+        $what = 'git could not list the summaries and plans this branch added'; if ($k -ceq 'wdg-sum-new') { $what = 'git could not list this checkout''s untracked summaries and plans' }
+        foreach ($l in (Get-WikiTextLines (ConvertTo-WdgText (Get-WdgOut $k $what)))) {
+            foreach ($q in @(@('s', $srel), @('p', $prel))) {
+                if ((-not $q[1]) -or -not $l.StartsWith($q[1] + '/', $script:WikiOrd)) { continue }
+                $n = $l.Substring($q[1].Length + 1)
+                if ($n.EndsWith('.md', $script:WikiOrd) -and ($n.IndexOf([char]'/') -lt 0)) { [void]$names[$q[0]].Add($n) }
+            }
         }
     }
-    $a = @($names); [Array]::Sort($a, [StringComparer]::Ordinal); [Array]::Reverse($a)
-    $best = $null; $lines = $null; $c = 0
-    foreach ($n in $a) {
-        $f = [IO.Path]::Combine($script:WikiSummariesDir, $n)
-        if (-not (Test-WikiRegularFile $f)) { continue }
-        $c++; if ($c -gt 20) { break }
-        $raw = Read-WtLines $f; if ($raw.Length -eq 0) { continue }
+    $order = { param($set, [string]$dir) $a = [string[]]@($set); [Array]::Sort($a, [StringComparer]::Ordinal); [Array]::Reverse($a); $o = New-Object System.Collections.Generic.List[string]; foreach ($n in $a) { if ($o.Count -ge 20) { break }; if (Test-WikiRegularFile ([IO.Path]::Combine($dir, $n))) { $o.Add($n) } }; return ,$o }
+    $best = ''; $bestb = $false; $lines = $null; $new = ''; $newb = $false
+    foreach ($n in (& $order $names['s'] $script:WikiSummariesDir)) {
+        $raw = Read-WtLines ([IO.Path]::Combine($script:WikiSummariesDir, $n)); if ($raw.Length -eq 0) { continue }
         $b = ''
         if ($raw[0] -ceq '---') { for ($k = 1; $k -lt $raw.Length; $k++) { if ($raw[$k] -ceq '---') { break }; if ((-not $b) -and $raw[$k].StartsWith('branch:', $script:WikiOrd)) { $b = $raw[$k].Substring(7).Trim(' ', [char]9); if (($b.Length -ge 2) -and (($b.StartsWith('"', $script:WikiOrd) -and $b.EndsWith('"', $script:WikiOrd)) -or ($b.StartsWith("'", $script:WikiOrd) -and $b.EndsWith("'", $script:WikiOrd)))) { $b = $b.Substring(1, $b.Length - 2) } } } }
         if ($b -and ($b -cne $script:WtBranch)) { continue }
-        if ((-not $b) -and $best) { continue }
-        $pg = Read-WdgPage $raw; $on = $false; $has = $false; $t = New-Object System.Collections.Generic.List[string]
-        for ($i = 0; $i -lt $pg.T.Length; $i++) {
-            if ((-not $pg.F[$i]) -and ($pg.T[$i] -cmatch '\A##? ')) { if ($on) { break }; $on = $pg.T[$i].StartsWith('## Task Ground Rules', $script:WikiOrd); if ($on) { $has = $true }; continue }
-            if ($on) { $t.Add($pg.T[$i]) }
-        }
-        if (-not $has) { continue }
-        $best = $sr + '/' + $n; $lines = $t
-        if ($b) { break }
+        if ($b -and -not $newb) { $newb = $true; $new = $n } elseif (-not $new) { $new = $n }
+        if ($bestb -or ((-not $b) -and $best)) { continue }
+        $t = Get-WdgRules (Read-WdgPage $raw)
+        if ($null -eq $t) { continue }
+        $best = $n; $bestb = [bool]$b; $lines = $t
     }
-    if ((-not $best) -or ($lines.Count -eq 0) -or (($lines.Count -eq 1) -and ((ConvertTo-WtLowerAscii $lines[0]) -cmatch '\A[-* ]*(none|n/a|-)[ .]*\z'))) { return $null }
-    $o = New-Object System.Collections.Generic.List[string]
-    foreach ($x in $lines) { $o.Add((Get-WdgGuard (ConvertTo-WtSan $x))) }
-    return @{ Path = $best; Lines = $o }
+    if ($new) { $res.Summary = $sr + '/' + $new }
+    $show = { param([string]$kind, [string]$path, $t)
+        if (($t.Count -eq 0) -or (($t.Count -eq 1) -and ((ConvertTo-WtLowerAscii $t[0]) -cmatch '\A[-* ]*(none|n/a|-)[ .]*\z'))) { return }
+        $o = New-Object System.Collections.Generic.List[string]; foreach ($x in $t) { $o.Add((Get-WdgGuard (ConvertTo-WtSan $x))) }
+        $res.Kind = $kind; $res.Path = $path; $res.Lines = $o }
+    if ($best) { & $show 'summary' ($sr + '/' + $best) $lines }
+    foreach ($n in (& $order $names['p'] $pd)) {
+        $t = Get-WdgRules (Read-WdgPage (Read-WtLines ([IO.Path]::Combine($pd, $n))))
+        if ($null -eq $t) { continue }
+        if (-not $best) { & $show 'plan' ($art + '/' + $n) $t } else { $res.Plan = $art + '/' + $n }
+        break
+    }
+    return $res
 }
 function Start-WdgPick {
     # the records a rule can pick, asked with the other inputs: the files, tracked or not, that hold
@@ -693,25 +906,65 @@ function Get-WdgStruck([string]$S, [int]$N) {
     return (Get-WdgEll $S.Substring(0, $p) ($N - (Get-WdgLen $q))) + $q
 }
 
+function Get-WdgSummaryPath([string]$Root, [string]$Path) {
+    # _wdg_summary: the path a "## Sessions" line gives, when it is a regular file in the summaries directory of
+    # the worktree $Root, else '' [R1-21 review: B10]
+    $sr = $script:WikiSummariesRel
+    if ((-not $Root) -or -not ($Path.StartsWith($sr + '/', $script:WikiOrd) -and $Path.EndsWith('.md', $script:WikiOrd))) { return '' }
+    $n = $Path.Substring($sr.Length + 1); if (($n.Length -lt 4) -or ($n.IndexOf([char]'/') -ge 0)) { return '' }
+    $d = $sr; if (-not (Test-WikiAbsolute $sr)) { $d = $Root + '/' + $sr }
+    if ((Test-WikiIsLink $d) -or -not (Test-WikiRegularFile ($d + '/' + $n))) { return '' }
+    return $Path
+}
+function Get-WdgDirWord([string]$P, [int]$Plain, [int]$Quoted) {
+    # dirword(): the worktree as a word that can be pasted, '' when it has none
+    $h = Get-WdgHomePath $P
+    if ($script:WdgPlainRe.IsMatch($h) -and ((Get-WdgLen $h) -le $Plain)) { return $h }
+    $h = Get-WtPasteQ $P; if ((Get-WdgLen $h) -le $Quoted) { return $h }
+    return ''
+}
+function Get-WdgOneView([string]$Key, [string]$Where, [string]$File, [string]$Blob) {
+    # _wdg_one: that one copy, read as the read view reads one (D-b); no other copy is read
+    $script:WtViewLocal = $true; $script:WtViewDiffN = 0; $script:WtViewDiffAt = @(); $script:WtViewSource = ''; $script:WtViewTier = 0
+    if (($Where -ceq 'H') -or ($Where -ceq 'W')) {
+        if (-not (Test-WikiRegularFile $File)) { Exit-WikiInternal ('the record ' + $Key + ' cannot be read') }
+        $ls = Read-WtLines $File
+    } else {
+        $r = Invoke-WikiGitRaw @('cat-file', 'blob', $Blob) ''
+        if ($r.ExitCode -ne 0) { Write-WikiGitErr $r; Exit-WikiInternal ('cannot read the record ' + $Key + ' (git''s message is above)') }
+        $ls = ConvertTo-WtLines $r.Out
+    }
+    $c = New-Object System.Collections.Generic.List[object]
+    $c.Add([pscustomobject]@{ Kind = 'worktree'; Where = 'one'; Lines = [string[]]$ls; Upd = '-' })
+    $v = Get-WtViewCore $c.ToArray() $Key '' $true $false 0
+    foreach ($n in $v.Notes) { Write-WikiNotice $n[0] $n[1] }
+    $script:WdgView = [string[]]$v.Lines
+}
+
 function Get-WdgWork([string]$Variant, [int]$Cap, $Own) {
     # _wdg_work and _WDG_AWK_WORK; $null when there is nothing to print (--if-record)
     $sd = $script:WdgSep; $md = $script:WdgMd
-    $script:WdgMain = ''; $script:WdgView = [string[]]@(); $script:WdgLegacy = $null
-    $key = ''; $file = $null; $label = 'current'; $row = $null; $b = ''; $wd = ''; $stamp = ''; $cb = ''; $cn = ''; $stale = $false; $handoff = ''
-    $here = { param([string]$k) $f = [IO.Path]::Combine([IO.Path]::Combine($script:WikiDir, '_tasks'), $k + '.md'); if (Test-WikiRegularFile $f) { return $f }; return $null }
-    if ($script:WdgTaskBr) { if (Test-WdgPick) { $key = $script:WtKey; $file = $script:WtFile } }
-    elseif ($script:WdgHave) { $label = 'applies'; if ($Own.Count -gt 0) { $row = $Own[0]; $key = $row.Key; $file = & $here $key } }
-    else { $label = 'applies'; if ($script:WdgGit -and (Test-WdgPick)) { $key = $script:WtKey; $file = $script:WtFile } }
+    $script:WdgMain = ''; $script:WdgView = [string[]]@(); $script:WdgLegacy = $null; $script:WdgConflict = $false
+    $key = ''; $file = ''; $label = 'current'; $where = ''; $b = ''; $wd = ''; $flag = ''; $blob = ''; $note = ''; $noteN = 0; $stamp = ''; $cb = ''; $cn = ''; $sm = ''; $stale = ''; $handoff = ''; $root = ''; $oldwork = $false
+    if ($script:WdgTaskBr -or ($script:WdgOnBr -and (Test-WdgPick) -and ($script:WtHow -ceq '1'))) { if (Test-WdgPick) { $key = $script:WtKey; $file = $script:WtFile; $where = 'H'; $b = $script:WtBranch; $wd = $script:WikiTop } }
+    elseif ($script:WdgHave) {
+        $label = 'applies'
+        if (($Own.Count -gt 0) -and ($Own[0].Where -cne 'R')) { $o = $Own[0]; $key = $o.Key; $file = $o.File; $where = $o.Where; $b = $o.Br; $wd = $o.Wt; $flag = $o.Fl; $blob = $o.Blob; $note = $o.Note; $noteN = $o.NoteN }
+    }
+    else { $label = 'applies'; $flag = 'N'; if ($script:WdgGit -and (Test-WdgPick)) { $key = $script:WtKey; $file = $script:WtFile; $where = 'H' } }
     if ($key) {
         $script:WdgMain = $key
-        Get-WtView $key $file $false ''
-        if ($script:WtViewN -eq 0) { Exit-WikiInternal ('the record ' + $key + ' cannot be read') }
-        $script:WdgView = [string[]]$script:WtViewLines
-        # the Continue Point line
+        if ($label -ceq 'current') {
+            Get-WtView $key $file $false ''
+            if ($script:WtViewN -eq 0) { Exit-WikiInternal ('the record ' + $key + ' cannot be read') }
+            $script:WdgView = [string[]]$script:WtViewLines
+        } else { Get-WdgOneView $key $where $file $blob }
+        # the Continue Point line, and the newest "## Sessions" line's path
         $me = ''; if ($label -ceq 'current') { $me = $script:WtBranch }
-        $cp = $false; $br = ''; $bs = ''; $bm = $false; $bt = ''
+        $cp = $false; $se = $false; $br = ''; $bs = ''; $bm = $false; $bt = ''; $smd = ''
         foreach ($s in $script:WdgView) {
-            if ($s.StartsWith('## ', $script:WikiOrd)) { $cp = ($s -ceq '## Continue Point'); $br = ''; continue }
+            if ($s.StartsWith('## ', $script:WikiOrd)) { $cp = ($s -ceq '## Continue Point'); $se = ($s -ceq '## Sessions'); $br = ''; continue }
+            if ($se -and ($s -cmatch ('\A- [0-9]{4}-[0-9]{2}-[0-9]{2} ' + [char]0x00B7 + ' ')) -and ([string]::CompareOrdinal($s.Substring(2, 10), $smd) -ge 0)) { $smd = $s.Substring(2, 10); $sm = $s.Substring($s.LastIndexOf($sd, $script:WikiOrd) + 3); continue }
             if (-not $cp) { continue }
             if ($s.StartsWith('### ', $script:WikiOrd)) { $br = $s.Substring(4); continue }
             if (-not ($s -cmatch '\A- [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z')) { continue }
@@ -724,35 +977,40 @@ function Get-WdgWork([string]$Variant, [int]$Cap, $Own) {
             $stamp = $bs; $cn = $bt -creplace ('\A- [^ ]+ ' + [char]0x00B7 + ' '), ''
             $p = $cn.LastIndexOf($script:WtmCk, $script:WikiOrd); if ($p -ge 0) { $cn = $cn.Substring(0, $p) }
         }
-        if ($label -ceq 'applies') {
-            if (($null -ne $row) -and (($row.Where -ceq 'w') -or ($row.Where -ceq 'h')) -and $row.Br) { $b = $row.Br; $wd = $row.Wt }
-            if (-not $b) {
-                $b = $cb
-                if ((-not $b) -and (-not $script:WtViewLocal) -and ([string]$script:WtViewKind -ceq 'worktree')) { $wd = [string]$script:WtViewWhere; $sfx = '/' + $script:WikiTopRel + '/_tasks/' + $key + '.md'; if ($wd.EndsWith($sfx, $script:WikiOrd)) { $wd = $wd.Substring(0, $wd.Length - $sfx.Length) } }
-            }
-        } else { $b = $script:WtBranch; $wd = $script:WikiTop }
-        if ($stamp) {
-            if ($label -ceq 'current') { $stale = Test-WdgStale $script:WikiTop $stamp }
-            elseif ($b -and $wd) { Start-WdgBranch $wd ('refs/heads/' + $b); $stale = Test-WdgStale $wd $stamp }
+        if ($label -ceq 'current') {
+            if ($stamp) { $stale = Test-WdgStale $script:WikiTop $stamp }
+            $o = Get-WdgOut 'wdg-status' ''
+            if (($null -ne $o) -and -not ($o -is [bool])) { $rl = Get-WtRel $key; foreach ($e in $script:WikiUtf8.GetString($o).Split([char]0)) { if (($e -cmatch '\A(DD|AU|UD|UA|DU|AA|UU) ') -and ($e.Substring(3) -ceq $rl)) { $script:WdgConflict = $true } } }
+            elseif ($o -is [bool]) { foreach ($e in (Read-WikiLines $file)) { if ($e.StartsWith('<<<<<<< ', $script:WikiOrd)) { $script:WdgConflict = $true } } }
+        } elseif ($stamp -and ($flag -ceq 'A')) {
+            $d = $wd; if (-not $d) { $d = $script:WikiTop }
+            Start-WdgBranch $d ('refs/heads/' + $b) ([bool]$wd); $stale = Test-WdgStale $wd $stamp
         }
-        $hd = $script:WikiRoot; if ($wd) { $hd = $wd; if ($script:WikiPrefix) { $hd += '/' + $script:WikiPrefix.TrimEnd('/') } }
-        $hd += '/.sumela/.handoff'
-        if ([IO.Directory]::Exists($hd)) {
-            $best = $null; $fs = [IO.Directory]::GetFiles($hd, 'latest-*.md'); [Array]::Sort($fs, [StringComparer]::Ordinal)
-            foreach ($f in $fs) { if (Test-WikiIsLink $f) { continue }; $t = [IO.File]::GetLastWriteTimeUtc($f); if (($null -eq $best) -or ($t -gt $best)) { $best = $t; $handoff = $hd + '/' + [IO.Path]::GetFileName($f) } }
-        }
+        if ($where -ceq 'H') { $root = $script:WikiRoot } elseif ($where -ceq 'W') { $root = $wd; if ($script:WikiPrefix) { $root += '/' + $script:WikiPrefix.TrimEnd('/') } }
+        $sm = Get-WdgSummaryPath $root $sm
     }
     elseif (($Variant -ceq 'branch') -and $script:WdgIfRec -and ((-not $script:WdgTaskBr) -or ($script:WtHow -ceq 'none'))) { return $null }
-    elseif ($script:WdgTaskBr -and ($script:WtHow -ceq 'none')) { $script:WdgLegacy = Get-WdgLegacy }
+    elseif ($script:WdgTaskBr -and ($script:WtHow -ceq 'none')) { $script:WdgLegacy = Get-WdgLegacy; $sm = $script:WdgLegacy.Summary; $root = $script:WikiRoot }
+    elseif ($script:WdgGit -and -not $script:WdgTaskBr) {
+        foreach ($d in @($script:WikiSummariesDir, [IO.Path]::Combine($script:WikiRoot, 'docs/second-brain/artifacts/plans'))) { if ((Get-WdgMdCount $d) -gt 0) { $oldwork = $true } }
+    }
+    if ($root) {
+        $hd = $root + '/.sumela/.handoff'
+        if ([IO.Directory]::Exists($hd) -and -not (Test-WikiIsLink ($root + '/.sumela')) -and -not (Test-WikiIsLink $hd)) {
+            $best = $null; $fs = [IO.Directory]::GetFiles($hd, 'latest-*.md'); [Array]::Sort($fs, [StringComparer]::Ordinal)
+            foreach ($f in $fs) { if (-not (Test-WikiRegularFile $f)) { continue }; $t = [IO.File]::GetLastWriteTimeUtc($f); if (($null -eq $best) -or ($t -gt $best)) { $best = $t; $handoff = '.sumela/.handoff/' + [IO.Path]::GetFileName($f) } }
+        }
+    }
     $others = New-Object System.Collections.Generic.List[object]
     if (($Variant -ceq 'full') -or ($label -ceq 'applies') -or (-not $key)) { foreach ($x in @($Own)) { if (($null -ne $x) -and ($x.Key -cne $key)) { $others.Add($x) } } }
     $cnt = Get-WdgCounts $others 6
     $ntot = $others.Count
 
-    $script:WdgO = New-Object System.Collections.Generic.List[string]; $script:WdgUsed = 0; $script:WdgWCut = $false
+    $script:WdgO = New-Object System.Collections.Generic.List[string]; $script:WdgUsed = 0; $script:WdgWCut = $false; $script:WdgRest = 0
     $rcap = [int](Get-WikiBudget 'wiki-record' 'rules-in-force')
     $meRaw = [string]$script:WtmMeRaw
     $add = { param([string]$s) $script:WdgO.Add($s); $script:WdgUsed += $script:WikiUtf8.GetByteCount($s) + 1 }
+    $opt = { param([string]$s) if (-not $s) { return }; if ($script:WdgUsed + $script:WikiUtf8.GetByteCount($s) + 1 + $script:WdgRest -le $Cap) { & $add $s } else { $script:WdgWCut = $true } }
     $cmark = { param([int]$n) $x = 'continues' + $script:WdgMd; if ($n -gt 0) { $x += '+' + (Get-WdgPlural $n 'rule') + ' in force: ' }; return $x + 'task show --task ' + $key + ' --rules' }
     $dmark = { param([int]$n) return '[cut: +' + (Get-WdgPlural $n 'decision') + ' in force' + $script:WdgMd + 'task show --task ' + $key + ' --decisions]' }
     $omark = { param([int]$n) $x = ' more open tasks of yours'; if ($n -eq 1) { $x = ' more open task of yours' }; return '+' + $n + $x + $script:WdgMd + 'digest --wip' }
@@ -762,9 +1020,13 @@ function Get-WdgWork([string]$Variant, [int]$Cap, $Own) {
         $i = 0
         for (; $i -lt $cnt.N.Count; $i++) {
             $a = $cnt.N[$i]
-            $l = $a.Key + $sd + (Get-WdgEll (ConvertTo-WtSan $a.Status) 12) + $sd + (Get-WdgPlural $a.R 'rule') + $sd + (Get-WdgPlural $a.D 'decision') + $sd
-            if ($a.Where -ceq 'w') { $l += 'digest --branch in ' + (Get-WdgTail $a.Place 90) }
-            else { $l += 'task show --task ' + $a.Key; if ($a.Where -ceq 'r') { $l += ' (on ' + (Get-WdgEll (ConvertTo-WtSan $a.Place) 60) + ')' } elseif ($a.Where -ceq 'b') { $l += ' (in ' + (Get-WdgTail $a.Place 60) + ')' } }
+            if ($a.Where -ceq 'R') { $l = $a.Key + $sd + 'pushed copy only (' + (Get-WdgEll (ConvertTo-WtSan $a.Place) 80) + '), unauthenticated' }
+            else {
+                $l = $a.Key + $sd + (Get-WdgEll (ConvertTo-WtSan $a.Status) 12) + $sd + (Get-WdgPlural $a.R 'rule') + $sd + (Get-WdgPlural $a.D 'decision') + $sd
+                if ($a.Fl -ceq 'F') { $l += 'branch ' + (Get-WdgEll (ConvertTo-WtSan $a.Br) 50) + ' merged or gone: if finished, offer task close ' + $a.Key }
+                elseif ($a.Where -ceq 'W') { $q = Get-WdgDirWord $a.Place 120 240; if (-not $q) { $q = 'its worktree (git worktree list)' }; if ($a.Fl -ceq 'A') { $l += 'digest --branch in ' + $q } else { $l += 'task show --task ' + $a.Key + ' in ' + $q } }
+                else { $l += 'task show --task ' + $a.Key; if ($a.Where -cne 'H') { $q = Get-WtPasteQ $a.Place; if ($q -and ((Get-WdgLen $q) -le 120)) { $l += ' --copy ' + $q } } }
+            }
             $r = 0; if ($ntot -gt $i + 1) { $r = (Get-WdgLen (& $omark ($ntot - $i - 1))) + 1 }
             $hl = 0; if ($i -eq 0) { $hl = $h.Length + 1 }
             if ($script:WdgUsed + $hl + (Get-WdgLen $l) + 1 + $r -gt $Cap) { break }
@@ -773,116 +1035,173 @@ function Get-WdgWork([string]$Variant, [int]$Cap, $Own) {
         }
         if ($ntot - $i -gt 0) { $script:WdgWCut = $true; $m = & $omark ($ntot - $i); if ($script:WdgUsed + (Get-WdgLen $m) + 1 -le $Cap) { & $add $m } }
     }
+    $oo = 0; if ($ntot -gt 0) { $oo = (Get-WdgLen (& $omark $ntot)) + 1 }
+    $last = ''; if ($sm) { $last = 'Last summary: ' + (Get-WdgEll (ConvertTo-WtSan $sm) 120) }
+    if ($handoff) { if ($last) { $last += '; newest handoff' } else { $last = 'Newest handoff' }; $last += ' (of any task): ' + (Get-WdgEll (ConvertTo-WtSan $handoff) 90) }
+    if ($last -and ($where -ceq 'W')) { $last = 'In that worktree: ' + $last }
     & $add '# Your work'
     if (-not $key) {
         $co = Get-WdgEll (ConvertTo-WtSan $script:WtBranch) 60; $how = ''; if ($null -ne $script:WdgPicked) { $how = [string]$script:WtHow }
+        $script:WdgRest = $oo
         if (-not $script:WdgGit) { & $add 'No task records: not a git work tree' }
         elseif (-not $script:WdgTaskBr) {
-            if ($how.StartsWith('many', $script:WikiOrd)) { & $add 'Several untracked records of yours are in this checkout: pass --task <key> (task list --mine)' }
-            elseif (-not $meRaw) { & $add 'sumela.devKey is not set, so no task counts as yours (team key --detect, then team key --write <key>)' }
-            else { & $add 'No open task of yours here (task new "<title>" creates one)' }
+            if ($how.StartsWith('many', $script:WikiOrd)) { & $add 'Several untracked records of yours are in this checkout: ask the user which, then task show --task <key> (task list --mine)' }
+            else {
+                if (-not $meRaw) { & $add 'sumela.devKey is not set, so no task counts as yours (team key --detect, then team key --write <key>)' }
+                else { & $add 'No task record of yours is open here (a new task: task new "<title>")' }
+                if ($oldwork) { $x = ''; if ($meRaw) { $x = ' --mine' }; & $add ('Work begun before task records existed, if any is left: task list --legacy-pending' + $x) }
+            }
         }
-        elseif (($how -ceq 'many1') -or ($how -ceq 'many2')) { & $add ('Which task? ' + $script:WtHowN + ' open records fit the branch ' + $co + ': ask the user, then pass --task <key> (task list --mine)') }
+        elseif (($how -ceq 'many1') -or ($how -ceq 'many2')) { & $add ('Which task? ' + $script:WtHowN + ' open records fit the branch ' + $co + ': ask the user, then task show --task <key> (task list --mine)') }
         elseif (($how -ceq 'both') -or ($how -ceq 'many1b')) {
             $s = $script:WtHowL1b; if ($how -ceq 'both') { $s += ', ' + $script:WtHowL2 }
-            & $add ('Which task? Several of your records could be the one of ' + $co + ': ' + (Get-WdgEll (ConvertTo-WtSan $s) 240) + $md + 'ask the user, then pass --task <key>')
+            & $add ('Which task? Several of your records could be the one of ' + $co + ': ' + (Get-WdgEll (ConvertTo-WtSan $s) 240) + $md + 'ask the user, then task show --task <key>')
         }
         else {
-            if ($script:WtHowDead.Count -gt 0) { & $add ('The record of ' + $co + ' is closed: ' + (Get-WdgEll (ConvertTo-WtSan $script:WtHowDead.Text) 160) + $md + 'task show --task <key> reads it') }
+            if ($script:WtHowDead.Count -gt 0) { $x = '<key>'; if ($script:WtHowDead.Count -eq 1) { $x = $script:WtHowDead.Key }; & $add ('The record of ' + $co + ' is closed: ' + (Get-WdgEll (ConvertTo-WtSan $script:WtHowDead.Text) 160) + $md + 'task show --task ' + $x + ' reads it') }
             else { $s = ':'; if ($ntot -gt 0) { $s = ': task attach --task <key> brings one of yours here,' }; & $add ('No task record for ' + $co + ' in this checkout' + $s + ' task new "<title>" creates one') }
-            if ($null -ne $script:WdgLegacy) {
-                $lg = $script:WdgLegacy.Lines
-                & $add ('Task Ground Rules of this branch, from its newest session summary ' + (Get-WdgTail $script:WdgLegacy.Path 120) + ' (IN FORCE until a record holds them):')
-                $z = 0; foreach ($x in $lg) { $z += (Get-WdgLen $x) + 1 }
-                $m = 'continues' + $md + 'read that summary''s Task Ground Rules'; $ml = Get-WdgLen $m
-                if ($z -le $rcap) { foreach ($x in $lg) { & $add $x } }
+            $lg = $script:WdgLegacy; $s = ''; if ($lg.Plan) { $s = 'The plan ' + (Get-WdgTail $lg.Plan 120) + ' has a "## Task Ground Rules" too: read it before the first edit' }
+            if ($lg.Kind) {
+                # by the branch, when its name is one that command takes; else by the file
+                $q = [string]$script:WtBranch
+                if (($q -cmatch '\A[A-Za-z0-9_@+][A-Za-z0-9._/@+-]*\z') -and ($q.Length -le 160)) { $q = '--branch ' + $q }
+                else { $x = '--summary '; if ($lg.Kind -ceq 'plan') { $x = '--plan ' }; $q = Get-WtPasteQ $lg.Path; if ((-not $q) -or ((Get-WdgLen $q) -gt 200)) { $q = '<that file>' }; $q = $x + $q }
+                $imp = 'Offer the user: task import-legacy ' + $q + ' puts them into a task record (it proposes first)'
+                $script:WdgRest += (Get-WdgLen $imp) + 1
+                $x = 'newest session summary '; $y = 'summary'; if ($lg.Kind -ceq 'plan') { $x = 'plan '; $y = 'plan' }
+                & $add ('Task Ground Rules of this branch, from its ' + $x + (Get-WdgTail $lg.Path 120) + ' (IN FORCE until a record holds them):')
+                $z = 0; foreach ($x in $lg.Lines) { $z += (Get-WdgLen $x) + 1 }
+                if ($s) { $script:WdgRest += (Get-WdgLen $s) + 1 }
+                $m = 'continues' + $md + 'read that ' + $y + '''s Task Ground Rules'; $ml = Get-WdgLen $m
+                $rc = $Cap - $script:WdgUsed - $script:WdgRest; if ($rc -gt $rcap) { $rc = $rcap }
+                if ($z -le $rc) { foreach ($x in $lg.Lines) { & $add $x } }
                 else {
                     $script:WdgWCut = $true; $z = 0; $i = 0
-                    for (; $i -lt $lg.Count; $i++) { if ($z + (Get-WdgLen $lg[$i]) + 1 + $ml + 1 -gt $rcap) { break }; & $add $lg[$i]; $z += (Get-WdgLen $lg[$i]) + 1 }
-                    if ($i -eq 0) { & $add (Get-WdgEll $lg[0] ($rcap - $ml - 2)) }
+                    for (; $i -lt $lg.Lines.Count; $i++) { if ($z + (Get-WdgLen $lg.Lines[$i]) + 1 + $ml + 1 -gt $rc) { break }; & $add $lg.Lines[$i]; $z += (Get-WdgLen $lg.Lines[$i]) + 1 }
+                    if ($i -eq 0) { & $add (Get-WdgEll $lg.Lines[0] ($rc - $ml - 2)) }
                     & $add $m
                 }
-                & $add ('Offer the user: task import-legacy --branch ' + $co + ' puts them into a task record (it proposes first)')
-            }
+                $script:WdgRest = $oo; if ($s) { & $add $s }
+                & $add $imp
+            } elseif ($s) { & $add $s }
+            & $opt $last
         }
         & $oths $true
         if ($script:WdgWCut) { [void]$script:WdgCut.Add('wip') }
         return ,$script:WdgO
     }
     # the record, as the read view gives it
-    $fm = $false; $F2 = New-WtmMap; $sec = ''; $lt = ''; $ln = 0
+    $fm = $false; $F2 = New-WtmMap; $lt = ''; $ln = 0; $inc = $false; $stray = 0
     $Ru = New-Object System.Collections.Generic.List[string]; $Li = New-Object System.Collections.Generic.List[string]; $De = New-Object System.Collections.Generic.List[string]
-    $ns = 0; $sm = ''; $smd = ''; $dot = [string][char]0x00B7
+    $ri = New-Object System.Collections.Generic.List[string]; $di = New-Object System.Collections.Generic.List[string]; $seen = New-WtmMap
+    $ns = 0; $dot = [string][char]0x00B7
     $c7 = [DateTime]::UtcNow.AddDays(-7).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
     foreach ($s in $script:WdgView) {
         $ln++
         if (($ln -eq 1) -and ($s -ceq '---')) { $fm = $true; continue }
         if ($fm) { if ($s -ceq '---') { $fm = $false; continue }; $k = Get-WtmFmKey $s; if (-not $F2.ContainsKey($k)) { $F2[$k] = Get-WtmFmv $s }; continue }
-        if ($s.StartsWith('## ', $script:WikiOrd)) { $sec = $s; $lt = Get-WtLetter $s; continue }
-        if (-not $s.StartsWith('- ', $script:WikiOrd)) { continue }
+        if ($s.StartsWith('## ', $script:WikiOrd)) { $lt = Get-WtLetter $s; $inc = $false; continue }
         if ($lt -ceq 'R') {
-            if ($s -cmatch ('\A- R[0-9]+ ' + $dot + ' ')) { $x = ConvertTo-WtSan $s; if ($script:WtAgentRe.IsMatch($x)) { $x += ' [unconfirmed: binds only after task confirm ' + (Get-WtIdOf $x) + ']' }; $Ru.Add($x) }
-            elseif ($s -cmatch ('\A- ~~R[0-9]+ ' + $dot + ' ')) { $m = [regex]::Match($s, '~~ ' + [char]0x2014 + ' lifted ([0-9]{4}-[0-9]{2}-[0-9]{2})'); if ($m.Success -and ([string]::CompareOrdinal($m.Groups[1].Value, $c7) -ge 0)) { $Li.Add((ConvertTo-WtSan $s)) } }
+            if ($inc) { if ($s.IndexOf('-->', $script:WikiOrd) -ge 0) { $inc = $false }; continue }
+            if ($s -cmatch ('\A- R[0-9]+ ' + $dot + ' ')) { $id = Get-WtIdOf $s; $Ru.Add((Get-WtMark (ConvertTo-WtSan $s))); $ri.Add($id); if ($seen.ContainsKey($id)) { $seen[$id]++ } else { $seen[$id] = 1 }; continue }
+            if ($s -cmatch ('\A- ~~R[0-9]+ ' + $dot + ' ')) { $m = [regex]::Match($s, '~~ ' + [char]0x2014 + ' lifted ([0-9]{4}-[0-9]{2}-[0-9]{2})'); if ($m.Success -and ([string]::CompareOrdinal($m.Groups[1].Value, $c7) -ge 0)) { $Li.Add((ConvertTo-WtSan $s)) }; continue }
+            if (($s -cmatch '\A- ~~R[0-9]+([ ~]|\z)') -or $script:WdgBlankRe.IsMatch($s)) { continue }
+            if ($s -cmatch '\A[ \t]*<!--') { if ($s.IndexOf('-->', $script:WikiOrd) -lt 0) { $inc = $true }; continue }
+            $stray++
         } elseif ($lt -ceq 'D') {
-            if ($s -cmatch ('\A- D[0-9]+ ' + $dot + ' ')) { $De.Add((Get-WdgHeadline $s)) } elseif ($s -cmatch '\A- ~~D[0-9]+') { $ns++ }
-        } elseif (($sec -ceq '## Sessions') -and ($s -cmatch ('\A- [0-9]{4}-[0-9]{2}-[0-9]{2} ' + $dot + ' '))) {
-            if ([string]::CompareOrdinal($s.Substring(2, 10), $smd) -ge 0) { $smd = $s.Substring(2, 10); $sm = $s.Substring($s.LastIndexOf($sd, $script:WikiOrd) + 3) }
+            if ($s -cmatch ('\A- D[0-9]+ ' + $dot + ' ')) { $id = Get-WtIdOf $s; $De.Add((Get-WdgHeadline $s)); $di.Add($id); if ($seen.ContainsKey($id)) { $seen[$id]++ } else { $seen[$id] = 1 } } elseif ($s -cmatch '\A- ~~D[0-9]+') { $ns++ }
         }
     }
+    for ($i = 0; $i -lt $Ru.Count; $i++) { if ($seen[$ri[$i]] -gt 1) { $Ru[$i] += ' [' + $ri[$i] + ' is in the record twice]' } }
+    for ($i = 0; $i -lt $De.Count; $i++) { if ($seen[$di[$i]] -gt 1) { $De[$i] += ' [' + $di[$i] + ' is in the record twice]' } }
     $fv = { param([string]$k) if ($F2.ContainsKey($k)) { return [string]$F2[$k] }; return '' }
-    $rel = ConvertTo-WtSan (Get-WtRel $key); if ((Get-WdgLen $rel) -gt 160) { $rel = 'its record (task show --task ' + $key + ' names it)' }
-    if ($label -ceq 'current') { & $add ('Your current task ' + $key + $md + 'read ' + $rel + ' before the first edit') }
-    else {
-        if (-not $b) { $p = 'no branch yet'; if ($wd) { $p += '; its record is in ' + (Get-WdgTail $wd 90) } }
-        else { $p = 'branch ' + (Get-WdgEll (ConvertTo-WtSan $b) 60); if ($wd) { $p += ', worktree ' + (Get-WdgTail $wd 90) } else { $p += ', no worktree' } }
-        & $add ('Applies when you work on ' + $key + ' (' + $p + ')')
-        $x = 'its record'; if ($script:WtViewLocal) { $x = $rel } elseif ([string]$script:WtViewKind -ceq 'worktree') { $x = 'its record in that worktree' }
-        & $add ('Then read ' + $x + ' first (task show --task ' + $key + ')')
-    }
-    $dn = [int]$script:WtViewDiffN; $tl = ''
-    $lab = { param([string]$s) if ($s.StartsWith('worktree /', $script:WikiOrd)) { return 'worktree ' + (Get-WdgTail $s.Substring(9) 50) }; return (Get-WdgEll $s 60) }
-    if (-not $script:WtViewLocal) { $tl = 'source ' + (& $lab ([string]$script:WtViewSource)); if ($script:WtViewTier -eq 4) { $tl += ', an unmerged branch outside this branch''s line' } }
-    if ($dn -gt 0) {
-        $at = @($script:WtViewDiffAt); $on = & $lab ([string]$at[0]); if ($at.Count -gt 1) { $on += ' and ' + ($at.Count - 1) + ' more' }
-        if ($tl) { $tl += '; ' }
-        $tl += (Get-WdgPlural $dn 'difference') + ' on ' + $on + $md + 'task show --task ' + $key + ' --copies'
-    }
-    if ($tl) { & $add ('(copies: ' + $tl + ')') }
-    $ow = & $fv 'owner_key'
-    $ti = 'Title: ' + (Get-WdgEll (ConvertTo-WtSan (& $fv 'title')) 80) + $sd + (Get-WdgEll (ConvertTo-WtSan (& $fv 'status')) 20)
-    if ($ow -cne $meRaw) { if (-not $ow) { $ow = '-' }; $ti += $sd + 'owner ' + (Get-WdgEll (ConvertTo-WtSan $ow) 40) }
+    $relRaw = Get-WtRel $key
+    $rel = ConvertTo-WtSan $relRaw; if ((Get-WdgLen $rel) -gt 160) { $rel = 'its record (task show --task ' + $key + ' names it)' }
+    # what must follow the label
     $nr = $Ru.Count; $nd = $De.Count; $nl = $Li.Count
-    $oo = 0; if ($ntot -gt 0) { $oo = (Get-WdgLen (& $omark $ntot)) + 1 }
-    $owed = $oo; if ($nd -gt 0) { $owed += (Get-WdgLen (& $dmark $nd)) + 1 }
+    if ($nr -eq 0) { if ($stray -gt 0) { $rh = 'Task Ground Rules: none with an ID' } else { $rh = 'Task Ground Rules: none in force' } }
+    elseif ($label -ceq 'current') { $rh = 'Task Ground Rules (IN FORCE):' } else { $rh = 'Task Ground Rules (they bind when you work on that task):' }
+    $rs = ''; if ($stray -gt 0) { $rs = '+' + (Get-WdgPlural $stray 'line') + ' without an ID: read the record' }
     $z = 0; foreach ($x in $Ru) { $z += (Get-WdgLen $x) + 1 }
-    $zr = $z; if ($zr -gt $rcap) { $zr = $rcap }
-    $nx = 0; if ($stamp) { $nx = 260 }
-    if ($script:WdgUsed + (Get-WdgLen $ti) + 1 + 60 + $zr + $nx + $owed -le $Cap) { & $add $ti }
-    if ($nr -eq 0) { & $add 'Task Ground Rules: none in force' }
-    else {
-        if ($label -ceq 'current') { & $add 'Task Ground Rules (IN FORCE):' } else { & $add 'Task Ground Rules (they bind when you work on that task):' }
-        if ($z -le $rcap) { foreach ($x in $Ru) { & $add $x } }
+    $zr = [Math]::Min($z, $rcap)
+    $owed = $oo; if ($nd -gt 0) { $owed += (Get-WdgLen (& $dmark $nd)) + 1 }
+    $nh = ''
+    if ($stamp) {
+        $nh = 'Next ('; if (-not (($label -ceq 'current') -and ($cb -ceq $b))) { $nh += (Get-WdgEll (ConvertTo-WtSan $cb) 40) + $sd }
+        $nh += $stamp.Substring(0, 16) + 'Z'; if ($stale -ceq '1') { $nh += $sd + 'stale: the branch changed after it' } elseif ($stale -ceq '?') { $nh += $sd + 'git could not say whether the branch changed after it' }
+        $nh += '): '
+    }
+    $script:WdgRest = $rh.Length + 1 + $zr + $owed; if ($rs) { $script:WdgRest += $rs.Length + 1 }; if ($stamp) { $script:WdgRest += (Get-WdgLen $nh) + 21 }
+    if ($label -ceq 'current') {
+        $ow = & $fv 'owner_key'; $x = 'Your current task ' + $key
+        if ($meRaw -and ($ow -cne $meRaw)) { if ($ow) { $ow = Get-WdgEll (ConvertTo-WtSan $ow) 40 } else { $ow = 'none' }; $x += ' (owner ' + $ow + ', not you: do not continue it unless the user asks)' }
+        & $add ($x + $md + 'read ' + $rel + ' before the first edit')
+    } else {
+        $lbl = { param([int]$n, [int]$f)
+            if ($n -eq 1) {
+                $br = 'no branch yet'; if ($b) { $br = 'branch ' + (Get-WdgEll (ConvertTo-WtSan $b) 60) }
+                $w = 90; if ($f -eq 3) { $w = 40 }
+                $wt = ''; if ($where -ceq 'W') { $wt = Get-WdgTail $wd $w }
+                if ($flag -ceq 'F') { $p = $br + ', merged or gone: if finished, offer to close it: task close ' + $key }
+                elseif ($flag -ceq 'A') { $p = $br; if ($where -ceq 'W') { $p += ', worktree ' + $wt } elseif ($where -ceq 'L') { $p += ', no worktree' } }
+                else { $p = $br; if ($flag -ceq 'P') { $p += ', pushed, not in this clone' }; if ($where -ceq 'W') { $p += '; its record is in ' + $wt } elseif ($where -ceq 'L') { $p += '; its record is on ' + (Get-WdgEll (ConvertTo-WtSan ($file -creplace '\Arefs/(heads|remotes)/', '')) 40) } }
+                return 'Applies when you work on ' + $key + ' (' + $p + ')'
+            }
+            if ($where -ceq 'H') { return 'Then read ' + $rel + ' first' }
+            if ($where -ceq 'W') {
+                $p = ConvertTo-WtSan (Get-WdgHomePath $file); if (($f -eq 1) -and ((Get-WdgLen $p) -le 220)) { return 'Then read ' + $p + ' first' }
+                if ($f -eq 3) { return 'Then read its record in that worktree first' }
+                return 'Then read, in that worktree, ' + $rel + ' first'
+            }
+            $q = Get-WtPasteQ (($file -creplace '\Arefs/', '') + ':' + $relRaw)
+            if (($f -lt 3) -and $q -and ((Get-WdgLen $q) -le 240)) { return 'Then read it first: git show ' + $q }
+            return 'Then read its record on that branch first (task show --task ' + $key + ' --copies names it)'
+        }
+        $f = 1
+        for (; $f -lt 3; $f++) { if ($script:WdgUsed + (Get-WdgLen (& $lbl 1 $f)) + (Get-WdgLen (& $lbl 2 $f)) + 2 + $script:WdgRest -le $Cap) { break } }
+        & $add (& $lbl 1 $f); & $add (& $lbl 2 $f)
+    }
+    $tl = ''
+    $lab = { param([string]$s) if ($s.StartsWith('worktree /', $script:WikiOrd)) { return 'worktree ' + (Get-WdgTail $s.Substring(9) 50) }; return (Get-WdgEll $s 60) }
+    if ($label -ceq 'current') {
+        $dn = [int]$script:WtViewDiffN
+        if (-not $script:WtViewLocal) { $tl = 'source ' + (& $lab ([string]$script:WtViewSource)); if ($script:WtViewTier -eq 4) { $tl += ', an unmerged branch outside this branch''s line' } }
+        if ($dn -gt 0) {
+            $at = @($script:WtViewDiffAt); $on = & $lab ([string]$at[0]); if ($at.Count -gt 1) { $on += ' and ' + ($at.Count - 1) + ' more' }
+            if ($tl) { $tl += '; ' }
+            $tl += (Get-WdgPlural $dn 'difference') + ' on ' + $on + $md + 'task show --task ' + $key + ' --copies'
+        }
+    } elseif ($noteN -gt 0) {
+        $tl = 'another one, no older, on ' + (& $lab (ConvertTo-WtSan $note)); if ($noteN -gt 1) { $tl += ' and ' + ($noteN - 1) + ' more' }
+        $tl += $md + 'task show --task ' + $key + ' --copies'
+    }
+    if ($tl) { & $opt ('(copies: ' + $tl + ')') }
+    & $opt ('Title: ' + (Get-WdgEll (ConvertTo-WtSan (& $fv 'title')) 80) + $sd + (Get-WdgEll (ConvertTo-WtSan (& $fv 'status')) 20))
+    & $add $rh; $script:WdgRest -= $rh.Length + 1 + $zr
+    if ($nr -gt 0) {
+        $rc = $Cap - $script:WdgUsed - $script:WdgRest; if ($rc -gt $rcap) { $rc = $rcap }
+        if ($z -le $rc) { foreach ($x in $Ru) { & $add $x } }
         else {
             $script:WdgWCut = $true; $z = 0; $i = 0
-            for (; $i -lt $nr; $i++) { $m = & $cmark ($nr - $i - 1); if ($z + (Get-WdgLen $Ru[$i]) + 1 + (Get-WdgLen $m) + 1 -gt $rcap) { break }; & $add $Ru[$i]; $z += (Get-WdgLen $Ru[$i]) + 1 }
-            if ($i -eq 0) { $m = (& $cmark ($nr - 1)) + ' (' + (Get-WtIdOf $Ru[0]) + ' above is cut)'; & $add (Get-WdgEll $Ru[0] ($rcap - (Get-WdgLen $m) - 2)) } else { $m = & $cmark ($nr - $i) }
+            for (; $i -lt $nr; $i++) { $m = & $cmark ($nr - $i - 1); if ($z + (Get-WdgLen $Ru[$i]) + 1 + (Get-WdgLen $m) + 1 -gt $rc) { break }; & $add $Ru[$i]; $z += (Get-WdgLen $Ru[$i]) + 1 }
+            if ($i -eq 0) { $m = (& $cmark ($nr - 1)) + ' (' + $ri[0] + ' above is cut)'; & $add (Get-WdgEll $Ru[0] ($rc - (Get-WdgLen $m) - 2)) } else { $m = & $cmark ($nr - $i) }
             & $add $m
         }
     }
+    if ($rs) { & $add $rs; $script:WdgRest -= $rs.Length + 1 }
     if ($stamp) {
-        $h = 'Next ('; if (-not (($label -ceq 'current') -and ($cb -ceq $b))) { $h += (Get-WdgEll (ConvertTo-WtSan $cb) 40) + $sd }
-        $h += $stamp.Substring(0, 16) + 'Z'; if ($stale) { $h += $sd + 'stale: the branch changed after it' }
-        $h += '): '
-        $left = $Cap - $script:WdgUsed - $owed - (Get-WdgLen $h) - 1; $w = 200; if ($left -lt 200) { $w = $left }
-        if ($w -ge 20) { & $add ($h + (Get-WdgEll (ConvertTo-WtSan $cn) $w)) } else { $script:WdgWCut = $true }
+        $script:WdgRest -= (Get-WdgLen $nh) + 21
+        $left = $Cap - $script:WdgUsed - $script:WdgRest - (Get-WdgLen $nh) - 1; $w = 200; if ($left -lt 200) { $w = $left }
+        if ($w -ge 20) { & $add ($nh + (Get-WdgEll (ConvertTo-WtSan $cn) $w)) } else { $script:WdgWCut = $true }
     }
     if ($nl -gt 0) {
         $h = 'Lifted in the last 7 days (no longer binding):'; $z = $h.Length + 1; $k3 = [Math]::Min($nl, 3)
         for ($i = 0; $i -lt $k3; $i++) { $Li[$i] = Get-WdgStruck $Li[$i] 140; $z += (Get-WdgLen $Li[$i]) + 1 }
         $m = ''; if ($nl -gt 3) { $m = '+' + ($nl - 3) + ' more' + $md + 'task show --task ' + $key + ' --rules'; $z += (Get-WdgLen $m) + 1 }
-        if ($script:WdgUsed + $owed + $z -le $Cap) { & $add $h; for ($i = 0; $i -lt $k3; $i++) { & $add $Li[$i] }; if ($m) { & $add $m } }
-        else { $m = '+' + (Get-WdgPlural $nl 'rule') + ' lifted in the last 7 days' + $md + 'task show --task ' + $key + ' --rules'; if ($script:WdgUsed + $owed + (Get-WdgLen $m) + 1 -le $Cap) { & $add $m }; $script:WdgWCut = $true }
+        if ($script:WdgUsed + $script:WdgRest + $z -le $Cap) { & $add $h; for ($i = 0; $i -lt $k3; $i++) { & $add $Li[$i] }; if ($m) { & $add $m } }
+        else { & $opt ('+' + (Get-WdgPlural $nl 'rule') + ' lifted in the last 7 days' + $md + 'task show --task ' + $key + ' --rules'); $script:WdgWCut = $true }
     }
+    $script:WdgRest = $oo
     if ($nd -gt 0) {
         $h = 'Decisions in force'; if ($ns -gt 0) { $h += ' (+' + $ns + ' superseded)' }; $h += ':'
         $z = $h.Length + 1; foreach ($x in $De) { $z += (Get-WdgLen $x) + 1 }
@@ -895,41 +1214,43 @@ function Get-WdgWork([string]$Variant, [int]$Cap, $Own) {
                 & $add (& $dmark ($nd - $i))
             } else { & $add (& $dmark $nd) }
         }
-    } elseif ($ns -gt 0) { $h = 'Decisions: none in force (+' + $ns + ' superseded)'; if ($script:WdgUsed + $oo + $h.Length + 1 -le $Cap) { & $add $h } }
-    $p = ''; if ($sm) { $p = 'Last summary: ' + (Get-WdgTail $sm 100) }
-    if ($handoff) { if ($p) { $p += $sd + 'handoff: '; $p += Get-WdgTail $handoff (150 - (Get-WdgLen $p)) } else { $p = 'Handoff: ' + (Get-WdgTail $handoff 130) } }
-    if ($p) { $p = Get-WdgEll $p 149; if ($script:WdgUsed + $oo + (Get-WdgLen $p) + 1 -le $Cap) { & $add $p } }
+    } elseif ($ns -gt 0) { & $opt ('Decisions: none in force (+' + $ns + ' superseded)') }
+    & $opt $last
     & $oths $false
     if ($script:WdgWCut) { [void]$script:WdgCut.Add('wip') }
     return ,$script:WdgO
 }
-
 # --- The integrity of merged records ----------------------------------------------------------------------------------------
 
+$script:WdgIntMagic = 'sumela-wiki digest integrity' + [char]9 + '2'
 function Read-WdgInt {
-    # _wdg_int_load: WdgIt, WdgIf, WdgIw, WdgIs and WdgIr (the rows, split)
-    $script:WdgIt = ''; $script:WdgIf = ''; $script:WdgIw = 0L; $script:WdgIs = ''; $script:WdgIr = New-Object System.Collections.Generic.List[object]
+    # _wdg_int_load: WdgIt, WdgIf, WdgIw, WdgIs, WdgIr (the rows, split) and WdgIseed (the main worktree's file)
+    $script:WdgIt = ''; $script:WdgIf = ''; $script:WdgIw = 0L; $script:WdgIs = ''; $script:WdgIr = New-Object System.Collections.Generic.List[object]; $script:WdgIseed = $false
     if (-not (Test-WtmCacheDir)) { return }
-    $f = [IO.Path]::Combine($script:WtmGitPath, 'digest-integrity.tsv')
-    if (-not (Test-WikiRegularFile $f)) { return }
-    try { $t = $script:WikiUtf8.GetString([IO.File]::ReadAllBytes($f)) } catch { return }
-    if ($t.EndsWith("`n", $script:WikiOrd)) { $t = $t.Substring(0, $t.Length - 1) }
-    $ls = $t.Split([char]10); $m = $script:WdgIntMagic + $script:WikiTab + $script:WikiTopRel + $script:WikiTab
-    if (-not $ls[0].StartsWith($m, $script:WikiOrd)) { return }
-    $h = $ls[0].Substring($m.Length).Split([char]9)
-    if (($h.Length -ne 5) -or -not $script:WdgShaRe.IsMatch($h[0]) -or -not (($h[1] -ceq '-') -or $script:WdgDateRe.IsMatch($h[1])) -or -not ($h[2] -cmatch '\A[0-9]{1,12}\z') -or -not ($h[3] -cmatch '\A[-a-z0-9=:, ]+\z') -or -not ($h[4] -cmatch '\A[0-9]{1,9}\z') -or ([int]$h[4] -ne $ls.Length - 1)) { return }
-    $rows = New-Object System.Collections.Generic.List[object]
-    for ($i = 1; $i -lt $ls.Length; $i++) {
-        $r = $ls[$i].Split([char]9)
-        if (($r[0] -ceq 'T') -and ($r.Length -eq 2) -and $script:WdgShaRe.IsMatch($r[1])) { $rows.Add($r); continue }
-        if (($r[0] -ceq 'I') -and ($r.Length -eq 10) -and $script:WdgShaRe.IsMatch($r[1]) -and ($r[2] -cmatch '\A[0-9a-f]+\z') -and $r[1].StartsWith($r[2], $script:WikiOrd) -and (Test-WtKey $r[3]) -and ($r[4] -cmatch '\A(lost|strike|by|home|dup|twice)\z') -and ($r[5] -cmatch '\A[RDQN]\z') -and ($r[6] -cmatch '\A[RDQN][0-9]+( [RDQN][0-9]+)*\z') -and ($r[9] -cmatch '\A[01]\z')) { $rows.Add($r); continue }
-        return
+    $own = [IO.Path]::Combine($script:WtmGitPath, 'digest-integrity.tsv')
+    foreach ($f in @($own, (Get-WtmSeed 'digest-integrity.tsv'))) {
+        if ($script:WdgIt -or (-not $f) -or -not (Test-WikiRegularFile $f)) { continue }
+        try { $t = $script:WikiUtf8.GetString([IO.File]::ReadAllBytes($f)) } catch { continue }
+        if ($t.EndsWith("`n", $script:WikiOrd)) { $t = $t.Substring(0, $t.Length - 1) }
+        $ls = $t.Split([char]10); $m = $script:WdgIntMagic + $script:WikiTab + $script:WikiTopRel + $script:WikiTab
+        if (-not $ls[0].StartsWith($m, $script:WikiOrd)) { continue }
+        $h = $ls[0].Substring($m.Length).Split([char]9)
+        if (($h.Length -ne 5) -or -not $script:WdgShaRe.IsMatch($h[0]) -or -not (($h[1] -ceq '-') -or $script:WdgDateRe.IsMatch($h[1])) -or -not ($h[2] -cmatch '\A[0-9]{1,12}\z') -or -not ($h[3] -cmatch '\A[-a-z0-9=:, ]+\z') -or -not ($h[4] -cmatch '\A[0-9]{1,9}\z') -or ([int]$h[4] -ne $ls.Length - 1)) { continue }
+        $rows = New-Object System.Collections.Generic.List[object]; $good = $true
+        for ($i = 1; $i -lt $ls.Length; $i++) {
+            $r = $ls[$i].Split([char]9)
+            if (($r[0] -ceq 'C') -and ($r.Length -eq 2) -and $script:WdgShaRe.IsMatch($r[1])) { $rows.Add($r); continue }
+            if (($r[0] -ceq 'T') -and ($r.Length -eq 3) -and $script:WdgShaRe.IsMatch($r[1]) -and ($r[2] -cmatch '\A[01]\z')) { $rows.Add($r); continue }
+            if (($r[0] -ceq 'I') -and ($r.Length -eq 11) -and $script:WdgShaRe.IsMatch($r[1]) -and ($r[2] -cmatch '\A[0-9a-f]+\z') -and $r[1].StartsWith($r[2], $script:WikiOrd) -and (Test-WtKey $r[3]) -and ($r[4] -cmatch '\A(lost|strike|by|home|dup|twice)\z') -and ($r[5] -cmatch '\A[RDQN]\z') -and ($r[6] -cmatch '\A[RDQN][0-9]+( [RDQN][0-9]+)*\z') -and ($r[9] -cmatch '\A[01]\z') -and ($r[10] -cmatch '\A[01]\z')) { $rows.Add($r); continue }
+            $good = $false; break
+        }
+        if (-not $good) { continue }
+        $script:WdgIt = $h[0]; $script:WdgIf = $h[1]; $script:WdgIw = [long]$h[2]; $script:WdgIs = $h[3]; $script:WdgIr = $rows; $script:WdgIseed = ($f -cne $own)
     }
-    $script:WdgIt = $h[0]; $script:WdgIf = $h[1]; $script:WdgIw = [long]$h[2]; $script:WdgIs = $h[3]; $script:WdgIr = $rows
 }
 function Get-WdgIntFiles {
-    # _wdg_int_files: the signature of the record files the findings were judged over
-    $keys = New-WtmSet; foreach ($r in $script:WdgIr) { if ($r[0] -ceq 'I') { [void]$keys.Add($r[3]) } }
+    # _wdg_int_files: the signature of the record files the losses of HEAD's history were judged over
+    $keys = New-WtmSet; foreach ($r in $script:WdgIr) { if (($r[0] -ceq 'I') -and ($r[10] -ceq '1')) { [void]$keys.Add($r[3]) } }
     if ($keys.Count -eq 0) { return '-' }
     $fs = New-Object System.Collections.Generic.List[string]
     $ad = [IO.Path]::Combine($script:WikiDir, 'archive/tasks')
@@ -948,49 +1269,69 @@ function Get-WdgIntFiles {
     $a = $o.ToArray(); [Array]::Sort($a, [Comparison[object]]{ param($x, $y) return (Compare-WtmCp $x[0] $y[0]) })
     return [string]::Join(',', @($a | ForEach-Object { $_[1] }))
 }
-$script:WdgIntMagic = 'sumela-wiki digest integrity' + [char]9 + '1'
 function Start-WdgInt {
-    $script:WdgInt = $false
+    $script:WdgInt = ''
     if ((-not $script:WikiTopRel) -or (-not $script:WdgHead)) { return }
-    $script:WdgInt = $true
-    Initialize-WtmPaths
+    $sf = $script:WtmCommon + '/shallow'
+    if ([IO.File]::Exists($sf) -and ((New-Object IO.FileInfo $sf).Length -gt 0)) { $script:WdgInt = 'shallow'; return }
+    $script:WdgInt = 'yes'
     Read-WdgInt
     if ($script:WdgIt -ceq $script:WdgHead) { return }
-    if ($script:WdgIt) { Start-WdgGit 'wdg-merges' $script:WikiTop @('log', '--merges', '--full-history', '--format=%H', ($script:WdgIt + '..HEAD'), '--', ($script:WikiTopRel + '/_tasks/')) }
+    if ($script:WdgIt) { Start-WdgGit 'wdg-merges' $script:WikiTop @('rev-list', '--merges', '--end-of-options', ($script:WdgIt + '..' + $script:WdgHead)) }
     else {
         $script:WdgIf = [DateTime]::UtcNow.AddDays(-$script:WdgIntDays).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
-        Start-WdgGit 'wdg-merges' $script:WikiTop @('log', '--merges', '--full-history', '--format=%H', ('--since=' + $script:WdgIf + 'T00:00:00Z'), 'HEAD', '--', ($script:WikiTopRel + '/_tasks/'))
+        Start-WdgGit 'wdg-merges' $script:WikiTop @('rev-list', '--merges', ('--since=' + $script:WdgIf + 'T00:00:00Z'), '--end-of-options', $script:WdgHead)
     }
 }
 function Update-WdgIntegrity {
-    # _wdg_integrity: WdgLoss (the lines) and WdgRecords (the Health line's words)
-    $script:WdgLoss = New-Object System.Collections.Generic.List[string]; $script:WdgRecords = 'records not checked'
+    # _wdg_integrity: WdgLoss (the lines) and WdgRecords (the Health line's words). Whatever must be checked or
+    # judged is done by the bash twin (digest --integrity); here only the cache is read, and moved on when no
+    # merge since touched a record
+    $script:WdgLoss = New-Object System.Collections.Generic.List[string]; $script:WdgRecords = 'records: not checked'
+    if ($script:WdgInt -ceq 'shallow') { $script:WdgRecords = 'records: not checked (shallow clone)'; return }
     if (-not $script:WdgInt) { return }
-    $ask = $false; $n = $script:WdgIr.Count
-    foreach ($r in $script:WdgIr) { if ($r[0] -ceq 'T') { $ask = $true } }
+    $ask = $script:WdgIseed; $lossy = $false
+    foreach ($r in $script:WdgIr) { if ($r[0] -ceq 'T') { $ask = $true } elseif ($r[0] -ceq 'I') { $lossy = $true } }
     if ($script:WdgIt -cne $script:WdgHead) {
         $h = Get-WdgHit 'wdg-merges'
-        if (($h.ExitCode -ne 0) -or ($h.Bytes.Length -gt 0) -or ($n -gt 0)) { $ask = $true }
-        elseif (Test-WtmCacheDir) {
-            # nothing touched a record since: only the last commit checked moves
-            Write-WtmCacheFile ([IO.Path]::Combine($script:WtmGitPath, 'digest-integrity.tsv')) ([string]::Join($script:WikiTab, @($script:WdgIntMagic, $script:WikiTopRel, $script:WdgHead, $script:WdgIf, [string]$script:WtmEpoch, '-', '0')) + "`n")
+        if ($h.ExitCode -ne 0) { $ask = $true }
+        elseif (-not $ask) {
+            $known = New-WtmSet; foreach ($r in $script:WdgIr) { [void]$known.Add($r[1]) }
+            $new = New-Object System.Text.StringBuilder
+            foreach ($l in (Get-WikiTextLines (ConvertTo-WdgText $h.Bytes))) { if ($l -and -not $known.Contains($l)) { [void]$new.Append($l).Append("`n") } }
+            if ($lossy) { $ask = $true }
+            elseif ($new.Length -gt 0) {
+                # lib/wiki-task-merge.sh: wiki_task_merges
+                $g = Receive-WdgProcess (New-WdgProcess $script:WikiTop @('log', '--stdin', '--no-walk=unsorted', '--merges', '--full-history', '--format=%H', '--', ($script:WikiTopRel + '/_tasks/')) $new.ToString() $true)
+                if (($g.ExitCode -ne 0) -or ($g.Bytes.Length -gt 0)) { $ask = $true }
+            }
+            if ((-not $ask) -and (Test-WtmCacheDir)) {
+                $t = New-Object System.Text.StringBuilder
+                [void]$t.Append([string]::Join($script:WikiTab, @($script:WdgIntMagic, $script:WikiTopRel, $script:WdgHead, $script:WdgIf, [string]$script:WtmEpoch, '-', [string]$script:WdgIr.Count))).Append("`n")
+                foreach ($r in $script:WdgIr) { [void]$t.Append([string]::Join($script:WikiTab, [string[]]$r)).Append("`n") }
+                Write-WtmCacheFile ([IO.Path]::Combine($script:WtmGitPath, 'digest-integrity.tsv')) $t.ToString()
+            }
         }
-    } elseif ((-not $ask) -and ($n -gt 0)) {
+    } elseif ((-not $ask) -and $lossy) {
         $sig = Get-WdgIntFiles
         if ($sig -cne $script:WdgIs) { $ask = $true }
-        else { foreach ($x in $sig.Split([char]',')) { $k = $x.LastIndexOf([char]':'); if (($k -ge 0) -and ([long]$x.Substring($k + 1) -ge $script:WdgIw - 1)) { $ask = $true } } }
+        elseif ($sig -cne '-') { foreach ($x in $sig.Split([char]',')) { $k = $x.LastIndexOf([char]':'); if (($k -ge 0) -and ([long]$x.Substring($k + 1) -ge $script:WdgIw - 1)) { $ask = $true } } }
     }
     if ($ask) {
-        if (-not (Get-GitBash)) { $script:WdgRecords = 'records not checked (no Git Bash)'; return }
-        $rc = Invoke-WikiBash @('digest', '--integrity')
-        Read-WdgInt
-        if (($rc -ne 0) -or ($script:WdgIt -cne $script:WdgHead)) { $script:WdgRecords = 'records: the check failed (task verify-merge HEAD)'; return }
+        if (-not (Get-GitBash)) { $script:WdgRecords = 'records: not checked (no Git Bash)'; return }
+        $f = ([IO.Path]::Combine((Get-WikiRT), 'int.out')).Replace('\', '/')
+        [Environment]::SetEnvironmentVariable('SUMELA_DIGEST_INT_OUT', $f)
+        try { $rc = Invoke-WikiBash @('digest', '--integrity') } finally { [Environment]::SetEnvironmentVariable('SUMELA_DIGEST_INT_OUT', [NullString]::Value) }
+        $ls = [string[]]@(); if ([IO.File]::Exists($f)) { $ls = Read-WikiLines $f }
+        if (($rc -ne 0) -or ($ls.Length -lt 2) -or ($ls[$ls.Length - 1] -cne '--')) { $script:WdgRecords = 'records: the check failed (task verify-merge --unrepaired)'; return }
+        $script:WdgRecords = $ls[0]
+        for ($i = 1; $i -lt $ls.Length - 1; $i++) { $script:WdgLoss.Add($ls[$i]) }
+        return
     }
     # _wtm_findings, the findings not repaired
-    $ord = New-Object System.Collections.Generic.List[object]; $g = New-WtmMap; $wait = 0
+    $ord = New-Object System.Collections.Generic.List[object]; $g = New-WtmMap
     foreach ($r in $script:WdgIr) {
-        if ($r[0] -ceq 'T') { $wait++; continue }
-        if ($r[9] -ceq '1') { continue }
+        if (($r[0] -cne 'I') -or ($r[10] -cne '1') -or ($r[9] -ceq '1')) { continue }
         $k = $r[2] + [char]28 + $r[3] + [char]28 + $r[4]; $v = $r[6]; if ($r[4] -ceq 'twice') { $v = $v.Replace(' ', ' and ') }
         if ($g.ContainsKey($k)) { $g[$k].V += ', ' + $v } else { $o = @{ M = $r[2]; K = $r[3]; T = $r[4]; V = $v }; $g[$k] = $o; $ord.Add($o) }
     }
@@ -1001,13 +1342,11 @@ function Update-WdgIntegrity {
         $script:WdgLoss.Add('record ' + $o.K + ' ' + $t + $o.M)
     }
     if ($script:WdgLoss.Count -gt 0) { $script:WdgRecords = 'records: ' + $script:WdgLoss.Count + ' not repaired' } else { $script:WdgRecords = 'records ok' }
-    if ($wait -gt 0) { $script:WdgRecords += ', ' + $wait + ' older merges to check'; return }
     $first = ''; $td = [IO.Path]::Combine($script:WikiDir, '_tasks')
     if ([IO.Directory]::Exists($td)) { foreach ($f in [IO.Directory]::GetFiles($td, '*.md')) { $x = [IO.Path]::GetFileName($f); if (($x -cmatch '\A[0-9]') -and ((-not $first) -or ([string]::CompareOrdinal($x, $first) -lt 0))) { $first = $x } } }
     if ($first.Length -gt 10) { $first = $first.Substring(0, 10) }
     if ($script:WdgIf -and ($script:WdgIf -cne '-') -and $first -and ([string]::CompareOrdinal($first, $script:WdgIf) -lt 0)) { $script:WdgRecords += ' (merges since ' + $script:WdgIf + ')' }
 }
-
 # --- Section 9: health ----------------------------------------------------------------------------------------------------------
 
 function Get-WdgMdCount([string]$Dir) {
@@ -1018,13 +1357,18 @@ function Get-WdgMdCount([string]$Dir) {
 }
 function Get-WdgHealth {
     $last = $script:WdgLint; if (-not $last) { $last = 'never' }
-    $lint = 'lint not run'
+    # the last run of lint over the whole wiki (lib/wiki-lint.sh: THE LAST RUN)
+    $lint = 'lint not run'; $short = $lint
     if ($script:WdgGit -and (Test-WtmCacheDir)) {
-        $f = [IO.Path]::Combine($script:WtmGitPath, 'lint-summary')
+        $f = [IO.Path]::Combine($script:WtmGitPath, 'lint-last.tsv')
         if (Test-WikiRegularFile $f) {
             $t = $script:WikiUtf8.GetString([IO.File]::ReadAllBytes($f)); if ($t.EndsWith("`n", $script:WikiOrd)) { $t = $t.Substring(0, $t.Length - 1) }; if ($t.EndsWith("`r", $script:WikiOrd)) { $t = $t.Substring(0, $t.Length - 1) }
             $a = $t.Split([char]9)
-            if (($t.IndexOf([char]10) -lt 0) -and ($a.Length -eq 6) -and ($a[0] -ceq 'sumela-wiki lint summary') -and ($a[1] -ceq '1') -and $script:WtmStampRe.IsMatch($a[2]) -and ($a[3] -cmatch '\A[0-9]{1,6}\z') -and ($a[4] -cmatch '\A[0-9]{1,6}\z') -and ($a[5] -cmatch '\A(-|[A-Z0-9,]{1,60})\z')) { $lint = 'lint ' + [int]$a[3] + ' warn, ' + [int]$a[4] + ' info' }
+            if (($t.IndexOf([char]10) -lt 0) -and ($a.Length -eq 6) -and ($a[0] -ceq 'sumela-lint') -and ($a[1] -ceq '1') -and $script:WtmStampRe.IsMatch($a[2]) -and ($a[3] -cmatch '\A[0-9]+\z') -and ($a[5] -cmatch '\Alint: .')) {
+                $d = ' ' + $a[2].Substring(0, 10); $n = $a[3].TrimStart('0'); if (-not $n) { $n = '0' }
+                $lint = 'lint ' + (Get-WdgEll (ConvertTo-WtSan $a[5].Substring(6)) 80) + $d
+                $short = 'lint ' + $n + ' finding'; if ($n -cne '1') { $short += 's' }; $short += $d
+            }
         }
     }
     $pages = 0
@@ -1033,10 +1377,11 @@ function Get-WdgHealth {
         foreach ($d in [IO.Directory]::GetDirectories($script:WikiDir)) { $x = [IO.Path]::GetFileName($d); if ($x.StartsWith('_', $script:WikiOrd) -or $x.StartsWith('.', $script:WikiOrd) -or ($x -ceq 'archive') -or ($x -ceq 'session-summaries')) { continue }; $pages += Get-WdgMdCount $d }
     }
     $art = [IO.Path]::Combine($script:WikiRoot, 'docs/second-brain/artifacts')
-    $l = 'Health: ' + $script:WdgRecords + '; last lint ' + $last + '; ' + $lint
-    $a = $l + '; pages ' + $pages + ', specs ' + (Get-WdgMdCount ($art + '/specs')) + ', plans ' + (Get-WdgMdCount ($art + '/plans')) + ', summaries ' + (Get-WdgMdCount $script:WikiSummariesDir)
-    if ($a.Length -gt 119) { $a = $l }
-    if ($a.Length -gt 119) { $a = $a.Substring(0, 119) }
+    # what does not fit goes from the end: the counts, the log's lint entry, the codes of the lint summary
+    $a = 'Health: ' + $script:WdgRecords; $x = '; ' + $lint
+    if ((Get-WdgLen $a) + (Get-WdgLen $x) -gt 119) { $x = '; ' + $short }
+    if ((Get-WdgLen $a) + (Get-WdgLen $x) -le 119) { $a += $x }
+    foreach ($x in @(('; last lint entry ' + $last), ('; pages ' + $pages + ', specs ' + (Get-WdgMdCount ($art + '/specs')) + ', plans ' + (Get-WdgMdCount ($art + '/plans')) + ', summaries ' + (Get-WdgMdCount $script:WikiSummariesDir)))) { if ((Get-WdgLen $a) + (Get-WdgLen $x) -gt 119) { break }; $a += $x }
     return ,([string[]]@($a))
 }
 
@@ -1079,8 +1424,15 @@ function Get-WdgNotices {
     $add = { param([string]$c, [string]$b, [string]$t) $notes.Add(@($c, $b, $t)) }
     $script:WdgShown = New-Object System.Collections.Generic.List[string]; $script:WdgOld = New-Object System.Collections.Generic.List[string]; $script:WdgDrop = $false
     if ($script:WdgGit) { Initialize-WtmStateDir } else { $script:WikiStateDir = '-' }
-    foreach ($l in $script:WdgLoss) { & $add 'loss' '!' $l }
-    foreach ($x in $script:WdgNotes) { if (($x[0] -ceq 'task-dup') -and $script:WdgMain) { & $add 'dup' '!' ('record ' + $script:WdgMain + ' holds an ID twice' + $md + 'task merge --repair ' + $script:WdgMain) } }
+    # the losses, those of the task shown first; then the record shown, in conflict or with an ID twice, once
+    $mk = 'record ' + $script:WdgMain + ' '
+    if ($script:WdgMain) { foreach ($l in $script:WdgLoss) { if ($l.StartsWith($mk, $script:WikiOrd)) { & $add 'loss' '!' $l } } }
+    foreach ($l in $script:WdgLoss) { if (-not ($script:WdgMain -and $l.StartsWith($mk, $script:WikiOrd))) { & $add 'loss' '!' $l } }
+    if ($script:WdgMain) {
+        $dup = $false; foreach ($x in $script:WdgNotes) { if ($x[0] -ceq 'task-dup') { $dup = $true } }
+        if ($script:WdgConflict) { & $add 'dup' '!' ('record ' + $script:WdgMain + ' is in conflict, a merge is not finished: before anything else, task merge --resolve --task ' + $script:WdgMain) }
+        elseif ($dup) { & $add 'dup' '!' ('record ' + $script:WdgMain + ' holds an ID twice' + $md + 'task merge --repair ' + $script:WdgMain) }
+    }
     if ($script:WdgW01 -gt 0) { $k = 3000; while ($script:WdgW01 -gt $k * 2) { $k *= 2 }; & $add 'w01' ([string]$k) ('active-project-context.md is ' + $script:WdgW01 + ' B, over its 3,000 B budget (W01): revise it in place') } else { & $add 'w01' '0' '' }
     Get-WdgSteps $add
     if ($script:WdgMain) {
@@ -1117,44 +1469,42 @@ function Get-WdgNotices {
         if ($script:WikiBasesSkipped) { & $add 'bases' $script:WikiBasesSkipped ('sumela.baseRefs names what is no branch here' + $md + 'bases --show') } else { & $add 'bases' '0' '' }
         if ($script:WikiBaseSource -ceq 'fallback') { & $add 'offer-bases' '1' ('sumela.baseRefs is not set; ' + (Get-WtmCx (Get-WikiShortRef $script:WikiHeadBase) 40) + ' is assumed' + $md + 'offer bases --detect') }
         if (-not $script:WtmMe) { $x = 'not set'; if ($script:WtmMeRaw) { $x = 'no valid key' }; & $add 'offer-key' '1' ('sumela.devKey is ' + $x + ', so no task counts as yours' + $md + 'offer team key --detect') }
-        if ($null -ne $script:WdgLegacy) { & $add 'offer-legacy' (Get-WtmCx $script:WtBranch 80) ('this branch has legacy ground rules and no record' + $md + 'offer task import-legacy') }
+        if (($null -ne $script:WdgLegacy) -and $script:WdgLegacy.Kind) { & $add 'offer-legacy' (Get-WtmCx $script:WtBranch 80) ('this branch has legacy ground rules and no record' + $md + 'offer task import-legacy') }
     }
     $seen = New-WtmSet; $old = New-Object System.Collections.Generic.List[object]
     if ([string]$script:WikiStateDir -cne '-') {
         $f = [IO.Path]::Combine($script:WikiStateDir, 'digest-notices')
         if (Test-WikiRegularFile $f) { foreach ($l in (Read-WikiLines $f)) { $a = $l.Split([char]9); if ($a.Length -ne 3) { continue }; [void]$seen.Add($a[0] + [char]28 + $a[1]); $old.Add(@($a[0], $l)) } }
     }
-    $zero = New-WtmSet; $LO = New-Object System.Collections.Generic.List[string]; $LM = New-Object System.Collections.Generic.List[string]; $X2 = New-Object System.Collections.Generic.List[object]
+    $zero = New-WtmSet; $LO = New-Object System.Collections.Generic.List[string]; $X2 = New-Object System.Collections.Generic.List[object]
     foreach ($a in $notes) {
         if ($a[1] -ceq '0') { [void]$zero.Add($a[0]); continue }
         if (($a[1] -cne '!') -and $seen.Contains($a[0] + [char]28 + $a[1])) { continue }
-        if ($a[0] -ceq 'loss') { $LO.Add('- ' + (Get-WdgEll (ConvertTo-WtSan $a[2]) 200)); $LM.Add($a[2].Substring($a[2].LastIndexOf([char]' ') + 1)); continue }
+        if ($a[0] -ceq 'loss') { $LO.Add('- ' + (Get-WdgEll (ConvertTo-WtSan $a[2]) 200)); continue }
         $X2.Add(@($a[0], $a[1], ('- ' + (Get-WdgEll (ConvertTo-WtSan $a[2]) 170))))
     }
-    $out = New-Object System.Collections.Generic.List[string]; $script:WdgNU = 10; $cap = 380; $lines = 0; $cut = $false
+    $out = New-Object System.Collections.Generic.List[string]; $script:WdgNU = 10; $cap = 380; $tail = 34; $lines = 0; $cut = $false
     $put = { param([string]$s) $out.Add($s); $script:WdgNU += (Get-WdgLen $s) + 1 }
     $fix = '  repair: task merge --repair <key>'; $nl = $LO.Count
     if ($nl -gt 0) {
-        $more = ' more losses' + $md + 'task verify-merge --unrepaired'; $ml = (Get-WdgLen $more) + 3
+        $more = ' more losses' + $md + 'all of them: task verify-merge --unrepaired'; $ml = Get-WdgLen $more
         $z = $fix.Length + 1; foreach ($x in $LO) { $z += (Get-WdgLen $x) + 1 }
-        if (($z -le $cap - $script:WdgNU - 24) -and ($nl -le 6)) { foreach ($x in $LO) { & $put $x } }
+        if (($z -le $cap - $script:WdgNU - $tail) -and ($nl -le 6)) { foreach ($x in $LO) { & $put $x } }
         else {
             $i = 0
-            for (; ($i -lt $nl) -and ($i -lt 5); $i++) { if ($script:WdgNU + (Get-WdgLen $LO[$i]) + 1 + $fix.Length + 1 + $ml + 40 + 24 -gt $cap) { break }; & $put $LO[$i] }
-            $t = '+' + ($nl - $i) + $more; $ms = New-WtmSet
-            for (; $i -lt $nl; $i++) { if (($ms.Count -lt 3) -and $ms.Add($LM[$i])) { $t += ' ' + $LM[$i] } }
-            & $put $t; $cut = $true
+            for (; ($i -lt $nl) -and ($i -lt 5); $i++) { if ($script:WdgNU + (Get-WdgLen $LO[$i]) + 1 + $fix.Length + 1 + $ml + 10 + $tail -gt $cap) { break }; & $put $LO[$i] }
+            & $put ('+' + ($nl - $i) + $more); $cut = $true
         }
         $lines = $out.Count; & $put $fix
     }
     $n = $X2.Count; $i = 0
     for (; $i -lt $n; $i++) {
-        $r = 0; if ($i -lt $n - 1) { $r = 24 }
+        $r = 0; if ($i -lt $n - 1) { $r = $tail }
         if (($lines -ge 6) -or ($script:WdgNU + (Get-WdgLen $X2[$i][2]) + 1 + $r -gt $cap)) { break }
         & $put $X2[$i][2]; $lines++
         if ($X2[$i][1] -cne '!') { $script:WdgShown.Add($X2[$i][0] + $script:WikiTab + $X2[$i][1] + $script:WikiTab + $script:WtNow) }
     }
-    if ($i -lt $n) { & $put ('+' + ($n - $i) + ' more' + $md + 'status'); $cut = $true }
+    if ($i -lt $n) { & $put ('+' + ($n - $i) + ' more, in the next sessions'); $cut = $true }
     if ($cut) { [void]$script:WdgCut.Add('notices') }
     foreach ($o in $old) { if ($zero.Contains($o[0])) { $script:WdgDrop = $true } else { $script:WdgOld.Add($o[1]) } }
     if ($out.Count -gt 0) { $out.Insert(0, '# Notices') }
@@ -1199,12 +1549,17 @@ function Get-WdgWip($Own, [int]$Cap) {
     $i = 0
     for (; $i -lt $n; $i++) {
         $a = $c.N[$i]
-        $l = $a.Key + $sd + (Get-WdgEll (ConvertTo-WtSan $a.Status) 12) + $sd + (Get-WdgEll (ConvertTo-WtSan $a.Title) 80) + "`n  " + (Get-WdgPlural $a.R 'rule') + $sd + (Get-WdgPlural $a.D 'decision')
-        if ($a.S -gt 0) { $l += ' (+' + $a.S + ' superseded)' }
-        $l += $sd
-        if ($a.Where -ceq 'h') { $l += 'in this checkout' } elseif ($a.Where -ceq 'r') { $l += 'on ' + (Get-WdgEll (ConvertTo-WtSan $a.Place) 80) + ', no worktree' }
-        else { if ($a.Where -ceq 'w') { $l += 'digest --branch in ' } else { $l += 'in ' }; $l += Get-WdgEll (ConvertTo-WtSan (Get-WdgHomePath $a.Place)) 200 }
-        if ($a.CpS -and ($a.CpS -cne '-')) { $l += "`n  next (" + (Get-WdgEll (ConvertTo-WtSan $a.CpB) 40) + $sd + $a.CpS.Substring(0, 16) + 'Z): ' + (Get-WdgEll (ConvertTo-WtSan $a.CpN) 120) }
+        if ($a.Where -ceq 'R') { $l = $a.Key + $sd + 'pushed copy only (' + (Get-WdgEll (ConvertTo-WtSan $a.Place) 80) + '), unauthenticated' }
+        else {
+            $l = $a.Key + $sd + (Get-WdgEll (ConvertTo-WtSan $a.Status) 12) + $sd + (Get-WdgEll (ConvertTo-WtSan $a.Title) 80) + "`n  " + (Get-WdgPlural $a.R 'rule') + $sd + (Get-WdgPlural $a.D 'decision')
+            if ($a.S -gt 0) { $l += ' (+' + $a.S + ' superseded)' }
+            $l += $sd
+            if ($a.Where -ceq 'H') { $l += 'in this checkout' }
+            elseif ($a.Where -ceq 'W') { $q = Get-WdgDirWord $a.Place 200 220; if (-not $q) { $q = 'its worktree (git worktree list)' }; if ($a.Fl -ceq 'A') { $l += 'digest --branch in ' + $q } else { $l += 'task show --task ' + $a.Key + ' in ' + $q } }
+            else { $l += 'on ' + (Get-WdgEll (ConvertTo-WtSan $a.Place) 80) + ', no worktree'; $q = Get-WtPasteQ $a.Place; if ($q -and ((Get-WdgLen $q) -le 120)) { $l += ': task show --task ' + $a.Key + ' --copy ' + $q } }
+            if ($a.Fl -ceq 'F') { $l += "`n  branch " + (Get-WdgEll (ConvertTo-WtSan $a.Br) 60) + ' merged or gone: if finished, offer task close ' + $a.Key }
+            if ($a.CpS -and ($a.CpS -cne '-')) { $l += "`n  next (" + (Get-WdgEll (ConvertTo-WtSan $a.CpB) 40) + $sd + $a.CpS.Substring(0, 16) + 'Z): ' + (Get-WdgEll (ConvertTo-WtSan $a.CpN) 120) }
+        }
         $r = $n - $i - 1 + $c.More; $m = 0; if ($r -gt 0) { $m = (Get-WdgLen ('+' + $r + ' more' + $md + 'task list --mine')) + 1 }
         if ($used + (Get-WdgLen $l) + 1 + $m -gt $Cap) { break }
         $out.Add($l); $used += (Get-WdgLen $l) + 1
@@ -1215,9 +1570,10 @@ function Get-WdgWip($Own, [int]$Cap) {
 function Get-WdgFallback {
     $t = $script:WikiToolDir + '/sumela-wiki.sh'; $d = 'docs/second-brain/wiki'
     if (Initialize-WikiWorkTree) { $t = Get-WtToolPath }
+    $tw = Get-WtPasteQ $t; if ((-not $tw) -or ((Get-WdgLen $tw) -gt 1000)) { $tw = Get-WtmCx $t 1000 }
     return ,([string[]]@(
         '# Fallback for a digest without its end line (contract STEP 2); tell the user once'
-        ('tool: ' + (Get-WtmCx $t 1000))
+        ('tool: ' + $tw)
         '1. The other shell''s twin of the same command:'
         '  bash .sumela/skills/using-second-brain/scripts/sumela-wiki.sh digest'
         '  powershell -NoProfile -File .sumela/skills/using-second-brain/scripts/sumela-wiki.ps1 digest'
@@ -1246,18 +1602,18 @@ function Invoke-WikiDigest([string[]]$Arguments) {
     if ($mode -ceq 'fallback') { Write-WikiOut (Get-WdgPageText 4000 @(, @('fallback', (Get-WdgFallback)))); return 0 }
     Import-WikiBudgets
     Initialize-WdgInputs
-    if (($mode -ceq 'branch') -and $script:WdgIfRec -and -not $script:WdgTaskBr) { return 0 }
+    if (($mode -ceq 'branch') -and $script:WdgIfRec -and (-not $script:WdgTaskBr) -and -not ($script:WdgOnBr -and (Test-WdgPick) -and ($script:WtHow -ceq '1'))) { return 0 }
     if ($script:WdgGit) {
         Start-WdgRefs
         if (($mode -cne 'wip') -and ($mode -cne 'team') -and ($script:WdgTaskBr -or -not $script:WikiFirstBase)) { Start-WdgPick }
-        if (($mode -cne 'wip') -and ($mode -cne 'team') -and $script:WdgTaskBr -and ($script:WikiHeadBaseHow -cne 'unborn')) {
-            Start-WdgBranch $script:WikiTop 'HEAD'
+        if (($mode -cne 'wip') -and ($mode -cne 'team') -and $script:WdgHead -and ($script:WdgTaskBr -or $script:WdgOnBr)) {
+            Start-WdgBranch $script:WikiTop 'HEAD' $true
             # the team view's path overlap
-            if ($mode -ceq 'full') { $x = [string[]]@('diff', '--name-only', '--no-renames', ($script:WikiHeadBase + '...HEAD')); Start-WdgGit ([string]::Join(' ', $x)) $script:WikiTop $x }
+            if (($mode -ceq 'full') -and $script:WdgTaskBr) { $x = [string[]]@('diff', '--name-only', '--no-renames', ($script:WikiHeadBase + '...HEAD')); Start-WdgGit ([string]::Join(' ', $x)) $script:WikiTop $x }
         }
         if ($mode -ceq 'full') {
             Start-WdgPages
-            if ($script:WdgHave) { Start-WdgGit 'wdg-landed' $script:WikiTop @('log', '--first-parent', '--merges', '-n', '3', '--format=%cs%x09%s', $script:WikiHeadBase, '--') }
+            if ($script:WdgHave) { Start-WdgGit 'wdg-landed' $script:WikiTop @('log', '--first-parent', '--merges', '-n', '3', '--format=%ct%x09%s', $script:WikiHeadBase, '--') }
             Start-WdgInt
         }
     }
@@ -1296,10 +1652,9 @@ function Invoke-WikiDigest([string[]]$Arguments) {
     }
     if ($script:WdgGit) {
         if (-not $script:WdgHave) {
-            Initialize-WtmPaths; $script:WtmFetch = 'no fetch yet'; $fh = $script:WtmCommon + '/FETCH_HEAD'
-            if ([IO.File]::Exists($fh)) { $script:WtmFetch = Get-WtmIso (Get-WtmEpoch ([IO.File]::GetLastWriteTimeUtc($fh))) }
+            Initialize-WtmPaths; Set-WtmFetchTime
         }
-    } else { $script:WtmFetch = 'no git'; $script:WdgInt = $false }
+    } else { $script:WtmFetch = 'no git'; $script:WdgInt = '' }
     $head = Get-WdgHeader
     $work = Get-WdgWork 'full' 2900 $own
     Update-WdgIntegrity

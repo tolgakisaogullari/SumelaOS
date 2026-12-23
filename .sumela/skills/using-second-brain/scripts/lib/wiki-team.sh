@@ -166,7 +166,10 @@
 #     any doubt rebuilds it; a row with a stamp past now is never cached), team-stat.tsv (the stat
 #     cache; both twins read and write it), state-dir (the developer's state directory, keyed by the
 #     twin, the common dir, the install's prefix and the variables it derives from). A cache that
-#     cannot be written is skipped.
+#     cannot be written is skipped. A worktree whose team-cache.tsv or team-stat.tsv is missing or
+#     does not match reads the main worktree's (<git common dir>/sumela-wiki/) once instead, never
+#     through a link and under the same checks, and writes its own: a new worktree, one per task,
+#     does not start cold [R1-21 review: A14].
 #   Ranking. A copy's rank is the newest stamp of the record (lib/wiki-task.sh's derived updated)
 #   that the clock has reached: a stamp ahead of now ranks nothing until then, and one later than
 #   now plus a day is ignored altogether, so a stamp ahead of the clock never makes its copy the
@@ -205,8 +208,8 @@
 #       <task key> · <status> · <date>[ · stale] · <title, 60 B> · next: <next, 100 B> (<branch, 40 B>) | next: -
 #       +<n> more — task list                          (past 6 tasks of one developer)
 #     overlap: <path> · also changed by <dev-key> (<task key>) on <ref>[ · +<n> more paths]
-#   (no remote feeds it: "no pushed branches"). <fetch time> is the mtime of <git common dir>/
-#   FETCH_HEAD as a UTC stamp, or "no fetch yet". --mine: the reader's block (and the overlap lines).
+#   (no remote feeds it: "no pushed branches"). <fetch time> is the newer mtime of <git common dir>/
+#   FETCH_HEAD and this worktree's own FETCH_HEAD as a UTC stamp, or "no fetch yet". --mine: the reader's block (and the overlap lines).
 #   Overlap flags: on a task branch only, the paths HEAD changed since its base (git diff --name-only
 #   <base>...HEAD) that a pushed ref holding another developer's task also changed in its own
 #   commits (one git log --stdin --source; a shared commit counts for the ref git reached it
@@ -231,20 +234,17 @@
 # base.*, ref.*, frame.*, ov.*, log.*, attr.tsv, merged, myp, refp, refown, oversize* and
 # pending.* in it are this module's. Timing (tests/test_wiki_team.ps1 on R1-21's wsf_build): the
 # PowerShell twin's first call in a process 0.6-0.9 s, a second 0.4 s; bash about 0.75 s a run.
-#   WTM_OWN_OUT (R1-21's digest, section 3): when set, a file the view also writes the reader's own
-#   open tasks to, one row each, in no order, as the view bound them:
-#     <task key> <status> <tier of the copy that binds: 0-4> <w | r> <its place: the worktree's
-#     place among those that hold a _tasks/ or _team/<key>/ directory ($RT/loc.wt's order, ten
-#     digits) | the full refname> <blob> <rank-date> <seconds> <the bound copy's newest Continue Point
-#     stamp | -> <its branch | -> <its next step | -> <title>
-#   tab-separated, the text fields as the parse gives them (san() them before printing). <rank-date>
-#   and <seconds> say when the task was last updated here: the newest rank-date over its copies in
-#   the worktrees and on the local branches (the bound copy's when it has none there), and that
-#   copy's file mtime or tip commit time. After it, per worktree copy that has a Continue Point
-#   line: "@ <task key> <the worktree's place> <that copy's newest Continue Point stamp> <its
-#   branch>" (the worktree that has that branch checked out is where the task goes on). PowerShell:
-#   $script:WtmOwnOut, a List the view adds an object per task to (the "@" rows are its Places; the
-#   place of a worktree is its path there).
+#   WTM_OWN_OUT (R1-21's digest, section 3): when set, a file the view also writes the copies of the
+#   reader's own tasks to (a task any copy of which names the reader's key as its owner, closed ones
+#   included), one row per place that holds a copy, in no order [R1-21 review: A2, B1]:
+#     <task key> <w: a worktree | h: a local branch | b: a base | r: any other ref> <the place: a
+#     worktree's place among those that hold a _tasks/ or _team/<key>/ directory ($RT/loc.wt's order,
+#     ten digits), else the full refname> <blob> <status> <owner_key> <updated up to now | ->
+#     <rank-date> <seconds: the file's mtime or the tip's commit time, 0 when not read> <the copy's
+#     newest Continue Point stamp | -> <its branch | -> <its next step | -> <title>
+#   tab-separated, the text fields as the parse gives them (san() them before printing). Which copy
+#   speaks for the task is the caller's choice. PowerShell: $script:WtmOwnOut, a List the view adds
+#   an object per place to (Place: a worktree's path there).
 #
 # EARLY VISIBILITY [RT-05]. wiki_team_push_offer <worktree> <branch> <key>: task attach
 # (lib/wiki-task.sh's _wt_cmd_attach) sources this file after its own output and calls it; this
@@ -279,7 +279,7 @@ fi
 WTM_ME="" WTM_ME_RAW="" WTM_CLAIMED="" WTM_PROV="" WTM_CFG_DONE=false WTM_TEAMREMOTES="" WTM_PULLREFS=false
 WTM_EPOCH="" WTM_C14="" WTM_C30="" WTM_FETCH="" WTM_HDR="" WTM_SHDR="" WTM_CAP=8 WTM_WROTE=false
 WTM_COMMON="${WTM_COMMON:-}" WTM_GITPATH="${WTM_GITPATH:-}" WTM_IN_REFS="${WTM_IN_REFS:-}" WTM_IN_WORKTREES="${WTM_IN_WORKTREES:-}" WTM_OWN_OUT="${WTM_OWN_OUT:-}"
-WTM_PFILE="" WTM_P_KEY="" WTM_P_UPD="" WTM_P_L1="" WTM_P_L2="" WTM_FEEDS="" WTM_SLUG="" WTM_STATFL=""
+WTM_SEED="" WTM_PFILE="" WTM_P_KEY="" WTM_P_UPD="" WTM_P_L1="" WTM_P_L2="" WTM_FEEDS="" WTM_SLUG="" WTM_STATFL=""
 WTM_SECTION_CAP=400     # digest section 6's cap: the budget wiki-output digest-team-section (wiki_team_text reads it)
 WTM_MAXBLOB=262144      # a record or focus file larger than this is left out of the view
 WTM_CACHE_FORMAT=4
@@ -413,6 +413,16 @@ _wtm_cache_dir() {
   [ -L "$WTM_GITPATH" ] && return 1
   [ -d "$WTM_GITPATH" ] || mkdir -p -- "$WTM_GITPATH" 2>/dev/null || return 1
   [ -d "$WTM_GITPATH" ] && [ ! -L "$WTM_GITPATH" ]
+}
+
+# _wtm_seed <file>: WTM_SEED, the main worktree's cache of that name (<git common dir>/sumela-wiki/), which
+# a worktree without its own reads once, under the same checks (header: CACHES); "" in the main
+# worktree, for a link anywhere on it, or when there is none
+_wtm_seed() {
+  local d="$WTM_COMMON/sumela-wiki"
+  WTM_SEED=""
+  [ "$d" != "$WTM_GITPATH" ] && [ -d "$d" ] && [ ! -L "$d" ] && wiki_regular_file "$d/$1" && WTM_SEED="$d/$1"
+  return 0
 }
 
 # _wtm_state_dir: WIKI_STATE_DIR, the developer's state directory, as wiki_notice finds it (they
@@ -1251,7 +1261,7 @@ _wtm_refs() {
 # _wtm_base: $RT/rows.base, the rows of every base's records and focus files, from the cache when it
 # matches and every row passes (header: CACHES)
 _wtm_base() {
-  local key="" r t i=0 trees e cache="" ok=false ver=""
+  local key="" r t i=0 trees e cache="" ok=false ver="" from
   set -- $WIKI_BASES_TREES
   for r in $BASE_REFS; do
     i=$((i + 1)); eval "t=\${$i:-}"
@@ -1261,7 +1271,9 @@ _wtm_base() {
   ver="${ver%$'\r'}"; ver="${ver#$'\357\273\277'}"
   key="sumela-wiki team cache$WIKI_TAB$WTM_CACHE_FORMAT$WIKI_TAB${ver:--}$WIKI_TAB$WIKI_TOP_REL$WIKI_TAB${key# }"
   if _wtm_cache_dir; then cache="$WTM_GITPATH/team-cache.tsv"; fi
-  if [ -n "$cache" ] && wiki_regular_file "$cache"; then
+  _wtm_seed team-cache.tsv
+  for from in ${cache:+"$cache"} ${WTM_SEED:+"$WTM_SEED"}; do
+    [ "$ok" = false ] && wiki_regular_file "$from" || continue
     if WTM_KEY="$key" WIKI_CB="$BASE_REFS" LC_ALL=C awk -F '\t' "$_WTM_AWK_NAMES"'
          function st(s) { return s == "-" || s ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/ }
          BEGIN { n = split(ENVIRON["WIKI_CB"], b, " "); for (i = 1; i <= n; i++) base[b[i]] = 1 }
@@ -1273,10 +1285,11 @@ _wtm_base() {
            if ($1 == "F" && NF == 13 && index($4, "/") && keyok(substr($4, 1, index($4, "/") - 1)) && slugok(substr($4, index($4, "/") + 1) ".md") && st($10) && $13 == "-") next
            if ($1 == "X" && NF == 7) next
            exit 1 }
-         END { if (NR == 0 || rows != want) exit 1 }' < "$cache"; then
-      LC_ALL=C sed 1d "$cache" > "$RT/rows.base" && ok=true
+         END { if (NR == 0 || rows != want) exit 1 }' < "$from"; then
+      LC_ALL=C sed 1d "$from" > "$RT/rows.base" && ok=true
+      if [ "$ok" = true ] && [ -n "$cache" ] && [ "$from" != "$cache" ]; then write_lf "$cache" < "$from" 2>/dev/null || :; fi
     fi
-  fi
+  done
   [ "$ok" = true ] && return 0
   trees="$(printf '%s\n' $WIKI_BASES_TREES | LC_ALL=C awk '$0 != "" && !s[$0]++')"
   case "$(printf '%s' "$trees" | head -1)" in
@@ -1408,7 +1421,7 @@ _wtm_stat_files() {
 # _wtm_local_rows: the reader's own files in every worktree, through the stat cache, and the pending
 # focus (header: Sources); $RT/rows.local ("L" marks after the parsed rows)
 _wtm_local_rows() {
-  local wt br d dirs=() me="$WTM_ME" sc="" fl="" w0="" f a
+  local wt br d dirs=() me="$WTM_ME" sc="" sf="" fl="" w0="" f a
   : > "$RT/rows.local"; : > "$RT/loc.marks"; : > "$RT/loc.meta"; : > "$RT/loc.miss0"; : > "$RT/loc.w"; rm -f -- "$RT/loc.all" "$RT/loc.done"
   [ -n "$me" ] || return 0
   _wtm_worktree_list
@@ -1424,11 +1437,14 @@ _wtm_local_rows() {
     # (the stat flavor that wrote it; "-": the PowerShell twin's, which needs none). The flavor is
     # this run's (_wtm_stat_files); a cache written under the other one is a miss.
     if _wtm_cache_dir; then sc="$WTM_GITPATH/team-stat.tsv"; fi
-    if [ -n "$sc" ] && wiki_regular_file "$sc"; then
-      IFS= read -r w0 < "$sc" || w0=""
+    _wtm_seed team-stat.tsv
+    for f in ${sc:+"$sc"} ${WTM_SEED:+"$WTM_SEED"}; do
+      [ -z "$w0" ] && wiki_regular_file "$f" || continue
+      sf="$f"
+      IFS= read -r w0 < "$f" || w0=""
       case "$w0" in "sumela-wiki team stat${WIKI_TAB}2$WIKI_TAB$me$WIKI_TAB"gnu"$WIKI_TAB"*) fl=gnu ;; "sumela-wiki team stat${WIKI_TAB}2$WIKI_TAB$me$WIKI_TAB"bsd"$WIKI_TAB"*) fl=bsd ;;
         "sumela-wiki team stat${WIKI_TAB}2$WIKI_TAB$me$WIKI_TAB-$WIKI_TAB"*) fl=- ;; *) w0="" ;; esac
-    fi
+    done
     _wtm_stat_files "${dirs[@]}"
     if [ "$WTM_STATFL" = none ]; then w0="" sc=""
     elif [ "$fl" != - ] && [ "$fl" != "$WTM_STATFL" ]; then w0=""; fi
@@ -1436,7 +1452,7 @@ _wtm_local_rows() {
     # the join, one pass: each file against the cache (a hit: same size and mtime, the mtime a second
     # older than the cache). With no miss, the common run, it also picks the copies to read (lemit);
     # with misses it lists them, and every row, for the pass below. loc.state: keep, write or miss.
-    WIKI_TOP_="$WIKI_TOP" LC_ALL=C awk -v sc="${w0:+$sc}" -v max="$WTM_MAXBLOB" -v ov="$RT/oversize" -v mk="$RT/loc.marks" \
+    WIKI_TOP_="$WIKI_TOP" LC_ALL=C awk -v sc="${w0:+$sf}" -v seed="$( [ -z "$w0" ] || [ "$sf" = "$sc" ] || echo 1)" -v max="$WTM_MAXBLOB" -v ov="$RT/oversize" -v mk="$RT/loc.marks" \
         -v meta="$RT/loc.meta" -v all="$RT/loc.all" -v miss="$RT/loc.miss0" -v st="$RT/loc.state" -v wf="$RT/loc.w" "$_WTM_AWK_LOCEMIT"'
       BEGIN { TOP = ENVIRON["WIKI_TOP_"]
               if (sc != "") { getline h < sc; split(h, hh, "\t"); wr = hh[5] + 0
@@ -1455,6 +1471,7 @@ _wtm_local_rows() {
         if ((p in C) && C[p] == s "\t" m && m + 0 < wr - 1) { B[N] = CB[p]; H[N] = CH[p] }
         else { B[N] = "?"; H[N] = (k == "F") ? 1 : "?"; nm_++; if (k == "T") printf "%s%c", p, 0 > miss } }
       END { if (nm_ == 0) { for (i = 1; i <= N; i++) if (H[i] == 1) lemit(P[i], WT[i], K[i], B[i], M[i]) }
+            if (seed != "") nc = -1                   # read from the main worktree: this one writes its own
             if (nm_ > 0 || N != nc) for (i = 1; i <= N; i++) print P[i] "\t" WT[i] "\t" K[i] "\t" S[i] "\t" M[i] "\t" B[i] "\t" H[i] > all
             print (nm_ > 0) ? "miss" : (N != nc) ? "write" : "keep" > st }' \
       "$RT/rows.base" "$RT/rows.ref" "$RT/loc.wt" "$RT/loc.stat" || internal_error "reading the worktrees' files failed"
@@ -1615,21 +1632,20 @@ END {
   # tasks
   for (j = 1; j <= NN; j++) { nm = NAMES[j]; k = split(substr(TI[nm], 2), ix, " "); w = 0; own = 0
     for (q = 1; q <= k; q++) if (ME != "" && TO[ix[q]] == ME) own = 1
-    bp = 0; ra = ""; rx = 0
+    np = 0
     if (own) { np = split(substr(PI[nm], 2), pq, " "); bt = ""
       for (q = 1; q <= np; q++) { p = pq[q]; if (!((nm, PLB[p]) in TK)) continue; i = TK[nm, PLB[p]]
         x = (PLX[p] == "r") ? xcap(RTM[PLW[p]]) : xcap(PLX[p])
-        if ((PLX[p] != "r" || index(PLW[p], "refs/heads/") == 1) && (ra == "" || TRK[i] > ra || (TRK[i] == ra && x > rx))) { ra = TRK[i]; rx = x }
-        if (bt == "" || pbet(PLT[p], TRK[i], x, PLW[p], bt, bd, bx, bw)) { w = i; bt = PLT[p]; bd = TRK[i]; bx = x; bw = PLW[p]; bp = p } } }
+        if (bt == "" || pbet(PLT[p], TRK[i], x, PLW[p], bt, bd, bx, bw)) { w = i; bt = PLT[p]; bd = TRK[i]; bx = x; bw = PLW[p] } } }
     if (!w) for (q = 1; q <= k; q++) { i = ix[q]; if (!w || tbeats(i, w, own)) w = i }
     cb = 0
     if (own) { if (TOS[w] != "-") cb = w }
     else for (q = 1; q <= k; q++) { i = ix[q]; if (TC[i] != TC[w] || TCS[i] == "-") continue; if (!cb || cpb(i, cb)) cb = i }
+    if (own && OWNF != "") for (q = 1; q <= np; q++) { p = pq[q]; if (!((nm, PLB[p]) in TK)) continue; i = TK[nm, PLB[p]]
+      print nm "\t" ((PLX[p] != "r") ? "w" : (PLT[p] == 2) ? "b" : (index(PLW[p], "refs/heads/") == 1) ? "h" : "r") "\t" PLW[p] "\t" TB[i] "\t" TST[i] "\t" TO[i] "\t" TUN[i] "\t" TRK[i] "\t" ((PLX[p] == "r") ? xcap(RTM[PLW[p]]) : xcap(PLX[p])) "\t" TOS[i] "\t" TOB[i] "\t" TON[i] "\t" TT[i] > OWNF }
     st = TST[w]; if (st == "done" || st == "abandoned") continue
     mine = (ME != "" && TO[w] == ME); r = rk(TUN[w]); stl = 0
     if (!mine) { if (r == "" || r < C30) continue; if (r < C14) stl = 1 }
-    if (mine && OWNF != "") print nm "\t" st "\t" (bp ? PLT[bp] : TTI[w]) "\t" (!bp ? "-" : (PLX[bp] == "r") ? "r" : "w") "\t" (bp ? PLW[bp] : "-") "\t" TB[w] "\t" (ra == "" ? TRK[w] : ra) "\t" rx + 0 "\t" TOS[w] "\t" TOB[w] "\t" TON[w] "\t" TT[w] > OWNF
-    if (mine && OWNF != "") for (q = 1; q <= np; q++) { p = pq[q]; if (PLX[p] == "r" || !((nm, PLB[p]) in TK)) continue; i = TK[nm, PLB[p]]; if (TOS[i] != "-") print "@\t" nm "\t" PLW[p] "\t" TOS[i] "\t" TOB[i] > OWNF }
     d = keyok(TO[w]) ? TO[w] : "-"
     v = ++NV; VD[v] = d; VN[v] = nm; VR[v] = r; VS[v] = st; VST[v] = stl; VT[v] = TT[w]
     VCB[v] = !cb ? "-" : own ? TOB[cb] : TCB[cb]; VCN[v] = !cb ? "-" : own ? TON[cb] : TCN[cb]
@@ -1704,13 +1720,16 @@ _wtm_view() {
     LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WTM_AWK_VIEW" "$RT/refs.win" "$RT/myp" "$RT/refp" "$RT/refown" "$1"
 }
 
-# _wtm_fetch_time: WTM_FETCH, the mtime of <git common dir>/FETCH_HEAD as a UTC stamp
+# _wtm_fetch_time: WTM_FETCH, the newer mtime of <git common dir>/FETCH_HEAD and this worktree's own
+# (a git fetch run in a linked worktree writes that one) as a UTC stamp [R1-21 review: A10]
 _wtm_fetch_time() {
-  local f s="" g
+  local f="" s="" g
   _wtm_paths
-  f="$WTM_COMMON/FETCH_HEAD"
   WTM_FETCH="no fetch yet"
-  if [ -f "$f" ]; then
+  [ ! -f "$WTM_COMMON/FETCH_HEAD" ] || f="$WTM_COMMON/FETCH_HEAD"
+  g="${WTM_GITPATH%/*}/FETCH_HEAD"
+  if [ "$g" != "$WTM_COMMON/FETCH_HEAD" ] && [ -f "$g" ] && { [ -z "$f" ] || [ "$g" -nt "$f" ]; }; then f="$g"; fi
+  if [ -n "$f" ]; then
     _wtm_stat_guess
     for g in "$WTM_STATFL" gnu bsd; do
       case "$g" in gnu) s="$(stat -c '%Y' -- "$f" 2>/dev/null)" || s="" ;; bsd) s="$(stat -f '%m' -- "$f" 2>/dev/null)" || s="" ;; *) s="" ;; esac
