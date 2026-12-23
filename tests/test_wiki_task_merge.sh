@@ -703,7 +703,7 @@ T "$MOM" new "Moved on"; MOK="$(newkey)"; MOF="$(recf "$MOM" "$MOK")"; commitall
 for side in ours theirs; do
   git -C "$MOM" checkout -q main; git -C "$MOM" checkout -q -b "feat-$side"
   ins "$MOF" "## Task Ground Rules" "- R3 $DOT 2026-01-11 $DOT user $DOT from the branch ($side)"; commitall "$MOM"
-  git -C "$MOM" checkout -q main; [ "$side" = theirs ] || { ins "$MOF" "## Task Ground Rules" "- R2 $DOT 2026-01-10 $DOT user $DOT from main"; commitall "$MOM"; }
+  git -C "$MOM" checkout -q main; if [ "$side" = ours ]; then ins "$MOF" "## Task Ground Rules" "- R2 $DOT 2026-01-10 $DOT user $DOT from main"; else echo m > "$MOM/main.txt"; fi; commitall "$MOM"
   git -C "$MOM" checkout -q "feat-$side"
   git -C "$MOM" merge -q --no-ff --no-commit main > /dev/null 2>&1; git -C "$MOM" checkout -q "$( [ "$side" = ours ] && echo HEAD || echo main)" -- "$TASKS/$MOK.md"
   git -C "$MOM" add -A; git -C "$MOM" commit -qm "Merge main ($side)" > /dev/null; MOH="$(git -C "$MOM" rev-parse --short HEAD)"
