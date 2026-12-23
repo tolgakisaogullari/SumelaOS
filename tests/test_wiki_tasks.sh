@@ -260,9 +260,9 @@ T "$M0" rule --by agent "keep the public API unchanged $MDASH callers depend on 
 same "an agent rule: exit 0, R1" "0" "$RC"
 has "...says it is unconfirmed" "$OUT" "R1 is unconfirmed"
 T "$M0" show --rules
-same "--rules marks it" "- R1 $DOT $TODAY $DOT agent $DOT keep the public API unchanged $MDASH callers depend on it [unconfirmed: binds only after task confirm R1]" "$OUT"
+same "--rules marks it" "- R1 $DOT $TODAY $DOT agent $DOT keep the public API unchanged $MDASH callers depend on it [unconfirmed: binds only once the user agrees; then task confirm R1]" "$OUT"
 T "$M0" show --payload
-has "--payload marks it" "$OUT" "[unconfirmed: binds only after task confirm R1]"
+has "--payload marks it" "$OUT" "[unconfirmed: binds only once the user agrees; then task confirm R1]"
 T "$M0" confirm R1
 same "confirm: exit 0" 0 "$RC"
 T "$M0" show --rules
@@ -600,8 +600,8 @@ has "S4a: on the base, the digest's block is labelled with the task (R1-21)" "$W
 same "...exactly {R2, R3, R4} in force, R1 struck, decision headlines exactly {D2, D3}" "R2 R3 R4|R1|D2 D3" "$(inforce R "$WORKS")|$(struck R "$WORKS")|$(inforce D "$WORKS")"
 hasnt "...D1 never as current" "$OUT" "- D1 $DOT"
 hasnt "...never IN FORCE on a base" "$OUT" "IN FORCE"
-has "...the source is B's copy, and it says that copies differ" "$WORKS" "(copies: source worktree "
-has "..." "$WORKS" "3 differences on "
+has "...the source is B's copy: the path to read is B's" "$WORKS" "Then read, in that worktree, $TASKS/$QK.md first"
+has "...and it says that A's copy differs, and how to see it" "$WORKS" "(copies: another one, no older, on task/a $MDASH task show --task $QK --copies)"
 # S4b: after git worktree add into B
 git -C "$QM" worktree remove "$B"
 git -C "$QM" worktree add -q "$WORK/q6/wtB2" task/b
@@ -1491,11 +1491,14 @@ same "...no temporary file left" "" "$(ls -a "$CSM/$TASKS" | grep 'sumela-tmp')"
 echo "== t_secret_shapes_table (R1-19 review 2)"
 for s in "rotate the refresh token: store it HttpOnly" "secret: none are kept in the repo" "the pwd: prompt" \
          "never log the password= field" "Asiapacificregionalhq" "keep secret=xyz" "set api_key=abc" "akiaabcdefghijklmnop in lower case" \
-         "AKIAABCDEFGHIJKLMNOPQ is 17 long"; do
+         "AKIAABCDEFGHIJKLMNOPQ is 17 long" "the sk-ant- and gho_ prefixes are never logged" "glpat-tokens-are-forbidden-in-this-repository" "xoxo-2026"; do
   T "$FM" note --task 2026-12-02-fol -- "$s"
   same "not a secret (exit 0): $(printf '%s' "$s" | cut -c1-24)..." 0 "$RC"
 done
-for s in "password=hunter2" "token: ghp_abc123def456" "api_key=XYZ12345" "key AKIAABCDEFGHIJKLMNOP." "secret=abcdef"; do
+# access tokens by their host's prefix, none of them real [R1-21 review: B13]
+for s in "password=hunter2" "token: ghp_abc123def456" "api_key=XYZ12345" "key AKIAABCDEFGHIJKLMNOP." "secret=abcdef" \
+         "use gh""p_16C7e42F292c6912E7710c838347Ae17" "use gh""o_16C7e42F292c6912E7710c838347Ae17" "use gh""s_16C7e42F292c6912E7710c838347Ae17" "use gh""u_16C7e42F292c6912E7710c838347Ae17" \
+         "use github_""pat_11ABCDEFG0123456789_abcdef" "use sk-""ant-api03-AbC123dEf456GhI789" "use sk-""proj-AbC123dEf456GhI789" "use xox""b-123456789012-abcdef" "use gl""pat-AbC123dEf456GhI78"; do
   T "$FM" rule --task 2026-12-02-fol -- "$s"
   same "a secret (exit 3): $(printf '%s' "$s" | cut -c1-10)..." 3 "$RC"
   hasnt "...the value is never printed" "$ERR" "$s"
