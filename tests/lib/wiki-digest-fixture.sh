@@ -30,7 +30,8 @@
 #                          every worktree, and a current task in wt-01
 #   wdf_shapes <dir>       the repositories of the review's fix round, for the twins' comparison (the cases
 #                          of tests/test_wiki_digest.sh say what each must print): copy/{main,wt},
-#                          pushed/main, done/main, odd/{super/sub,sep,one}, conflict/main, moved/{main,wt}, after/{main,plan,sum},
+#                          pushed/main, left/main, long/{main,wt,none}, fin/{main,other,at},
+#                          active/{main,three,four}, done/main, odd/{super/sub,sep,one}, conflict/main, moved/{main,wt}, after/{main,plan,sum},
 #                          paste/{main,my work tree,who,theirs}, page/{p1..p9}
 #   wdf_commit <dir> <msg>, wdf_ago <days> [<seconds>] (a UTC stamp), wdf_touch_old <file>
 #   wdf_gitlog <log> <command>...      runs it with a git that logs its arguments, one line a call
@@ -163,6 +164,21 @@ wdf_shapes() {
   # pushed: one checkout, the task's branch pushed (and pushed over) and checked out nowhere, a twin of it
   wdf_repo "$d/pushed" || return 1; m="$d/pushed/main"; k=2026-10-20-pushed; git -C "$m" checkout -q -b feat/p; wdf_record "$m" $k dev-one active feat/p "$(wdf_ago 2 | cut -c1-10)" 2 1; wdf_commit "$m" p; git -C "$m" push -q -u origin feat/p; git -C "$m" branch -q feat/q
   git -C "$m" checkout -q -b tmp; wdf_touch_rule "$(wdf_file "$m" $k)" R9 "$today" waived; wdf_commit "$m" x; git -C "$m" push -q origin tmp:feat/p; git -C "$m" checkout -q main; git -C "$m" branch -q -D tmp
+  # left: two squash-merged PRs of one task, the first one's branch still here
+  wdf_repo "$d/left" || return 1; m="$d/left/main"; k=2026-10-01-two-prs; git -C "$m" config sumela.baseRefs main; wdf_record "$m" $k dev-one active "" 2026-10-01 2 1; wdf_commit "$m" r; f="$(wdf_file "$m" $k)"
+  for i in one two; do git -C "$m" checkout -q -b "feat/$i" main; printf '\n### feat/%s\n- %s %s step %s %s checkpoint: -\n' "$i" "$(wdf_ago $([ $i = one ] && echo 3 || echo 1))" "$DOT" "$i" "$DOT" > "$f.ln"; wdf_into "$f" "## Continue Point" "$f.ln"; rm -f "$f.ln"; [ $i = one ] || wdf_touch_rule "$f" R3 "$(wdf_ago 1 | cut -c1-10)" "of the second PR"
+    wdf_commit "$m" "$i"; git -C "$m" checkout -q main; git -C "$m" merge -q --squash "feat/$i" > /dev/null 2>&1; git -C "$m" commit -q --no-verify -m "PR $i"; done; git -C "$m" branch -q -D feat/two; wdf_touch_rule "$f" R4 "$today" "later on the base"
+  # long: the worktree's copy has more than the block takes, the base's is older; a branch without a record
+  wdf_repo "$d/long" || return 1; m="$d/long/main"; k=2026-12-10-many; wdf_record "$m" $k dev-one active feat/many 2026-12-10 2 1; wdf_commit "$m" r; git -C "$m" push -q origin main; git -C "$m" worktree add -q -b feat/many "$d/long/wt" main; wdf_record "$d/long/wt" $k dev-one active feat/many "$today" 13 30 180
+  f="$(wdf_file "$d/long/wt" $k)"; LC_ALL=C sed "s/^created: .*/created: 2026-12-10T00:00:00Z/" "$f" > "$f.n" && cat "$f.n" > "$f"; rm -f "$f.n"; for i in 1 2 3 4; do printf -- '- ~~R2%s %s 2026-12-10 %s user %s old %s~~ %s lifted %s: x\n' "$i" "$DOT" "$DOT" "$DOT" "$i" "$MDASH" "$today"; done > "$f.ln"; wdf_into "$f" "## Task Ground Rules" "$f.ln"; rm -f "$f.ln"
+  git -C "$m" worktree add -q -b feat/none "$d/long/none" main
+  # fin: merged on the host and fetched, not pulled; another branch; its record in a worktree
+  wdf_repo "$d/fin" || return 1; m="$d/fin/main"; git -C "$m" checkout -q -b feat/z; wdf_record "$m" 2026-12-05-z dev-one active feat/z "$today" 1 1; wdf_commit "$m" z; git -C "$m" push -q origin feat/z:main; git -C "$m" checkout -q main; git -C "$m" branch -q -D feat/z; git -C "$m" fetch -q origin
+  git -C "$m" worktree add -q -b feat/other "$d/fin/other" main; git -C "$m" worktree add -q --detach "$d/fin/at" main; wdf_record "$d/fin/at" 2026-12-06-at dev-one active gone/at "$today" 1 0; wdf_touch_rule "$(wdf_file "$d/fin/at" 2026-12-06-at)" R1 "$today" "again"; git -C "$m" branch -q pr-7 main; git -C "$m" worktree add -q "$d/fin/tmp" pr-7; wdf_record "$d/fin/tmp" 2026-12-04-pr dev-one active gone/pr "$(wdf_ago 2 | cut -c1-10)" 1 0; wdf_commit "$d/fin/tmp" pr; git -C "$m" worktree remove --force "$d/fin/tmp"
+  # active: the reader's lines of a legacy page
+  wdf_repo "$d/active" || return 1; m="$d/active/main"; wf_legacy_wiki "$m"; f="$m/$W/active-project-context.md"
+  LC_ALL=C awk -v long="$(LC_ALL=C awk 'BEGIN { while (n++ < 90) printf "\305\237\342\202\254w" }')" '/^## Active Work/ { print; print "\n- **@dev-one** (feature/one): first.\n- Team:\n\t- **@dev-one** (feature/two): second,\n\t  goes on.\n- **@dev-two** (feature/zzz): theirs.\n- **@dev-one** (feature/three): IN PROGRESS:\n  - done: parser\n\n    next: writer\n* @DEV-ONE (feature/four): " long; skip = 1; next } /^## / { skip = 0 } !skip { print }' "$f" > "$f.n" && cat "$f.n" > "$f"; rm -f "$f.n"; wdf_commit "$m" aw; git -C "$m" push -q origin main
+  for i in three four; do git -C "$m" worktree add -q -b "feature/$i" "$d/active/$i" main; done
   # done: a finished task, a live older one
   wdf_repo "$d/done" || return 1; m="$d/done/main"; git -C "$m" worktree add -q -b feat/z "$d/done/z" main; wdf_record "$d/done/z" 2026-10-14-z dev-one active feat/z "$today" 2 1; wdf_commit "$d/done/z" z
   git -C "$m" merge -q --no-ff -m "Merge branch 'feat/z'" feat/z; git -C "$m" push -q origin main; git -C "$m" worktree remove "$d/done/z"; git -C "$m" branch -q -d feat/z; git -C "$m" worktree add -q --detach "$d/done/two" main; wdf_record "$d/done/two" 2026-10-01-y dev-one active "" "$(wdf_ago 9 | cut -c1-10)" 1 1

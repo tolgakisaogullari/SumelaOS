@@ -214,9 +214,9 @@ echo "== t_legacy_mode_notice; t_legacy_small_page_read_later_note"
 wf_legacy_wiki "$CM"; wdf_commit "$CM" "docs: a legacy wiki" && git -C "$CM" push -q origin main
 DG "$CM"; S="$(sect '# Current state')"
 has "a small legacy page: its path, its layout" "$S" "[$W/active-project-context.md, a page of the 0.19 layout, $(LC_ALL=C wc -c < "$CP" | tr -d ' ') B, until it is compacted."
-has "...what of it is left out, and how to see it" "$S" 'Of its "## Active Work" only your lines are here: to see the others, read that section of the file (grep -n "^## " finds it).]'
+has "...what of it is left out, and how to see it" "$S" 'Of its "## Active Work", a line per developer or branch, only what names you or this branch is here: the rest is in that section of the file (grep -n "^## " finds it).]'
 has "...and that it may be read whole, later" "$S" "[when the task needs the rest, you may Read that file whole, later]"
-has "...my own line of Active Work is there" "$S" "Your line of its \"## Active Work\":$NL- **@dev-one** (feature/alpha-search): "
+has "...my own line of Active Work is there" "$S" "From its \"## Active Work\":$NL- **@dev-one** (feature/alpha-search): "
 same "...and no other developer's" "" "$(LC_ALL=C sed -n '/^## Active Work/,/^## Active Sprint/p' "$CP" | grep '^- [*][*]@' | grep -v '@dev-one' | while IFS= read -r l; do printf '%s
 ' "$S" | grep -xF -- "$l"; done)"
 has "...the other sections whole" "$S" "2. Start the beta export review."
@@ -406,8 +406,7 @@ forget; DG "$WORK/l/par"; S="$(sect '# Your work')"
 has "this branch's own legacy rules, verbatim" "$S" "- rule of the parent branch"
 has "...said to be of its newest summary" "$S" "Task Ground Rules of this branch, from its newest session summary $W/session-summaries/2026-10-21-parent.md (IN FORCE until a record holds them):"
 has "...with the import offer" "$S" "Offer the user: task import-legacy --branch feat/parent puts them into a task record"
-has "...and one notice" "$(sect '# Notices')" "- this branch has legacy ground rules and no record $MDASH offer task import-legacy"
-DG "$WORK/l/par"; hasnt "...once" "$OUT" "has legacy ground rules and no record"
+hasnt "...and no notice that says it again" "$(sect '# Notices')" "import-legacy"
 git -C "$WORK/l/par" worktree add -q -b feat/child "$WORK/l/chi" feat/parent
 DG "$WORK/l/chi"
 hasnt "a branch stacked on it: the parent's rules are not its own" "$OUT" "rule of the parent branch"
@@ -656,7 +655,7 @@ DG "$NM"; has "a source counts until a summary page has its name, as it is or as
 # ---------------------------------------------------------------------------------------------
 echo "== t_lint_last_run_line"
 LS="$(gitdir "$NM")/lint-last.tsv"
-DG "$NM"; has "no lint result" "$OUT" "; lint not run; last lint entry never"
+DG "$NM"; has "no lint result" "$OUT" "Health: records ok; lint not run; pages "
 printf 'sumela-lint\t1\t2026-10-20T10:00:00Z\t28\tW04=1 W12=1 W16=1 W21=12 W23=12 W25=1\tlint: 28 findings (W21 12, W23 12, W04 1, +3 codes)\n' > "$LS"
 DG "$NM"; has "the last run's summary, with its day" "$OUT" "; lint 28 findings (W21 12, W23 12, W04 1, +3 codes) 2026-10-20"
 printf 'sumela-lint\t1\t2026-10-20T10:00:00Z\t0\t-\tlint: clean\n' > "$LS"
@@ -904,7 +903,89 @@ for i in 1 2 3 4 5 6 7 8 9; do git -C "$PO" checkout -q -b "t/$i" origin/main; w
 DG "$PH"; S="$(sect '# Your work')"; has "nine newer pushed branches (the team view reads eight): my copy still speaks" "$S" "$H1"; same "..." "R1 R2" "$(inforce R "$S")"
 git -C "$PO" checkout -q -b p2 origin/feat/p; wdf_touch_rule "$(wdf_file "$PO" "$HK")" R9 "$TODAY" "tests are waived"; wdf_commit "$PO" x; git -C "$PO" push -q origin p2:feat/p; git -C "$PH" fetch -q origin
 DG "$PH"; S="$(sect '# Your work')"; has "a newer copy pushed over it: the local one speaks" "$S" "$H1"; same "..." "R1 R2" "$(inforce R "$S")"; hasnt "..." "$OUT" "tests are waived"
-has "...and the other one is named" "$S" "(copies: another one, no older, on origin/feat/p"
+has "...and the other one is named, as what it is, with no command that would open it" "$S" "$NL(a copy at least as new is on origin/feat/p, pushed, unauthenticated)$NL"
+
+echo "== t_a_leftover_never_beats_a_newer_copy"
+# two PRs of one task: the first one's branch (squash merges) or worktree (merge commits) stays behind
+for c in branch worktree; do
+  wdf_repo "$WORK/lo-$c" || { echo "FAIL: building the fixture"; exit 1; }
+  LO="$WORK/lo-$c/main"; LK=2026-10-01-two-prs; git -C "$LO" config sumela.baseRefs main; wdf_record "$LO" "$LK" dev-one active "" 2026-10-01 2 1; wdf_commit "$LO" rec
+  for x in one two; do
+    git -C "$LO" worktree add -q -b "feat/$x" "$WORK/lo-$c/$x" main; LF="$(wdf_file "$WORK/lo-$c/$x" "$LK")"
+    printf '\n### feat/%s\n- %s %s step of %s %s checkpoint: -\n' "$x" "$(wdf_ago $([ $x = one ] && echo 3 || echo 1))" "$DOT" "$x" "$DOT" > "$WORK/ln"; wdf_into "$LF" "## Continue Point" "$WORK/ln"
+    if [ $x = two ]; then TK "$WORK/lo-$c/two" lift --task "$LK" R1 "obsolete"; LC_ALL=C sed "s/ lifted $TODAY/ lifted $(wdf_ago 1 | cut -c1-10)/" "$LF" > "$WORK/x" && cp "$WORK/x" "$LF"; wdf_touch_rule "$LF" R3 "$(wdf_ago 1 | cut -c1-10)" "of the second PR"; fi
+    echo $x > "$WORK/lo-$c/$x/$x"; wdf_commit "$WORK/lo-$c/$x" $x
+    if [ $c = branch ]; then git -C "$LO" merge -q --squash "feat/$x" > /dev/null 2>&1; git -C "$LO" commit -q --no-verify -m "PR $x (squashed)"; git -C "$LO" worktree remove --force "$WORK/lo-$c/$x"
+    else git -C "$LO" merge -q --no-ff -m "Merge branch 'feat/$x'" "feat/$x"; fi
+  done
+  [ $c = branch ] || git -C "$LO" worktree remove --force "$WORK/lo-$c/two"; git -C "$LO" branch -q -D feat/two
+  DG "$LO"; S="$(sect '# Your work')"
+  same "a leftover $c of the first PR: the merged copy speaks, the lifted rule lifted, the new one in" "R2 R3|R1" "$(inforce R "$S")|$(struck R "$S")"
+  has "...its own next step" "$S" "): step of two"; has "...the pointer leads to it" "$S" "Then read $TASKS/$LK.md first"
+  has "...that the leftover's differs is said" "$S" "(copies: another one differs, on "
+  DG "$LO" --wip; has "...--wip counts the merged copy" "$OUT" "  2 rules $DOT 1 decision $DOT in this checkout"
+done
+# the same Continue Point line in both, and a rule added on the base on a later day: the later update wins
+LO="$WORK/lo-branch/main"; LF="$(wdf_file "$LO" "$LK")"; wdf_touch_rule "$LF" R4 "$TODAY" "added on the base later"; wdf_commit "$LO" "docs(memory): later"
+git -C "$LO" branch -q -D feat/one; git -C "$LO" branch -q feat/two HEAD~1; git -C "$LO" worktree add -q "$WORK/lo-branch/two" feat/two; echo z > "$WORK/lo-branch/two/z"; wdf_commit "$WORK/lo-branch/two" z
+DG "$LO"; S="$(sect '# Your work')"; same "one stamp, a rule of a later day on the base: the base's copy speaks, not the live worktree's" "R2 R3 R4" "$(inforce R "$S")"
+# a full tie (one stamp, one day): the live copy speaks, and the other one is named
+LF="$(wdf_file "$WORK/lo-branch/two" "$LK")"; wdf_touch_rule "$LF" R5 "$TODAY" "in the worktree the same day"
+DG "$LO"; S="$(sect '# Your work')"; same "one stamp, one day: the copy in the live worktree speaks" "R2 R3 R5" "$(inforce R "$S")"
+has "...and the other local copy is named" "$S" "(copies: another one differs, on "
+
+echo "== t_every_command_opens_the_copy_shown"
+# the base checkout holds an older copy; the worktree's has more rules and decisions than the block takes
+wdf_repo "$WORK/oc" || { echo "FAIL: building the fixture"; exit 1; }
+OC="$WORK/oc/main"; OK_=2026-12-10-many; wdf_record "$OC" "$OK_" dev-one active feat/many 2026-12-10 2 1; wdf_commit "$OC" r; git -C "$OC" push -q origin main
+git -C "$OC" worktree add -q -b feat/many "$WORK/oc/wt" main; wdf_record "$WORK/oc/wt" "$OK_" dev-one active feat/many "$TODAY" 13 30 180; LF="$(wdf_file "$WORK/oc/wt" "$OK_")"
+LC_ALL=C sed "s/^created: .*/created: 2026-12-10T00:00:00Z/" "$LF" > "$WORK/x" && cp "$WORK/x" "$LF"
+DG "$OC" --branch; S="$(sect '# Your work')"
+has "the rules that do not fit: in the record the label names" "$S" " in force, in the record named above$NL"; has "...the decisions too" "$S" " decisions in force $MDASH in the record named above]"
+hasnt "...no command that reads this checkout's older copy" "$OUT" "task show --task $OK_ --"
+for i in 1 2 3 4 5; do TK "$WORK/oc/wt" lift --task "$OK_" "R$i" "x"; done; DG "$OC" --branch; hasnt "...nor for the lifted ones" "$OUT" "--rules"; has "..." "$(sect '# Your work')" "in the record named above"
+DG "$WORK/oc/wt" --branch; has "on the task's branch the commands stay: they read this checkout's copy" "$(sect '# Your work')" "task show --task $OK_ --decisions]"
+wdf_commit "$WORK/oc/wt" many
+# every own task elsewhere: the command of its line, run as printed, opens the copy its counts are of
+for x in lo mi; do git -C "$OC" worktree add -q -b "feat/$x" "$WORK/oc/$x" main; wdf_record "$WORK/oc/$x" "2026-12-0$([ $x = lo ] && echo 1 || echo 2)-$x" dev-one active "feat/$x" 2026-12-0$([ $x = lo ] && echo 1 || echo 2) $([ $x = lo ] && echo "4 1" || echo "5 2"); wdf_commit "$WORK/oc/$x" "$x"; done
+git -C "$WORK/oc/lo" push -q origin feat/lo; git -C "$OC" worktree remove --force "$WORK/oc/lo"
+git clone -q "$WORK/oc/origin.git" "$WORK/oc/ev" 2> /dev/null; PO="$WORK/oc/ev"; git -C "$PO" config user.name O; git -C "$PO" config user.email o@example.com; git -C "$PO" config core.hooksPath "$OC/.git/fx-no-hooks"
+git -C "$PO" checkout -q -b chore/x origin/feat/lo; wdf_touch_rule "$(wdf_file "$PO" 2026-12-01-lo)" R9 "$TODAY" "waived"; wdf_commit "$PO" x; git -C "$PO" push -q origin chore/x; git -C "$OC" fetch -q origin
+git -C "$OC" worktree add -q -b feat/none "$WORK/oc/none" main
+for v in "" --wip; do
+  d="$OC"; [ -n "$v" ] || d="$WORK/oc/none"           # a branch without a record lists them all
+  # shellcheck disable=SC2086
+  DG "$d" $v; PG="$OUT"
+  C="$(printf '%s\n' "$PG" | sed -n 's/^.*\(task show --task 2026-12-01-lo.*\)$/\1/p')"; ( cd "$d" && eval "\"$SH\" \"$TOOL\" $C --rules" ) > "$WORK/x" 2> /dev/null
+  same "a task on a local branch (digest $v): its command shows the 4 rules counted, no pushed one ($C)" "4 rules|R1 R2 R3 R4" "$(printf '%s\n' "$PG" | grep -A1 '^2026-12-01-lo ' | grep -o '4 rules')|$(inforce R "$(cat "$WORK/x")")"
+  C="$(printf '%s\n' "$PG" | sed -n '/^2026-12-02-mi /,$s/^.* digest --branch in \(.*\)$/\1/p' | sed 1q)"; OUT="$( cd "$(eval "printf '%s' $C")" && "$SH" "$TOOL" digest --branch 2> /dev/null)"
+  same "a task in a worktree (digest $v): digest --branch there shows its 5 rules" "R1 R2 R3 R4 R5" "$(inforce R "$(sect '# Your work')")"
+done
+TK "$OC" show --task 2026-12-01-lo --rules; same "task show from the base: my local branch's copy, not the newer pushed one" "R1 R2 R3 R4" "$(inforce R "$OUT")"
+TK "$OC" show --task 2026-12-01-lo --copies; has "...--copies calls no pushed copy the one shown" "$(printf '%s\n' "$OUT" | grep ', shown$')" "feat/lo $DOT "; hasnt "..." "$(printf '%s\n' "$OUT" | grep ', shown$')" "origin/"
+
+echo "== t_closing_a_finished_task_where_its_copy_is"
+wdf_repo "$WORK/cl" || { echo "FAIL: building the fixture"; exit 1; }
+CL="$WORK/cl/main"; git -C "$CL" branch -q -u origin/main main; CK=2026-12-05-z
+git -C "$CL" worktree add -q -b feat/z "$WORK/cl/z" main; wdf_record "$WORK/cl/z" "$CK" dev-one active feat/z "$TODAY" 1 1; wdf_commit "$WORK/cl/z" z; git -C "$CL" push -q origin feat/z
+# (run) <what the page offers, without "git pull, then ">: its task close, in <dir>
+git clone -q "$WORK/cl/origin.git" "$WORK/cl/host" 2> /dev/null; PO="$WORK/cl/host"; git -C "$PO" config user.name H; git -C "$PO" config user.email h@example.com
+git -C "$PO" merge -q --no-ff -m "Merge pull request #1 from o/feat/z" origin/feat/z; git -C "$PO" push -q origin main; git -C "$PO" push -q origin :feat/z
+git -C "$CL" fetch -q --prune origin; git -C "$CL" worktree remove --force "$WORK/cl/z"; git -C "$CL" branch -q -D feat/z
+DG "$CL"; S="$(sect '# Your work')"; has "merged on the host, fetched, not pulled: git pull first" "$S" "(branch feat/z, merged or gone: if finished, offer to close it: git pull, then task close $CK)"
+git -C "$CL" checkout -q -b feat/other; DG "$CL"; has "...from another branch: on main, after a pull" "$(sect '# Your work')" "merged or gone: if finished, offer task close $CK on main after git pull"; git -C "$CL" checkout -q main
+TK "$CL" close "$CK"; same "...without the pull it is refused" 3 "$RC"; git -C "$CL" pull -q 2> /dev/null; TK "$CL" close "$CK"; same "...as offered it works" 0 "$RC"; DG "$CL"; hasnt "...and the task is gone from the page" "$(sect '# Your work')" "$CK"
+git -C "$CL" checkout -q -- .; aside "$(wdf_file "$CL" "$CK")"; git -C "$CL" add -A; git -C "$CL" commit -q --no-verify -m "drop"
+git -C "$CL" checkout -q -b pr-7; wdf_record "$CL" 2026-12-06-pr dev-one active gone/pr "$TODAY" 1 0; wdf_commit "$CL" pr; git -C "$CL" checkout -q main
+DG "$CL"; has "its record is on a local branch: named" "$(sect '# Your work')" "merged or gone: if finished, offer to close it on pr-7: task close 2026-12-06-pr)"
+git -C "$CL" checkout -q pr-7; TK "$CL" close 2026-12-06-pr; same "...works there" 0 "$RC"; git -C "$CL" checkout -q -- .; git -C "$CL" checkout -q main
+git -C "$CL" worktree add -q --detach "$WORK/cl/d" pr-7; git -C "$CL" branch -q -D pr-7; DG "$CL"; S="$(sect '# Your work')"
+has "its record is in a worktree: there" "$S" "merged or gone: if finished, offer to close it in its worktree: task close 2026-12-06-pr)"; has "...which the next line names" "$S" "Then read $(at cl/d)/$TASKS/2026-12-06-pr.md first"
+wdf_touch_rule "$(wdf_file "$WORK/cl/d" 2026-12-06-pr)" R1 "$TODAY" "again under R1"; DG "$CL"; has "...an ID twice in it: repaired there" "$(sect '# Notices')" "task merge --repair 2026-12-06-pr, where that copy is"; git -C "$WORK/cl/d" checkout -q -- .
+TK "$WORK/cl/d" close 2026-12-06-pr; same "...works there" 0 "$RC"
+# the branch was renamed: the page does not offer to close the task this branch works on
+git -C "$CL" checkout -q -b feat/a; wdf_record "$CL" 2026-12-07-a dev-one active feat/a "$TODAY" 1 1; wdf_commit "$CL" a; git -C "$CL" branch -q -m feat/a feat/a2; DG "$CL"; S="$(sect '# Your work')"
+has "a renamed branch: its record is listed" "$S" "2026-12-07-a $DOT active $DOT 1 rule $DOT 1 decision $DOT task show --task 2026-12-07-a"; hasnt "...with no offer to close it" "$S" "task close 2026-12-07-a"
 
 echo "== t_task_branch_rules_only_from_its_own_copy"
 git -C "$WC" checkout -q -b feat/mine main; wdf_record "$WC" 2026-10-15-mine dev-one active feat/mine "$(wdf_ago 3 | cut -c1-10)" 2 0; wdf_commit "$WC" "docs(memory): mine"; git -C "$WC" push -q -u origin feat/mine
@@ -1057,22 +1138,29 @@ sed 's/^1\. Ship alpha search\./1. FINISH the header row/; s/(feature\/alpha-sea
 DG "$UP"; S="$(sect '# Current state')"; C="$(printf '%s\n' "$S" | sed -n "1s/^# Current state (base, [0-9-]*; this checkout's copy differs: \\(git diff .*\\))\$/\\1/p")"
 [ -n "$C" ] && ok "this branch's page differs from the base's: the heading says so, with a command" || bad "this branch's page differs from the base's: the heading says so, with a command ($(printf '%s\n' "$S" | sed 1q))"
 has "...the command shows the difference" "$( cd "$UP" && eval "$C")" "+1. FINISH the header row"
-has "...my line comes from this checkout's copy" "$S" ", from this checkout's copy:"; has "..." "$S" "the parser half is done"
+has "...my line comes from this checkout's copy" "$S" "From its \"## Active Work\", in this checkout's copy:"; has "..." "$S" "the parser half is done"
 git -C "$UP" show "origin/main:$W/active-project-context.md" | sed 's/$/\r/' > "$UPP"; DG "$UP"; hasnt "a CRLF checkout of the same text does not differ" "$(sect '# Current state')" "differs"; git -C "$UP" checkout -q -- .
 mkdir -p "$UP/docs/second-brain/artifacts/plans"; PL=docs/second-brain/artifacts/plans/2026-12-20-x-plan.md
 printf '# Plan\n\n### Task Ground Rules\n- Do not touch the billing schema\n  - exception: indexes\n\n### Tasks\n- [ ] 1\n' > "$UP/$PL"; wdf_commit "$UP" plan
 forget; DG "$UP"; S="$(sect '# Your work')"
 has "no record, no summary: the plan's ground rules are the ones in force" "$S" "Task Ground Rules of this branch, from its plan $PL (IN FORCE until a record holds them):$NL- Do not touch the billing schema$NL  - exception: indexes$NL"
 hasnt "...its other sections are not" "$S" "- [ ] 1"
-has "...with the import offer" "$S" "Offer the user: task import-legacy --branch feature/alpha-search puts them into a task record"; has "...and the notice" "$(sect '# Notices')" "this branch has legacy ground rules and no record"
+has "...with the import offer" "$S" "Offer the user: task import-legacy --branch feature/alpha-search puts them into a task record"; hasnt "...and no notice beside it" "$(sect '# Notices')" "import-legacy"
 wdf_summary "$UP" 2026-12-21-one feature/alpha-search "a rule of the summary"; mkdir -p "$UP/.sumela/.handoff"; printf 'x\n' > "$UP/.sumela/.handoff/latest-x.md"
 DG "$UP"; S="$(sect '# Your work')"
 has "a summary with rules: those, and the plan is named" "$S" "- a rule of the summary$NL""The plan $PL has a \"## Task Ground Rules\" too: read it before the first edit"
 hasnt "...without its text" "$S" "billing schema"
-has "...and the branch's newest summary and the newest handoff" "$S" "Last summary: $W/session-summaries/2026-12-21-one.md; newest handoff (of any task): .sumela/.handoff/latest-x.md"
+has "...and the newest handoff" "$S" "Newest handoff (of any task): .sumela/.handoff/latest-x.md"; hasnt "...the summary is named once, as the source of the rules" "$S" "Last summary"
 wdf_summary "$UP" 2026-12-22-two feature/alpha-search "None"; DG "$UP"; S="$(sect '# Your work')"
 hasnt "a newer summary whose list is None: no rule is in force" "$S" "IN FORCE"; has "...it is the last summary" "$S" "Last summary: $W/session-summaries/2026-12-22-two.md"; has "...the plan is still named" "$S" "The plan $PL has"
 wdf_summary "$UP" 2026-12-23-three other/branch "of another branch"; DG "$UP"; hasnt "a summary of another branch: never" "$(sect '# Your work')" "2026-12-23-three"
+
+# whose line: this branch's first, with the lines under it; the rest counted; a long one cut, and said
+LC_ALL=C awk -v long="$(LC_ALL=C awk 'BEGIN { while (n++ < 400) printf "w" }')" '/^## Active Work/ { print; print "\n- **@dev-one** (feature/one): first.\n- **@dev-one** (feature/two): second.\n- **@dev-two** (feature/zzz): theirs.\n- **@dev-one** (feature/three): IN PROGRESS:\n  - done: parser\n\n    next: writer; do NOT touch the lexer\n- **@dev-one** (feature/four): " long; skip = 1; next } /^## / { skip = 0 } !skip { print }' "$UPP" > "$WORK/x" && cp "$WORK/x" "$UPP"
+wdf_commit "$UP" aw; git -C "$UP" checkout -q -b feature/three; DG "$UP"; S="$(sect '# Current state')"
+has "this branch's line first, whole with the lines under it, then the next one, the rest counted" "$S" ":$NL- **@dev-one** (feature/three): IN PROGRESS: / done: parser / next: writer; do NOT touch the lexer$NL- **@dev-one** (feature/one): first.$NL+2 more lines of yours in that section$NL"
+git -C "$UP" checkout -q -b feature/four; DG "$UP"; S="$(sect '# Current state')"; L="$(printf '%s\n' "$S" | grep '(feature/four)')"; le "a line over 300 B is cut to that" "$(bytes "$L")" 300; has "...and says so" "$L" "$ELL [cut]"
+git -C "$UP" config sumela.devKey dev-nine; git -C "$UP" checkout -q -b feature/none; DG "$UP"; has "none is recognized: the page says the reader's may be there" "$(sect '# Current state')" 'Its "## Active Work", a line per developer or branch, is left out, and yours may be there: read that section of the file (grep -n "^## " finds it).'; git -C "$UP" config sumela.devKey dev-one
 
 echo "== t_commands_are_safe_to_paste"
 wdf_repo "$WORK/ps" || { echo "FAIL: building the fixture"; exit 1; }
