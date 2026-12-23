@@ -89,7 +89,9 @@
 #     Title: <title, 80 B> · <status>
 #     Task Ground Rules (IN FORCE):
 #     - R2 · ... [unconfirmed: binds only once the user agrees; then task confirm R2]    (every rule whose
-#                                              author is not exactly "user": lib/wiki-task.sh's mark())
+#                                              author is not exactly "user": lib/wiki-task.sh's mark();
+#                                              away from the task's branch "... R2 on its branch]", or
+#                                              "... R2 --task <key>]" when the record is in this checkout)
 #     +<n> lines without an ID: read the record                  (then never "none in force")
 #     Next (<branch> · <stamp>[ · stale: ...]): <next step, 200 B>
 #     Lifted in the last 7 days (no longer binding):
@@ -1090,7 +1092,7 @@ BEGIN {
     if (s ~ /^## /) { lt = letter(s); inc = 0; continue }
     if (lt == "R") {
       if (inc) { if (index(s, "-->")) inc = 0; continue }
-      if (s ~ /^- R[0-9]+ \302\267 /) { R[++nr] = mark(cl(s)); RI[nr] = idof(s); C["R", RI[nr]]++; continue }
+      if (s ~ /^- R[0-9]+ \302\267 /) { R[++nr] = marked(cl(s)); RI[nr] = idof(s); C["R", RI[nr]]++; continue }
       if (s ~ /^- ~~R[0-9]+ \302\267 /) { if (match(s, /~~ \342\200\224 lifted [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/) && substr(s, RSTART + RLENGTH - 10, 10) >= ENVIRON["WDG_C7"]) X[++nl] = cl(s); continue }
       if (s ~ /^- ~~R[0-9]+([ ~]|$)/ || s ~ /^[ \t]*$/) continue
       if (s ~ /^[ \t]*<!--/) { if (!index(s, "-->")) inc = 1; continue }
@@ -1144,6 +1146,9 @@ BEGIN {
   else if (ns) putopt("Decisions: none in force (+" ns " superseded)")
   putopt(lines_)
   others(0); flush() }
+# mark(), and away from the branch of the task where that command writes to this record and no other
+function marked(s,   m) { m = mark(s); if (lb == "current" || m == s) return m
+  return substr(m, 1, length(m) - 1) (wh == "H" ? " --task " key : " on its branch") "]" }
 # where the rest of the record is: the command on its branch; elsewhere the copy the label names, which is not
 # the one task show reads there [R1-21 review 2: C1]
 function whole(o) { return (lb == "current") ? "task show --task " key " " o : "in the record named above" }

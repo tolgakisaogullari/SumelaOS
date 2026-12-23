@@ -1129,7 +1129,10 @@ function Get-WdgWork([string]$Variant, [int]$Cap, $Own) {
         if ($s.StartsWith('## ', $script:WikiOrd)) { $lt = Get-WtLetter $s; $inc = $false; continue }
         if ($lt -ceq 'R') {
             if ($inc) { if ($s.IndexOf('-->', $script:WikiOrd) -ge 0) { $inc = $false }; continue }
-            if ($s -cmatch ('\A- R[0-9]+ ' + $dot + ' ')) { $id = Get-WtIdOf $s; $Ru.Add((Get-WtMark (ConvertTo-WtSan $s))); $ri.Add($id); if ($seen.ContainsKey($id)) { $seen[$id]++ } else { $seen[$id] = 1 }; continue }
+            if ($s -cmatch ('\A- R[0-9]+ ' + $dot + ' ')) { $id = Get-WtIdOf $s; $x = ConvertTo-WtSan $s; $y = Get-WtMark $x
+                # marked(): away from the task's branch, where that command writes to this record and no other
+                if (($label -cne 'current') -and ($y.Length -ne $x.Length)) { $z = ' on its branch'; if ($where -ceq 'H') { $z = ' --task ' + $key }; $y = $y.Substring(0, $y.Length - 1) + $z + ']' }
+                $Ru.Add($y); $ri.Add($id); if ($seen.ContainsKey($id)) { $seen[$id]++ } else { $seen[$id] = 1 }; continue }
             if ($s -cmatch ('\A- ~~R[0-9]+ ' + $dot + ' ')) { $m = [regex]::Match($s, '~~ ' + [char]0x2014 + ' lifted ([0-9]{4}-[0-9]{2}-[0-9]{2})'); if ($m.Success -and ([string]::CompareOrdinal($m.Groups[1].Value, $c7) -ge 0)) { $Li.Add((ConvertTo-WtSan $s)) }; continue }
             if (($s -cmatch '\A- ~~R[0-9]+([ ~]|\z)') -or $script:WdgBlankRe.IsMatch($s)) { continue }
             if ($s -cmatch '\A[ \t]*<!--') { if ($s.IndexOf('-->', $script:WikiOrd) -lt 0) { $inc = $true }; continue }
