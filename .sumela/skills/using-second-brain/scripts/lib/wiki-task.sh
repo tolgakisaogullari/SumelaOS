@@ -49,8 +49,9 @@
 #   1 a copy in a live worktree of this repository (the move source among them);
 #   2 a copy on a base;
 #   3 a ref copy whose tip the target's history holds (one for-each-ref --merged);
-#   4 any other copy (an unmerged branch outside this branch's line).
-# Within a tier, the newest by the DATE of its rank (the derived updated, every stamp capped at now:
+#   4 any other copy (an unmerged branch outside this branch's line): a local branch's before one that
+#     is on a pushed ref only, whatever their dates: anyone who can push wrote that one [R1-21 review 2: C1].
+# Within a tier, then, the newest by the DATE of its rank (the derived updated, every stamp capped at now:
 # a stamp ahead of the clock counts as now [R1-19 review 4]; entries carry a date only, so a
 # Continue Point's full stamp never beats a later entry of the same day), then a worktree copy by
 # its file's mtime and a ref copy by its tip's committer time, then the readers' order (a
@@ -1269,7 +1270,8 @@ _wt_view_place() {
 
 # _wt_tier_pick: for a checkout without a copy, the copy to read [R1-19 review 3]: the first tier
 # that has one (1: a worktree's; 2: a base's; 3: a ref whose tip WT_VIEW_TARGET's history holds,
-# one for-each-ref --merged; 4: any other), within it the newest by the DATE of the derived updated
+# one for-each-ref --merged; 4: any other, a local branch's before a pushed ref's [R1-21 review 2: C1]),
+# within it the newest by the DATE of the derived updated
 # (entries carry a date only, so a Continue Point's full stamp never beats a later entry of that
 # day), then by the file's mtime (a worktree's) or the tip's committer time (a ref's), either one
 # ahead of the clock counting as now [R1-19 review 5: R1-19b], then the readers' order. Sets
@@ -1308,8 +1310,9 @@ _wt_tier_pick() {
     $1 == "C" { n = $2; d = $4
       if (kind[n] == "worktree") { t = 1; x = mt[wh[n]] + 0 }
       else { t = (wh[n] in base) ? 2 : (wh[n] in mg) ? 3 : 4; x = tm[wh[n]] + 0 }
+      l = (t == 4 && substr(wh[n], 1, 11) == "refs/heads/")
       # a tie between refs after the cap: the smaller full refname, never git'"'"'s order [R1-19b D12]
-      if (best == "" || t < bt || (t == bt && (d > bd || (d == bd && (x > bx || (x == bx && t >= 2 && (wh[n] "") < (bw ""))))))) { best = n; bt = t; bd = d; bx = x; bw = wh[n] } }
+      if (best == "" || t < bt || (t == bt && l > bl) || (t == bt && l == bl && (d > bd || (d == bd && (x > bx || (x == bx && t >= 2 && (wh[n] "") < (bw ""))))))) { best = n; bt = t; bl = l; bd = d; bx = x; bw = wh[n] } }
     END { print best "\t" bt }' "$RT/v.mtime" "$RT/v.src" "$RT/v.pick")" || internal_error "choosing the copy failed"
 }
 

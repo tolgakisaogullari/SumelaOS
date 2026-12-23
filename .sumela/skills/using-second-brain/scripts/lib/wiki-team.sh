@@ -178,8 +178,9 @@
 #   Per task (a record's file name): the reader's OWN task (a copy whose owner_key is the reader's
 #   key) binds exactly as lib/wiki-task.sh's read view binds a copy (its _wt_tier_pick, with R1-19b's
 #   tie), over every place that holds a copy: by tier, 0 this checkout's copy, 1 a live worktree's,
-#   2 a base's, 3 a ref's whose tip HEAD's history holds, 4 any other; within a tier the newest by
-#   the DATE of lib/wiki-task.sh's rank (its derived updated capped at now), then a worktree's file
+#   2 a base's, 3 a ref's whose tip HEAD's history holds, 4 any other (a local branch's before one on
+#   a pushed ref only [R1-21 review 2: C1]); within a tier the newest by the DATE of
+#   lib/wiki-task.sh's rank (its derived updated capped at now), then a worktree's file
 #   mtime or a ref's tip committer time (either ahead of now counts as now), then a worktree's place
 #   in git worktree list (the readers' order) or the smaller full refname. The inputs travel as rows
 #   (rank-date on each copy; P, W and R rows: _wtm_merge), so the view stays a pure function of its
@@ -217,7 +218,9 @@
 #   author is read for the view ("authors off"): a developer is their key.
 #   --section (digest section 6: its 400 B cap, R1-21's DIGEST_SECTIONS, never exceeded):
 #     team: as of base; pushed branches of <remotes>, unauthenticated; local work is invisible
-#     <dev-key>[ (you)]: <n> active, <n> paused[, <n> other][ (<n> stale)] · focus: <line> | no open task ...
+#     <dev-key>: <n> active, <n> paused[, <n> other][ (<n> stale)] · focus: <line> | no open task ...
+#     <dev-key> (you): focus: <line>          no count: the digest's "Your work" lists the reader's tasks from
+#                                             more copies than this view reads [R1-21 review 2: C5]
 #     overlap: <path, 30 B> · <dev-key> (<task key>)
 #     +<n> more — team show
 #   at most 4 developers (64 B each), then at most 2 overlap lines (64 B), then the marker when a
@@ -1616,7 +1619,7 @@ _wtm_overlap() {
 # WTM_ME, WTM_NOW, WTM_NOWE (now, epoch seconds), WTM_C14, WTM_C30, WTM_MODE (full | mine |
 # section), WTM_HDR, WTM_SHDR, WTM_TOPREL, WTM_SCAP. Prints the view (--section within WTM_SCAP).
 # An own task binds as lib/wiki-task.sh's read view binds a copy (its _wt_tier_pick, with R1-19b's
-# tie): the place of the lowest tier; within it the newest rank-date, then a worktree's file mtime
+# tie): the place of the lowest tier; in tier 4 a local branch before a pushed ref; then the newest rank-date, then a worktree's file mtime
 # or a ref's tip committer time (either ahead of now counts as now), then a worktree's place in git
 # worktree list (the readers' order) or the smaller full refname.
 _WTM_AWK_VIEW='
@@ -1628,7 +1631,9 @@ function tbeats(i, j, own,   a, b) {
   a = ahd(TU[i]); b = ahd(TU[j]); if (a != b) return !a
   return TB[i] < TB[j] }
 function xcap(x) { x = x + 0; return (NOWE > 0 && x > NOWE) ? NOWE : x }
-function pbet(t, d, x, w, bt, bd, bx, bw) { if (t != bt) return t < bt; if (d != bd) return d > bd; if (x != bx) return x > bx; return w < bw }
+function pbet(t, d, x, w, bt, bd, bx, bw,   l, bl) { if (t != bt) return t < bt
+  if (t == 4) { l = (index(w, "refs/heads/") == 1); bl = (index(bw, "refs/heads/") == 1); if (l != bl) return l }
+  if (d != bd) return d > bd; if (x != bx) return x > bx; return w < bw }
 function cpb(i, j) { if (TCS[i] != TCS[j]) return TCS[i] > TCS[j]; return TB[i] < TB[j] }
 function fbeats(i, j,   a, b) { a = rk(FU[i]); b = rk(FU[j]); if (a != b) return a > b; a = ahd(FU[i]); b = ahd(FU[j]); if (a != b) return !a; return FB[i] < FB[j] }
 function cx(s, n) { return wiki_cut(san(s), n) }
@@ -1717,9 +1722,9 @@ function section(   i, d, k, q, v, ts, na, np, nx, ns, line, ns_, ov, tot, drop,
     k = split(substr(DT[d], 2), ts, " ")
     for (q = 1; q <= k; q++) { v = ts[q]; if (VS[v] == "active") na++; else if (VS[v] == "paused") np++; else nx++; if (VST[v]) ns++ }
     line = cx(dlab(d), 40) (d == ME ? " (you)" : "") ": "
-    if (k == 0) line = line "no open task"
-    else { line = line na " active, " np " paused" (nx ? ", " nx " other" : "") (ns ? " (" ns " stale)" : "") }
-    line = line " " DOT " focus: " ((d in FOC) ? cx(FL1[d], 64) : "-")
+    # the count of the reader is left out: the digest lists those tasks itself, local ones too [R1-21 review 2: C5]
+    if (d != ME) line = line ((k == 0) ? "no open task" : na " active, " np " paused" (nx ? ", " nx " other" : "") (ns ? " (" ns " stale)" : "")) " " DOT " "
+    line = line "focus: " ((d in FOC) ? cx(FL1[d], 64) : "-")
     SL[++ns_] = wiki_cut(line, 64); SD[ns_] = d }
   ov = (NOV < 2) ? NOV : 2
   for (i = 1; i <= ov; i++) OL[i] = wiki_cut("overlap: " cx(OVP[i], 30) " " DOT " " cx(OVD[i], 40) " (" cx(OVN[i], 60) ")", 64)

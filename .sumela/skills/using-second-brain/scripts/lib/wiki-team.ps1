@@ -957,7 +957,9 @@ function Get-WtmView($Win, $Ovd, [string[]]$Rows, [string]$Me, [string]$Mode, [i
                 elseif ($q.T -ne $bt) { $better = ($q.T -lt $bt) }
                 else {
                     $c = Compare-WtmCp $i.Rk $bd
-                    if ($c -ne 0) { $better = ($c -gt 0) }
+                    $hd = ($q.T -eq 4) -and ([string]$q.W).StartsWith('refs/heads/', $script:WikiOrd); $bh = ($q.T -eq 4) -and ([string]$bw).StartsWith('refs/heads/', $script:WikiOrd)
+                    if ($hd -ne $bh) { $better = $hd }
+                    elseif ($c -ne 0) { $better = ($c -gt 0) }
                     elseif ($x -ne $bx) { $better = ($x -gt $bx) }
                     else { $better = ((Compare-WtmCp $q.W $bw) -lt 0) }
                 }
@@ -1085,13 +1087,14 @@ function Get-WtmView($Win, $Ovd, [string[]]$Rows, [string]$Me, [string]$Mode, [i
         $line = Get-WtmCx (& $dlab $d) 40
         if ($d -ceq $Me) { $line += ' (you)' }
         $line += ': '
-        if ($k -eq 0) { $line += 'no open task' }
+        if ($d -ceq $Me) { $line += 'focus: ' }          # no count: the digest lists the reader's tasks itself
+        elseif ($k -eq 0) { $line += 'no open task' }
         else {
             $line += [string]$na + ' active, ' + $np + ' paused'
             if ($nx) { $line += ', ' + $nx + ' other' }
             if ($ns) { $line += ' (' + $ns + ' stale)' }
         }
-        $line += ' ' + $Sep + ' focus: '
+        if ($d -cne $Me) { $line += ' ' + $Sep + ' focus: ' }
         if ($FOC.ContainsKey($d)) { $line += (Get-WtmCx $FOC[$d].L1 64) } else { $line += '-' }
         $SL.Add((Get-WtmCut $line 64)); $SD.Add($d)
     }
