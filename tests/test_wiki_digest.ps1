@@ -270,7 +270,7 @@ wdf_shapes "$W0/fx" || die shapes
         if ($d -ceq 'pushed/main') { Has 'a pushed branch checked out nowhere: the local copy speaks' $p.Out 'Then read it first: git show heads/feat/p:'; Same '...' $false ($p.Out.Contains('waived')) }
         if ($d -ceq 'left/main') { Has 'a leftover branch of a merged PR does not beat the newer copy' $p.Out 'later on the base' }
         if ($d -ceq 'long/main') { Has 'no command that reads the base''s older copy' $p.Out ' in force, in the record named above'; Same '...' $false ($p.Out.Contains(' --rules')) }
-        if ($d -ceq 'fin/main') { Has 'a finished task fetched, not pulled: git pull first' $p.Out ': git pull, then task close 2026-12-05-z)' }
+        if ($d -ceq 'fin/main') { Has 'a finished task fetched, not pulled: git pull first' $p.Out ('if finished, offer git pull, then task close 2026-12-05-z' + $LF) }
         if ($d -ceq 'active/three') { Has 'this branch''s line first, whole' $p.Out ('- **@dev-one** (feature/three): IN PROGRESS: / done: parser / next: writer' + $LF) }
         if ($d -ceq 'moved/wt') { Has 'a loss in a merge git leaves out of a range and a path' $p.Out 'lost R3 in ' }
         if ($d -ceq 'paste/who') { Same 'every author but user is unconfirmed' 5 ([regex]::Matches($p.Out, '\[unconfirmed: binds only once the user agrees; then task confirm R[0-9]+\]').Count) }
