@@ -669,6 +669,10 @@ for x in 'sumela-lint\t2\t2026-10-20T10:00:00Z\t2\tW01=2\tlint: 2 findings (W01 
   printf "$x" > "$LS"; DG "$NM"; has "a line of another shape is not read" "$OUT" "; lint not run;"
 done
 aside "$LS"
+# the real tool writes what the page reads
+LSUM="$("$SH" "$TOOL" -C "$NM" lint --summary 2> /dev/null)"; has "lint --summary says something" "$LSUM" "lint: "
+DG "$NM"; has "lint's own last run, with its day" "$OUT" "; lint ${LSUM#lint: } $(cut -f3 "$LS" | cut -c1-10);"
+aside "$LS"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_catalog_log_landed"
