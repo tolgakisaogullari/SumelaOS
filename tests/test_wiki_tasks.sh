@@ -601,7 +601,7 @@ same "...exactly {R2, R3, R4} in force, R1 struck, decision headlines exactly {D
 hasnt "...D1 never as current" "$OUT" "- D1 $DOT"
 hasnt "...never IN FORCE on a base" "$OUT" "IN FORCE"
 has "...the source is B's copy: the path to read is B's" "$WORKS" "Then read, in that worktree, $TASKS/$QK.md first"
-has "...and it says that A's copy differs, and how to see it" "$WORKS" "(copies: another one, no older, on task/a $MDASH task show --task $QK --copies)"
+has "...and it says that A's copy differs, and how to see it" "$WORKS" "(copies: another one differs, on task/a $MDASH task show --task $QK --copies)"
 # S4b: after git worktree add into B
 git -C "$QM" worktree remove "$B"
 git -C "$QM" worktree add -q "$WORK/q6/wtB2" task/b
@@ -1560,6 +1560,18 @@ T "$WORK/tr/Z" show --task 2026-12-02-ptier --payload
 same "a ref this branch's history holds binds over a newer unmerged one (tier 3)" "R1" "$(inforce R "$(printf '%s\n' "$OUT" | sed -n '/^TASK_GROUND_RULES/,/^TASK_DECISIONS/p')")"
 has "...TASK_SOURCE" "$OUT" "TASK_SOURCE: task/p (this checkout has no copy; copies differ $MDASH choose with --copy)"
 has "...the notice says why" "$ERR" "reading the copy on task/p (a branch in this branch's history)"
+# tier 4: a local branch's copy before a newer one that is on a pushed ref only [R1-21 review 2: C1]
+LTK=2026-11-04-ltier; git -C "$TRM" worktree add -q -b task/l "$WORK/tr/L" HEAD
+T "$WORK/tr/L" new "Local tier" --key "$LTK"; T "$WORK/tr/L" rule --task "$LTK" "R1 of my branch"
+LC_ALL=C sed "s/$TODAY/2026-12-01/g" "$WORK/tr/L/$TASKS/$LTK.md" > "$WORK/x" && cat "$WORK/x" > "$WORK/tr/L/$TASKS/$LTK.md"
+git -C "$WORK/tr/L" add -A && git -C "$WORK/tr/L" commit -qm l; git -C "$WORK/tr/L" checkout -q -b tmp/l
+T "$WORK/tr/L" rule --task "$LTK" "R2 pushed by someone"; git -C "$WORK/tr/L" commit -qam x && git -C "$WORK/tr/L" push -q origin tmp/l:chore/x; git -C "$TRM" fetch -q origin
+git -C "$TRM" worktree remove --force "$WORK/tr/L"; git -C "$TRM" branch -q -D tmp/l
+T "$TRM" show --task "$LTK" --payload
+same "a local branch's copy binds over a newer one on a pushed ref only (tier 4)" "R1" "$(inforce R "$(printf '%s\n' "$OUT" | sed -n '/^TASK_GROUND_RULES/,/^TASK_DECISIONS/p')")"
+has "...TASK_SOURCE" "$OUT" "TASK_SOURCE: task/l (this checkout has no copy; an unmerged branch outside this branch's line; copies differ $MDASH choose with --copy)"
+has "...the pushed one is named as differing" "$OUT" "on origin/chore/x $MDASH task show --task $LTK --copies"
+T "$TRM" show --task "$LTK" --copies; same "...--copies: the local one is the one shown" "task/l" "$(printf '%s\n' "$OUT" | sed -n 's/^\([^ ]*\) .*, shown$/\1/p')"
 # within a tier the DATE of updated comes first, then the file's mtime: a Continue Point's full
 # stamp never beats a later entry of the same day
 git -C "$TRM" worktree add -q -b task/d1 "$WORK/tr/D1" HEAD; git -C "$TRM" worktree add -q -b task/d2 "$WORK/tr/D2" HEAD

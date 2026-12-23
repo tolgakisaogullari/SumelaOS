@@ -367,6 +367,13 @@ T "$W/fx11/Q" rule --task 2026-07-02-ptier "R2 newer on q"; git -C "$W/fx11/Q" c
 git -C "$M11" worktree add -q -b task/z "$W/fx11/Z" task/p
 git -C "$W/fx11/Z" rm -q "$R/2026-07-02-ptier.md" && git -C "$W/fx11/Z" commit -qm drop
 git -C "$M11" worktree remove "$W/fx11/P"; git -C "$M11" worktree remove "$W/fx11/Q"
+# tier 4: my local branch's copy, and a newer one on a pushed ref only
+K14=2026-07-04-ltier; git -C "$M11" worktree add -q -b task/l "$W/fx11/L" HEAD
+T "$W/fx11/L" new "Local tier" --key "$K14"; T "$W/fx11/L" rule --task "$K14" "R1 of my branch"
+LC_ALL=C sed "s/$TD/2026-07-04/g" "$W/fx11/L/$R/$K14.md" > "$W/x" && cat "$W/x" > "$W/fx11/L/$R/$K14.md"
+git -C "$W/fx11/L" add -A && git -C "$W/fx11/L" commit -qm l; git -C "$W/fx11/L" checkout -q -b tmp/l
+T "$W/fx11/L" rule --task "$K14" "R2 pushed by someone"; git -C "$W/fx11/L" commit -qam x && git -C "$W/fx11/L" push -q origin tmp/l:chore/x; git -C "$M11" fetch -q origin
+git -C "$M11" worktree remove --force "$W/fx11/L"; git -C "$M11" branch -q -D tmp/l
 git -C "$M11" worktree add -q -b task/d1 "$W/fx11/D1" HEAD; git -C "$M11" worktree add -q -b task/d2 "$W/fx11/D2" HEAD
 T "$W/fx11/D1" new "Date task" --key 2026-07-03-dates
 mkdir -p "$W/fx11/D2/$R"
@@ -588,9 +595,13 @@ LC_ALL=C sed -e "s/^title: Accent\$/title:$(printf '\314\201') Accent/" -e "s/^c
         [void](Compare-Twins ('tier 3: a branch in this history over a newer unmerged copy, show ' + $mo) $a)
         $a = @('-C', $M11, 'task', 'show', '--task', '2026-07-03-dates'); if ($mo) { $a += $mo }
         [void](Compare-Twins ('one day, two worktrees: the later file, show ' + $mo) $a)
+        $a = @('-C', $M11, 'task', 'show', '--task', '2026-07-04-ltier'); if ($mo) { $a += $mo }
+        [void](Compare-Twins ('tier 4: a local branch over a newer pushed copy, show ' + $mo) $a)
     }
     $s = Invoke-Sh @('-C', $M11, 'task', 'show', '--task', '2026-07-01-tiers', '--payload')
     Has '...TASK_SOURCE: the base' $s.Out 'TASK_SOURCE: origin/main (this checkout has no copy; copies differ '
+    $s = Invoke-Ps @('-C', $M11, 'task', 'show', '--task', '2026-07-04-ltier', '--payload')
+    Has '...TASK_SOURCE: my local branch' $s.Out 'TASK_SOURCE: task/l (this checkout has no copy; '
     $s = Invoke-Sh @('-C', $M11, 'task', 'show', '--task', '2026-07-03-dates', '--payload')
     Has '...the later file binds' $s.Out 'written later the same day'
 

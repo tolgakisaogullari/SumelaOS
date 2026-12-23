@@ -789,6 +789,15 @@ done
 git -C "$QA" checkout -q main; git -C "$QA" branch -q -D task/zeta task/alpha
 fetchat "$QA"
 parity "$WORK/fq/view" "$K" "two refs tied on date and committer time (the smaller refname)" "next on alpha"
+# tier 4: a local branch's copy before a newer one on a pushed ref only (task show's order) [R1-21 review 2: C1]
+K=2026-07-06-mine
+for b in psh loc; do
+  git -C "$QA" checkout -q -b "task/$b" "$INIT"
+  rec "$QA/$TASKS/$K.md" "$K" dev-a active "$(ago 5)" "task/$b" "$(ago $([ $b = loc ] && echo 3 || echo 0))" "next on $b" "Mine"
+  git -C "$QA" add -A && git -C "$QA" commit -qm "$b"; [ $b = loc ] || git -C "$QA" push -q -u origin "task/$b" 2> /dev/null
+done
+git -C "$QA" checkout -q main; git -C "$QA" branch -q -D task/psh; fetchat "$QA"
+parity "$WORK/fq/view" "$K" "a local branch before a newer pushed ref (tier 4)" "next on loc"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_hostile_text_one_line_per_task"
@@ -1054,7 +1063,7 @@ TM "$WORK/fa/mine" show --section
 same "--section: exit 0" 0 "$RC"
 same "...within 400 B" 1 "$([ "$(printf '%s\n' "$OUT" | wc -c)" -le 400 ] && echo 1)"
 same "...the header first: unauthenticated, the remote named" "$SHDR" "$(printf '%s\n' "$OUT" | head -1)"
-has "...my line" "$OUT" "dev-a (you): 1 active, 0 paused $DOT focus: -"
+has "...my line, without a count: the digest lists my tasks itself, local ones too" "$OUT" "dev-a (you): focus: -"
 has "...the flags in their short form" "$OUT" "overlap: src/a.txt $DOT dev-"
 same "...at most 4 developers" 1 "$([ "$(printf '%s\n' "$OUT" | grep -c ': .* active, ')" -le 4 ] && echo 1)"
 same "...at most 2 overlap flags" 1 "$([ "$(printf '%s\n' "$OUT" | grep -c '^overlap: ')" -le 2 ] && echo 1)"

@@ -427,6 +427,12 @@ for b in zeta alpha; do
     git -C "$G/t-$b" add -A && GIT_COMMITTER_DATE="@$((NOWS - 60)) +0000" git -C "$G/t-$b" commit -qm "$b" && git -C "$G/t-$b" push -q -u origin "task/$b" 2> /dev/null || exit 1
   git -C "$A" worktree remove --force "$G/t-$b" && git -C "$A" branch -q -D "task/$b" || exit 1
 done
+# tier 4: a local branch's copy before a newer one on a pushed ref only
+git -C "$A" worktree add -q -b task/loc "$G/loc" "$INIT"; T "$G/loc" task new "Mine" --key 2026-07-06-mine; T "$G/loc" task continue "next on my branch"
+LC_ALL=C sed "s/$(date -u +%Y-%m-%d)/$(iso $((NOWS - 259200)) | cut -c1-10)/g" "$G/loc/$TS/2026-07-06-mine.md" > "$G/x" && cat "$G/x" > "$G/loc/$TS/2026-07-06-mine.md"; git -C "$G/loc" add -A && git -C "$G/loc" commit -qm loc
+git -C "$G/loc" checkout -q -b task/psh; T "$G/loc" task continue "next pushed by someone"; cp1 "$G/loc" psh || exit 1
+git -C "$G/loc" checkout -q task/loc; echo x > "$G/loc/x"; git -C "$G/loc" add -A; printf '\n' >> "$G/loc/$TS/2026-07-06-mine.md"; git -C "$G/loc" add -A; git -C "$G/loc" commit -qm more
+git -C "$A" worktree remove --force "$G/loc"; git -C "$A" branch -q -D task/psh
 git -C "$A" fetch -q origin && TZ=UTC touch -t 202601020304.05 "$A/.git/FETCH_HEAD"
 # a renamed branch's orphan, cleared
 git -C "$A" worktree add -q -b task/old "$G/ren" origin/main
@@ -451,7 +457,7 @@ printf -- '---\ntype: team-member\ndeveloper_key: dev-a\nbranch: task/a3\n---\n\
         Same '...only the existing branch''s file is left' 'task-a3-' ([string]::Join(' ', $kept).Substring(0, [Math]::Min(8, [string]::Join(' ', $kept).Length)))
         Same '...one file' 1 $kept.Count
         [void](Compare-Twins 'a renamed branch''s orphan cleared: show --mine' @('-C', $rn, 'team', 'show', '--mine'))
-        $cases = @(@($oa, '2026-07-02-two', 'R2-P3b, the same clock', 'first half on a3'), @($oa, '2026-07-01-two', 'R2-P3, a clock ahead (its own line ahead, capped at now)', 'second half on b4'), @($ov, '2026-07-04-tier', 'a base before an unmerged branch', 'the base''s next'), @($ov, '2026-07-05-tie', 'two refs tied on date and committer time (the smaller refname)', 'next on alpha'))
+        $cases = @(@($oa, '2026-07-02-two', 'R2-P3b, the same clock', 'first half on a3'), @($oa, '2026-07-01-two', 'R2-P3, a clock ahead (its own line ahead, capped at now)', 'second half on b4'), @($ov, '2026-07-04-tier', 'a base before an unmerged branch', 'the base''s next'), @($ov, '2026-07-06-mine', 'a local branch before a newer pushed ref', 'next on my branch'), @($ov, '2026-07-05-tie', 'two refs tied on date and committer time (the smaller refname)', 'next on alpha'))
         foreach ($cs in $cases) {
             $t = Invoke-Ps @('-C', $cs[0], 'task', 'show', '--task', $cs[1])
             $m = Invoke-Ps @('-C', $cs[0], 'team', 'show', '--mine')
