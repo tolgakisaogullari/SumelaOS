@@ -709,7 +709,7 @@ function Get-WtCpCopies([string]$Key, $Have, $MineLines) {
 function Get-WtTierPick($List) {
     # _wt_tier_pick: for a checkout without a copy, the first tier that has one (1: a worktree's;
     # 2: a base's; 3: a ref whose tip HEAD's history holds, one for-each-ref --merged; 4: any other, a
-    # local branch's before a pushed ref's), within it the newest by the DATE of the derived updated, then the file's mtime (a worktree's) or
+    # local branch's copy of the reader's own task before a pushed ref's), within it the newest by the DATE of the derived updated, then the file's mtime (a worktree's) or
     # the tip's committer time (a ref's), then the readers' order. Returns @(index, tier).
     $refs = New-Object System.Collections.Generic.List[string]
     $wts = 0
@@ -743,6 +743,7 @@ function Get-WtTierPick($List) {
     }
     # a tip's committer time or a file's mtime ahead of the clock counts as now [R1-19 review 5: R1-19b]
     $nowE = [long][Math]::Floor(([DateTime]::UtcNow.Ticks - 621355968000000000) / 10000000.0)
+    $me = ''; foreach ($c in $List) { if (([string]$c.Where).StartsWith('refs/heads/', $script:WikiOrd)) { $me = Get-WtMe; break } }
     $best = -1; $bt = 0; $bl = 0; $bd = ''; $bx = [long]0; $bw = ''
     for ($i = 0; $i -lt $List.Count; $i++) {
         $c = $List[$i]; $w = [string]$c.Where
@@ -753,7 +754,7 @@ function Get-WtTierPick($List) {
             $x = [long]0; if ($tm.ContainsKey($w)) { $x = $tm[$w] }
         }
         if ($x -gt $nowE) { $x = $nowE }
-        $hd = 0; if (($t -eq 4) -and $w.StartsWith('refs/heads/', $script:WikiOrd)) { $hd = 1 }
+        $hd = 0; if (($t -eq 4) -and $me -and ([string]$c.Owner -ceq $me) -and $w.StartsWith('refs/heads/', $script:WikiOrd)) { $hd = 1 }
         $dc = [string]::CompareOrdinal($d, $bd)
         # a tie between refs after the cap: the smaller full refname, never git's order [R1-19b D12]
         $wc = [string]::CompareOrdinal($w, $bw)
@@ -796,6 +797,7 @@ function Get-WtView([string]$Key, [string]$LocalFile, [bool]$CopiesMode, [string
         $f = Get-WtFields $list[$i].Lines ''
         $list[$i] | Add-Member -NotePropertyName Upd -NotePropertyValue $f.Updated
         $list[$i] | Add-Member -NotePropertyName Rank -NotePropertyValue $f.Rank
+        $list[$i] | Add-Member -NotePropertyName Owner -NotePropertyValue $f.Owner
         if (-not ($f.Fut -ceq '-')) { Write-WikiNotice 'task-future' (ConvertTo-WtSan ('record ' + $Key + ': the copy in ' + $list[$i].Kind + ' ' + $list[$i].Where + ' holds a stamp in the future (' + $f.Fut + '); it is ignored when choosing a copy')) }
         if ($want -and ($list[$i].Kind -ceq 'worktree') -and ($list[$i].Where -ceq $want) -and ($mine -lt 0)) { $mine = $i }
     }

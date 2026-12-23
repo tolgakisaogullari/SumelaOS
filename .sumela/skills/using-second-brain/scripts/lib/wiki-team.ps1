@@ -940,7 +940,7 @@ function Get-WtmView($Win, $Ovd, [string[]]$Rows, [string]$Me, [string]$Mode, [i
         $ix = $tg[$nm]; $w = $null; $own = $false
         foreach ($i in $ix) { if ($Me -and ($i.O -ceq $Me)) { $own = $true } }
         if ($own -and $pg.ContainsKey($nm)) {
-            $bt = -1; $bd = ''; $bx = [long]0; $bw = ''
+            $bt = -1; $bd = ''; $bx = [long]0; $bw = ''; $bh = $false
             foreach ($q in $pg[$nm]) {
                 $kk = $nm + [char]28 + $q.B
                 if (-not $tk.ContainsKey($kk)) { continue }
@@ -952,18 +952,18 @@ function Get-WtmView($Win, $Ovd, [string[]]$Rows, [string]$Me, [string]$Mode, [i
                     if (-not $q.R) { $ok = 'w'; $op = $script:WtmWtOrder[[int]$q.W] } else { $op = $q.W; if ($q.T -eq 2) { $ok = 'b' } elseif ($q.W.StartsWith('refs/heads/', $script:WikiOrd)) { $ok = 'h' } else { $ok = 'r' } }
                     $script:WtmOwnOut.Add([pscustomobject]@{ Key = $nm; Kind = $ok; Place = $op; Ord = $q.W; Blob = $i.B; Status = $i.St; Owner = $i.O; Upd = $i.Un; RDate = $i.Rk; Sec = $x; CpS = $i.Os; CpB = $i.Ob; CpN = $i.On; Title = $i.Tt })
                 }
+                $hd = ($q.T -eq 4) -and ([string]$i.O -ceq $Me) -and ([string]$q.W).StartsWith('refs/heads/', $script:WikiOrd)
                 $better = $false
                 if ($bt -lt 0) { $better = $true }
                 elseif ($q.T -ne $bt) { $better = ($q.T -lt $bt) }
                 else {
                     $c = Compare-WtmCp $i.Rk $bd
-                    $hd = ($q.T -eq 4) -and ([string]$q.W).StartsWith('refs/heads/', $script:WikiOrd); $bh = ($q.T -eq 4) -and ([string]$bw).StartsWith('refs/heads/', $script:WikiOrd)
                     if ($hd -ne $bh) { $better = $hd }
                     elseif ($c -ne 0) { $better = ($c -gt 0) }
                     elseif ($x -ne $bx) { $better = ($x -gt $bx) }
                     else { $better = ((Compare-WtmCp $q.W $bw) -lt 0) }
                 }
-                if ($better) { $w = $i; $bt = $q.T; $bd = $i.Rk; $bx = $x; $bw = $q.W }
+                if ($better) { $w = $i; $bh = $hd; $bt = $q.T; $bd = $i.Rk; $bx = $x; $bw = $q.W }
             }
         }
         if ($null -eq $w) { foreach ($i in $ix) { if (($null -eq $w) -or (Test-WtmTBeats $i $w $own)) { $w = $i } } }

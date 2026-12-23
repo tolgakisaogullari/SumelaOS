@@ -119,9 +119,11 @@
 #   [R1-21 review 2: D1]: the newest Continue Point line; the most recent update (the derived updated); the
 #   one in the worktree, or on the local branch, that this line names; this checkout's, a worktree's, a
 #   base's, a local branch's. So a branch or worktree a merged PR left behind never beats a base's newer copy.
-#   Known limit: entries carry a day only, so with one Continue Point line in two copies that both changed the
-#   same day, the copy where the branch is alive speaks. That is never silent: "(copies: another one differs,
-#   on ...)" names a local copy with other text that is no older, or that is alive.
+#   "(copies: another one differs, on ...)" names a local copy with other text whose newest entry is of the
+#   same day or later, or that is alive. Known limits: entries carry a day only, so of two copies with one
+#   Continue Point line that both changed the same day the one where the branch is alive speaks; and a rule
+#   lifted or added in this checkout is told of only until the branch goes on on a later day: write rules
+#   where the task goes on.
 #   A copy that is only on a pushed ref never speaks and is never read: anyone who can push wrote it; one that
 #   is newer is told: "(a copy at least as new is on origin/<x>, pushed, unauthenticated)". Known limit: a
 #   stranger's branch fetched INTO a local branch is a local branch: a record on it that names the reader's
@@ -788,7 +790,7 @@ _wdg_own() {
           if ((KD[j] == "w" || KD[j] == "h") && (rd == "" || RD[j] > rd || (RD[j] == rd && SC[j] > sc))) { rd = RD[j]; sc = SC[j] }
           if (KD[j] == "h" && PL[j] == HR) here_ = 1
           if (j == w || KD[j] == "r" || BL[j] == BL[w] || (BL[j] in so)) continue
-          if (LV[j] || !lt(UP[j], UP[w])) { so[BL[j]] = 1; if (!on++) ol = name(j) } }
+          if (LV[j] || !(RD[j] < RD[w])) { so[BL[j]] = 1; if (!on++) ol = name(j) } }
         for (i = 1; i <= c; i++) { j = a[i]; if (KD[j] == "r" && BL[j] != BL[w] && !(BL[j] in so) && lt(UP[w], UP[j])) { so[BL[j]] = 1; if (!pn++) pl = name(j) } }
         if (rd == "") { rd = RD[w]; sc = SC[w] }
         wh = (KD[w] == "w") ? (WT[w] == TOP ? "H" : "W") : (KD[w] == "h") ? "L" : "B"; b = CB[w]

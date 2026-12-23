@@ -730,7 +730,7 @@ function Get-WdgOwn {
             if (($o.Kind -ceq 'h') -and $script:WdgTaskBr -and ($o.Place -ceq ('refs/heads/' + $script:WtBranch))) { $here = $true }
             if (($o.Kind -ceq 'w') -or ($o.Kind -ceq 'h')) { $x = Compare-WtmCp $o.RDate $rd; if ((-not $rd) -or ($x -gt 0) -or (($x -eq 0) -and ($o.Sec -gt $sc))) { $rd = $o.RDate; $sc = $o.Sec } }
             if ([object]::ReferenceEquals($c, $w) -or ($o.Kind -ceq 'r') -or ($o.Blob -ceq $w.O.Blob) -or $so.Contains($o.Blob)) { continue }
-            if ($c.Lv -or ((Compare-WtmCp $c.Up $w.Up) -ge 0)) { [void]$so.Add($o.Blob); if ($on -eq 0) { $ol = & $nm $o }; $on++ }
+            if ($c.Lv -or ((Compare-WtmCp $o.RDate $w.O.RDate) -ge 0)) { [void]$so.Add($o.Blob); if ($on -eq 0) { $ol = & $nm $o }; $on++ }
         }
         foreach ($c in $by[$k]) {
             $o = $c.O; if (($o.Kind -cne 'r') -or ($o.Blob -ceq $w.O.Blob) -or $so.Contains($o.Blob) -or ((Compare-WtmCp $c.Up $w.Up) -le 0)) { continue }

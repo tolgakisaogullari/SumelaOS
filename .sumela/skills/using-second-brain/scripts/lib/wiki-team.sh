@@ -179,7 +179,8 @@
 #   key) binds exactly as lib/wiki-task.sh's read view binds a copy (its _wt_tier_pick, with R1-19b's
 #   tie), over every place that holds a copy: by tier, 0 this checkout's copy, 1 a live worktree's,
 #   2 a base's, 3 a ref's whose tip HEAD's history holds, 4 any other (a local branch's before one on
-#   a pushed ref only [R1-21 review 2: C1]); within a tier the newest by the DATE of
+#   a pushed ref only [R1-21 review 2: C1]: what the reader pushed from another machine, a close
+#   included, shows here once it is pulled); within a tier the newest by the DATE of
 #   lib/wiki-task.sh's rank (its derived updated capped at now), then a worktree's file
 #   mtime or a ref's tip committer time (either ahead of now counts as now), then a worktree's place
 #   in git worktree list (the readers' order) or the smaller full refname. The inputs travel as rows
@@ -1619,7 +1620,8 @@ _wtm_overlap() {
 # WTM_ME, WTM_NOW, WTM_NOWE (now, epoch seconds), WTM_C14, WTM_C30, WTM_MODE (full | mine |
 # section), WTM_HDR, WTM_SHDR, WTM_TOPREL, WTM_SCAP. Prints the view (--section within WTM_SCAP).
 # An own task binds as lib/wiki-task.sh's read view binds a copy (its _wt_tier_pick, with R1-19b's
-# tie): the place of the lowest tier; in tier 4 a local branch before a pushed ref; then the newest rank-date, then a worktree's file mtime
+# tie): the place of the lowest tier; in tier 4 a local branch's copy that names the reader as its owner
+# before a pushed ref's; then the newest rank-date, then a worktree's file mtime
 # or a ref's tip committer time (either ahead of now counts as now), then a worktree's place in git
 # worktree list (the readers' order) or the smaller full refname.
 _WTM_AWK_VIEW='
@@ -1631,8 +1633,7 @@ function tbeats(i, j, own,   a, b) {
   a = ahd(TU[i]); b = ahd(TU[j]); if (a != b) return !a
   return TB[i] < TB[j] }
 function xcap(x) { x = x + 0; return (NOWE > 0 && x > NOWE) ? NOWE : x }
-function pbet(t, d, x, w, bt, bd, bx, bw,   l, bl) { if (t != bt) return t < bt
-  if (t == 4) { l = (index(w, "refs/heads/") == 1); bl = (index(bw, "refs/heads/") == 1); if (l != bl) return l }
+function pbet(t, l, d, x, w, bt, bl, bd, bx, bw) { if (t != bt) return t < bt; if (l != bl) return l
   if (d != bd) return d > bd; if (x != bx) return x > bx; return w < bw }
 function cpb(i, j) { if (TCS[i] != TCS[j]) return TCS[i] > TCS[j]; return TB[i] < TB[j] }
 function fbeats(i, j,   a, b) { a = rk(FU[i]); b = rk(FU[j]); if (a != b) return a > b; a = ahd(FU[i]); b = ahd(FU[j]); if (a != b) return !a; return FB[i] < FB[j] }
@@ -1668,7 +1669,8 @@ END {
     if (own) { np = split(substr(PI[nm], 2), pq, " "); bt = ""
       for (q = 1; q <= np; q++) { p = pq[q]; if (!((nm, PLB[p]) in TK)) continue; i = TK[nm, PLB[p]]
         x = (PLX[p] == "r") ? xcap(RTM[PLW[p]]) : xcap(PLX[p])
-        if (bt == "" || pbet(PLT[p], TRK[i], x, PLW[p], bt, bd, bx, bw)) { w = i; bt = PLT[p]; bd = TRK[i]; bx = x; bw = PLW[p] } } }
+        loc = (PLT[p] == 4 && TO[i] == ME && index(PLW[p], "refs/heads/") == 1) ? 1 : 0
+        if (bt == "" || pbet(PLT[p], loc, TRK[i], x, PLW[p], bt, bloc, bd, bx, bw)) { w = i; bt = PLT[p]; bloc = loc; bd = TRK[i]; bx = x; bw = PLW[p] } } }
     if (!w) for (q = 1; q <= k; q++) { i = ix[q]; if (!w || tbeats(i, w, own)) w = i }
     cb = 0
     if (own) { if (TOS[w] != "-") cb = w }
