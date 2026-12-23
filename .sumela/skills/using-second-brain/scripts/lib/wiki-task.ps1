@@ -1203,7 +1203,7 @@ function Get-WtShowText([string[]]$Lines, [string]$Mode, [string]$Key, [string]$
         if ($tl) { P $tl }
     } elseif ($Mode -ceq 'payload') {
         P ('TASK_KEY: ' + $Key); P ('TASK_RECORD: ' + $Abs); P ('TASK_TOOL: ' + $Tool)
-        if ($ri.Count -eq 0) { P ('TASK_GROUND_RULES: ' + $noneAbs) } else { P 'TASK_GROUND_RULES:'; foreach ($x in $ri) { P (Mark $x) } }
+        if ($ri.Count -eq 0) { P ('TASK_GROUND_RULES: ' + $noneAbs) } else { P 'TASK_GROUND_RULES:'; foreach ($x in $ri) { P (Get-WtMark $x) } }
         if ($di.Count -eq 0) { P ('TASK_DECISIONS: ' + $noneAbs) } else { P 'TASK_DECISIONS:'; foreach ($x in $di) { P $x } }
         P ('TASK_SOURCE: ' + $srcv); P ('TASK_COPIES: ' + $copv)
     } elseif ($Mode -ceq 'open') {
