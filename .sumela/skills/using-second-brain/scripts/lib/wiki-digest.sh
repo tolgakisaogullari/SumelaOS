@@ -145,8 +145,9 @@
 #   that has the section, one whose branch: names this branch before one that names none, never one of
 #   another branch; when no summary has one, a plan's (docs/second-brain/artifacts/plans/, "##" or "###").
 #   Next to a summary's, a plan that has the section too is named. Then the branch's newest summary (when it
-#   is not the one named above) and the newest handoff. Several records that fit: how many, task list (it names them, whoever
-#   owns them) and task show --task. No open task on a base checkout: says so, and names task list --legacy-pending when there is any summary or plan here.
+#   is not the one named above) and the newest handoff. Several records that fit: how many, task list (it
+#   names them, whoever owns them) and task show --task. No open task on a base checkout: says so, and names
+#   task list --legacy-pending when there is any summary or plan here.
 #
 # CURRENT STATE. A page with "## Focus" and no "## Active Work" or "## Active Sprint" is the new
 # format: its sections without the frontmatter, the H1, the ">" header, comments, rules and blank
@@ -157,8 +158,8 @@
 # lines indented under it joined by " / " and cut at 300 B ("[cut]"), then how many more there are; from this
 # checkout's copy when that differs from the base's and holds one: the 0.19 handoff wrote it on the branch
 # [R1-21 review: B2]. Another form (a table, sub-headings, a handle that is not the key) is not recognized, so
-# the page says that the reader's line may be there [R1-21 review 2: C2]; the other sections share 2,500 B, or what the lines above leave of the cap (the short
-# ones whole, the long ones an equal part each, 220 B at least, else the last ones are counted); each cut
+# the page says that the reader's line may be there [R1-21 review 2: C2]; the other sections share 2,500 B,
+# or what the lines above leave of the cap (the short ones whole, the long ones an equal part each, 220 B at least, else the last ones are counted); each cut
 # marker names the section and the page. When the whole page is at most 16,000 B, 2,000 lines and
 # 2,000 B a line, a line adds that it may be Read whole later [RQ-24]. Of a page over 32,000 B
 # (this one or _INDEX.md) only the first 4,000 B of each "## " section are looked at, and the
@@ -169,13 +170,13 @@
 # NOTICES, in this order: record-integrity losses (INTEGRITY; on every run until repaired; those of the
 # task shown first; the ones that do not fit are counted, with the command that lists them all); the record
 # shown when it is in conflict (a merge not finished: task merge --resolve) or holds an ID twice (task merge
-# --repair, where that copy is), once [R1-21 review: A12, A13, B15]; a current state over its budget; pending developer
-# migration steps (scripts/sumela-migrations/ against <state dir>/migrations.log); IDs renumbered
+# --repair, where that copy is), once [R1-21 review: A12, A13, B15]; a current state over its budget;
+# pending developer migration steps (scripts/sumela-migrations/ against <state dir>/migrations.log); IDs renumbered
 # by a merge in the last 14 days (the Close-out lines "· renumbered ·" of the records read; an "also
 # struck" line gets none); a pending focus line; pending /evolve entries; raw sources without a
 # summary; sumela.baseRefs trouble; and the one-time offers (sumela.baseRefs unset, sumela.devKey
-# unset; legacy rules without a record are offered in "Your work"). Losses, a doubled ID and renumberings show on every run;
-# the others once per developer and size band (the counts 1, 5, 10, 25, 50 and 100; for the page,
+# unset; legacy rules without a record are offered in "Your work"). Losses, a doubled ID and renumberings
+# show on every run; the others once per developer and size band (the counts 1, 5, 10, 25, 50 and 100; for the page,
 # its budget and each doubling of it), remembered in <state dir>/digest-notices
 # ("<code><TAB><band><TAB><UTC>"; a count back to none forgets its bands). A notice that did not fit
 # is not remembered, so the next run shows it. Without a state directory every notice shows.
