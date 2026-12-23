@@ -353,6 +353,13 @@ cp -p "$(wdf_file "$WORK/b/w2" 2026-10-05-two)" "$WORK/two.keep"
 TK "$WORK/b/w2" rule --by agent "an inferred rule"; DG "$BM"; has "an unconfirmed rule of a task elsewhere: confirmed on its branch" "$(sect '# Your work')" "an inferred rule [unconfirmed: binds only once the user agrees; then task confirm R4 on its branch]"
 TK "$WORK/b/w2" confirm R4; same "...where the command works" "0|R4: confirmed" "$RC|$(printf '%s\n' "$OUT" | sed 1q)"
 cp -p "$WORK/two.keep" "$(wdf_file "$WORK/b/w2" 2026-10-05-two)"
+# the branch goes on today, and a rule is lifted in the base checkout today: the branch's copy speaks, never in silence
+wdf_repo "$WORK/bs" || { echo "FAIL: building the fixture"; exit 1; }
+git -C "$WORK/bs/main" config sumela.baseRefs origin/main; wdf_record "$WORK/bs/main" 2026-10-08-same dev-one active "" "$O" 2 1; wdf_commit "$WORK/bs/main" r; git -C "$WORK/bs/main" push -q origin main
+git -C "$WORK/bs/main" worktree add -q -b feat/two "$WORK/bs/w" main; TK "$WORK/bs/w" continue --task 2026-10-08-same "pr two"
+TK "$WORK/bs/main" lift --task 2026-10-08-same R1 "the user said so"; DG "$WORK/bs/main" --branch
+has "a rule lifted here the day the branch goes on: the branch's copy speaks" "$OUT" "Applies when you work on 2026-10-08-same (branch feat/two, worktree "
+has "...and the copy here is named as differing" "$OUT" "(copies: another one differs, on "
 wdf_touch_rule "$(wdf_file "$BM" 2026-10-06-three)" R2 "$TODAY" "a rule recorded today"
 DG "$BM"; S="$(sect '# Your work')"
 has "a record without a branch, updated last: labelled so" "$S" "Applies when you work on 2026-10-06-three (no branch yet)"

@@ -68,6 +68,8 @@ fi
 #                          then prints its next-step commands in update.ps1's form
 #   SUMELA_MIGRATE_SRC     the migration runner's source clone (v0.20.0+)
 #   SUMELA_MIGRATE_ROOT    the migration runner's install root (v0.20.0+)
+#   SUMELA_DIGEST_INT_OUT  lib/wiki-digest.ps1 names the file `digest --integrity` (Git Bash)
+#                          answers in
 # Planned plumbing, registered ahead of the tasks whose exact code the Release-1 plan
 # carries: an inline assignment that hands one value to the awk or python3 child it
 # starts (`SUMELA_X="$v" awk '... ENVIRON["SUMELA_X"] ...'`). Nobody sets them by hand.
@@ -76,7 +78,7 @@ fi
 #   SUMELA_RULE                    R1-30: scripts/sumela-claude-settings.sh (the allow rule)
 INTERNAL=" SUMELA_EMPTY_TREE SUMELA_INSTALL_ROOT SUMELA_RENDER_TRACE SUMELA_PY \
 SUMELA_UPDATER_SCHEMA SUMELA_UPDATER_HANDOFF SUMELA_UPDATER_PS1 SUMELA_MIGRATE_SRC SUMELA_MIGRATE_ROOT \
-SUMELA_PATH SUMELA_DESC SUMELA_H SUMELA_L SUMELA_B SUMELA_RULE "
+SUMELA_PATH SUMELA_DESC SUMELA_H SUMELA_L SUMELA_B SUMELA_RULE SUMELA_DIGEST_INT_OUT "
 
 is_code() {  # $1 = file → 0 for a code file (see the header)
   case "$1" in

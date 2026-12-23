@@ -1567,10 +1567,13 @@ LC_ALL=C sed "s/$TODAY/2026-12-01/g" "$WORK/tr/L/$TASKS/$LTK.md" > "$WORK/x" && 
 git -C "$WORK/tr/L" add -A && git -C "$WORK/tr/L" commit -qm l; git -C "$WORK/tr/L" checkout -q -b tmp/l
 T "$WORK/tr/L" rule --task "$LTK" "R2 pushed by someone"; git -C "$WORK/tr/L" commit -qam x && git -C "$WORK/tr/L" push -q origin tmp/l:chore/x; git -C "$TRM" fetch -q origin
 git -C "$TRM" worktree remove --force "$WORK/tr/L"; git -C "$TRM" branch -q -D tmp/l
-T "$TRM" show --task "$LTK" --payload
+LTME="$(git -C "$TRM" config sumela.devKey)"; T "$TRM" show --task "$LTK" --payload
 same "a local branch's copy binds over a newer one on a pushed ref only (tier 4)" "R1" "$(inforce R "$(printf '%s\n' "$OUT" | sed -n '/^TASK_GROUND_RULES/,/^TASK_DECISIONS/p')")"
 has "...TASK_SOURCE" "$OUT" "TASK_SOURCE: task/l (this checkout has no copy; an unmerged branch outside this branch's line; copies differ $MDASH choose with --copy)"
 has "...the pushed one is named as differing" "$OUT" "on origin/chore/x $MDASH task show --task $LTK --copies"
+git -C "$TRM" config sumela.devKey someone-else; T "$TRM" show --task "$LTK" --payload
+same "...a teammate's record, their branch once checked out here: what they pushed since binds" "R1 R2" "$(inforce R "$(printf '%s\n' "$OUT" | sed -n '/^TASK_GROUND_RULES/,/^TASK_DECISIONS/p')")"
+git -C "$TRM" config sumela.devKey "$LTME"
 T "$TRM" show --task "$LTK" --copies; same "...--copies: the local one is the one shown" "task/l" "$(printf '%s\n' "$OUT" | sed -n 's/^\([^ ]*\) .*, shown$/\1/p')"
 # within a tier the DATE of updated comes first, then the file's mtime: a Continue Point's full
 # stamp never beats a later entry of the same day

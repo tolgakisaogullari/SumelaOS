@@ -602,6 +602,10 @@ LC_ALL=C sed -e "s/^title: Accent\$/title:$(printf '\314\201') Accent/" -e "s/^c
     Has '...TASK_SOURCE: the base' $s.Out 'TASK_SOURCE: origin/main (this checkout has no copy; copies differ '
     $s = Invoke-Ps @('-C', $M11, 'task', 'show', '--task', '2026-07-04-ltier', '--payload')
     Has '...TASK_SOURCE: my local branch' $s.Out 'TASK_SOURCE: task/l (this checkout has no copy; '
+    [void](tgit -C $M11 config sumela.devKey someone-else)
+    $s = Compare-Twins 'tier 4: a teammate''s record, their branch once checked out here' @('-C', $M11, 'task', 'show', '--task', '2026-07-04-ltier', '--payload')
+    Has '...what they pushed since binds' $s.Out 'TASK_SOURCE: origin/chore/x (this checkout has no copy; '
+    [void](tgit -C $M11 config sumela.devKey dev-one)
     $s = Invoke-Sh @('-C', $M11, 'task', 'show', '--task', '2026-07-03-dates', '--payload')
     Has '...the later file binds' $s.Out 'written later the same day'
 
