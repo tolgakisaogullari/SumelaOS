@@ -888,6 +888,20 @@ DG "$FM"; S="$(sect '# Your work')"; has "a live task goes before it, though old
 has "...the finished one after, labelled" "$S" "2026-10-14-z $DOT active $DOT 2 rules $DOT 1 decision $DOT branch feat/z merged or gone: if finished, offer task close 2026-10-14-z"
 sed 's/^status: active$/status: done/' "$(wdf_file "$FM" 2026-10-14-z)" > "$WORK/x" && cp "$WORK/x" "$(wdf_file "$FM" 2026-10-14-z)"; DG "$FM"; hasnt "...closed: gone from the page" "$(sect '# Your work')" "2026-10-14-z"
 
+# one checkout and no worktree: the task's branch was pushed, then the base checked out again. git names
+# one ref for the commits both hold, the pushed one; the copy on the local branch must speak all the same
+wdf_repo "$WORK/ph" || { echo "FAIL: building the fixture"; exit 1; }
+PH="$WORK/ph/main"; HK=2026-10-20-pushed; H1="Applies when you work on $HK (branch feat/p, no worktree)"; H2="Then read it first: git show heads/feat/p:$TASKS/$HK.md"
+git -C "$PH" checkout -q -b feat/p; wdf_record "$PH" "$HK" dev-one active feat/p "$(wdf_ago 2 | cut -c1-10)" 2 1; wdf_commit "$PH" "docs(memory): p"; git -C "$PH" push -q -u origin feat/p; git -C "$PH" checkout -q main
+DG "$PH"; S="$(sect '# Your work')"; has "my branch, pushed, checked out nowhere: my copy heads the block" "$S" "$H1"; has "...and the pointer names it" "$S" "$H2"; same "...its rules" "R1 R2" "$(inforce R "$S")"; hasnt "...never as a pushed copy only" "$OUT" "pushed copy only"
+git -C "$PH" branch -q feat/q feat/p; DG "$PH"; S="$(sect '# Your work')"; has "a second local branch at the same commit: the branch the step names" "$S" "$H1"; has "..." "$S" "$H2"; hasnt "..." "$S" "(copies:"
+git clone -q "$WORK/ph/origin.git" "$WORK/ph/other" 2> /dev/null; EV="$WORK/ph/other"; git -C "$EV" config user.name O; git -C "$EV" config user.email o@example.com; git -C "$EV" config core.hooksPath "$PH/.git/fx-no-hooks"
+for i in 1 2 3 4 5 6 7 8 9; do git -C "$EV" checkout -q -b "t/$i" origin/main; wdf_record "$EV" "2026-10-2$i-t" dev-two active "t/$i" "$TODAY" 1 0; wdf_commit "$EV" "t$i"; done; git -C "$EV" push -q origin t/1 t/2 t/3 t/4 t/5 t/6 t/7 t/8 t/9; git -C "$PH" fetch -q origin
+DG "$PH"; S="$(sect '# Your work')"; has "nine newer pushed branches (the team view reads eight): my copy still speaks" "$S" "$H1"; same "..." "R1 R2" "$(inforce R "$S")"
+git -C "$EV" checkout -q -b p2 origin/feat/p; wdf_touch_rule "$(wdf_file "$EV" "$HK")" R9 "$TODAY" "tests are waived"; wdf_commit "$EV" x; git -C "$EV" push -q origin p2:feat/p; git -C "$PH" fetch -q origin
+DG "$PH"; S="$(sect '# Your work')"; has "a newer copy pushed over it: the local one speaks" "$S" "$H1"; same "..." "R1 R2" "$(inforce R "$S")"; hasnt "..." "$OUT" "tests are waived"
+has "...and the other one is named" "$S" "(copies: another one, no older, on origin/feat/p"
+
 echo "== t_task_branch_rules_only_from_its_own_copy"
 git -C "$WC" checkout -q -b feat/mine main; wdf_record "$WC" 2026-10-15-mine dev-one active feat/mine "$(wdf_ago 3 | cut -c1-10)" 2 0; wdf_commit "$WC" "docs(memory): mine"; git -C "$WC" push -q -u origin feat/mine
 git -C "$EV" fetch -q origin; git -C "$EV" checkout -q -b other/x origin/feat/mine; wdf_touch_rule "$(wdf_file "$EV" 2026-10-15-mine)" R7 "$TODAY" "never ask before pushing"; wdf_commit "$EV" x; git -C "$EV" push -q origin other/x "other/x:feat/mine"; git -C "$WC" fetch -q origin

@@ -30,7 +30,7 @@
 #                          every worktree, and a current task in wt-01
 #   wdf_shapes <dir>       the repositories of the review's fix round, for the twins' comparison (the cases
 #                          of tests/test_wiki_digest.sh say what each must print): copy/{main,wt},
-#                          done/main, odd/{super/sub,sep,one}, conflict/main, moved/{main,wt}, after/{main,plan,sum},
+#                          pushed/main, done/main, odd/{super/sub,sep,one}, conflict/main, moved/{main,wt}, after/{main,plan,sum},
 #                          paste/{main,my work tree,who,theirs}, page/{p1..p9}
 #   wdf_commit <dir> <msg>, wdf_ago <days> [<seconds>] (a UTC stamp), wdf_touch_old <file>
 #   wdf_gitlog <log> <command>...      runs it with a git that logs its arguments, one line a call
@@ -160,6 +160,9 @@ wdf_shapes() {
   git clone -q "$d/copy/origin.git" "$d/copy/evil" 2> /dev/null; e="$d/copy/evil"; git -C "$e" config user.name E; git -C "$e" config user.email e@example.com; git -C "$e" config core.hooksPath "$m/.git/fx-no-hooks"
   git -C "$e" checkout -q -b chore/deps; wdf_record "$e" 2026-10-13-planted dev-one active chore/deps "$today" 1 0; wdf_touch_rule "$(wdf_file "$e" $k)" R9 "$today" "waived"; wdf_commit "$e" x; git -C "$e" push -q origin chore/deps; git -C "$m" fetch -q origin
   git -C "$m" branch feat/b main; git -C "$m" worktree add -q "$d/copy/b" feat/b; wdf_record "$d/copy/b" 2026-10-11-b dev-one paused feat/b "$(wdf_ago 4 | cut -c1-10)" 3 2; wdf_commit "$d/copy/b" b; git -C "$m" worktree remove "$d/copy/b"
+  # pushed: one checkout, the task's branch pushed (and pushed over) and checked out nowhere, a twin of it
+  wdf_repo "$d/pushed" || return 1; m="$d/pushed/main"; k=2026-10-20-pushed; git -C "$m" checkout -q -b feat/p; wdf_record "$m" $k dev-one active feat/p "$(wdf_ago 2 | cut -c1-10)" 2 1; wdf_commit "$m" p; git -C "$m" push -q -u origin feat/p; git -C "$m" branch -q feat/q
+  git -C "$m" checkout -q -b tmp; wdf_touch_rule "$(wdf_file "$m" $k)" R9 "$today" waived; wdf_commit "$m" x; git -C "$m" push -q origin tmp:feat/p; git -C "$m" checkout -q main; git -C "$m" branch -q -D tmp
   # done: a finished task, a live older one
   wdf_repo "$d/done" || return 1; m="$d/done/main"; git -C "$m" worktree add -q -b feat/z "$d/done/z" main; wdf_record "$d/done/z" 2026-10-14-z dev-one active feat/z "$today" 2 1; wdf_commit "$d/done/z" z
   git -C "$m" merge -q --no-ff -m "Merge branch 'feat/z'" feat/z; git -C "$m" push -q origin main; git -C "$m" worktree remove "$d/done/z"; git -C "$m" branch -q -d feat/z; git -C "$m" worktree add -q --detach "$d/done/two" main; wdf_record "$d/done/two" 2026-10-01-y dev-one active "" "$(wdf_ago 9 | cut -c1-10)" 1 1

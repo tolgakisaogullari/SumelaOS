@@ -262,14 +262,15 @@ wdf_shapes "$W0/fx" || die shapes
     # ------------------------------------------------------------------------------------------
     Write-Host '== t_ps_review_shapes'
     # what each must print is the bash suite's to say; here the twins agree on it, in every variant that shows it
-    foreach ($d in @('copy/main', 'copy/wt', 'done/main', 'done/two', 'odd/super/sub', 'odd/sep', 'odd/one', 'conflict/main', 'moved/wt', 'moved/main', 'after/main', 'after/plan', 'after/sum', 'paste/main', 'paste/my work tree', 'paste/meta', 'paste/theirs', 'paste/who', 'page/r1/main', 'page/r2/main', 'page/r3/main', 'page/r4/main', 'page/r5/main', 'page/r6/main', 'page/r7/main', 'page/r8/main', 'page/r9/main')) {
+    foreach ($d in @('copy/main', 'copy/wt', 'pushed/main', 'done/main', 'done/two', 'odd/super/sub', 'odd/sep', 'odd/one', 'conflict/main', 'moved/wt', 'moved/main', 'after/main', 'after/plan', 'after/sum', 'paste/main', 'paste/my work tree', 'paste/meta', 'paste/theirs', 'paste/who', 'page/r1/main', 'page/r2/main', 'page/r3/main', 'page/r4/main', 'page/r5/main', 'page/r6/main', 'page/r7/main', 'page/r8/main', 'page/r9/main')) {
         $p = Compare-Digest ('digest @ ' + $d) (Join-Path $work ('fx/' + $d)) @() $null
         if (-not ($p.Out -cmatch ('-- end of wiki digest \([0-9]+ B; cut: [0-9]+ sections\) --' + $LF + '\z'))) { Bad ('...' + $d + ' ends with the last line') }
         if ($d -ceq 'copy/main') { Has 'a pushed copy never speaks, and is listed last' $p.Out ('2026-10-13-planted ' + [char]0x00B7 + ' pushed copy only (origin/chore/deps), unauthenticated'); Same '...nor its rules' $false ($p.Out.Contains('waived')) }
+        if ($d -ceq 'pushed/main') { Has 'a pushed branch checked out nowhere: the local copy speaks' $p.Out 'Then read it first: git show heads/feat/p:'; Same '...' $false ($p.Out.Contains('waived')) }
         if ($d -ceq 'moved/wt') { Has 'a loss in a merge git leaves out of a range and a path' $p.Out 'lost R3 in ' }
         if ($d -ceq 'paste/who') { Same 'every author but user is unconfirmed' 5 ([regex]::Matches($p.Out, '\[unconfirmed: binds only once the user agrees; then task confirm R[0-9]+\]').Count) }
     }
-    foreach ($d in @('copy/main', 'copy/wt', 'done/main', 'paste/main')) { [void](Compare-Digest ('digest --wip @ ' + $d) (Join-Path $work ('fx/' + $d)) @('--wip') $null) }
+    foreach ($d in @('copy/main', 'copy/wt', 'pushed/main', 'done/main', 'paste/main')) { [void](Compare-Digest ('digest --wip @ ' + $d) (Join-Path $work ('fx/' + $d)) @('--wip') $null) }
     foreach ($d in @('odd/one', 'copy/main', 'paste/theirs')) { [void](Compare-Digest ('digest --branch --if-record @ ' + $d) (Join-Path $work ('fx/' + $d)) @('--branch', '--if-record') $null) }
     foreach ($v in @(@(), @('--branch'))) { $p = Compare-Digest ('digest ' + [string]::Join(' ', $v) + ' in a repository git refuses') (Join-Path $work 'rich/wt') $v @{ GIT_TEST_ASSUME_DIFFERENT_OWNER = '1' }; Same '...exit 1, nothing on stdout' '1|' ([string]$p.Code + '|' + $p.Out) }
     $x = tgit -C (Join-Path $work 'rich/wt') rev-parse --path-format=absolute --git-path sumela-wiki
