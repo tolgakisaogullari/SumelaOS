@@ -342,7 +342,9 @@ cp1 "$G" k2 && fetchat "$W/cr/a" || exit 1
     $cache = Join-Path $gp 'team-cache.tsv'
     $stat = Join-Path $gp 'team-stat.tsv'
     Same 'the caches live in the worktree''s git directory, not in .sumela/.wiki' $false ([IO.File]::Exists((Join-Path $A1 '.sumela/.wiki/team-cache.tsv')))
-    foreach ($f in @($cache, $stat)) { if ([IO.File]::Exists($f)) { [IO.File]::Delete($f) } }
+    # cold: the main worktree's caches too, a new worktree starts from them (test_wiki_digest)
+    $common = Join-Path (tgit -C $A1 rev-parse --path-format=absolute --git-common-dir) 'sumela-wiki'
+    foreach ($f in @($cache, $stat, (Join-Path $common 'team-cache.tsv'), (Join-Path $common 'team-stat.tsv'))) { if ([IO.File]::Exists($f)) { [IO.File]::Delete($f) } }
     $old = New-Object DateTime 2020, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc)
     $years = { '' + [IO.File]::GetLastWriteTimeUtc($cache).Year + ' ' + [IO.File]::GetLastWriteTimeUtc($stat).Year }
     $p = Invoke-Ps @('-C', $A1, 'team', 'show')

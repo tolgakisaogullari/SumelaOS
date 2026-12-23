@@ -229,6 +229,7 @@ wdf_repo "$W0/mono" pkg/app || die mono; wdf_record "$W0/mono/main/pkg/app" 2026
 wdf_repo "$W0/wp" "" kb || die wp; M="$W0/wp/main"; mkdir -p "$M/notes/sums"; printf '# s\n' > "$M/notes/sums/2026-10-10-s.md"; wdf_file_text "$M/kb/active-project-context.md" "## Focus$NL- kb"; wdf_commit "$M" x && git -C "$M" push -q origin main
 git -C "$M" config sumela.baseRefs "origin/gone origin/main"
 wdf_twenty_refs "$W0/t20" || die t20
+wdf_shapes "$W0/fx" || die shapes
 '@
     $r = Invoke-BashText ($b.Replace('__W__', $w).Replace('__TOOL__', (P $toolSh)).Replace('__REPO__', (P $repoRoot)))
     if ($r.Code -ne 0) { Bad ('building the repositories: ' + $r.Out + $r.Err); throw 'no fixture' }
@@ -253,10 +254,27 @@ wdf_twenty_refs "$W0/t20" || die t20
     Has 'the rules in force' $p.Out ('Task Ground Rules (IN FORCE):' + $LF + '- R1 ')
     Has 'a stale Next line' $p.Out 'stale: the branch changed after it): wire the parser through'
 
-    Has 'the handoff file' $p.Out '/.sumela/.handoff/latest-1.md'
+    Has 'the handoff file' $p.Out 'ewest handoff (of any task): .sumela/.handoff/latest-1.md'
     $p = Invoke-Child $hostExe @('-NoProfile', '-File', $toolPs, '-C', (Join-Path $work 'huge/main'), 'digest') $work $null
     Has 'a 120 KB legacy page: the page is there' $p.Out ('# Current state (base')
     if (-not $onWindows) { $p = Invoke-Child $hostExe @('-NoProfile', '-File', $toolPs, '-C', (Join-Path $work 'link'), 'digest') $work $null; Same 'a link in place of a page is not followed' $false ($p.Out.Contains('a secret file')) }
+
+    # ------------------------------------------------------------------------------------------
+    Write-Host '== t_ps_review_shapes'
+    # what each must print is the bash suite's to say; here the twins agree on it, in every variant that shows it
+    foreach ($d in @('copy/main', 'copy/wt', 'done/main', 'done/two', 'odd/super/sub', 'odd/sep', 'odd/one', 'conflict/main', 'moved/wt', 'moved/main', 'after/main', 'after/plan', 'after/sum', 'paste/main', 'paste/my work tree', 'paste/meta', 'paste/theirs', 'paste/who', 'page/r1/main', 'page/r2/main', 'page/r3/main', 'page/r4/main', 'page/r5/main', 'page/r6/main', 'page/r7/main', 'page/r8/main', 'page/r9/main')) {
+        $p = Compare-Digest ('digest @ ' + $d) (Join-Path $work ('fx/' + $d)) @() $null
+        if (-not ($p.Out -cmatch ('-- end of wiki digest \([0-9]+ B; cut: [0-9]+ sections\) --' + $LF + '\z'))) { Bad ('...' + $d + ' ends with the last line') }
+        if ($d -ceq 'copy/main') { Has 'a pushed copy never speaks, and is listed last' $p.Out ('2026-10-13-planted ' + [char]0x00B7 + ' pushed copy only (origin/chore/deps), unauthenticated'); Same '...nor its rules' $false ($p.Out.Contains('waived')) }
+        if ($d -ceq 'moved/wt') { Has 'a loss in a merge git leaves out of a range and a path' $p.Out 'lost R3 in ' }
+        if ($d -ceq 'paste/who') { Same 'every author but user is unconfirmed' 5 ([regex]::Matches($p.Out, '\[unconfirmed: binds only once the user agrees; then task confirm R[0-9]+\]').Count) }
+    }
+    foreach ($d in @('copy/main', 'copy/wt', 'done/main', 'paste/main')) { [void](Compare-Digest ('digest --wip @ ' + $d) (Join-Path $work ('fx/' + $d)) @('--wip') $null) }
+    foreach ($d in @('odd/one', 'copy/main', 'paste/theirs')) { [void](Compare-Digest ('digest --branch --if-record @ ' + $d) (Join-Path $work ('fx/' + $d)) @('--branch', '--if-record') $null) }
+    foreach ($v in @(@(), @('--branch'))) { $p = Compare-Digest ('digest ' + [string]::Join(' ', $v) + ' in a repository git refuses') (Join-Path $work 'rich/wt') $v @{ GIT_TEST_ASSUME_DIFFERENT_OWNER = '1' }; Same '...exit 1, nothing on stdout' '1|' ([string]$p.Code + '|' + $p.Out) }
+    $x = tgit -C (Join-Path $work 'rich/wt') rev-parse --path-format=absolute --git-path sumela-wiki
+    [void][IO.Directory]::CreateDirectory($x); Write-Text (Join-Path $x 'lint-last.tsv') ("sumela-lint`t1`t2026-10-20T10:00:00Z`t28`tW04=1 W12=1 W16=1 W21=12 W23=12 W25=1`tlint: 28 findings (W21 12, W23 12, W04 1, +3 codes)" + $LF)
+    $p = Compare-Digest 'the last lint run' (Join-Path $work 'rich/wt') @() $null; Has '...its summary and day' $p.Out '; lint 28 findings (W21 12, W23 12, W04 1, +3 codes) 2026-10-20'
 
     # ------------------------------------------------------------------------------------------
     Write-Host '== t_ps_notices_shared'
@@ -288,6 +306,12 @@ wdf_twenty_refs "$W0/t20" || die t20
     $p = & $run 'ps'; Same 'repaired here: the notice goes' '0|False' ([string]$r.Code + '|' + $p.Out.Contains('lost R3')); Has '...Health: ok' $p.Out 'Health: records ok'
     [void](tgit -C $d checkout -q -- docs/second-brain/wiki/_tasks)
     $p = & $run 'ps'; Has 'the repair thrown away: the notice is back' $p.Out '- record 2026-10-10-merged lost R3 in '
+    # a new worktree starts from the main one's caches; what PowerShell writes there is what bash writes
+    [void](tgit -C $d worktree add -q -b fresh/one (Join-Path $work 'loss/fresh'))
+    $d = Join-Path $work 'loss/fresh'; $own = tgit -C $d rev-parse --path-format=absolute --git-path sumela-wiki
+    $p = & $run 'ps'; Has 'a new worktree: the loss is told' $p.Out '- record 2026-10-10-merged lost R3 in '
+    foreach ($n in @('team-cache.tsv', 'team-stat.tsv', 'digest-integrity.tsv')) { Same ('...it has its own ' + $n) $true ([IO.File]::Exists((Join-Path $own $n))) }
+    $s = & $run 'sh'; Same '...bash prints the same page from them' $p.Out $s.Out
 
     # ------------------------------------------------------------------------------------------
     Write-Host '== t_ps_usage_and_failure'
@@ -305,7 +329,7 @@ wdf_twenty_refs "$W0/t20" || die t20
         Write-Text (Join-Path $gf 'git') ('#!/bin/sh' + $LF + 'for a in "$@"; do [ "$a" = --full-history ] && { echo "fatal: simulated failure" >&2; exit 128; }; done' + $LF + 'exec "' + $realGit + '" "$@"' + $LF)
         $d = Join-Path $work 'losses/main'; [IO.File]::Delete((Join-Path (tgit -C $d rev-parse --path-format=absolute --git-path sumela-wiki) 'digest-integrity.tsv'))
         $p = Compare-Digest 'the integrity check fails' $d @() @{ PATH = $gf + [IO.Path]::PathSeparator + $env:PATH }
-        Has '...the page, saying so' $p.Out 'Health: records: the check failed (task verify-merge HEAD)'
+        Has '...the page, saying so' $p.Out 'Health: records: the check failed (task verify-merge --unrepaired)'
         Same '...never that the digest failed' $false ($p.Err.Contains('digest failed to run'))
     }
 
