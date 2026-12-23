@@ -154,7 +154,8 @@
 #       under the key (created differs) is skipped, and named.
 #   verify-merge [--unrepaired] <rev-range> | <rev>...
 #       A range (an argument holding "..") checks every merge commit in it; bare revisions check
-#       those commits only (post-commit's HEAD). For each merge that touched a record under
+#       those commits only (post-commit's HEAD); --unrepaired alone checks every merge in HEAD's
+#       history (what --repair reads) [R1-21 review: A13]. For each merge that touched a record under
 #       _tasks/, against each parent's copy, row by row (THE MERGE's rows and pairing) [D4, F1]:
 #       a parent's row (R, D, Q or N) is lost when no row of the merge's copy pairs with it (a
 #       stub by its archived line); its strike is lost when its paired row is in force (judged
@@ -175,7 +176,8 @@
 #       archives) already holds what the line names; --unrepaired prints only the lines without
 #       it (what R1-21's digest, R1-22's lint and R1-22b's hooks show). <merge> is git's
 #       abbreviated hash. Exit 0 whenever it could read (it reports; lint and the hooks decide
-#       how to show it), 1 when git fails. Cost: one git log, one git diff-tree --stdin and one
+#       how to show it), 1 when git fails. Cost: one git log (after one git rev-list for a range:
+#       wiki_task_merges says why), one git diff-tree --stdin and one
 #       git cat-file --batch, however many merges (the archives a merge changed come in the same
 #       diff-tree and cat-file); only when a row needs it, a second read [N5]: an archive the
 #       merge did not change (a stub's identity) and the merge base of a home in question (the
@@ -1673,9 +1675,22 @@ $1 != "item" { print; next }
   else if (kind == "twice") { c = 0; for (m = 1; m <= EN[key]; m++) if (!((key, m) in EDEAD) && EL[key, m] == L && EX[key, m] == X) { rowstate(key, m); if (!RST) c += split(EIDS[key, m], zz, " ") }; rp = (c <= 1) }
   print $0 "\t" rp }'
 
+# wiki_task_merges <format>: of the merge commits on stdin (one hash a line), those that changed a
+# record against a parent, in the order given, in git log's <format>. The merges of a range are
+# listed first, without a path (git rev-list --merges <range>), and filtered here: asked for a range
+# and a path at once, git compares a merge only with its parents inside the range, so the usual loss (a
+# branch takes its own copy when it merges main: the merge equals its one parent in main..HEAD) is
+# not listed as soon as main has moved on [R1-21 review: A1]. Returns git's status.
+wiki_task_merges() {
+  cat > "$RT/v.given" || return 1
+  [ -s "$RT/v.given" ] || return 0
+  wiki_git log --stdin --no-walk=unsorted --merges --full-history --format="$1" -- "$WIKI_TOP_REL/_tasks/" < "$RT/v.given"
+}
+
 # _wtm_scan <mode: range|nowalk> <rev>...: every merge commit that touched a record (header), into
 # $RT/v.find: the findings ("item ..." as _WTM_AWK_SCAN prints them, a last field: repaired 1|0),
-# newest merge first; and the "par" rows. One git log, one diff-tree --stdin, one cat-file.
+# newest merge first; and the "par" rows. One git log (a range: one rev-list before it), one
+# diff-tree --stdin, one cat-file.
 _wtm_scan() {
   local mode="$1" dir adir k
   shift
@@ -1685,8 +1700,8 @@ _wtm_scan() {
     wiki_git log --no-walk --merges --full-history --format='%H %h %P' --end-of-options "$@" -- "$dir" > "$RT/v.log" ||
       internal_error "git log failed (the merges given)"
   else
-    wiki_git log --merges --full-history --format='%H %h %P' --end-of-options "$@" -- "$dir" > "$RT/v.log" ||
-      internal_error "git log failed (the merges in the range)"
+    wiki_git rev-list --merges --end-of-options "$@" > "$RT/v.range" || internal_error "git rev-list failed (the merges in the range)"
+    wiki_task_merges '%H %h %P' < "$RT/v.range" > "$RT/v.log" || internal_error "git log failed (the merges in the range)"
   fi
   [ -s "$RT/v.log" ] || return 0
   LC_ALL=C awk '{ for (i = 3; i <= NF; i++) print $1 " " $i }' "$RT/v.log" > "$RT/v.pairs"
@@ -1789,7 +1804,8 @@ _wtm_findings() {
 _wtm_cmd_verify() {
   local mode=nowalk a n m r only=all
   if [ "${1:-}" = --unrepaired ]; then only=unrepaired; shift; fi
-  [ $# -gt 0 ] || usage_error "task verify-merge: usage: task verify-merge [--unrepaired] <rev-range> | <rev>... (ORIG_HEAD..HEAD after a merge, HEAD after a merge commit)"
+  if [ $# -eq 0 ] && [ "$only" = unrepaired ]; then set -- HEAD; mode=range; fi
+  [ $# -gt 0 ] || usage_error "task verify-merge: usage: task verify-merge [--unrepaired] <rev-range> | <rev>... (ORIG_HEAD..HEAD after a merge, HEAD after a merge commit); --unrepaired alone: every merge in HEAD's history"
   for a in "$@"; do
     case "$a" in -*|'') usage_error "task verify-merge: takes revisions only (a range such as ORIG_HEAD..HEAD, or commits), after --unrepaired" ;; *..*) mode=range ;; esac
     case "$a" in *[[:cntrl:]]*) usage_error "task verify-merge: a revision holds a control character" ;; esac
