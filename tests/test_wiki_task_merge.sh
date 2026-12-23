@@ -26,6 +26,7 @@
 #   t_resolve_refuses_hand_edits, t_verify_merge_reports_duplicates; a restatement of a compacted
 #   (archived) rule stays refused
 #   t_verify_merge_stays_cheap              ~50 merges: git runs a fixed number of times; timed
+#   t_verify_merge_finds_a_loss_after_the_other_side_moved_on   [R1-21 review: A1]
 #   t_merge_large_record_timed, t_usage_errors
 # and the review's fix round 1 (D1-D10), each reviewer repro as a case:
 #   t_identity_joins_across_ids, t_two_strike_texts_both_kept, t_postcheck_exact,
@@ -691,6 +692,38 @@ if [ "$n" -le 8 ]; then ok "...git ran $n times (one log, one diff-tree, one cat
 else bad "...git ran $n times for 50 merges"; fi
 echo "  time  verify-merge over 50 merges: best of 3 $best ms ($runs)"
 if [ "$best" -le 10000 ]; then ok "...within 10 s, best of 3 ($best ms)"; else bad "...within 10 s, best of 3 ($best ms; $runs)"; fi
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_verify_merge_finds_a_loss_after_the_other_side_moved_on"
+# a branch merges main and keeps its own copy (ours), or takes main's (theirs): the merge equals one
+# of its parents. Asked for a range and a path at once, git stops listing it once main has moved on
+mkfx "$WORK/mo" || { echo "FAIL: building the fixture"; exit 1; }
+MOM="$WORK/mo/main"
+T "$MOM" new "Moved on"; MOK="$(newkey)"; MOF="$(recf "$MOM" "$MOK")"; commitall "$MOM"
+for side in ours theirs; do
+  git -C "$MOM" checkout -q main; git -C "$MOM" checkout -q -b "feat-$side"
+  ins "$MOF" "## Task Ground Rules" "- R3 $DOT 2026-01-11 $DOT user $DOT from the branch ($side)"; commitall "$MOM"
+  git -C "$MOM" checkout -q main; [ "$side" = theirs ] || { ins "$MOF" "## Task Ground Rules" "- R2 $DOT 2026-01-10 $DOT user $DOT from main"; commitall "$MOM"; }
+  git -C "$MOM" checkout -q "feat-$side"
+  git -C "$MOM" merge -q --no-ff --no-commit main > /dev/null 2>&1; git -C "$MOM" checkout -q "$( [ "$side" = ours ] && echo HEAD || echo main)" -- "$TASKS/$MOK.md"
+  git -C "$MOM" add -A; git -C "$MOM" commit -qm "Merge main ($side)" > /dev/null; MOH="$(git -C "$MOM" rev-parse --short HEAD)"
+  if [ "$side" = ours ]; then want="record $MOK lost R2 in $MOH"; else want="record $MOK lost R3 in $MOH"; fi
+  T "$MOM" verify-merge main..HEAD
+  same "$side: main at the merged commit: the loss is found" "$want" "$OUT"
+  git -C "$MOM" checkout -q main; echo "$side" > "$MOM/outside.txt"; commitall "$MOM" "code"; git -C "$MOM" checkout -q "feat-$side"
+  T "$MOM" verify-merge main..HEAD
+  same "$side: main moved on, a file outside the records: found" "$want" "$OUT"
+  git -C "$MOM" checkout -q main; printf 'x\n' > "$MOM/$TASKS/2026-01-09-other-$side.md"; commitall "$MOM"; git -C "$MOM" checkout -q "feat-$side"
+  echo "$side" > "$MOM/more-$side.txt"; commitall "$MOM" "the branch goes on"
+  T "$MOM" verify-merge main..HEAD
+  same "$side: main moved on in the records, and the branch goes on: found" "$want" "$OUT"
+  has "...one merge checked" "$ERR" "1 merge(s) touching task records checked"
+  T "$MOM" verify-merge --unrepaired
+  same "$side: --unrepaired alone looks through HEAD's history" "$want" "$OUT"
+  git -C "$MOM" checkout -q main
+done
+T "$MOM" verify-merge HEAD~1..HEAD
+same "a range without a merge: nothing" "0|" "$RC|$OUT"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_merge_large_record_timed"
