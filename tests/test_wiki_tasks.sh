@@ -558,6 +558,7 @@ PK="$(printf '%s\n' "$HB" | sed -n 's|^### Task Ground Rules .* (from .*/_tasks/
 same "S3: the pasted handoff block names the record" "$QK" "$PK"
 git -C "$QM" worktree add -q -b task/b "$WORK/q6/wtB" main
 B="$WORK/q6/wtB"
+sleep 1    # A's last continue line and B's attach line in one second would be a tie, which no session makes
 T "$B" attach --task "$PK" --branch task/b
 same "S3: attach --branch B copies the newest visible version" 0 "$RC"
 has "...from A's worktree" "$OUT" "copied from worktree $(gp "$A")/$TASKS/$QK.md"

@@ -121,7 +121,8 @@
 #   base's, a local branch's. So a branch or worktree a merged PR left behind never beats a base's newer copy.
 #   "(copies: another one differs, on ...)" names a local copy with other text whose newest entry is of the
 #   same day or later, or that is alive. Known limits: entries carry a day only, so of two copies with one
-#   Continue Point line that both changed the same day the one where the branch is alive speaks; and a rule
+#   Continue Point line (two of one second count as one) that both changed the same day the one where the
+#   branch is alive speaks, on a further tie the first in the readers' order; and a rule
 #   lifted or added in this checkout is told of only until the branch goes on on a later day: write rules
 #   where the task goes on.
 #   A copy that is only on a pushed ref never speaks and is never read: anyone who can push wrote it; one that
