@@ -241,7 +241,8 @@
 #         (default)        a header, the rules in force, the decisions in force, the open
 #                          questions and the Continue Point
 #         --rules          the rules in force, verbatim, an unconfirmed one followed by
-#                          " [unconfirmed: binds only after task confirm R<n>]" ("None in force
+#                          " [unconfirmed: binds only once the user agrees; then task confirm
+#                          R<n>]" (one whose <by> is not exactly user) ("None in force
 #                          (record <path>)" when there is none); then the rules lifted in the
 #                          last 7 days, struck; then "+<n> lifted earlier (read <path>)"
 #         --decisions      the decisions in force, verbatim (or "None (record <path>)"), then
@@ -324,7 +325,9 @@
 # the password= field" are text; a value of digits only (trailing ,.;:) aside) or starting with
 # "/" is no secret: "MAX_TOKEN=4096", "MAX_TOKEN=4096,", "pwd: /src/v2" [R1-19 review 4]); "Bearer" and 8 or more of [A-Za-z0-9._~+/=-]
 # holding a digit or 20 or more long ("use Bearer authentication" is text); a JSON web token
-# (three runs of [A-Za-z0-9_-] joined by ".", the first starting "eyJ") [R1-19 review 3]. The
+# (three runs of [A-Za-z0-9_-] joined by ".", the first starting "eyJ") [R1-19 review 3]; an access
+# token by its host's prefix (gho_, ghp_, ghs_, ghu_, github_pat_, sk-ant-, sk-proj-, glpat-, xox?-: the
+# lengths are _WT_AWK_SAN's) [R1-21 review: B13]. The
 # narrowed name=value shape is a documented limit: "secret=xyz" (no digit, under 6 bytes) passes.
 # Accepted by design, so that prose about secrets stays writable (R1-24 documents them for users)
 # [R1-19 review 5]: "secret=xyz", "token: abcdef" (a space after the separator and no digit),
@@ -435,13 +438,14 @@ EOF
 # print the same bytes for a record that holds invalid UTF-8.
 _WT_AWK_U8='
 function u8init() { U8RE = "^([\001-\177]|[\302-\337][\200-\277]|\340[\240-\277][\200-\277]|[\341-\354\356\357][\200-\277][\200-\277]|\355[\200-\237][\200-\277]|\360[\220-\277][\200-\277][\200-\277]|[\361-\363][\200-\277][\200-\277][\200-\277]|\364[\200-\217][\200-\277][\200-\277])*$" }
-function u8fix(s,   o, i, n, c, d, k, j, lo, hi) {
+function u8fix(s,   o, b, i, n, c, d, k, j, lo, hi) {
   if (U8RE == "") u8init()
   if (s ~ U8RE) return s
-  o = ""; n = length(s); i = 1
+  o = ""; b = ""; n = length(s); i = 1
   while (i <= n) {
+    if (length(b) > 500) { o = o b; b = "" }          # a long line is not copied once a byte
     c = substr(s, i, 1)
-    if (c < "\200") { o = o c; i++; continue }
+    if (c < "\200") { b = b c; i++; continue }
     k = 0; lo = "\200"; hi = "\277"
     if (c >= "\302" && c <= "\337") k = 2
     else if (c == "\340") { k = 3; lo = "\240" }
@@ -450,15 +454,15 @@ function u8fix(s,   o, i, n, c, d, k, j, lo, hi) {
     else if (c == "\360") { k = 4; lo = "\220" }
     else if (c == "\364") { k = 4; hi = "\217" }
     else if (c >= "\361" && c <= "\363") k = 4
-    if (k == 0) { o = o "\357\277\275"; i++; continue }
+    if (k == 0) { b = b "\357\277\275"; i++; continue }
     d = substr(s, i + 1, 1)
-    if (i + 1 > n || d < lo || d > hi) { o = o "\357\277\275"; i++; continue }
+    if (i + 1 > n || d < lo || d > hi) { b = b "\357\277\275"; i++; continue }
     j = 2
     while (j < k) { d = substr(s, i + j, 1); if (i + j > n || d < "\200" || d > "\277") break; j++ }
-    if (j == k) o = o substr(s, i, k); else o = o "\357\277\275"
+    if (j == k) b = b substr(s, i, k); else b = b "\357\277\275"
     i += j
   }
-  return o }'
+  return o b }'
 
 # Text safety for output and for lines taken from another copy [R1-19 review 3][R1-19 review 4].
 # san(s): s (valid UTF-8, as u8fix leaves it) with each C0 or C1 control (a tab included), U+2028,
@@ -473,7 +477,9 @@ function u8fix(s,   o, i, n, c, d, k, j, lo, hi) {
 # end), a URL's user:password@, an access key id (AKIA or ASIA and 16 [0-9A-Z], upper case, not
 # touching a letter or digit), a bearer token ("Bearer", spaces, 8 or more of [A-Za-z0-9._~+/=-]
 # holding a digit or 20 or more long), a JSON web token (three runs of [A-Za-z0-9_-] joined by ".",
-# the first starting "eyJ"), and the value of (password|passwd|pwd|token|secret|api[_-]?key)[:=]
+# the first starting "eyJ"), an access token of a common host (gho_, ghp_, ghs_, ghu_, github_pat_,
+# sk-ant-, sk-proj-, glpat- and 16 or more of [A-Za-z0-9_-], xox<a-z>- and 10 or more, holding a digit, not
+# touching a letter or digit) [R1-21 review: B13], and the value of (password|passwd|pwd|token|secret|api[_-]?key)[:=]
 # when it is one token, not all digits (trailing ,.;:) aside), not starting with "/" (nor with
 # "[redacted]"), that holds a digit, or that follows
 # the separator at once and is 6 or more bytes long. Input is refused on the same rules, so text a
@@ -519,6 +525,14 @@ function red_jwt(s,   o, from, p, i, j, k, pc, n) { o = ""; from = 1; n = length
           if (k > j + 1) { o = o substr(s, from, p - from) "[redacted]"; from = k; continue } } } }
     o = o substr(s, from, p + 3 - from); from = p + 3 }
   return o substr(s, from) }
+function red_tok(s,   o, from, p, l, k, h, pc) { o = ""; from = 1
+  while (match(substr(s, from), /(gh[opsu]_|github_pat_|sk-ant-|sk-proj-|xox[a-z]-|glpat-)[A-Za-z0-9_-]+/)) {
+    p = from + RSTART - 1; l = RLENGTH; h = substr(s, p, l)
+    match(h, /^(gh[opsu]_|github_pat_|sk-ant-|sk-proj-|xox[a-z]-|glpat-)/); k = RLENGTH
+    pc = (p > 1) ? substr(s, p - 1, 1) : ""
+    if ((pc == "" || !isan(pc)) && l - k >= (h ~ /^xox/ ? 10 : 16) && substr(h, k + 1) ~ /[0-9]/) { o = o substr(s, from, p - from) "[redacted]"; from = p + l }
+    else { o = o substr(s, from, p + k - from); from = p + k } }
+  return o substr(s, from) }
 function red_kv(s,   o, from, i, j, k, v, sp, n, c) { o = ""; from = 1; n = length(s)
   while (match(tolower(substr(s, from)), /(password|passwd|pwd|token|secret|api[_-]?key)[ \t]*[:=]/)) {
     i = from + RSTART + RLENGTH - 1; c = substr(s, i, 1); sp = (c == " " || c == "\t")
@@ -536,16 +550,17 @@ function san(s,   l) { if (!SANOK) sansetup()
   if (s ~ SANRE) gsub(SANRE, "?", s)
   if (s ~ VSRUN) s = vsrun(s)
   l = tolower(s)
-  if (l !~ /-----begin|:\/\/|akia|asia|bearer|eyj|pass|pwd|token|secret|api/) return s
-  return red_kv(red_jwt(red_bearer(red_akia(red_url(red_pem(s)))))) }
+  if (l !~ /-----begin|:\/\/|akia|asia|bearer|eyj|gh[opsu]_|github_pat_|sk-ant-|sk-proj-|xox|glpat-|pass|pwd|token|secret|api/) return s
+  return red_kv(red_tok(red_jwt(red_bearer(red_akia(red_url(red_pem(s))))))) }
 function secretkind(t,   l) { if (!SANOK) sansetup()
   l = tolower(t)
-  if (l !~ /-----begin|:\/\/|akia|asia|bearer|eyj|pass|pwd|token|secret|api/) return ""
+  if (l !~ /-----begin|:\/\/|akia|asia|bearer|eyj|gh[opsu]_|github_pat_|sk-ant-|sk-proj-|xox|glpat-|pass|pwd|token|secret|api/) return ""
   if (red_pem(t) != t) return "a -----BEGIN block"
   if (red_akia(t) != t) return "an access key id"
   if (red_url(t) != t) return "a URL with a password"
   if (red_bearer(t) != t) return "a bearer token"
   if (red_jwt(t) != t) return "a JSON web token"
+  if (red_tok(t) != t) return "an access token"
   if (red_kv(t) != t) return "a password, token, secret or key value"
   return "" }
 function textbad(t,   k) { if (!SANOK) sansetup()
@@ -555,6 +570,24 @@ function textbad(t,   k) { if (!SANOK) sansetup()
   if (t ~ INVRE || t ~ VSRUN) return "an invisible character (a line or paragraph separator, a C1, bidi or format control)"
   k = secretkind(t); if (k != "") return "a secret (" k ")"
   return "" }'
+
+# mark(s): a rule in force as every view prints it (show, the digest): with the marker when its third
+# field, <by>, is not exactly "user" (an agent's rule, another name, a line without one)
+# [R1-21 review: B9]. isusers(s): the entry line's <by> is the user.
+_WT_AWK_MARK='
+function isusers(s) { return s ~ /^- (~~)?[RDQN][0-9]+ \302\267 [^ ]+ \302\267 user \302\267 / }
+function mark(s,   id) { if (isusers(s)) return s
+  id = s; sub(/^- (~~)?/, "", id); sub(/[ ~].*$/, "", id)
+  return s " [unconfirmed: binds only once the user agrees; then task confirm " id "]" }'
+
+# pasteq(s): a name (a branch, a path) as one word of a command the reader may paste: as it is when it
+# holds only [A-Za-z0-9_./:@%+=,-] (_wt_q's set), else single-quoted; "" when no command may name it,
+# by the push offer's rule (lib/wiki-team.sh: it starts with "-", or textbad() names something in it: it
+# would print otherwise than it runs), and when it holds a single quote, which sh and PowerShell
+# quote differently [R1-21 review: B5].
+_WT_AWK_PASTE='
+function pasteq(s) { if (s == "" || substr(s, 1, 1) == "-" || index(s, "\047") || textbad(s) != "") return ""
+  return (s ~ /^[A-Za-z0-9_.\/:@%+=,-]+$/) ? s : "\047" s "\047" }'
 
 # The fields of record files. Input: a list file, one "<label><TAB><path>" per line. Output, one
 # TSV row per file: label, key (frontmatter task:), status, owner_key, branches ("," joined, "-"
@@ -734,7 +767,7 @@ function struckthere(id, v) {
   if (v != "") return id " " v " there"
   return id " struck there" }
 function onlythere(id, l, k, tx) {
-  return id ((l == "Q") ? " open only there" : (l == "N") ? " only there" : " in force only there") ((l == "R" && BY[k] == "agent") ? " (unconfirmed)" : "") ": " quote(tx) }
+  return id ((l == "Q") ? " open only there" : (l == "N") ? " only there" : " in force only there") ((l == "R" && BY[k] != "user") ? " (unconfirmed)" : "") ": " quote(tx) }
 function whyof(k,   p) { p = lasttilde(SL[k]); return p ? substr(SL[k], p + 7) : (VB[k] != "" ? VB[k] : "struck") }
 function sig(c,   j, id, q, n, a, i, t, o) { n = 0
   for (j = 1; j <= NID[c]; j++) { id = IDS[c, j]; for (q = 1; q <= NCL[c, id]; q++) a[++n] = rep(c SUBSEP id SUBSEP q, LT[c, id]) }
@@ -2292,18 +2325,27 @@ _wt_adopt_add() {
   fi
   return 0
 }
-_wt_by_user() {  # <in-force line>: the line with its <by> field (the third, by position) user; 1 when it is not the agent's
+# _wt_by_user <in-force line>: the line with its <by> field (the third, by position) user: "agent"
+# replaced; before any other third field (a hand edit: another name, none), "user · " put in, what
+# parse() takes as text kept [R1-21 review: B9]. 1 when it is the user's already, 2 when the line has no
+# date to put it after
+_wt_by_user() {
   WIKI_L="$1" LC_ALL=C awk 'BEGIN { s = ENVIRON["WIKI_L"]
-    if (!match(s, /^- [RDQN][0-9]+ \302\267 [^ ]+ \302\267 agent \302\267 /)) exit 1
-    h = substr(s, 1, RLENGTH); sub(/agent \302\267 $/, "user \302\267 ", h); printf "%s", h substr(s, RLENGTH + 1) }'
+    if (s ~ /^- [RDQN][0-9]+ \302\267 [^ ]+ \302\267 user \302\267 /) exit 1
+    if (match(s, /^- [RDQN][0-9]+ \302\267 [^ ]+ \302\267 agent \302\267 /)) { h = substr(s, 1, RLENGTH); sub(/agent \302\267 $/, "user \302\267 ", h) }
+    else if (match(s, /^- [RDQN][0-9]+ \302\267 [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] \302\267 /)) h = substr(s, 1, RLENGTH) "user \302\267 "
+    else exit 2
+    printf "%s", h substr(s, RLENGTH + 1) }'
 }
 
-# _wt_confirm_line <id> <line>: rewrites the <by> field of that in-force line from agent to user,
+# _wt_confirm_line <id> <line>: rewrites the <by> field of that in-force line to user,
 # by position (the third field), never inside the text [R1-19 review]; the write is begun
 _wt_confirm_line() {
-  local id="$1" old="$2" new sect from
+  local id="$1" old="$2" new sect from rc
   from="$(_wt_adopted_from "$id")"
-  new="$(_wt_by_user "$old")" || {
+  new="$(_wt_by_user "$old")"; rc=$?
+  [ "$rc" -ne 2 ] || refuse "task confirm: $id has no date in $(wiki_safe "$(_wt_rel "$WT_KEY")"): it was written by hand. Record it anew once the user agrees: task rule \"<text>\". Nothing was written."
+  [ "$rc" -eq 0 ] || {
     if [ -n "$from" ]; then
       _wt_prelude yes; _wt_check "$old"; _wt_finish
       echo "$id: adopted from $(wiki_safe "$from") into $(_wt_rel "$WT_KEY"); it is confirmed (by user) there already"
@@ -3084,7 +3126,6 @@ function jstr(s,   o, i, c) { o = ""; for (i = 1; i <= length(s); i++) { c = sub
   return "\"" o "\"" }
 function jarr(a, n,   o, i) { o = "["; for (i = 1; i <= n; i++) o = o (i > 1 ? ", " : "") jstr(a[i]); return o "]" }
 function idof(s,   t) { t = s; sub(/^- (~~)?/, "", t); sub(/[ ~].*$/, "", t); return t }
-function mark(s) { return (s ~ ("^- R[0-9]+ " D " [^ ]+ " D " agent " D " ")) ? s " [unconfirmed: binds only after task confirm " idof(s) "]" : s }
 BEGIN { D = "\302\267"; mode = ENVIRON["WT_MODE"]; key = ENVIRON["WT_KEY"]; rel = san(u8fix(ENVIRON["WT_RELP"])); abs = san(u8fix(ENVIRON["WT_ABS"]))
   tool = san(u8fix(ENVIRON["WT_TOOLP"])); cut = ENVIRON["WT_CUTOFF"]; upd = san(u8fix(ENVIRON["WT_UPD"]))
   for (i = 1; i < 32; i++) ctl = ctl sprintf("%c", i)
@@ -3103,7 +3144,7 @@ fm { if ($0 == "---") { fm = 0; next }
      k = $0; sub(/:.*$/, "", k); v = $0; if (index(v, ":")) sub(/^[^:]*:[ \t]*/, "", v); else v = ""; sub(/[ \t]+$/, "", v)
      if (!(k in f)) f[k] = v; next }
 /^## / { sec = $0; next }
-sec == "## Task Ground Rules" && /^- R[0-9]+ \302\267 / { ri[++nri] = $0; rid[nri] = idof($0); if ($0 ~ ("^- R[0-9]+ " D " [^ ]+ " D " agent " D " ")) un[++nun] = idof($0); next }
+sec == "## Task Ground Rules" && /^- R[0-9]+ \302\267 / { ri[++nri] = $0; rid[nri] = idof($0); if (!isusers($0)) un[++nun] = idof($0); next }
 sec == "## Task Ground Rules" && /^- ~~R[0-9]+([ ~]|$)/ { rs[++nrs] = $0; lid[nrs] = idof($0)
    if (match($0, /~~ \342\200\224 lifted [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/) && substr($0, RSTART + RLENGTH - 10, 10) >= cut) rr[++nrr] = $0
    next }
@@ -3224,7 +3265,7 @@ _wt_cmd_show() {
   WT_MODE="$mode" WT_KEY="$WT_KEY" WT_RELP="$rel" WT_ABS="$abs" WT_TOOLP="$(_wt_tool_path)" \
     WT_CUTOFF="$(_wt_days_ago 7)" WT_UPD="$WT_VIEW_UPD" WT_SRC="$WT_SRC" WT_SRCT4="$WT_SRCT4" WT_DIFFN="$WT_VIEW_DIFFN" \
     WT_SRCPICK="$WT_SRCPICK" WT_SRCDIFF="$WT_SRCDIFF" \
-    WT_DIFFON="$WT_DIFFON" WT_DIFFAT="$WT_DIFFAT" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WT_AWK_SHOW" < "$RT/view.md" > "$RT/show.out" ||
+    WT_DIFFON="$WT_DIFFON" WT_DIFFAT="$WT_DIFFAT" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WT_AWK_MARK$_WT_AWK_SHOW" < "$RT/view.md" > "$RT/show.out" ||
     internal_error "rendering $(wiki_safe "$rel") failed"
   cap_section "$RT/show.out" "$cap" "read $rel"
 }

@@ -63,7 +63,7 @@ function Get-WtDash([string]$x) { if ($x.Length -eq 0) { return '-' }; return $x
 # ASCII only (no culture folds them); lengths are UTF-8 bytes.
 $script:WtSanRe = New-Object Regex '[\u0000-\u001F\u007F-\u009F\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B\u200E\u200F\u2028-\u202E\u2060-\u206F\u3164\uFEFF\uFFA0\uFFF0-\uFFFB]|\uD82F[\uDCA0-\uDCA3]|\uD834[\uDD73-\uDD7A]|[\uDB40-\uDB43][\uDC00-\uDFFF]'
 $script:WtVsRunRe = New-Object Regex '[\uFE00-\uFE0F]{2,}'
-$script:WtSanGate = New-Object Regex '-----begin|://|akia|asia|bearer|eyj|pass|pwd|token|secret|api', ([Text.RegularExpressions.RegexOptions]::IgnoreCase -bor [Text.RegularExpressions.RegexOptions]::CultureInvariant)
+$script:WtSanGate = New-Object Regex '-----begin|://|akia|asia|bearer|eyj|gh[opsu]_|github_pat_|sk-ant-|sk-proj-|xox|glpat-|pass|pwd|token|secret|api', ([Text.RegularExpressions.RegexOptions]::IgnoreCase -bor [Text.RegularExpressions.RegexOptions]::CultureInvariant)
 $script:WtUrlRe = New-Object Regex '[A-Za-z]+://[^/:]+:[^@/]+@'
 $script:WtKvRe = New-Object Regex '(password|passwd|pwd|token|secret|api[_-]?key)[ \t]*[:=]'
 $script:WtKey16Re = New-Object Regex '\A[0-9A-Z]{16}\z'
@@ -141,6 +141,19 @@ function Get-WtRedJwt([string]$S) {
     }
     return ($o.ToString() + $S.Substring($from))
 }
+$script:WtTokRe = New-Object Regex '(gh[opsu]_|github_pat_|sk-ant-|sk-proj-|xox[a-z]-|glpat-)([A-Za-z0-9_-]+)'
+function Get-WtRedTok([string]$S) {
+    # red_tok(): an access token by its host's prefix [R1-21 review: B13]
+    $o = New-Object System.Text.StringBuilder; $from = 0
+    while ($true) {
+        $m = $script:WtTokRe.Match($S, $from)
+        if (-not $m.Success) { break }
+        $min = 16; if ($m.Value.StartsWith('xox', $script:WikiOrd)) { $min = 10 }
+        if ((($m.Index -eq 0) -or -not (Test-WtAlnum $S[$m.Index - 1])) -and ($m.Groups[2].Length -ge $min) -and ($m.Groups[2].Value -cmatch '[0-9]')) { [void]$o.Append($S.Substring($from, $m.Index - $from)).Append('[redacted]'); $from = $m.Index + $m.Length }
+        else { $e = $m.Groups[2].Index; [void]$o.Append($S.Substring($from, $e - $from)); $from = $e }
+    }
+    return ($o.ToString() + $S.Substring($from))
+}
 function Get-WtRedKv([string]$S) {
     $o = New-Object System.Text.StringBuilder
     $from = 0; $n = $S.Length
@@ -163,7 +176,23 @@ function ConvertTo-WtSan([string]$S) {
     $S = $script:WtSanRe.Replace($S, '?')
     if ($script:WtVsRunRe.IsMatch($S)) { $S = $script:WtVsRunRe.Replace($S, [Text.RegularExpressions.MatchEvaluator]{ param($m) New-Object string ([char]'?', $m.Length) }) }
     if (-not $script:WtSanGate.IsMatch($S)) { return $S }
-    return (Get-WtRedKv (Get-WtRedJwt (Get-WtRedBearer (Get-WtRedAkia (Get-WtRedUrl (Get-WtRedPem $S))))))
+    return (Get-WtRedKv (Get-WtRedTok (Get-WtRedJwt (Get-WtRedBearer (Get-WtRedAkia (Get-WtRedUrl (Get-WtRedPem $S)))))))
+}
+
+$script:WtUsersRe = New-Object Regex ('\A- (~~)?[RDQN][0-9]+ ' + [char]0x00B7 + ' [^ ]+ ' + [char]0x00B7 + ' user ' + [char]0x00B7 + ' ')
+function Get-WtMark([string]$S) {
+    # mark(): a rule in force as every view prints it, with the marker when its <by> is not exactly
+    # user [R1-21 review: B9]
+    if ($script:WtUsersRe.IsMatch($S)) { return $S }
+    return ($S + ' [unconfirmed: binds only once the user agrees; then task confirm ' + (Get-WtIdOf $S) + ']')
+}
+$script:WtPasteRe = New-Object Regex '\A[A-Za-z0-9_./:@%+=,-]+\z'
+function Get-WtPasteQ([string]$S) {
+    # pasteq(): a name as one word of a command the reader may paste, '' when no command may name it
+    # [R1-21 review: B5]. ConvertTo-WtSan changes what textbad() refuses, and nothing else.
+    if (($S.Length -eq 0) -or $S.StartsWith('-', $script:WikiOrd) -or ($S.IndexOf([char]39) -ge 0) -or ((ConvertTo-WtSan $S) -cne $S) -or ($S.IndexOf([char]0xFFFD) -ge 0)) { return '' }
+    if ($script:WtPasteRe.IsMatch($S)) { return $S }
+    return "'" + $S + "'"
 }
 
 # --- Reading ------------------------------------------------------------------------------------
@@ -516,7 +545,7 @@ function Get-WtViewCore($Cs, [string]$Key, [string]$Rel, [bool]$Local, [bool]$Co
                 if (-not $sk.Cl.ContainsKey($id)) {
                     if ($k.St) { $items.Add($struck); continue }
                     if ($l -ceq 'Q') { $t = $id + ' open only there' } elseif ($l -ceq 'N') { $t = $id + ' only there' } else { $t = $id + ' in force only there' }
-                    if (($l -ceq 'R') -and ($k.By -ceq 'agent')) { $t += ' (unconfirmed)' }
+                    if (($l -ceq 'R') -and ($k.By -cne 'user')) { $t += ' (unconfirmed)' }
                     $items.Add($t + ': ' + (Get-WtQuote $k.Ct))
                     continue
                 }
@@ -1084,7 +1113,6 @@ function Get-WtShowText([string[]]$Lines, [string]$Mode, [string]$Key, [string]$
     # "(copies: ...)" line as the bash twin writes them
     $D = $script:WtDot
     $idRe = New-Object Regex '\A- (~~)?([RDQN][0-9]+)'
-    $unRe = New-Object Regex ('\A- R[0-9]+ ' + $D + ' [^ ]+ ' + $D + ' agent ' + $D + ' ')
     $liftRe = New-Object Regex ('~~ ' + $script:WtDash + ' lifted ([0-9]{4}-[0-9]{2}-[0-9]{2})')
     $inR = New-Object Regex ('\A- R[0-9]+ ' + $D + ' ')
     $inD = New-Object Regex ('\A- D[0-9]+ ' + $D + ' ')
@@ -1131,7 +1159,7 @@ function Get-WtShowText([string[]]$Lines, [string]$Mode, [string]$Key, [string]$
         }
         if ($s.StartsWith('## ', $script:WikiOrd)) { $sec = $s; continue }
         if ($sec -ceq '## Task Ground Rules') {
-            if ($inR.IsMatch($s)) { $ri.Add($s); $rid.Add((IdOf $s)); if ($unRe.IsMatch($s)) { $un.Add((IdOf $s)) }; continue }
+            if ($inR.IsMatch($s)) { $ri.Add($s); $rid.Add((IdOf $s)); if (-not $script:WtUsersRe.IsMatch($s)) { $un.Add((IdOf $s)) }; continue }
             if ($s -cmatch '\A- ~~R[0-9]+([ ~]|\z)') {
                 $rs.Add($s); $lid.Add((IdOf $s))
                 $m = $liftRe.Match($s)
@@ -1154,12 +1182,8 @@ function Get-WtShowText([string[]]$Lines, [string]$Mode, [string]$Key, [string]$
     $o = New-Object System.Text.StringBuilder
     $LF = [char]10
     function P([string]$x) { [void]$o.Append($x).Append($LF) }
-    function Mark([string]$x) {
-        if ($unRe.IsMatch($x)) { return ($x + ' [unconfirmed: binds only after task confirm ' + (IdOf $x) + ']') }
-        return $x
-    }
     function Lines($a, [string]$none) { if ($a.Count -eq 0) { P $none; return }; foreach ($x in $a) { P $x } }
-    function MLines($a, [string]$none) { if ($a.Count -eq 0) { P $none; return }; foreach ($x in $a) { P (Mark $x) } }
+    function MLines($a, [string]$none) { if ($a.Count -eq 0) { P $none; return }; foreach ($x in $a) { P (Get-WtMark $x) } }
     function F([string]$k) { if ($f.ContainsKey($k)) { return [string]$f[$k] }; return '' }
     function FD([string]$k) { $v = F $k; if ($v.Length -eq 0) { return '-' }; return $v }
     $noneRel = 'None (record ' + $Rel + ')'
