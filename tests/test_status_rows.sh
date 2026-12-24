@@ -334,6 +334,27 @@ hasnt "baseRefs set: no row" "$S" "baseRefs"
 hasnt "devKey set: no row" "$S" "devKey"
 hasnt "the LF rule is there: no row" "$S" "LF rule"
 same "still exit 0, no attention" "0 0" "$RC $(n_attention "$OUT")"
+# The scope the value comes from, and an undo that works there: each printed command is run.
+dg() { run_status "$I"; DG="$(row "$OUT" "Second brain" | sed -n 's/^  info      sumela.checkoutDigest is off (\(.*\) git configuration): .* — \(.*\)$/\1|\2/p')"; }
+dg; same "checkoutDigest: local" "local|on again: git config --local --unset-all sumela.checkoutDigest" "$DG"
+( cd "$I" && eval "${DG#*on again: }" ); dg; same "...and its command turns it on" "" "$DG"
+export GIT_CONFIG_GLOBAL="$WORK/global.cfg"; printf '[sumela]\n\tcheckoutDigest = no\n' > "$GIT_CONFIG_GLOBAL"
+dg; same "checkoutDigest: global" "global|on again: git config --global --unset-all sumela.checkoutDigest" "$DG"
+( cd "$I" && eval "${DG#*on again: }" ); dg; same "...and its command turns it on" "" "$DG"
+printf '[sumela]\n\tcheckoutDigest = no\n' > "$WORK/inc.cfg"; printf '[include]\n\tpath = %s\n' "$WORK/inc.cfg" > "$GIT_CONFIG_GLOBAL"
+dg; has "checkoutDigest: an included file" "$DG" "global|set in a file it includes"
+has "...its command names the file" "$(cd "$I" && eval "${DG#*line there: }")" "$WORK/inc.cfg"
+: > "$GIT_CONFIG_GLOBAL"; git -C "$I" config extensions.worktreeConfig true; git -C "$I" config --worktree sumela.checkoutDigest false
+dg; same "checkoutDigest: worktree" "worktree|on again: git config --worktree --unset-all sumela.checkoutDigest" "$DG"
+( cd "$I" && eval "${DG#*on again: }" ); dg; same "...and its command turns it on" "" "$DG"
+printf '[sumela]\n\tcheckoutDigest = false\n' > "$WORK/sys.cfg"
+ns="${GIT_CONFIG_NOSYSTEM-unset}"; export GIT_CONFIG_NOSYSTEM=0 GIT_CONFIG_SYSTEM="$WORK/sys.cfg"
+dg
+if [ -n "$DG" ]; then      # git 2.32 or later reads GIT_CONFIG_SYSTEM
+  same "checkoutDigest: system" "system|on again in this clone: git config --local sumela.checkoutDigest true" "$DG"
+  ( cd "$I" && eval "${DG#*this clone: }" ); dg; same "...and its command turns it on here" "" "$DG"
+else echo "  SKIP  checkoutDigest: system"; fi
+unset GIT_CONFIG_SYSTEM; if [ "$ns" = unset ]; then unset GIT_CONFIG_NOSYSTEM; else export GIT_CONFIG_NOSYSTEM="$ns"; fi
 git -C "$I" config sumela.devKey 'Not A Key'
 for bad in 'sumela-lint\t1\t2026-12-01T10:00:00Z\t4\tW01=4\tlint: \033[31mred\n' 'sumela-lint\t2\t2026-12-01T10:00:00Z\t0\t-\tlint: clean\n' ''; do
   lintrec "$I" "$bad"; run_status "$I"
@@ -408,6 +429,10 @@ for d in "$I" "$WORK/plug-wt"; do
   has "qdrant reached (${d##*/}): set up" "$P" "info      set up on this machine: qdrant-session-memory"
   has "graphify without a graph (${d##*/}): not" "$P" "(optional): graphify-code-graph — "
 done
+if mkdir "$I/.sumela/memory-plugins/$(printf 'x\033[31m\ny')" 2>/dev/null; then
+  run_status "$I"; P="$(row "$OUT" "Memory plugins")"
+  same "a plugin directory's name is sanitized" "  info      present: x?31m?y" "$(printf '%s\n' "$P" | tail -1)"
+else echo "  SKIP  no control characters in file names here"; fi
 
 echo ""
 echo "test_status_rows: $PASS passed, $FAIL failed"

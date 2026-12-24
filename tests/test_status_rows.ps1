@@ -463,12 +463,27 @@ try {
     Has 'lint''s summary and day' $s 'info      lint: 4 findings (W25 3, W01 1) (last run 2026-12-01) '
     Has 'zombies from that run' $s 'info      tasks still marked active after their branches landed or went (W25) in that run '
     Has 'a legacy task in flight' $s 'info      1 branch(es) in flight with ground rules of the old format and no task record '
-    Has 'checkoutDigest off' $s 'info      sumela.checkoutDigest is off'
+    Has 'checkoutDigest off, with its scope' $s 'info      sumela.checkoutDigest is off (local git configuration): '
+    Has '...and the undo for that scope' $s 'on again: git config --local --unset-all sumela.checkoutDigest'
     Hasnt 'baseRefs set: no row' $s 'baseRefs'
     Hasnt 'devKey set: no row' $s 'devKey'
     Hasnt 'the LF rule is there: no row' $s 'LF rule'
     Same 'still exit 0, no attention' '0 0' "$rc $(Get-AttentionCount $out)"
     Compare-Shells 'everything set' $i 'Second brain'
+    tgit -C $i config --local --unset-all sumela.checkoutDigest | Out-Null
+    $g0 = $env:GIT_CONFIG_GLOBAL
+    $env:GIT_CONFIG_GLOBAL = "$work/global.cfg"
+    Write-Utf8 "$work/inc.cfg" ('[sumela]' + $LF + "${tab}checkoutDigest = no" + $LF)
+    foreach ($c in @(@('global', ('[sumela]' + $LF + "${tab}checkoutDigest = no" + $LF), 'on again: git config --global --unset-all sumela.checkoutDigest'),
+            @('included', ('[include]' + $LF + "${tab}path = $work/inc.cfg" + $LF), 'set in a file it includes; this names the file'))) {
+        Write-Utf8 "$work/global.cfg" $c[1]
+        Invoke-Status $i
+        $s = Get-Rows $out 'Second brain'
+        Has "checkoutDigest, $($c[0]): the scope" $s 'sumela.checkoutDigest is off (global git configuration): '
+        Has "...$($c[0]): what undoes it" $s $c[2]
+        Compare-Shells "checkoutDigest, $($c[0])" $i 'Second brain'
+    }
+    if ($null -eq $g0) { [Environment]::SetEnvironmentVariable('GIT_CONFIG_GLOBAL', [NullString]::Value) } else { $env:GIT_CONFIG_GLOBAL = $g0 }
     tgit -C $i config sumela.devKey 'Not A Key' | Out-Null
     foreach ($bad in @(@('sumela-lint', '1', '2026-12-01T10:00:00Z', '4', 'W01=4', ('lint: ' + [char]27 + '[31mred')), @('sumela-lint', '2', '2026-12-01T10:00:00Z', '0', '-', 'lint: clean'), @(''))) {
         Set-LintRecord $i ([string]::Join($tab, $bad) + $LF)
@@ -537,6 +552,12 @@ try {
     Invoke-Status "$work/plug-wt"
     Has 'qdrant reached, seen from a worktree: set up' (Get-Rows $out 'Memory plugins') 'info      set up on this machine: qdrant-session-memory'
     Compare-Shells 'one set up' "$work/plug-wt" 'Memory plugins'
+
+    if (-not $onWindows) {
+        [void][IO.Directory]::CreateDirectory("$i/.sumela/memory-plugins/x" + [char]27 + '[31m' + $LF + 'y')
+        Invoke-Status $i
+        HasLine 'a plugin directory''s name is sanitized' (Get-Rows $out 'Memory plugins') '  info      present: x?31m?y'
+    } else { Write-Host '  SKIP  no control characters in file names on Windows' }
 
     Write-Host 't_bracketed_path'
     # Every .ps1 under scripts/ is an entry point that a user, an agent, a migration step or another
