@@ -170,6 +170,7 @@ A record exists once per branch, so copies can differ. The tool reports a differ
 | 3 keep the branch | `task set --task <key> --status paused` |
 | 4 discard | as "complete", ending with `task close <key> --abandoned` |
 
+- Write the session's last `task note` BEFORE `task close`: a write after it reopens the record.
 - IDs are comma-separated: `--retired R1,R2`.
 - A follow-up task: `task new "<title>" --from <key> [--except <ids>]` carries every rule and decision in force, the open questions and the notes, renumbered from 1. Ask the user again about each carried rule that loosens a control.
 - A task whose branch was merged outside finishing stays `active`, and lint reports it (`W25`): offer the close-out.

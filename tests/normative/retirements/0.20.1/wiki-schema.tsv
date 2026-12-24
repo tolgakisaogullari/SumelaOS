@@ -52,3 +52,6 @@ to hold beyond it belongs in architecture-decisions.md instead. Write "none" if 
 | `_SEARCH_INDEX.md` | Agent-optimized search index (tag + key term table) | Every ingest/code-commit/lint |	maintenance follows the page	_SCHEMA.md §14, the _SEARCH_INDEX.md row
 | `_SEARCH_INDEX.md` | Agent-optimized search index. Updated on every ingest/code-commit/lint. Detail: Section 13. |	one row per page, searched	_SCHEMA.md §10, the _SEARCH_INDEX.md row
 ├── _INDEX.md          ← Special: human-optimized content catalog.	reworded	_SCHEMA.md §1, the _INDEX.md line of the tree
+At the start of a session, within the `using-second-brain` eager-load:	the digest is the session start	_SCHEMA.md §15.7, first line
+- The number of pending entries is reported (if the count > 0, the user is told *"N suggestions await approval, you can review them with /evolve"*)	the digest prints the count	_SCHEMA.md §15.7, the pending entries line
+- A summary of the last 5 applied entries is shown (that's the context budget) — scan the directory with `grep -l "^status: applied" IMP-*.md` and take the most recent 5 by date	the digest is bounded and lists no applied entries; they are read when a task needs them	_SCHEMA.md §15.7, the applied entries line

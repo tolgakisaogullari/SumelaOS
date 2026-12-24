@@ -88,8 +88,8 @@
 #       checks again (the state file was edited), exits 3 and stays. This branch's file newer than
 #       the pending line wins: the pending file is removed, nothing written. Who calls it: the
 #       next team focus on a task branch supersedes the line; the memory-commit flows (R1-25's
-#       handoff commit, R1-26's close-out commit) run team focus --flush before their memory
-#       commit, where exit 3 is not fatal (the line stays pending); the digest (R1-21) names a
+#       handoff commit, R1-26's close-out commit unless the task is complete or discarded, when it
+#       runs --clear) run team focus --flush before their memory commit, where exit 3 is not fatal (the line stays pending); the digest (R1-21) names a
 #       pending line among its notices.
 #   focus --clear
 #       On a task branch, under the lock: removes this branch's focus file (R1-26's close-out,

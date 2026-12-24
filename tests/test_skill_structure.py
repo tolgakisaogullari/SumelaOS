@@ -59,7 +59,7 @@ CEILINGS = {
     # Interactive install walkthrough. The per-stack and per-domain branches, the
     # brownfield merge and the final report template are all conditional paths that
     # belong in sibling files reached directly from SKILL.md.
-    "init-sumela": 602,
+    "init-sumela": 603,
     # Under the limit, but loaded in every session: pinned at its size since v0.20.1.
     "context-handoff": 492,
 }
@@ -73,7 +73,7 @@ CEILINGS = {
 VOLUME = {
     # Measured, not guessed. Lower each as the skill genuinely shrinks.
     "context-handoff": 35431,
-    "init-sumela": 38440,
+    "init-sumela": 38479,   # +39 in v0.20.1: the wiki LF line of .gitattributes
     "requesting-code-review": 64446,
 }
 

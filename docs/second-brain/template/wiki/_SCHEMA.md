@@ -694,9 +694,9 @@ Different providers/times may decide differently. If the agent, in a new session
 
 ### 15.7 Proactive Re-validation
 
-At the start of a session, within the `using-second-brain` eager-load:
-- The number of pending entries is reported (if the count > 0, the user is told *"N suggestions await approval, you can review them with /evolve"*)
-- A summary of the last 5 applied entries is shown (that's the context budget) — scan the directory with `grep -l "^status: applied" IMP-*.md` and take the most recent 5 by date
+At the start of a session:
+- The digest reports the number of pending entries (if the count > 0, the user is told *"N suggestions await approval, you can review them with /evolve"*)
+- Applied entries are not listed: when a task touches how the agent works, scan the directory with `grep -l "^status: applied" IMP-*.md` and take the most recent 5 by date
 - **Re-validation pulse**: One random applied entry whose `last_validated` has not been updated in the last 90 days is selected → the agent passively attends, throughout the session, to whether this entry is still valid. If it sees a contradiction, it automatically opens a `challenge` signal.
 
 ### 15.8 Approval Model (Double-Approval Rule)

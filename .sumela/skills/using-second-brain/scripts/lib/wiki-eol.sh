@@ -6,7 +6,7 @@
 # Git for Windows defaults to core.autocrlf=true, which checks the wiki out with CRLF line ends.
 # Every reader of the wiki strips a trailing CR, so the tools read such a checkout correctly; this
 # subcommand reports it and, once .gitattributes pins the wiki to LF (migration step 0.20.1-02:
-# "<wiki path>/** text eol=lf"), checks the wiki out again so the files on disk are LF too.
+# "<wiki path>/** text=auto eol=lf"), checks the wiki out again so the files on disk are LF too.
 #
 # The wiki must lie in the install's own work tree: git's top seen from the install (WIKI_TOP) and
 # from the wiki directory (WIKI_DIR_TOP) must be the same string, both as git prints them, never
@@ -42,7 +42,7 @@
 #                      and the checkout, a moment later, is overwritten.
 #                      Files still CRLF afterwards are named with the reason: committed with CRLF
 #                      line ends (a commit that renormalizes them fixes it); git writes CRLF there
-#                      (core.autocrlf=true and no "text eol=lf" rule covers them); or flagged.
+#                      (core.autocrlf=true and no "eol=lf" rule covers them); or flagged.
 # Exit: 0 done (--check: always, once it could count; --recheckout: crlf=0 at the end);
 # 1 --recheckout ended with files still CRLF, whether or not it rewrote any (named, then the
 # one-line internal-error form), or an internal error; 2 usage; 3 refused, nothing changed (not a
@@ -183,7 +183,7 @@ $path
   echo "crlf=$EOL_CRLF"
   [ "$EOL_CRLF" -eq 0 ] && return 0
   if [ -s "$RT/eol.paths" ]; then
-    wiki_err "still CRLF: git writes these with CRLF line ends here (core.autocrlf=true, or core.eol=crlf), and no 'text eol=lf' rule in .gitattributes covers them. Add '$(wiki_safe "$EOL_SPEC")/** text eol=lf' (migration step 0.20.1-02), then run this again:"
+    wiki_err "still CRLF: git writes these with CRLF line ends here (core.autocrlf=true, or core.eol=crlf), and no 'eol=lf' rule in .gitattributes covers them. Add '$(wiki_safe "$EOL_SPEC")/** text eol=lf' (migration step 0.20.1-02), then run this again:"
     _wiki_eol_list "$RT/eol.paths" 20 >&2
   fi
   if [ -s "$RT/eol.blob" ]; then

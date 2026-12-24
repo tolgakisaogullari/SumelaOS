@@ -154,7 +154,7 @@
 #       under the key (created differs) is skipped, and named.
 #   verify-merge [--unrepaired] <rev-range> | <rev>...
 #       A range (an argument holding "..") checks every merge commit in it; bare revisions check
-#       those commits only (post-commit's HEAD); --unrepaired alone checks every merge in HEAD's
+#       those commits only (post-commit's HEAD after an amend); --unrepaired alone checks every merge in HEAD's
 #       history (what --repair reads) [R1-21 review: A13]. For each merge that touched a record under
 #       _tasks/, against each parent's copy, row by row (THE MERGE's rows and pairing) [D4, F1]:
 #       a parent's row (R, D, Q or N) is lost when no row of the merge's copy pairs with it (a
@@ -190,7 +190,7 @@
 #       another copy's stub already names for the same entries when this checkout has no file of
 #       that name [D2]; else one more than any archive of <key> here or named by a stub in any
 #       copy. The ID stays reserved (next ID, every reader of R1-19 reads a stub as a struck
-#       entry) and entry <record> R1 finds the stub, which names the archive. <wiki> is the wiki
+#       entry), and the stub names the archive, a file to read. <wiki> is the wiki
 #       R1-19's _tasks/ lives in (WIKI_PATH, default docs/second-brain/wiki in a consumer
 #       install). The archive is written first (a new file, read back), then the record (R1-19's
 #       write path); if the record's write fails, the archive goes, but never once the record

@@ -423,6 +423,7 @@ Copy `docs/second-brain/template/` structure to `docs/second-brain/`.
    ```
    # SumelaOS — append-only ledger: concurrent log appends combine instead of conflicting
    docs/second-brain/wiki/_LOG.md merge=union
+   docs/second-brain/wiki/** text=auto eol=lf
    ```
 
 2. **`.gitignore` managed patterns** — per-developer/runtime outputs (never commit) PLUS the re-include negations that keep `docs/second-brain/artifacts/` visible when a host pattern (e.g. the VisualStudio template's `artifacts/`) would swallow it. The pattern list's SINGLE SOURCE is `scripts/lib/sumela-gitignore.list` — READ that file (strip `#` comments and blank lines) and append, at the END of `.gitignore`, every pattern line not already present verbatim (exact-line match, one independent guard per line — NOT one guard for the whole block; that is how older installs missed newer entries). Precede the first appended line with the marker comment `# SumelaOS — per-developer / runtime artifacts (never commit)` if the marker is absent. If the `.list` file is missing on this install, fall back to this inline snapshot (may lag the single source):

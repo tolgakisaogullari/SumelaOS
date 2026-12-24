@@ -694,7 +694,7 @@ _wtl_proposal() {
   echo "Show this to the user; on their confirmation of this exact set:"
   echo "  $(_wtl_cmdline) --apply $WTL_SET$( [ "$WTL_TEMP" = true ] && echo " --commit")"
   [ "$WTL_TEMP" = true ] && echo "  ($(_wt_san_str "$WTL_BRANCH") has no worktree: the record goes through a temporary worktree, so --apply needs --commit, the docs(memory) commit, which is the user's consent too)" ||
-    echo "  (add --commit to make the docs(memory) commit as well, when the user agrees)"
+    { [ -z "$WTL_BRANCH" ] || echo "  (add --commit to make the docs(memory) commit as well, when the user agrees)"; }
   [ -z "$WTL_BRANCH" ] || echo "  If the user declines: $(_wtl_cmdline) --decline"
 }
 
