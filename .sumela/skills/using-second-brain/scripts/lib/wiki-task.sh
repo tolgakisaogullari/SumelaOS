@@ -2104,7 +2104,7 @@ _wt_prelude() {
   # that writes the block says "attached" [R1-19 review 3]
   if [ "$WT_ATTACH" = true ] && WT_CUR="$WT_BRANCH" _wt_has_block "$(_wt_cur)"; then WT_ATTACH=false; fi
   if [ "$WT_ATTACH" = true ]; then
-    _wt_legacy_gate "task" "$WIKI_TOP" "$WT_BRANCH" "$(_wt_cur)" ""
+    _wt_legacy_gate "task" "$WIKI_TOP" "$WT_BRANCH" "$(_wt_cur)" "" "$WT_KEY"
     _wt_clock
     line="- $WT_NOW $_WT_DOT attached to this branch; next step not recorded yet $_WT_DOT checkpoint: -"
     _wt_step _wt_x_cp "$WT_BRANCH" "$line"
@@ -2585,7 +2585,7 @@ _wt_continue_locked() {
   line="- $WT_NOW $_WT_DOT $text $_WT_DOT checkpoint: $cp"
   # the block is written here; an automatic attach is still reported
   if [ "$WT_ATTACH" = true ]; then
-    WT_CUR="$WT_BRANCH" _wt_has_block "$RT/w.0" || { _wt_legacy_gate "task continue" "$WIKI_TOP" "$WT_BRANCH" "$RT/w.0" ""; WT_DID_ATTACH=true; }
+    WT_CUR="$WT_BRANCH" _wt_has_block "$RT/w.0" || { _wt_legacy_gate "task continue" "$WIKI_TOP" "$WT_BRANCH" "$RT/w.0" "" "$WT_KEY"; WT_DID_ATTACH=true; }
     WT_ATTACH=false
   fi
   _wt_prelude yes
@@ -2814,7 +2814,7 @@ _wt_render() {  # <key> <title> <owner> <owner_key> <utc>: the template, filled,
 }
 
 # _wt_legacy_gate <the command, for the messages> <work tree> <branch> <record file | ""> <again: its text with
-# --without-legacy-rules, or ""> [<the key attach brings>]: refuses the first record of a branch begun before task records while its
+# --without-legacy-rules, or ""> [<the key of the record written, or that attach brings>]: refuses the first record of a branch begun before task records while its
 # ground rules are in no record (header: LEGACY RULES) [A-H1t]
 _wt_legacy_gate() {
   local out k p q s a
@@ -2830,8 +2830,9 @@ _wt_legacy_gate() {
     -*|*..*|*[!A-Za-z0-9._/@+-]*) q="--$k $(_wt_q "$(wiki_safe "$p")")"; s="" ;;
     *) q="--branch $3"; s="task import-legacy --branch $3 --decline" ;;
   esac
-  # attach: a proposal needs the record there first, so the way into this same record is these two, in this order
-  a=""; [ -z "${6:-}" ] || a="To add them to $6 itself: $5 --without-legacy-rules (with the same --worktree or --branch), then AT ONCE task import-legacy $q --key $6. "
+  # the way into the record chosen already; attach: a proposal needs the record there first, so these two, in this order
+  a=""; [ -z "${6:-}" ] || [ -n "$5" ] || a="To add them to $6 itself: task import-legacy $q --key $6 (the same two steps). "
+  [ -z "${6:-}" ] || [ -z "$5" ] || a="To add them to $6 itself: $5 --without-legacy-rules (with the same --worktree or --branch), then AT ONCE task import-legacy $q --key $6. "
   [ -z "$5" ] || s="$s${s:+, or }$5 --without-legacy-rules"
   refuse "$1: $(wiki_safe "$3") has ground rules from before task records ($k $(wiki_safe "$p")) that no record holds; a record without them would take them out of force. Import them first: task import-legacy $q shows a proposal, and writes it only when the user confirms it. ${a}${s:+Only when the user says that they do not hold for this task: $s. }Nothing was written."
 }
