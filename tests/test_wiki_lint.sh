@@ -153,6 +153,20 @@ if run t_old_template_links_exempt; then
 fi
 
 # ---------------------------------------------------------------------------------------------
+if run t_line_budgets_never_at_commit; then
+  # v0.19 pages over the line budgets (120 and 45): a commit that adds to them hears nothing of it
+  m="$WORK/longold"; mk "$m"
+  LC_ALL=C awk 'BEGIN { print "# Index\n\n## Core\n"; for (i = 0; i < 150; i++) print "- topic " i }' > "$m/$WIKI/_INDEX.md"
+  LC_ALL=C awk 'BEGIN { print "# Active Project Context\n\n## Active Sprint\n"; for (i = 0; i < 60; i++) print "- item " i }' > "$m/$WIKI/active-project-context.md"
+  wf_commit "$m" old; base "$m"
+  for p in _INDEX.md active-project-context.md; do printf -- '- one more\n' >> "$m/$WIKI/$p"; done; git -C "$m" add -A
+  quiet "legacy pages over their line budgets, a line added to each: the commit hears nothing" "$m"
+  git -C "$m" checkout -q -b feature/longold; quiet "...on a task branch too" "$m"
+  L "$m"; has "...lint over the whole wiki reports _INDEX.md, as info" "$OUT" "W02 (info) $WIKI/_INDEX.md: the page has 155 lines, over its 120"
+  has "...and current state" "$OUT" "W02 (info) $WIKI/active-project-context.md: the page has 65 lines, over its 45"
+fi
+
+# ---------------------------------------------------------------------------------------------
 if run t_each_check_fires_and_is_silent_on_clean; then
   C="$WORK/each"; mk "$C"
   IX="$C/$WIKI/_INDEX.md"; AC="$C/$WIKI/active-project-context.md"; SX="$C/$WIKI/_SEARCH_INDEX.md"; LG="$C/$WIKI/_LOG.md"; AD="$C/$WIKI/architecture-decisions.md"

@@ -61,20 +61,24 @@ require	READ `.sumela/skills/using-second-brain/task-records.md` BEFORE the firs
 require	`_INDEX.md`, `_SEARCH_INDEX.md`, `architecture-decisions.md` and `tech-debt-and-known-issues.md` are never read whole: use the Tier-3 tools (`<information_gap_routing>` STEP 3) and `… sumela-wiki.sh entry <page> --list [--grep "<terms>"]` / `entry <page> <ID>`; when dispatching a subagent, pass IDs and these commands, not a register path. `_SCHEMA.md` is read before any wiki write, never at session start.
 
 # STEP 2, SUPERSEDED: what a fork of the two skills must not do any more, and its probe.
-require	SUPERSEDED — until `brainstorming/SKILL.md` and `writing-plans/SKILL.md` contain `ARTIFACT REGISTRATION`, skip their CRITICAL WIKI LINKING step, the preflight bullet that checks for that link, and writing Task Ground Rules into the plan (brainstorming steps 7–8; writing-plans steps 2, 4 and 5). Instead: create the task record with `task new` if none exists, register the artifact with `task set --spec|--plan <path>` and as `spec_artifact:`/`plan_artifact:` in the session summary, and record rules and decisions with `task rule` / `task decide` when they are agreed. Never add a line for a spec or plan to `_INDEX.md` or `active-project-context.md`.
+require	SUPERSEDED — in each of `brainstorming/SKILL.md` and `writing-plans/SKILL.md` that does not contain `ARTIFACT REGISTRATION`, skip three parts: the CRITICAL WIKI LINKING step, the preflight bullet that checks for that link, and writing Task Ground Rules into the plan (found in brainstorming steps 7–8 and writing-plans steps 2, 4 and 5; the rest of those steps stays). Instead: create the task record with `task new` if none exists, register the artifact with `task set --spec|--plan <path>` and as `spec_artifact:`/`plan_artifact:` in the session summary, and record rules and decisions with `task rule` / `task decide` when they are agreed. Never add a line for a spec or plan to `_INDEX.md` or `active-project-context.md`.
 
 # <information_gap_routing> STEP 3: the bounded tools; the record outranks a session summary.
 require	`… sumela-wiki.sh catalog index` (the page catalog, ≤ 16 KB) → the sub-index it names, if relevant → `… sumela-wiki.sh search "<terms in English AND the documentation language>"`; for prior specs, plans or summaries: `… catalog specs|plans|summaries --match "<terms>"`.
 require	Never read `_INDEX.md` or `_SEARCH_INDEX.md` whole.
 require	A decision found in a session summary that has `task:` is checked against `… task show --task <that key>` before you rely on it: the record is the only place a decision can be marked superseded.
 require	if it has `task:`, check the record first (STEP 3)
-count	4	(the STEP 3 tools: `catalog index` → `search`
+require	FAMILY C — Tier-3 (the STEP 3 tools: `catalog index` → `search`) → Tier-1b
+require	run Tier-3 (the STEP 3 tools) + Tier-1b
+require	For any FAMILY C match: Tier-3 (the STEP 3 tools) is MANDATORY before answering
+require	Did I run Tier-3 (the STEP 3 tools, escalating to `wiki_pages`)
+require	if `catalog index` and `search` name no relevant page AND `wiki_pages` returns nothing
 
 # <context_handoff>: the record is the home of a task's rules; bookkeeping commits hold no code.
 require	Always write the session summary and bring the task record up to date (Continue Point; rules and decisions recorded when agreed); revise `active-project-context.md` only when TEAM-level state changed.
 require	those live in the task record's `## Task Ground Rules`, written with `sumela-wiki.sh task rule` when agreed and copied verbatim into the session summary and the handoff prompt (`task show --handoff-block`) until lifted with `task lift`
 require	so `executing-plans`, the implementer and the reviewers read them before writing any code
-require	Bookkeeping commits: the task record, your `_team/` focus file, session summaries and, at finishing's close-out, the wiki pages it wrote (`_LOG.md`, current state, AD and topic pages, `IMP-*.md`) are committed ONLY in `docs(memory)` pathspec commits — `git add -- <paths> && git commit -m "docs(memory): <what>" -- <paths>` — after `task attach`, at each handoff and at finishing's close-out (ONE commit, before any merge or push). They never contain code and are never staged with code; they are the one exception to the no-commit rule during execution.
+require	Bookkeeping commits: the task record, your `_team/` focus file, session summaries and, at finishing's close-out, the wiki pages it wrote are committed ONLY in `docs(memory)` pathspec commits — `git add -- <paths> && git commit -m "docs(memory): <what>" -- <paths>` — after `task attach`, at each handoff and at finishing's close-out (ONE commit, before any merge or push). They never contain code and are never staged with code; they are the one exception to the no-commit rule during execution.
 
 # <skill_resolution>: the DEVELOPMENT GATE first sentence and the SECURITY MANDATE, one copy each.
 require	DEVELOPMENT GATE (eager — applies even when no skill is loaded yet) — DO NOT write or modify project source code unless one of these holds: (a) an implementation-phase skill (`executing-plans`, `subagent-driven-development`, `test-driven-development`) is active and working from an approved plan; (b) `systematic-debugging` is active for a bug fix, or the change is directed by an active review/optimization skill (`receiving-code-review`, `performance-optimization`); or (c) the user explicitly asked for a trivial direct edit (typo/config one-liner) and you confirmed it needs no design.

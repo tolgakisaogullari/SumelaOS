@@ -450,7 +450,7 @@ try {
     $p = Invoke-PsScript $psRead $B
     Same 'the twin reads every wiki row: exit 0, nothing on stderr' '0|' ([string]$p.Code + '|' + $p.Err)
     Has '...the digest at 8000' $p.Out ('wiki-output digest 8000/-/-' + $LF)
-    Has '..._INDEX.md lines at most 200 B' $p.Out ('wiki-page _INDEX.md 8000/-/200' + $LF)
+    Has '..._INDEX.md lines at most 200 B' $p.Out ('wiki-page _INDEX.md 8000/120/200' + $LF)
     if ($bash) { $s = Invoke-ShScript $shRead $B; Same '...and reads what bash reads' $s.Out $p.Out } else { Skip '...and reads what bash reads (no bash)' }
     Write-Text (Join-Path $B '.sumela/context-budgets.local.tsv') ("wiki-output`tcatalog`t12000`t-`t-`tyes`tsmaller" + $CR + $LF + "wiki-output`tsearch`t12k`t-`t-`tyes`tbad" + $CR + $LF + "eager-member`tCLAUDE.md.template`t1`t-`t-`tyes`tnot the tool's" + $LF)
     $p = Invoke-PsScript $psRead $B
@@ -465,7 +465,7 @@ try {
     $p = Invoke-PsScript $psRead $B
     Has 'the digest keeps 8000' $p.Out ('wiki-output digest 8000/-/-' + $LF)
     Has 'its team section keeps 400' $p.Out ('wiki-output digest-team-section 400/-/-' + $LF)
-    Has 'current state keeps 3000' $p.Out ('wiki-page active-project-context.md 3000/-/300' + $LF)
+    Has 'current state keeps 3000' $p.Out ('wiki-page active-project-context.md 3000/45/300' + $LF)
     $n1 = 'sumela-wiki: notice: .sumela/context-budgets.local.tsv line 1 changes the budget wiki-output digest, which cannot be overridden; 8000 B stands'
     Has '...with a notice' $p.Err $n1
     $sd = Get-SumelaStateDir -Root $B
