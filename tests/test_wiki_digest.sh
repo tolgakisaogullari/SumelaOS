@@ -29,7 +29,8 @@
 #   t_lint_last_run_line                           lib/wiki-lint.sh's lint-last.tsv
 #   t_catalog_log_landed                           t_hostile_text_everywhere
 #   t_utf8_boundaries                              t_edge_layouts
-#   t_contract_fallback_rungs_run_and_find_record  t_never_fetches
+#   t_contract_fallback_rungs_run_and_find_record  t_contract_commands_run (as sumela-prompt.md has them)
+#   t_never_fetches
 #   t_copy_and_links                               .sumela/.wiki/digest.md
 #   t_runtime_under_2s, t_scale_runtime_under_2s   best of 3, and at most 25 git calls
 # and the review's fix round 1, the finding in brackets:
@@ -1239,12 +1240,43 @@ wdf_continue "$(wdf_file "$WORK/a/wt" 2026-10-01-alpha)" "task/alpha" "$(wdf_ago
 got="$( cd "$WORK/a/wt" && "$SH" -c "$rung" 2> /dev/null)"
 has "rung 2's commands, run as printed, find the current branch's record" "$got" "$TASKS/2026-10-01-alpha.md"
 PROMPT="$REPO_ROOT/.sumela/sumela-prompt.md"
-if grep -q 'sumela-wiki.sh digest' "$PROMPT"; then
-  c="$(LC_ALL=C sed -n 's/^    Bash: `\(head -c .*\)`$/\1/p' "$PROMPT" | sed 1q)"
-  same "the contract's rung 2 is the one --fallback prints" "$rung" "$c"
-  got="$( cd "$WORK/a/wt" && "$SH" -c "$c" 2> /dev/null)"
-  has "...and it finds the record" "$got" "$TASKS/2026-10-01-alpha.md"
-else skip "the contract's own rungs (STEP 2 gets them in R1-23)"; fi
+c="$(LC_ALL=C sed -n 's/^    Bash: `\(head -c .*\)`$/\1/p' "$PROMPT")"
+same "the contract's rung 2 is the one --fallback prints" "$rung" "$c"
+for s in "$SH" zsh; do
+  command -v "$s" > /dev/null 2>&1 || { skip "rung 2 in $s (not installed)"; continue; }
+  got="$( cd "$WORK/a/wt" && "$s" -c "$c" 2> /dev/null)"
+  has "...run as the contract has it (${s##*/}), it finds the record" "$got" "$TASKS/2026-10-01-alpha.md"
+done
+same "the contract's PowerShell rung is the one --fallback prints" "$(printf '%s\n' "$FB" | sed -n 's/^  PowerShell: //p')" "$(LC_ALL=C sed -n 's/^    PowerShell: `\(\$b=.*\)`$/\1/p' "$PROMPT")"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_contract_commands_run"
+wdf_repo "$WORK/k" || { echo "FAIL: building the fixture"; exit 1; }
+K="$WORK/k/main"
+wf_install_tool "$K" || exit 1
+wdf_file_text "$K/$W/_INDEX.md" "# Index$NL$NL## Core$NL- [[architecture-decisions]] - the decisions"
+wdf_file_text "$K/$W/architecture-decisions.md" "# Decisions$NL$NL## AD-01: a retry policy$NL${NL}Status: accepted"
+wdf_commit "$K" tool; git -C "$K" push -q origin main; git -C "$K" checkout -q -b task/kilo
+c="$(LC_ALL=C sed -n 's/^    Bash \/ Git Bash: `\(.*\)`$/\1/p' "$PROMPT")"
+OUT="$(cd "$K" && "$SH" -c "$c" 2> "$WORK/run.err")"; RC=$?; ERR="$(cat "$WORK/run.err")"
+whole "the contract's digest line, run as it stands" 8000
+KT() { OUT="$(cd "$K" && "$SH" .sumela/skills/using-second-brain/scripts/sumela-wiki.sh task "$@" 2> "$WORK/run.err")"; RC=$?; ERR="$(cat "$WORK/run.err")"; if [ "$RC" -eq 0 ]; then ok "task $1 $2: exit 0"; else bad "task $1 $2: exit 0 (exit $RC, '$ERR')"; fi; }
+KT new "Kilo work"
+k="$(cd "$K/$TASKS" && ls | sed -n 's/\.md$//p')"
+KT rule "Do not touch src/legacy"; KT decide "Retries stop after three"
+KT set --spec docs/second-brain/artifacts/specs/x.md; KT set --plan docs/second-brain/artifacts/plans/x.md
+KT show --handoff-block; has "...with the rule" "$OUT" "Do not touch src/legacy"
+KT attach --task "$k"; KT lift R1 "done"
+# every "... sumela-wiki.sh <args>" and "... <args>" the contract names, its placeholders filled in
+E="$(printf '\342\200\246')"
+LC_ALL=C grep -o "\`$E [^\`]*\`" "$PROMPT" | LC_ALL=C sed -e "s/^\`$E //" -e 's/`$//' -e 's/^sumela-wiki\.sh //' | grep -v '^<args>$' |
+  LC_ALL=C sed -e "s/<key>/$k/; s/<that key>/$k/; s/<page>/architecture-decisions/; s/specs|plans|summaries/specs/; s/\\[//; s/\\]//; s/<terms[^>]*>/retry policy/" | sort -u > "$WORK/k.cmds"
+same "the contract names six commands of the tool" 6 "$(wc -l < "$WORK/k.cmds" | tr -d ' ')"
+printf 'entry architecture-decisions AD-01\n' >> "$WORK/k.cmds"
+while IFS= read -r c; do
+  OUT="$(cd "$K" && "$SH" -c "bash .sumela/skills/using-second-brain/scripts/sumela-wiki.sh $c" 2> "$WORK/run.err" < /dev/null)"; RC=$?
+  if [ "$RC" -eq 0 ] && [ -n "$OUT" ]; then ok "it runs: $c"; else bad "it runs: $c (exit $RC, '$(cat "$WORK/run.err")')"; fi
+done < "$WORK/k.cmds"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_never_fetches"

@@ -12,6 +12,7 @@
 #   t_ps_notices_shared             a notice one twin showed is not shown again by the other
 #   t_ps_integrity                  each twin reads the cache the other wrote; a cold and a damaged
 #                                   cache; a repair seen; with nothing new, no Git Bash run
+#   t_ps_contract_lines             the two PowerShell lines of the contract's STEP 2, as they stand
 #   t_ps_usage_and_failure          exit 2 and 1, nothing on stdout
 #   t_ps_copy                       .sumela/.wiki/digest.md
 #   t_ps_runtime_under_2s, t_ps_scale_runtime_under_2s   best of 3, the start of pwsh included, and
@@ -231,6 +232,7 @@ wdf_repo "$W0/mono" pkg/app || die mono; wdf_record "$W0/mono/main/pkg/app" 2026
 wdf_repo "$W0/wp" "" kb || die wp; M="$W0/wp/main"; mkdir -p "$M/notes/sums"; printf '# s\n' > "$M/notes/sums/2026-10-10-s.md"; wdf_file_text "$M/kb/active-project-context.md" "## Focus$NL- kb"; wdf_commit "$M" x && git -C "$M" push -q origin main
 git -C "$M" config sumela.baseRefs "origin/gone origin/main"
 wdf_twenty_refs "$W0/t20" || die t20
+wdf_repo "$W0/kon" || die kon; M="$W0/kon/main"; wf_install_tool "$M" || die kon; wdf_file_text "$M/$AP" "## Focus$NL- kon"; git -C "$M" checkout -q -b task/kon; wdf_record "$M" 2026-10-10-kon dev-one active task/kon "$TODAY" 1 0; wdf_continue "$(wdf_file "$M" 2026-10-10-kon)" task/kon "$(wdf_ago 0 60)" next
 wdf_shapes "$W0/fx" || die shapes
 '@
     $r = Invoke-BashText ($b.Replace('__W__', $w).Replace('__TOOL__', (P $toolSh)).Replace('__REPO__', (P $repoRoot)))
@@ -284,6 +286,21 @@ wdf_shapes "$W0/fx" || die shapes
     $x = tgit -C (Join-Path $work 'rich/wt') rev-parse --path-format=absolute --git-path sumela-wiki
     [void][IO.Directory]::CreateDirectory($x); Write-Text (Join-Path $x 'lint-last.tsv') ("sumela-lint`t1`t2026-10-20T10:00:00Z`t28`tW04=1 W12=1 W16=1 W21=12 W23=12 W25=1`tlint: 28 findings (W21 12, W23 12, W04 1, +3 codes)" + $LF)
     $p = Compare-Digest 'the last lint run' (Join-Path $work 'rich/wt') @() $null; Has '...its summary and day' $p.Out '; lint 28 findings (W21 12, W23 12, W04 1, +3 codes) 2026-10-20'
+
+    # ------------------------------------------------------------------------------------------
+    Write-Host '== t_ps_contract_lines'
+    $prompt = [IO.File]::ReadAllText((Join-Path $repoRoot '.sumela/sumela-prompt.md'), $utf8)
+    $m = [regex]::Match($prompt, '(?m)^    PowerShell:      `powershell ([^`]+)`')
+    $q = [regex]::Match($prompt, '(?m)^    PowerShell: `(\$b=[^`]+)`')
+    Same 'the contract has both lines' $true ($m.Success -and $q.Success)
+    $d = Join-Path $work 'kon/main'
+    $p = Invoke-Child $hostExe $m.Groups[1].Value.Split([char]32) $d $null
+    Same 'the digest line: exit 0' '0|' ([string]$p.Code + '|' + $p.Err)
+    Has '...the whole page' $p.Out ($LF + '-- end of wiki digest (')
+    $p = Invoke-Child $hostExe @('-NoProfile', '-Command', $q.Groups[1].Value) $d $null
+    Same 'the fallback line: nothing on stderr' '' $p.Err
+    Has '...current state' $p.Out '- kon'
+    Has '...and the record of the branch' (P $p.Out) '_tasks/2026-10-10-kon.md'
 
     # ------------------------------------------------------------------------------------------
     Write-Host '== t_ps_notices_shared'

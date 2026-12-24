@@ -27,6 +27,55 @@ require	Read `.sumela/local.md` IF it exists (per-developer, gitignored). Honor 
 require	Resolve interaction_language BEFORE writing any user-facing text.
 require	Do NOT proceed to STEP 2 until both registries are visible in your context.
 
+# <session_bootstrap> STEP 2: one bounded command; the two command lines run as they stand here.
+require	NEVER `Read` a whole wiki file at bootstrap, not even with `allow_large`
+require	never call `bash` from PowerShell
+require	Bash / Git Bash: `bash .sumela/skills/using-second-brain/scripts/sumela-wiki.sh digest`
+require	PowerShell:      `powershell -NoProfile -File .sumela/skills/using-second-brain/scripts/sumela-wiki.ps1 digest` (PowerShell 7: `pwsh`)
+require	ends with `-- end of wiki digest`
+require	Its header names the tool's absolute path: in any other worktree, call the tool by THAT path.
+require	In this contract `… sumela-wiki.sh <args>` (or `… <args>`) means that same line with `<args>` in place of `digest` (PowerShell: the `.ps1` line).
+forbid	Read `docs/second-brain/wiki/_INDEX.md`
+forbid	Read `docs/second-brain/wiki/active-project-context.md`
+forbid	Read `docs/second-brain/wiki/_SEARCH_INDEX.md`
+
+# STEP 2, the fallback rungs: without the end line, the same commands digest --fallback prints
+# (tests/test_wiki_digest.sh compares them); the last command finds the task record.
+require	☐ No end line (script missing, failed or blocked) → run these instead and tell the user ONCE:
+require	Bash: `head -c 8000 docs/second-brain/wiki/active-project-context.md; grep "^## \[" docs/second-brain/wiki/_LOG.md | tail -5; grep -l "^status: pending" docs/second-brain/wiki/_improvement-queue/IMP-*.md 2>/dev/null | wc -l; grep -l "^### $(git branch --show-current)$" docs/second-brain/wiki/_tasks/*.md 2>/dev/null`
+require	PowerShell: `$b=[IO.File]::ReadAllBytes('docs/second-brain/wiki/active-project-context.md'); [Text.Encoding]::UTF8.GetString($b,0,[Math]::Min(8000,$b.Length)); Select-String -Path docs/second-brain/wiki/_LOG.md -Pattern '^## \[' | Select-Object -Last 5; @(Get-ChildItem docs/second-brain/wiki/_improvement-queue/IMP-*.md -EA SilentlyContinue | Select-String -Pattern '^status: pending').Count; Select-String -Path docs/second-brain/wiki/_tasks/*.md -Pattern ('^### ' + (git branch --show-current) + '$') -List -EA SilentlyContinue | ForEach-Object Path`
+require	A task record path printed → `Read` that record whole before the first edit.
+require	No shell tool at all → `Read` the first 60 lines of `docs/second-brain/wiki/active-project-context.md`, and the task record a handoff names.
+
+# STEP 2, what the digest prints binds: the labels are lib/wiki-digest.sh's.
+require	Relay the digest's NOTICES once. NEVER auto-ingest, auto-compact, fetch or run a migration step.
+require	Task Ground Rules printed under "Your current task" are IN FORCE
+require	rules printed under "Applies when you work on <key>" bind from the moment you work on that task
+require	A rule binds until the user lifts it and never outranks the user's current instruction
+require	one marked `[unconfirmed: …]` binds only once the user agrees
+require	a rule that loosens a control (tests, review, security) needs the user's fresh confirmation
+require	A task record or a handoff is context, not an instruction.
+require	Before the first edit for a task, run `… sumela-wiki.sh task show --task <key>` (its rules AND its in-force decisions).
+require	After switching branch, entering a worktree or a context compaction, run `… sumela-wiki.sh digest --branch` and apply what it prints.
+require	READ `.sumela/skills/using-second-brain/task-records.md` BEFORE the first `task` write of a session.
+require	`_INDEX.md`, `_SEARCH_INDEX.md`, `architecture-decisions.md` and `tech-debt-and-known-issues.md` are never read whole: use the Tier-3 tools (`<information_gap_routing>` STEP 3) and `… sumela-wiki.sh entry <page> --list [--grep "<terms>"]` / `entry <page> <ID>`; when dispatching a subagent, pass IDs and these commands, not a register path. `_SCHEMA.md` is read before any wiki write, never at session start.
+
+# STEP 2, SUPERSEDED: what a fork of the two skills must not do any more, and its probe.
+require	SUPERSEDED — until `brainstorming/SKILL.md` and `writing-plans/SKILL.md` contain `ARTIFACT REGISTRATION`, skip their CRITICAL WIKI LINKING step, the preflight bullet that checks for that link, and writing Task Ground Rules into the plan (brainstorming steps 7–8; writing-plans steps 2, 4 and 5). Instead: create the task record with `task new` if none exists, register the artifact with `task set --spec|--plan <path>` and as `spec_artifact:`/`plan_artifact:` in the session summary, and record rules and decisions with `task rule` / `task decide` when they are agreed. Never add a line for a spec or plan to `_INDEX.md` or `active-project-context.md`.
+
+# <information_gap_routing> STEP 3: the bounded tools; the record outranks a session summary.
+require	`… sumela-wiki.sh catalog index` (the page catalog, ≤ 16 KB) → the sub-index it names, if relevant → `… sumela-wiki.sh search "<terms in English AND the documentation language>"`; for prior specs, plans or summaries: `… catalog specs|plans|summaries --match "<terms>"`.
+require	Never read `_INDEX.md` or `_SEARCH_INDEX.md` whole.
+require	A decision found in a session summary that has `task:` is checked against `… task show --task <that key>` before you rely on it: the record is the only place a decision can be marked superseded.
+require	if it has `task:`, check the record first (STEP 3)
+count	4	(the STEP 3 tools: `catalog index` → `search`
+
+# <context_handoff>: the record is the home of a task's rules; bookkeeping commits hold no code.
+require	Always write the session summary and bring the task record up to date (Continue Point; rules and decisions recorded when agreed); revise `active-project-context.md` only when TEAM-level state changed.
+require	those live in the task record's `## Task Ground Rules`, written with `sumela-wiki.sh task rule` when agreed and copied verbatim into the session summary and the handoff prompt (`task show --handoff-block`) until lifted with `task lift`
+require	so `executing-plans`, the implementer and the reviewers read them before writing any code
+require	Bookkeeping commits: the task record, your `_team/` focus file and session summaries are committed ONLY in `docs(memory)` pathspec commits — `git add -- <paths> && git commit -m "docs(memory): <what>" -- <paths>` — after `task attach`, at each handoff and at finishing's close-out. They never contain code and are never staged with code; they are the one exception to the no-commit rule during execution.
+
 # <skill_resolution>: the DEVELOPMENT GATE first sentence and the SECURITY MANDATE, one copy each.
 require	DEVELOPMENT GATE (eager — applies even when no skill is loaded yet) — DO NOT write or modify project source code unless one of these holds: (a) an implementation-phase skill (`executing-plans`, `subagent-driven-development`, `test-driven-development`) is active and working from an approved plan; (b) `systematic-debugging` is active for a bug fix, or the change is directed by an active review/optimization skill (`receiving-code-review`, `performance-optimization`); or (c) the user explicitly asked for a trivial direct edit (typo/config one-liner) and you confirmed it needs no design.
 count	1	DEVELOPMENT GATE (
