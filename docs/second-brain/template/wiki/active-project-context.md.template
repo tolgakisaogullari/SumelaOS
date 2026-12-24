@@ -1,6 +1,6 @@
 ---
 type: core
-tags: [active-context, sprint, {{project_name}}]
+tags: [active-context, {{project_name}}]
 date_created: {{date_created}}
 date_updated: {{date_created}}
 status: active
@@ -8,66 +8,18 @@ status: active
 
 # Active Project Context — {{project_name}}
 
-> **This file is read at the start of every session.** Holds only the **active sprint, next steps, and open tech-debt headings**. Keep it slim.
->
-> **Concurrency convention (multi-developer teams):** this is *shared sprint-level state*, not a personal scratchpad — it is the one wiki file most prone to merge conflicts. To minimize them:
-> - Per-developer "what I'm working on right now" goes under **Active Work** below as one bullet keyed by `@name` or branch (different lines → edits rarely collide). Transient detail belongs in your session summary (one file per session, conflict-free), not here.
-> - Prefer updating this file on the integration branch, or rebase/pull before editing it.
-> - This file is deliberately **not** union-merged (unlike `_LOG.md`) — it is structured prose, so a real merge conflict here should be resolved by hand.
+> **The team's current state, at most 3,000 B: every session sees it whole in the digest.** Revise it in place and set `date_updated`; never append a journal, and remove what is finished (`_LOG.md` records it).
+> What one developer or one branch is doing does not belong here: it goes to the task record (`sumela-wiki.sh task`) and the focus line (`team focus`).
 
----
+## Focus
+<!-- What the team is working toward now, and why: 1-3 lines. -->
 
-## Active Sprint
+## Next
+<!-- The next team-level steps, the most important first. -->
 
-<!-- Current sprint or feature work goes here. Include sprint name, goal, and status. -->
+## Risks & Blockers
+<!-- What can stop the team, one line each, with its ID when it has one (AD-NN, TD-NN). -->
 
----
-
-## Active Work (Per Developer)
-
-<!-- One bullet per developer, keyed by @name or branch, so concurrent edits touch
-     different lines instead of conflicting. Keep to the CURRENT in-flight task only;
-     move finished work out. Transient detail goes in your session summary, not here.
-     Example:
-     - **@alice** (feat/checkout): wiring the payment retry flow — blocked on AD-14.
-     - **@bob** (fix/login-rate-limit): done, in review. -->
-
----
-
-## Latest Maintenance
-
-<!-- Last maintenance activity (lint, migration, tech-debt cleanup). Brief — one or two lines. -->
-
----
-
-## Last Completed Sprint
-
-<!-- Move the completed sprint summary here when a new sprint starts. -->
-
----
-
-## Infrastructure Updates
-
-<!-- Docker, CI/CD, deployment, or infrastructure changes since last sprint. -->
-
----
-
-## Next Steps
-
-1. <!-- Next step 1 -->
-2. <!-- Next step 2 -->
-
----
-
-## Open Tech Debt
-
-<!-- High-level tech-debt headings only. For details see [[tech-debt-and-known-issues]]. -->
-
----
-
-## References
-
-- **Architecture decisions:** [[architecture-decisions]]
-- **Domain entities:** [[domain-entities]]
-- **Tech debt:** [[tech-debt-and-known-issues]]
-- **API registry:** [[api-registry]]
+## Pointers
+<!-- The topic pages this focus needs, one line each. No specs, plans or summaries: the catalog lists them. -->
+- [[architecture-decisions]] — the standing decisions

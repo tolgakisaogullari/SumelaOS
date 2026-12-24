@@ -1,0 +1,54 @@
+## 13. Scaling — `_SEARCH_INDEX.md` (Agent-Optimized Search)	retitled; lookups are commands now	_SCHEMA.md §13's heading '`_SEARCH_INDEX.md` (Agent-Optimized Search)'
+### Optional: Higher-Tier Search Layers (~500+ pages)	one ladder only	_SCHEMA.md §16
+### Two-Stage Search Strategy	the read-the-table strategy is replaced by commands	_SCHEMA.md §13, the numbered lookup order
+**Categories (suggested):**	the list became a table	_SCHEMA.md §7, the section table
+**Required frontmatter:** the base required fields every page carries (`tags`, `date_created`, `date_updated` — see Section 3) PLUS `type`, `session_date`, `session_topics`, `developer`. `domains`/`spec_artifact`/`plan_artifact` are optional but SHOULD be filled when applicable (they power domain- and artifact-scoped recall). Artifact paths are relative to THIS page's directory (`wiki/session-summaries/`), so they start `../../artifacts/` — one level deeper than a page sitting directly in `wiki/`.	branch and task join the optional fields	the same paragraph in _SCHEMA.md §8, with branch and task
+**Rotation rule (optional, kicks in at ~50+ entries):**	the 50-entry threshold is gone: the log is read with grep	_SCHEMA.md §11: only above 512 KiB, in a pull request of its own
+**Rule:** `_INDEX.md` is read at the start of every session, so it must be **compact**. Archive lists should be reduced to a single line.	the index is no longer read at session start	_SCHEMA.md §7: read at query time with catalog index, at most 8,000 B; one Archive line
+**Structural headings stay in English, even in a non-English project.** `## Decisions Made` is parsed verbatim by `session-ingest.py` (`DECISION_HEADERS`, which also accepts `## Decisions`) and is read by `context-handoff` `<decision_triage>` when it routes each decision to its durable home. Translating the heading — `## Alınan Kararlar`, `## Entscheidungen` — extracts ZERO decisions, silently, on both paths. The prose UNDER the heading follows the project's documentation language; the heading itself is structure, like the `_LOG.md` entry-type enum. The same rule applies to every `##` heading in this template.	the paragraph gains who reads the summary's other headings	the same paragraph in _SCHEMA.md §8, the rule verbatim; _SCHEMA.md §18
+- **Archive** — `type: archive` (for reference)	the list became a table	_SCHEMA.md §7, the Archive row
+- **Artifacts (External)** — pointers to the plans/ and specs/ folders (single line, standard markdown link)	the list became a table	_SCHEMA.md §7, the Collections row
+- **Core Pages** — pages with `type: core`	the list became a table	_SCHEMA.md §7, the first table row
+- **Decision Records** — `type: decision`	the list became a table	_SCHEMA.md §7, the first table row
+- **Entity & Concept Pages** — `type: entity` or `type: concept`	the list became a table	_SCHEMA.md §7, the first table row
+- **Insights** — `type: insight` (query write-back records)	the list became a table	_SCHEMA.md §7, the first table row
+- **Source Summaries** — `type: source-summary` (the summary page for each raw_source)	the list became a table	_SCHEMA.md §7, the first table row
+- **Tier 1 — Qdrant** (semantic session memory): Ollama embedding (`qwen3-embedding:0.6b`) + local Qdrant. Solves "what did we talk about last week?" type questions.	one ladder only	_SCHEMA.md §16, the Qdrant row; the qdrant-session-memory plugin's SKILL.md
+- **Tier 2 — Graphify** (code structure): AST + call graph. For function/class lookup and impact analysis.	one ladder only	_SCHEMA.md §16, the Graphify row
+- Both tiers are wired into routing at the skill level (`using-second-brain` skill, REASONING AID workflow).	routing is stated where it is used	using-second-brain/SKILL.md
+- Consistency with `_INDEX.md` is checked during lint: every `_INDEX.md` entry must also exist in `_SEARCH_INDEX.md` and vice versa.	parity is stated per page	_SCHEMA.md §13: every curated page has one line in _INDEX.md and one row here; lint W09 and W11
+- New wiki page → a new row is added.	merged into one rule	_SCHEMA.md §13: one row per curated page
+- `_LOG.md` → because it is append-only, it is marked with `merge=union` in the repo root's `.gitattributes`: concurrent log additions from different developers merge instead of conflicting. (Rotation/`migration` exception: see the `.gitattributes` notes.)	the pointer to the .gitattributes notes named a file consumers do not have	the same line in _SCHEMA.md §10, pointing to Section 11
+- `_SEARCH_INDEX.md` is updated on every **ingest**, **code-commit**, and **lint** operation.	rows change with their page, not per operation	_SCHEMA.md §13: updated in place when the page changes
+- `active-project-context.md` → structured prose; `union` is NOT applied (it would corrupt the sections). It is shared sprint state, not a personal scratchpad — per-developer active work is kept on separate lines with `@name`/branch in the "Active Work" section, transient detail is written to the session summary. Real conflicts are resolved manually.	the per-developer section is gone	_SCHEMA.md §10: team-level state only; the _tasks/ and _team/ lines; union still NOT applied
+1. Entries in `_LOG.md` older than 6 months are moved to an `archive/_LOG-YYYY.md` file.	rotation rule rewritten	_SCHEMA.md §11, step 2
+2. The move is logged as a `migration` entry.	rotation rule rewritten	_SCHEMA.md §11, step 3
+3. Archived log files remain immutable.	rotation rule rewritten	_SCHEMA.md §11, step 2
+4. Rotation is only suggested during lint; it does not run automatically.	rotation rule rewritten	_SCHEMA.md §11: only when the user agrees
+As the wiki grows, `_INDEX.md` alone becomes insufficient. The mechanism that solves this problem **with zero dependencies** (no script, no runtime, no binary): `_SEARCH_INDEX.md`.	the tool replaces reading the table	_SCHEMA.md §13, the lookup order
+As the wiki grows, the search stack changes. Proceed according to the table below:	reworded: one ladder	_SCHEMA.md §16, first paragraph
+Because `_LOG.md` is append-only, it grows as the project grows. The agent using lightweight grep at the start of a session mitigates this issue, but the full file may be read during lint.	the log is read with grep, never whole	_SCHEMA.md §11, first paragraph; §10's _LOG.md row
+For very large wikis or code-heavy projects, `_SEARCH_INDEX.md` alone becomes insufficient. The recommended roadmap:	one ladder only	_SCHEMA.md §16
+This strategy works even when the wiki reaches hundreds of pages: 200 pages × ~120 characters/line = ~24KB — fits comfortably into any LLM context.	the table is searched, never read whole	_SCHEMA.md §13; its size budget in §18
+Threshold check: invoked during lint workflow (count `*.md` in wiki/ non-recursively).	the digest counts the pages	_SCHEMA.md §16, last line
+[[page-name]] - One-line summary. (Sources: N)	new line format	_SCHEMA.md §7, the example line
+`_INDEX.md` is a content-oriented catalog. Each active wiki page is listed as one line:	reworded	_SCHEMA.md §7, first paragraph
+decision and the most damaging to lose — a dropped rule looks like an agent confidently	comment reflowed	_SCHEMA.md §8, the Task Ground Rules comment
+doing work it was told not to do. Carry every rule that still holds into the NEXT	rules are copied from the record, not carried by hand	_SCHEMA.md §8: copied from `task show --rules`; never pruned by hand
+off-limits areas, work deferred to another team. These are the most common kind of	comment reflowed	_SCHEMA.md §8, the Task Ground Rules comment
+session's summary and prune the rest. They retire when the task does; one that turns out	hand pruning lost rules	_SCHEMA.md §8: never pruned by hand; a rule ends with `task lift` or at close-out
+to hold beyond it belongs in architecture-decisions.md instead. Write "none" if none. -->	comment reflowed	_SCHEMA.md §8, the Task Ground Rules comment
+| 0-100 pages | `_SEARCH_INDEX.md` + grep | None; current stack sufficient |	one ladder	_SCHEMA.md §16, the 'Any size' row
+| 1. Index scan | The agent reads the `_SEARCH_INDEX.md` table | Matches query terms against the `Key Terms` and `Tags` columns |	the read-the-table strategy is replaced by commands	_SCHEMA.md §13, steps 1 and 2
+| 100-300 pages | Same | Audit `_SEARCH_INDEX.md` parity more frequently |	lint checks parity	_SCHEMA.md §18
+| 1000+ pages | Qdrant + Graphify primary; `_SEARCH_INDEX.md` secondary | Multi-collection Qdrant (chat_history + wiki_pages + code_chunks); enriched payloads |	one ladder	_SCHEMA.md §16, the '1000+ pages' row
+| 2. Targeted read | Reads only the matching pages | Accesses full page content, synthesizes the answer |	the read-the-table strategy is replaced by commands	_SCHEMA.md §13, step 3: read only the matched pages
+| 300-1000 pages | `_SEARCH_INDEX.md` + grep + **Graphify** + **Qdrant (chat_history)** | Install `graphify` CLI, deploy local Qdrant + Ollama embeddings; wire `auto-update-memory.py` |	one ladder	_SCHEMA.md §16, the Qdrant and Graphify rows
+| Stage | What | How |	the table is gone	_SCHEMA.md §13, the numbered lookup order
+| Wiki Size | Search Stack | Action Required |	new columns	_SCHEMA.md §16, the table header
+| `_INDEX.md` | Human-optimized content catalog (Obsidian navigation) | Every ingest/code-commit |	reworded	_SCHEMA.md §14, the _INDEX.md row
+| `_INDEX.md` | Read at the start of every session. Maximum ~100 lines. Pointers only, no content. |	the index is no longer read at session start	_SCHEMA.md §10, the _INDEX.md row: at query time, at most 8,000 B
+| `_LOG.md` | Append-only. Only new entries are added, older ones are NEVER modified (historical accuracy). |	the read rule is added	_SCHEMA.md §10, the _LOG.md row, the append-only rule verbatim
+| `_SEARCH_INDEX.md` | Agent-optimized search index (tag + key term table) | Every ingest/code-commit/lint |	maintenance follows the page	_SCHEMA.md §14, the _SEARCH_INDEX.md row
+| `_SEARCH_INDEX.md` | Agent-optimized search index. Updated on every ingest/code-commit/lint. Detail: Section 13. |	one row per page, searched	_SCHEMA.md §10, the _SEARCH_INDEX.md row
+├── _INDEX.md          ← Special: human-optimized content catalog.	reworded	_SCHEMA.md §1, the _INDEX.md line of the tree

@@ -1,8 +1,9 @@
 # Activity Log
 
-<!-- Append-only. Each entry: ## [YYYY-MM-DD] type | topic.
+<!-- Append-only, read with grep, never whole. Each entry: ## [YYYY-MM-DD] type | topic, then at most
+     6 bullets; 1,500 B in all, no line over 500 B.
      Type whitelist (single word, lowercase):
-       code-commit  — development branch finished, wiki reflection done
+       code-commit  — development branch finished; ONE entry per branch: code-commit | <branch> — <summary>
        decision     — new architecture decision recorded
        evolve       — self-improvement queue review (/evolve)
        ingest       — new raw_source processed, wiki pages updated
@@ -15,5 +16,5 @@
 ## [{{date_created}}] migration | Initial second brain adoption
 
 - Second brain template adopted for {{project_name}}.
-- Template files installed: _INDEX, _LOG, _SCHEMA, _SEARCH_INDEX, _improvement-queue/, active-project-context.
-- Affected wiki pages: [[active-project-context]], [[_INDEX]], [[_SEARCH_INDEX]]
+- Template files installed: _INDEX, _LOG, _SCHEMA, _SEARCH_INDEX, _improvement-queue/, active-project-context, architecture-decisions.
+- Affected wiki pages: [[active-project-context]], [[architecture-decisions]], [[_INDEX]], [[_SEARCH_INDEX]]

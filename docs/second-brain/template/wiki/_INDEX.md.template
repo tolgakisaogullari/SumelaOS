@@ -1,35 +1,29 @@
 # Wiki Index — {{project_name}}
 
-> **Schema reference:** See `[[_SCHEMA]]` before any wiki write.
+<!-- The catalog of wiki pages, read with `sumela-wiki.sh catalog index`. ONE line per page, at most 200 B:
+     - [[page]] — the question it answers
+     Whole file: at most 8,000 B. A category above 25 lines moves to index/<category>.md and leaves one line here.
+     Never a line for a spec, plan, session summary, task or focus file: see Collections. Format: _SCHEMA.md §7. -->
 
 ## Core Pages
-[[active-project-context]] - Current sprint, next steps, open tech-debt. Slim snapshot (read every session).
+- [[active-project-context]] — current state: focus, next steps, risks (team level)
 
 ## Entity & Concept Pages
-<!-- Entity and concept pages added here as they are created. -->
 
 ## Decision Records
-- [[architecture-decisions]] — the project's standing AD record (the cumulative decision surface).
-<!-- Individual ADs live as `## AD-XX` sections inside that page; link them as [[architecture-decisions#AD-05]]. -->
+- [[architecture-decisions]] — the standing decisions (AD-NN): `entry architecture-decisions --list`, then `entry architecture-decisions <ID>`
 
 ## Insights
-<!-- Query write-back analyses saved here. Format: [[insights/YYYY-MM-DD-topic]] -->
-
-## Plans & Specs (Immutable Artifacts)
-
-Plans and specs live under `docs/second-brain/artifacts/` as **immutable artifacts** (Karpathy pattern: wiki = live synthesis, artifacts = production outputs).
-
-- [plans/](../artifacts/plans/) — Sprint implementation plans.
-- [specs/](../artifacts/specs/) — Design specs.
-
-### Active
-<!-- Active plan and spec links go here. -->
-
-### Recently Completed
-<!-- Completed plan and spec links move here. -->
-
-## Session Summaries
-<!-- Agent session summaries directory. Format: [[session-summaries/YYYY-MM-DD-topic]] -->
 
 ## Source Summaries
-<!-- Each raw_source file's summary page listed here. Format: [[summaries/source-slug]] -->
+
+## Collections
+Listed by `sumela-wiki.sh <command>`, never one by one here:
+- [Specs](../artifacts/specs/) (`artifacts/specs/`) — `catalog specs`
+- [Plans](../artifacts/plans/) (`artifacts/plans/`) — `catalog plans`
+- Session summaries (`session-summaries/`) — `catalog summaries`
+- Task records (`_tasks/`) — `catalog tasks`; those on other branches too: `task list`
+- Who works on what (`_team/` and the task records) — `team show`
+
+## Archive
+- Retired pages (`archive/`) — `search "<terms>" --deep`

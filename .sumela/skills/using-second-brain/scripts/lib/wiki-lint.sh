@@ -98,7 +98,9 @@
 #                    gone, an artifacts/ folder the index never links. _tasks/, _team/, archive/,
 #                    session summaries and _improvement-queue/ are no curated pages [RT-15]
 #   W12 W            broken [[wikilinks]] and relative links of curated pages (fences, comments and
-#                    `code` aside). An orphan is a W11 page no page links
+#                    `code` aside). An orphan is a W11 page no page links. Current state may link
+#                    domain-entities, tech-debt-and-known-issues and api-registry before they exist:
+#                    v0.19's template did, and installs keep that page
 #   W13 D            an added _LOG.md entry: its header is not "## [YYYY-MM-DD] type | topic" with a
 #                    whitelisted type, or it is over 1,500 B
 #   W14 W            no lint entry in _LOG.md for 30 days (the automatic pings of 0.19 aside)
@@ -917,7 +919,7 @@ function links_of(f, line, s,   i, j, t, d, l, p, o) {
   while ((i = index(p, "[[")) > 0) { o = length(s) - length(p) + i; p = substr(p, i + 2); j = index(p, "]]"); if (!j) break
     t = substr(p, 1, j - 1); p = substr(p, j + 2); l = t; sub(/\\?[|#].*$/, "", t); t = trim(t); sub(/\.md$/, "", t)
     if (t == "" || example(t) || t ~ /\.[A-Za-z0-9]+$/) continue
-    if (KIND[f] == "active" && t ~ /^(domain-entities|tech-debt-and-known-issues|api-registry)$/ && !(t in SUF)) continue   # the template links them before a project has them
+    if (KIND[f] == "active" && t ~ /^(domain-entities|tech-debt-and-known-issues|api-registry)$/ && !(t in SUF)) continue   # the v0.19 template links them before a project has them, and installs keep that page
     l = tolower(t)
     if (l in SUF) { link(f, line, "w", "[[" t "]]", SUF[l], "ok", o); continue }
     if (t ~ /^\.\.?\//) { l = norm(d "/" t); if (l ~ /^\.\.\//) { link(f, line, "w", "[[" t "]]", l ".md", "check", o); continue } if (tolower(l) in SUF) { link(f, line, "w", "[[" t "]]", SUF[tolower(l)], "ok", o); continue } }

@@ -234,6 +234,8 @@ EXPECTED_WIKI_TEMPLATES=(
   "_SCHEMA.md"
   "active-project-context.md.template"
   "architecture-decisions.md.template"
+  "task.md.template"
+  "team-member.md.template"
   "_improvement-queue/README.md"
 )
 

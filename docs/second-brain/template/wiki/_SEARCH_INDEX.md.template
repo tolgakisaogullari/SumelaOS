@@ -1,24 +1,14 @@
 # Wiki Search Index
 
-<!-- Agent-optimized search index. Match query terms against Tags and Key Terms columns,
-     then read only matched pages. Updated on every ingest, code-commit, and lint operation.
-
-     Maintenance rules:
-     - New wiki page → add new row.
-     - Page archived → update row with archive/ prefix.
-     - Page NEVER deleted (always archive) → row never removed.
-     - Parity with _INDEX.md checked during lint: every _INDEX entry must exist here and vice versa.
-
-     Column rules:
-     - Page: Obsidian wikilink (clickable)
-     - Type: page type from _SCHEMA.md Section 2 (core, entity, concept, decision, insight, archive, source-summary)
-     - Tags: copy of frontmatter tags field (comma-separated)
-     - Key Terms: 5-15 search terms extracted from page content — technical concepts, technology names, IDs, domain terms
-     - Summary: single line, max ~100 characters
-
-     Details: _SCHEMA.md Section 13. -->
+<!-- Searched with `sumela-wiki.sh search "<terms>"`, never read whole.
+     ONE row per curated page, updated IN PLACE when the page changes; never a second row, and none for session
+     summaries, specs, plans, task records or focus files (search reads those directly).
+     An archived page keeps its row, its Page cell changed to [[archive/<page>]].
+     Type and Tags copy the page's frontmatter; Key Terms: 5-15 words a reader would search for (IDs, technologies,
+     domain terms, in English and in the documentation language); Summary: one line, at most 100 characters.
+     Write a pipe inside a cell as \|. Format: _SCHEMA.md §13. -->
 
 | Page | Type | Tags | Key Terms | Summary |
 |---|---|---|---|---|
-| [[active-project-context]] | core | active-context, sprint | current-state, next-steps | Active sprint snapshot |
+| [[active-project-context]] | core | active-context | current-state, focus, next-steps, risks, blockers | The team's current state |
 | [[architecture-decisions]] | decision | architecture, decisions | architecture-decision, ADR, superseded, standing-decision | Standing architecture decision record |

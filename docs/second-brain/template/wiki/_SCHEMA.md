@@ -17,10 +17,13 @@ docs/second-brain/
 │   └── specs/        ← brainstorming skill outputs.
 └── wiki/             ← LIVE. Synthesis layer continuously updated by the LLM.
     ├── archive/      ← Pages retired from the wiki but not deleted.
+    ├── index/        ← Sub-indexes: a category of _INDEX.md above 25 lines.
     ├── insights/     ← Analyses saved via query write-back.
     ├── summaries/    ← LLM-generated summary page for each raw_source file.
     ├── session-summaries/ ← Per-session work records (ingested into Qdrant chat_history).
-    ├── _INDEX.md          ← Special: human-optimized content catalog.
+    ├── _tasks/            ← Task records, one per task (Section 19).
+    ├── _team/             ← Focus files, one per developer and branch (Section 19).
+    ├── _INDEX.md          ← Special: the catalog of wiki pages.
     ├── _LOG.md            ← Special: chronological activity log.
     ├── _SCHEMA.md         ← Special: this file.
     ├── _SEARCH_INDEX.md   ← Special: agent-optimized search index.
@@ -48,6 +51,7 @@ Every wiki page falls under a type. The type is specified in the frontmatter via
 | `archive` | Content no longer in active use but retained | `archive/sprint-history` |
 | `source-summary` | A summary of a raw_source file | `summaries/karpathy-llm-wiki` |
 | `session-summary` | A per-session work record (who did what, decisions, artifacts) — the conversational memory ingested into Qdrant `chat_history` | `session-summaries/2026-06-04-card-limit-refactor` |
+| `task`, `team-member` | A task record, a focus file: written only by `sumela-wiki.sh task` and `team`, never by hand (Section 19) | `_tasks/2026-06-04-card-limits` |
 
 **Special files (DO NOT take frontmatter):** `_INDEX.md`, `_LOG.md`, `_SCHEMA.md`, `_SEARCH_INDEX.md`
 
@@ -109,6 +113,8 @@ session_topics: [card-limits, refactor]  # required — 2-5 topics (also ingeste
 developer: Ada Lovelace                  # required — who DID the work (git config user.name); "unknown" if unset
 developer_email: ada@example.com          # optional — git config user.email
 domains: [Card]                           # optional — domain(s) this session's work belongs to (from .sumela/local.md)
+branch: feat/card-limits                  # optional — the branch the work happened on; the digest matches it
+task: 2026-06-04-card-limits              # optional — the task record's key; check the record before relying on a decision here
 spec_artifact: ../../artifacts/specs/2026-06-04-card-limits-design.md   # optional — spec produced/used this session
 plan_artifact: ../../artifacts/plans/2026-06-04-card-limits.md          # optional — plan produced/used this session
 ---
@@ -174,6 +180,8 @@ Obsidian wikilinks are resolved by file name within the vault — no need to kno
 - Commit (if any): `abc1234`
 ```
 
+An entry holds at most 6 bullets and 1,500 B, no line over 500 B. A finished branch gets ONE entry: `code-commit | <branch> — <summary>`.
+
 **Type whitelist (single word, lowercase):**
 | Type | When |
 |---|---|
@@ -195,22 +203,20 @@ This command should list the last 10 entries. No entry should be written in a no
 
 ## 7. `_INDEX.md` Structure
 
-`_INDEX.md` is a content-oriented catalog. Each active wiki page is listed as one line:
+`_INDEX.md` is the catalog of wiki pages, read at query time with `sumela-wiki.sh catalog index`. One line per page, at most 200 B; the whole file at most 8,000 B:
 
 ```markdown
-[[page-name]] - One-line summary. (Sources: N)
+- [[page-name]] — the question it answers
 ```
 
-**Categories (suggested):**
-- **Core Pages** — pages with `type: core`
-- **Entity & Concept Pages** — `type: entity` or `type: concept`
-- **Decision Records** — `type: decision`
-- **Source Summaries** — `type: source-summary` (the summary page for each raw_source)
-- **Insights** — `type: insight` (query write-back records)
-- **Archive** — `type: archive` (for reference)
-- **Artifacts (External)** — pointers to the plans/ and specs/ folders (single line, standard markdown link)
+| Section | Holds |
+|---|---|
+| Core Pages; Entity & Concept Pages; Decision Records; Insights; Source Summaries | one line per page of that type |
+| Collections | one line per collection with the command that lists it: every `artifacts/` folder, session summaries, `_tasks/`, `_team/` |
+| Archive | one line for `archive/` |
 
-**Rule:** `_INDEX.md` is read at the start of every session, so it must be **compact**. Archive lists should be reduced to a single line.
+- Specs, plans, session summaries, task records and focus files get no line of their own: `catalog specs|plans|summaries|tasks` and `team show` list them.
+- A category above 25 lines moves to `index/<category>.md` (same line format, at most 24,000 B) and leaves one line: `- [Entities](index/entities.md) — 31 entity pages`.
 
 ---
 
@@ -391,6 +397,8 @@ session_topics: [topic-1, topic-2]
 developer: <git config user.name, or "unknown">
 developer_email: <git config user.email>
 domains: [<Domain>]
+branch: <git branch --show-current>
+task: <task key>
 spec_artifact: ../../artifacts/specs/YYYY-MM-DD-<topic>-design.md
 plan_artifact: ../../artifacts/plans/YYYY-MM-DD-<topic>.md
 tags: [session, <domain-or-topic>]
@@ -423,11 +431,12 @@ date_updated: YYYY-MM-DD
 
 ## Task Ground Rules
 <!-- Constraints that hold for the WHOLE task, not just this session: scope exclusions,
-     off-limits areas, work deferred to another team. These are the most common kind of
-     decision and the most damaging to lose — a dropped rule looks like an agent confidently
-     doing work it was told not to do. Carry every rule that still holds into the NEXT
-     session's summary and prune the rest. They retire when the task does; one that turns out
-     to hold beyond it belongs in architecture-decisions.md instead. Write "none" if none. -->
+     off-limits areas, work deferred to another team. A dropped rule looks like an agent
+     confidently doing work it was told not to do. With a task record this section is
+     copied from `task show --rules`; never pruned by hand. A rule ends only with `task lift`
+     or at the task's close-out; one that turns out to hold beyond the task belongs in
+     architecture-decisions.md instead. Write "none" if none. -->
+As of YYYY-MM-DD — current state: `task show --task <key>`
 - Constraint — why, and what to do instead
 
 ## Notes for the Next Session
@@ -444,9 +453,9 @@ date_updated: YYYY-MM-DD
 - [[architecture-decisions]] / [[active-project-context]] / domain pages touched
 ```
 
-**Required frontmatter:** the base required fields every page carries (`tags`, `date_created`, `date_updated` — see Section 3) PLUS `type`, `session_date`, `session_topics`, `developer`. `domains`/`spec_artifact`/`plan_artifact` are optional but SHOULD be filled when applicable (they power domain- and artifact-scoped recall). Artifact paths are relative to THIS page's directory (`wiki/session-summaries/`), so they start `../../artifacts/` — one level deeper than a page sitting directly in `wiki/`.
+**Required frontmatter:** the base required fields every page carries (`tags`, `date_created`, `date_updated` — see Section 3) PLUS `type`, `session_date`, `session_topics`, `developer`. `domains`/`spec_artifact`/`plan_artifact`/`branch`/`task` are optional but SHOULD be filled when applicable (they power domain- and artifact-scoped recall; `task` names the record that says which decisions still stand). Artifact paths are relative to THIS page's directory (`wiki/session-summaries/`), so they start `../../artifacts/` — one level deeper than a page sitting directly in `wiki/`.
 
-**Structural headings stay in English, even in a non-English project.** `## Decisions Made` is parsed verbatim by `session-ingest.py` (`DECISION_HEADERS`, which also accepts `## Decisions`) and is read by `context-handoff` `<decision_triage>` when it routes each decision to its durable home. Translating the heading — `## Alınan Kararlar`, `## Entscheidungen` — extracts ZERO decisions, silently, on both paths. The prose UNDER the heading follows the project's documentation language; the heading itself is structure, like the `_LOG.md` entry-type enum. The same rule applies to every `##` heading in this template.
+**Structural headings stay in English, even in a non-English project.** `## Decisions Made` is parsed verbatim by `session-ingest.py` (`DECISION_HEADERS`, which also accepts `## Decisions`) and is read by `context-handoff` `<decision_triage>` when it routes each decision to its durable home. Translating the heading — `## Alınan Kararlar`, `## Entscheidungen` — extracts ZERO decisions, silently, on both paths. The prose UNDER the heading follows the project's documentation language; the heading itself is structure, like the `_LOG.md` entry-type enum. On a branch without a task record the digest prints the newest summary's `## Task Ground Rules`, and `task import-legacy` reads that section and `## Decisions Made`; the next session looks for its blockers under `## Open Questions / Blockers`. The same rule applies to every `##` heading in this template.
 
 ---
 
@@ -473,29 +482,29 @@ These four files **take no frontmatter** and are subject to special rules:
 
 | File | Rule |
 |---|---|
-| `_INDEX.md` | Read at the start of every session. Maximum ~100 lines. Pointers only, no content. |
-| `_LOG.md` | Append-only. Only new entries are added, older ones are NEVER modified (historical accuracy). |
+| `_INDEX.md` | The catalog of wiki pages, at most 8,000 B. Read with `catalog index` at query time, never at session start. Section 7. |
+| `_LOG.md` | Read with grep, never whole. Append-only. Only new entries are added, older ones are NEVER modified (historical accuracy). |
 | `_SCHEMA.md` | This file. Updated only when the schema changes. |
-| `_SEARCH_INDEX.md` | Agent-optimized search index. Updated on every ingest/code-commit/lint. Detail: Section 13. |
+| `_SEARCH_INDEX.md` | One row per curated page, updated in place. Read with `search`, never whole. Section 13. |
 
 **Historical accuracy rule:** `_LOG.md` is considered immutable history. Once an entry is written, rewriting it for path or name changes is forbidden — instead, a new `migration` entry is added.
 
 **Team concurrency model (multi-developer merge strategy):**
-- `_LOG.md` → because it is append-only, it is marked with `merge=union` in the repo root's `.gitattributes`: concurrent log additions from different developers merge instead of conflicting. (Rotation/`migration` exception: see the `.gitattributes` notes.)
+- `_LOG.md` → because it is append-only, it is marked with `merge=union` in the repo root's `.gitattributes`: concurrent log additions from different developers merge instead of conflicting. Rotation is the exception: Section 11.
 - `_improvement-queue/` → because each signal is a separate `IMP-*.md` file, concurrent capture produces no conflicts at all (no merge driver needed).
-- `active-project-context.md` → structured prose; `union` is NOT applied (it would corrupt the sections). It is shared sprint state, not a personal scratchpad — per-developer active work is kept on separate lines with `@name`/branch in the "Active Work" section, transient detail is written to the session summary. Real conflicts are resolved manually.
+- `_tasks/<key>.md` → one record per task, written by its owner's sessions only. Two branches of one task can still conflict: `sumela-wiki.sh task merge --resolve`, never by hand (Section 19).
+- `_team/<dev-key>/<branch-slug>.md` → one focus file per developer and branch, so no two branches write one file. Who works on what is derived at read time (`team show`) and stored nowhere.
+- `active-project-context.md` → team-level state only, revised in place. `union` is NOT applied (it would corrupt the sections); a real conflict is resolved by hand. A line about one developer or one branch belongs in the task record or the focus file.
 
 ---
 
 ## 11. `_LOG.md` Rotation Mechanism
 
-Because `_LOG.md` is append-only, it grows as the project grows. The agent using lightweight grep at the start of a session mitigates this issue, but the full file may be read during lint.
+`_LOG.md` is read with grep, so its length costs a session nothing. Rotate it only above 512 KiB, and only when the user agrees:
 
-**Rotation rule (optional, kicks in at ~50+ entries):**
-1. Entries in `_LOG.md` older than 6 months are moved to an `archive/_LOG-YYYY.md` file.
-2. The move is logged as a `migration` entry.
-3. Archived log files remain immutable.
-4. Rotation is only suggested during lint; it does not run automatically.
+1. In a pull request of its own that holds nothing else, merged while no other branch adds log entries: `merge=union` would silently bring moved entries back.
+2. Move the entries older than 6 months, verbatim, to `archive/_LOG-YYYY.md`. Archived log files are immutable.
+3. Record the move as a `migration` entry.
 
 ---
 
@@ -517,18 +526,13 @@ The wiki is designed to be used as an Obsidian vault. The following settings and
 
 ---
 
-## 13. Scaling — `_SEARCH_INDEX.md` (Agent-Optimized Search)
+## 13. `_SEARCH_INDEX.md` (Agent-Optimized Search)
 
-As the wiki grows, `_INDEX.md` alone becomes insufficient. The mechanism that solves this problem **with zero dependencies** (no script, no runtime, no binary): `_SEARCH_INDEX.md`.
+Lookups run in this order; neither index is read whole:
 
-### Two-Stage Search Strategy
-
-| Stage | What | How |
-|---|---|---|
-| 1. Index scan | The agent reads the `_SEARCH_INDEX.md` table | Matches query terms against the `Key Terms` and `Tags` columns |
-| 2. Targeted read | Reads only the matching pages | Accesses full page content, synthesizes the answer |
-
-This strategy works even when the wiki reaches hundreds of pages: 200 pages × ~120 characters/line = ~24KB — fits comfortably into any LLM context.
+1. `sumela-wiki.sh catalog index` → the sub-index it names, if relevant.
+2. `sumela-wiki.sh search "<terms in English and the documentation language>"` (it also reads headings, frontmatter, task records, summaries, specs and plans).
+3. Read only the matched pages. For a register: `entry <page> --list`, then `entry <page> <ID>`.
 
 ### `_SEARCH_INDEX.md` Structure
 
@@ -547,19 +551,13 @@ This strategy works even when the wiki reaches hundreds of pages: 200 pages × ~
 
 ### Maintenance Rules
 
-- `_SEARCH_INDEX.md` is updated on every **ingest**, **code-commit**, and **lint** operation.
-- New wiki page → a new row is added.
+- One row per curated page, updated in place when the page changes; never a second row.
+- No rows for session summaries, specs, plans, task records or focus files: `search` reads them directly.
 - If a page is moved to the archive → the row is updated with the `archive/` prefix.
 - Since a page is never deleted (NEVER delete — always archive) → a row is never removed.
-- Consistency with `_INDEX.md` is checked during lint: every `_INDEX.md` entry must also exist in `_SEARCH_INDEX.md` and vice versa.
+- Every curated page has one line in `_INDEX.md` (or a sub-index) and one row here.
 
-### Optional: Higher-Tier Search Layers (~500+ pages)
-
-For very large wikis or code-heavy projects, `_SEARCH_INDEX.md` alone becomes insufficient. The recommended roadmap:
-
-- **Tier 1 — Qdrant** (semantic session memory): Ollama embedding (`qwen3-embedding:0.6b`) + local Qdrant. Solves "what did we talk about last week?" type questions.
-- **Tier 2 — Graphify** (code structure): AST + call graph. For function/class lookup and impact analysis.
-- Both tiers are wired into routing at the skill level (`using-second-brain` skill, REASONING AID workflow).
+When to add Qdrant or Graphify: Section 16.
 
 ---
 
@@ -569,10 +567,10 @@ Current special files (DO NOT take frontmatter):
 
 | File | Purpose | Maintenance Frequency |
 |---|---|---|
-| `_INDEX.md` | Human-optimized content catalog (Obsidian navigation) | Every ingest/code-commit |
+| `_INDEX.md` | Catalog of wiki pages (Obsidian navigation) | When a page is added, renamed or archived |
 | `_LOG.md` | Chronological append-only activity log | Every operation |
 | `_SCHEMA.md` | Canonical format rules | On schema change |
-| `_SEARCH_INDEX.md` | Agent-optimized search index (tag + key term table) | Every ingest/code-commit/lint |
+| `_SEARCH_INDEX.md` | Agent-optimized search index (tag + key term table) | When a page's content changes |
 | `_improvement-queue/` | Self-improvement suggestion queue — a directory, each signal its own `IMP-*.md` file (signal capture + approval + challenge) | A new file each time a signal is captured |
 
 ---
@@ -743,16 +741,17 @@ Format:
 
 ## 16. Scale Playbook (Wiki Growth Roadmap)
 
-As the wiki grows, the search stack changes. Proceed according to the table below:
+The only ladder. Each step is taken when its condition holds, whatever the others say:
 
-| Wiki Size | Search Stack | Action Required |
+| When | Search stack | Do |
 |---|---|---|
-| 0-100 pages | `_SEARCH_INDEX.md` + grep | None; current stack sufficient |
-| 100-300 pages | Same | Audit `_SEARCH_INDEX.md` parity more frequently |
-| 300-1000 pages | `_SEARCH_INDEX.md` + grep + **Graphify** + **Qdrant (chat_history)** | Install `graphify` CLI, deploy local Qdrant + Ollama embeddings; wire `auto-update-memory.py` |
-| 1000+ pages | Qdrant + Graphify primary; `_SEARCH_INDEX.md` secondary | Multi-collection Qdrant (chat_history + wiki_pages + code_chunks); enriched payloads |
+| Any size | `catalog index` → `search` → the matched pages; grep last | Nothing: no dependencies |
+| A category of `_INDEX.md` passes 25 lines | Same | Move it to `index/<category>.md` (Section 7) |
+| Past sessions must be found by meaning, or 300+ pages | + **Qdrant** (`chat_history`, `wiki_pages`) | Install the `qdrant-session-memory` plugin |
+| Code questions (callers, impact), any size | + **Graphify** | Install the `graphify-code-graph` plugin |
+| 1000+ pages | Qdrant + Graphify first, `search` second | Nothing more to install |
 
-Threshold check: invoked during lint workflow (count `*.md` in wiki/ non-recursively).
+The digest's Health line shows the page count.
 
 ## 17. Image Reading Workflow (Karpathy Image Pattern)
 
@@ -764,3 +763,75 @@ LLMs (including Claude) generally cannot read inline images in a single pass. Th
 4. The agent combines the text + image content in the source-summary page.
 
 **Storage rule:** all image assets are kept under `raw_sources/assets/` (see Section 12 "Obsidian Ecosystem Guide"). The Obsidian "Attachment folder path" setting must be mapped to this directory.
+
+---
+
+## 18. Budgets and Lint
+
+A budget is a reason to revise or split a page, never a reason to drop a rule or a decision. Sizes are bytes. The tool reads them from `scripts/lib/sumela-context-budgets.tsv`; a row marked overridable there can be changed in `.sumela/context-budgets.local.tsv`.
+
+| File | Budget | Longest line |
+|---|---|---|
+| `_INDEX.md` | 8,000 | 200 |
+| `index/*.md` | 24,000 | 200 |
+| `_SEARCH_INDEX.md` | 24,000 | — |
+| `active-project-context.md` | 3,000 | 300 |
+| Curated pages | 24,000 | 2,000 |
+| `architecture-decisions.md`, `tech-debt-and-known-issues.md` | 48,000; above it, read with `entry` only | — |
+| A `_LOG.md` entry | 1,500 | 500 |
+| A task record; its rules in force | 12,000; 2,000 (reported from 1,500) | 400 (an entry) |
+| A focus file | 600 | 200 (a focus line) |
+
+**Where it runs:** `sumela-wiki.sh lint --staged` on every commit that touches the wiki (it warns, never blocks); `lint --branch` when a branch is finished; `lint --file <page>` after editing one page; `lint` for the whole wiki; `lint --strict --new-only` as an opt-in CI gate. `SUMELA_DISABLE_BUDGET_WARN=1` silences only the budget checks. Every finding names its fix.
+
+| Codes | What they report |
+|---|---|
+| W01, W02, W03 | a page over its bytes, its lines (where the table pins them), its longest line |
+| W04 | a line for one artifact or session summary in `_INDEX.md` or current state |
+| W05, W06, W07 | current state: per-developer bullets; completed items; not revised for 30 days while merges landed |
+| W08, W09 | a page listed twice in the index; a second, malformed or non-page search row |
+| W10 | one AD or TD ID on two entries |
+| W11, W12 | a page without an index line, or a line without its page; a broken link |
+| W13, W14 | a malformed or too long log entry; no `lint` entry for 30 days |
+| W15, W16 | a page over 256 KiB; a register over its budget |
+| W17, W18 | current state without its headings; a line about one branch or developer added to it |
+| W19 | reserved |
+| W20 | an edit to another developer's task record or focus file |
+| W21, W22 | a focus file, a task record: over budget, malformed, or an entry, strike or confirmation lost |
+| W23, W25 | active tasks not updated for 30 days; tasks still active after their branch merged |
+| W24 | a new rule that loosens a control: ask the user to confirm it |
+
+**Structural headings are English in every project**, because tools parse them; the text under them follows the documentation language. They are current state's `## Focus`, `## Next`, `## Risks & Blockers` and `## Pointers`, `_INDEX.md`'s `## Core Pages`, and the headings of session summaries (Section 8), task records and focus files (Section 19).
+
+Exact rules: the header of `.sumela/skills/using-second-brain/scripts/lib/wiki-lint.sh`.
+
+---
+
+## 19. Task Records and Focus Files
+
+Written only through `sumela-wiki.sh task …` and `team …`, never by hand: the tool allocates IDs, locks, and checks every write. They are not curated pages: no index line, no search row, no orphan check.
+
+| | Task record | Focus file |
+|---|---|---|
+| Path | `_tasks/<YYYY-MM-DD>-<slug>.md` | `_team/<dev-key>/<branch-slug>.md` |
+| One per | task, across all its sessions and branches | developer and branch |
+| Written by | its owner's sessions; `task set --owner <key>` hands it over | that developer, on that branch, only on their request |
+| Frontmatter | `type: task`, `task`, `title`, `owner`, `owner_key`, `status` (`active`, `paused`, `done`, `abandoned`), `created`, `spec`, `plan` | `type: team-member`, `developer_key`, `branch` |
+| Body | the sections below | `## Focus`: one or two lines, then `updated: <UTC>` |
+| Ends with | `task close` (the file stays) | `team focus --clear` |
+
+`<branch-slug>` is the branch name in lowercase, every run of characters other than `a-z0-9` as one `-`, at most 40 characters, then `-` and 8 hex digits of a hash of the exact name.
+
+| Record section | One line each | Ended by |
+|---|---|---|
+| `## Task Ground Rules` | `- R1 · <date> · user\|agent · <constraint> — <reason>` | `task lift` |
+| `## Task Decisions` | `- D1 · <date> · user\|agent · <decision> — <rationale> → <home>` | `task supersede` |
+| `## Open Questions` | `- Q1 · <date> · user\|agent · <question>` | `task resolve` |
+| `## Agent Notes` | `- N1 · <date> · user\|agent · <note>` | `task prune` |
+| `## Continue Point` | `### <branch>`, then `- <UTC> · <next step> · checkpoint: …` | replaced by `task continue` |
+| `## Sessions` | `- <date> · <branch> · <summary path>` | — |
+| `## Close-out` | `- <UTC> · done\|abandoned\|reopened · promoted: … · retired: … · carried: …` | — |
+
+An entry is never deleted: ending it strikes the whole line through and appends the reason (`- ~~R1 · …~~ — lifted <date>: <why>`). IDs are never reused and may skip numbers. A record is never merged by hand and never committed together with code.
+
+The procedure (who may lift a rule, a decision's homes, commits, conflicts, close-out) is in `.sumela/skills/using-second-brain/task-records.md`: read it before the first `task` write of a session. Exact formats: the headers of `wiki-task.sh`, `wiki-task-merge.sh` and `wiki-team.sh` in that skill's `scripts/lib/`.
