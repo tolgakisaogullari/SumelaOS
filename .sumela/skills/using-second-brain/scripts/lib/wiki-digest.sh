@@ -148,7 +148,8 @@
 #   rules of the 0.19 kind [R1-21 review: B4], from the files this branch added (a commit of <base>..HEAD,
 #   first-parent, no merge) or holds untracked: the "## Task Ground Rules" of the newest session summary
 #   that has the section, one whose branch: names this branch before one that names none, never one of
-#   another branch; when no summary has one, a plan's (docs/second-brain/artifacts/plans/, "##" or "###").
+#   another branch, nor of one that names a task record (task: <a valid key>: its rules were copied from
+#   that record [R1-25]); when no summary has one, a plan's (docs/second-brain/artifacts/plans/, "##" or "###").
 #   Next to a summary's, a plan that has the section too is named. Then the branch's newest summary (when it
 #   is not the one named above) and the newest handoff. Several records that fit: how many, task list (it
 #   names them, whoever owns them) and task show --task. No open task on a base checkout: says so, and names
@@ -865,7 +866,7 @@ _wdg_legacy() {
       if [ "$k" = s ]; then ! wiki_regular_file "$WIKI_SUMMARIES_DIR/$l" || printf 's\t%s\n' "$l"
       else ! wiki_regular_file "$pd/$l" || printf 'p\t%s\n' "$l"; fi; done |
     LC_ALL=C awk -F '\t' '++n[$1] <= 20' > "$RT/legacy.names" || internal_error "ordering the session summaries failed"
-  WDG_SD="$WIKI_SUMMARIES_DIR/" WDG_SR="$WIKI_SUMMARIES_REL/" WDG_PD="$pd/" WDG_PR="docs/second-brain/artifacts/plans/" WDG_B="$WT_BRANCH" WDG_RT="$RT" _wdg_awk '
+  WDG_SD="$WIKI_SUMMARIES_DIR/" WDG_SR="$WIKI_SUMMARIES_REL/" WDG_PD="$pd/" WDG_PR="docs/second-brain/artifacts/plans/" WDG_B="$WT_BRANCH" WDG_RT="$RT" _wdg_awk "$_WT_AWK_FMTASK"'
     # rules(): T[1..m], the lines of the page'"'"'s ground-rules section; 0 when it has none
     function rules(   i, on, lv, x) { m = 0; on = 0; split("", T)
       for (i = 1; i <= PN; i++) { if (!PF[i] && PT[i] ~ /^##?#? /) { x = PT[i]; match(x, /^#+/)
@@ -878,10 +879,10 @@ _wdg_legacy() {
     { NM[$1, ++N[$1]] = $2 }
     END {
       for (j = 1; j <= N["s"]; j++) { f = ENVIRON["WDG_SD"] NM["s", j]; n = readall(f); if (n == 0) continue
-        b = ""; if (RAW[1] == "---") for (k = 2; k <= n; k++) { if (RAW[k] == "---") break; if (b == "" && RAW[k] ~ /^branch:/) { b = RAW[k]; sub(/^branch:[ \t]*/, "", b); sub(/[ \t]+$/, "", b); if (b ~ /^".*"$/ || b ~ /^\047.*\047$/) b = substr(b, 2, length(b) - 2) } }
+        b = ""; era = 0; tk = 0; if (RAW[1] == "---") for (k = 2; k <= n; k++) { if (RAW[k] == "---") break; if (RAW[k] ~ /^task:/ && !tk++) era = (fmtask(RAW[k]) != ""); if (b == "" && RAW[k] ~ /^branch:/) { b = RAW[k]; sub(/^branch:[ \t]*/, "", b); sub(/[ \t]+$/, "", b); if (b ~ /^".*"$/ || b ~ /^\047.*\047$/) b = substr(b, 2, length(b) - 2) } }
         if (b != "" && b != ENVIRON["WDG_B"]) continue
         if (b != "" && !newb) { newb = 1; new_ = NM["s", j] } else if (new_ == "") new_ = NM["s", j]
-        if (bestb || (b == "" && best != "")) continue
+        if (era || bestb || (b == "" && best != "")) continue
         page(f); if (!rules()) continue
         best = NM["s", j]; bestb = (b != ""); bm = m; for (i = 1; i <= m; i++) BT[i] = T[i] }
       if (new_ != "") print ENVIRON["WDG_SR"] new_ > (rt "/legacy.sum")

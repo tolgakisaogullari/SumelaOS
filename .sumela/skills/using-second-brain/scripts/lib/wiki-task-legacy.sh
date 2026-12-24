@@ -61,6 +61,10 @@
 # commit's committer time (for the plan, through renames; the file's mtime when it is untracked).
 # Read from b's worktree when it has one, else from b's tree.
 #
+#   A summary whose frontmatter names a task record (task: <a valid key>) is of the record era: its rules
+#   were copied from that record, so it is never a source, neither here nor for --scan; named with
+#   --summary it exits 3. The branch's older summaries, without task:, stay sources [R1-25].
+#
 # WHAT IS IMPORTED
 #   Rules ("## Task Ground Rules" or "### Task Ground Rules" in each source; "- " or "* " items, an
 #   indented line continuing an item, HTML comments and "none" left out):
@@ -316,8 +320,23 @@ _wtl_time_of() {
 }
 
 # _wtl_read <out framed> : reads every file of $RT/l.sel ("<epoch><TAB><date><TAB><kind><TAB><path>",
-# sorted) from WTL_ROOT's disk when it is set, else from WTL_REV's tree (one cat-file), framed
+# sorted) from WTL_ROOT's disk when it is set, else from WTL_REV's tree (one cat-file), framed; a summary
+# of the record era (header: SOURCES) is left out, its path in $RT/l.era
 _wtl_read() {
+  _wtl_read_all "$RT/l.all"
+  WTL_ERA="$RT/l.era" LC_ALL=C awk "$_WT_AWK_FMTASK"'
+    function out(   i) { if (era) print p > ENVIRON["WTL_ERA"]; else for (i = 0; i <= n; i++) print B[i]; n = -1 }
+    BEGIN { n = -1; printf "" > ENVIRON["WTL_ERA"] }
+    /^@\t/ { out(); split(substr($0, 3), f, "\t"); p = f[3]; n = 0; B[0] = $0; era = 0; fm = (f[1] == "summary"); next }
+    { B[++n] = $0
+      if (fm) { s = substr($0, 2); if (n == 1) fm = (s == "---"); else if (s == "---") fm = 0; else if (s ~ /^task:/) { era = (fmtask(s) != ""); fm = 0 } } }
+    END { out() }' "$RT/l.all" > "$1" || internal_error "reading the legacy sources failed"
+}
+_wtl_not_era() {  # <file of "<epoch><TAB><date><TAB><kind><TAB><path>">: without the summaries _wtl_read left out
+  [ -s "$RT/l.era" ] || return 0
+  LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { e[$0] = 1; next } !($3 == "summary" && ($4 in e))' "$RT/l.era" "$1" > "$1.era" && mv -f -- "$1.era" "$1" || internal_error "reading the legacy sources failed"
+}
+_wtl_read_all() {  # <out framed>: every one of them
   local out="$1" t d k p
   : > "$out"; : > "$RT/l.missing"
   if [ -n "$WTL_ROOT" ]; then
@@ -344,7 +363,7 @@ _wtl_read() {
 
 # _wtl_gather: from the options, sets WTL_* (target, record, key, title) and $RT/l.ent (the parse)
 _wtl_gather() {
-  local b="$WTL_BRANCH" n plans p t d k pa
+  local b="$WTL_BRANCH" n plans p t d k pa named="$WTL_SUMS" era=""
   _wtl_paths
   WTL_WT="" WTL_ROOT="" WTL_REV="" WTL_TARGET="" WTL_TEMP=false WTL_MUST="" WTL_PLANFROM=""
   : > "$RT/l.files"; : > "$RT/l.hash"
@@ -386,6 +405,15 @@ _wtl_gather() {
   done < "$RT/l.given"
   # the summaries keep only what they hold; plans are chosen below
   LC_ALL=C awk -F '\t' '$3 == "summary" && !s[$4]++' "$RT/l.files" > "$RT/l.sums"
+  # a summary of the record era is no source
+  cp -- "$RT/l.sums" "$RT/l.sel"; _wtl_read "$RT/l.sm"; _wtl_not_era "$RT/l.sums"
+  while IFS= read -r p; do
+    printf '%s' "$named" | LC_ALL=C grep -qxF -- "$p" &&
+      refuse "task import-legacy: --summary $(_wt_san_str "$p") names a task record (task:), so its rules were copied from that record: read them there (task show --task <key>). Nothing was written."
+    era=" (a summary that names a task record is none)"
+  done < "$RT/l.era"
+  # the printed command names only the summaries read
+  [ -z "$era" ] || WTL_SUMS="$(printf '%s' "$WTL_SUMS" | LC_ALL=C awk 'FILENAME == ARGV[1] { e[$0] = 1; next } !($0 in e)' "$RT/l.era" -)$WIKI_NL"
   # a plan added here and moved since (git mv): read at its path now, named so [I1]
   : > "$RT/l.files2"
   while IFS="$WIKI_TAB" read -r t d k p; do
@@ -445,7 +473,7 @@ _wtl_gather() {
     [ -n "$t" ] || refuse "task import-legacy: the plan $(_wt_san_str "$WTL_PLANUSED") is not on $(_wt_san_str "${b:-this checkout}"). Nothing was written."
     printf '%s\tplan\t%s\n' "$t" "$WTL_PLANUSED" >> "$RT/l.sel"
   fi
-  [ -s "$RT/l.sel" ] || refuse "task import-legacy: no legacy source${b:+ on $(_wt_san_str "$b")} (no plan or summary added there; name them with --plan or --summary). Nothing was written."
+  [ -s "$RT/l.sel" ] || refuse "task import-legacy: no legacy source${b:+ on $(_wt_san_str "$b")} (no plan or summary added there$era; name them with --plan or --summary). Nothing was written."
   LC_ALL=C sort -t "$WIKI_TAB" -k1,1n -k2,2 -k4,4 "$RT/l.sel" > "$RT/l.sel2" && mv -f -- "$RT/l.sel2" "$RT/l.sel" || internal_error "ordering the sources failed"
   _wtl_read "$RT/l.src"
   if [ -s "$RT/l.missing" ]; then
@@ -901,7 +929,7 @@ _wtl_scan() {
     [ -s "$RT/l.files" ] || continue
     LC_ALL=C sort -t "$WIKI_TAB" -k1,1n "$RT/l.files" > "$RT/l.sel"
     if [ -n "$WTL_WT" ]; then WTL_ROOT="$WTL_WT"; else WTL_ROOT=""; WTL_REV="refs/heads/$b"; fi
-    _wtl_read "$RT/sc.src"
+    _wtl_read "$RT/sc.src"; _wtl_not_era "$RT/l.files"
     n="$(LC_ALL=C awk '/^@\t/ { r = 0; next } /^\|(##|###) Task Ground Rules/ { r = 1; next } /^\|(#|##|###) / { r = 0; next } r && /^\|[-*] / && tolower($0) !~ /^\|[-*] none\.?[ \t]*$/ { n++ } END { print n + 0 }' "$RT/sc.src")"
     [ "$n" -gt 0 ] || continue
     # a record continues it already?
@@ -924,6 +952,7 @@ _wtl_scan() {
       _wt_git_in "$wt" ls-files -o --exclude-standard -- "$WTL_SUMG/" 2>/dev/null | while IFS= read -r f; do
         case "$f" in *.md) ;; *) continue ;; esac
         wiki_regular_file "$wt/$f" || continue
+        LC_ALL=C awk "$_WT_AWK_FMTASK"'{ sub(/\r$/, "") } NR == 1 { if ($0 != "---") exit; next } $0 == "---" { exit } /^task:/ { e = (fmtask($0) != ""); exit } END { exit !e }' < "$wt/$f" && continue
         m="$(_wtl_mtime "$wt/$f")" || continue
         [ "$m" -ge "$cut" ] || continue
         n="$(LC_ALL=C awk '{ sub(/\r$/, "") } /^(##|###) Task Ground Rules/ { r = 1; next } /^(#|##|###) / { r = 0; next } r && /^[-*] / && tolower($0) !~ /^[-*] none\.?[ \t]*$/ { n++ } END { print n + 0 }' < "$wt/$f")"
@@ -948,18 +977,18 @@ _wtl_scan() {
         if (k != "") print k "\t" $0 }' "$RT/sc.base" > "$RT/sc.bf"
     if [ -s "$RT/sc.bf" ]; then
       LC_ALL=C awk -F '\t' -v r="$FIRST_BASE" '{ print r ":" $2 }' "$RT/sc.bf" > "$RT/sc.bq"
-      wiki_git cat-file --batch < "$RT/sc.bq" | LC_ALL=C tr '\000' '\001' | WIKI_ME="$me" WIKI_MINE="$mine" WIKI_PRE="$WIKI_PREFIX" WIKI_DOT="$_WT_DOT" LC_ALL=C awk -F '\t' '
+      wiki_git cat-file --batch < "$RT/sc.bq" | LC_ALL=C tr '\000' '\001' | WIKI_ME="$me" WIKI_MINE="$mine" WIKI_PRE="$WIKI_PREFIX" WIKI_DOT="$_WT_DOT" LC_ALL=C awk -F '\t' "$_WT_AWK_FMTASK"'
         FILENAME == ARGV[1] { named[$0] = 1; next }
         FILENAME == ARGV[2] { K[++nf] = $1; P[nf] = substr($2, length(ENVIRON["WIKI_PRE"]) + 1); next }
         function out(   ok, line) { if (k < 1) return; ok = (rules > 0)
           if (K[k] == "plan") { if (named[P[k]] || ENVIRON["WIKI_MINE"] == "true") ok = 0; line = "plan " P[k] " " ENVIRON["WIKI_DOT"] " " rules " rule line(s) " ENVIRON["WIKI_DOT"] " task import-legacy --plan " P[k] }
-          else { if (dev != ENVIRON["WIKI_ME"]) ok = 0; if (pa != "" && named[pa]) ok = 0
+          else { if (era) ok = 0; if (dev != ENVIRON["WIKI_ME"]) ok = 0; if (pa != "" && named[pa]) ok = 0
             line = "summary " P[k] " " ENVIRON["WIKI_DOT"] " " rules " rule line(s) " ENVIRON["WIKI_DOT"] " task import-legacy --summary " P[k] }
           if (ok) print line }
-        /^[0-9a-f]+ blob [0-9]+$/ { out(); k++; rules = 0; r = 0; fm = 0; ln = 0; dev = ""; pa = ""; next }
+        /^[0-9a-f]+ blob [0-9]+$/ { out(); k++; rules = 0; r = 0; fm = 0; ln = 0; dev = ""; pa = ""; era = 0; tk = 0; next }
         { s = $0; sub(/\r$/, "", s); ln++ }
         ln == 1 && s == "---" { fm = 1; next }
-        fm { if (s == "---") { fm = 0; next }; if (s ~ /^developer:/) { dev = s; sub(/^developer:[ \t]*/, "", dev) }
+        fm { if (s == "---") { fm = 0; next }; if (s ~ /^task:/ && !tk++) era = (fmtask(s) != ""); if (s ~ /^developer:/) { dev = s; sub(/^developer:[ \t]*/, "", dev) }
              if (s ~ /^plan_artifact:/) { v = s; sub(/^plan_artifact:[ \t]*/, "", v); sub(/^(\.\.\/)+/, "", v); if (v ~ /^artifacts\//) v = "docs/second-brain/" v; pa = v }; next }
         s ~ /^(##|###) Task Ground Rules/ { r = 1; next }
         s ~ /^(#|##|###) / { r = 0; next }

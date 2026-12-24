@@ -836,6 +836,12 @@ function Get-WdgRules($Pg) {
     if (-not $on) { return $null }
     return ,$t
 }
+function Get-WdgUnquoted([string]$Value) {
+    # a frontmatter value without its outer blanks and one pair of quotes
+    $v = $Value.Trim(' ', [char]9)
+    foreach ($q in @('"', "'")) { if (($v.Length -ge 2) -and $v.StartsWith($q, $script:WikiOrd) -and $v.EndsWith($q, $script:WikiOrd)) { return $v.Substring(1, $v.Length - 2) } }
+    return $v
+}
 function Get-WdgLegacy {
     # _wdg_legacy: Kind, Path and Lines of this branch's legacy ground rules (Kind '' when there are none), Plan
     # (another plan with such a section) and Summary (the branch's newest)
@@ -866,11 +872,11 @@ function Get-WdgLegacy {
     $best = ''; $bestb = $false; $lines = $null; $new = ''; $newb = $false
     foreach ($n in (& $order $names['s'] $script:WikiSummariesDir)) {
         $raw = Read-WtLines ([IO.Path]::Combine($script:WikiSummariesDir, $n)); if ($raw.Length -eq 0) { continue }
-        $b = ''
-        if ($raw[0] -ceq '---') { for ($k = 1; $k -lt $raw.Length; $k++) { if ($raw[$k] -ceq '---') { break }; if ((-not $b) -and $raw[$k].StartsWith('branch:', $script:WikiOrd)) { $b = $raw[$k].Substring(7).Trim(' ', [char]9); if (($b.Length -ge 2) -and (($b.StartsWith('"', $script:WikiOrd) -and $b.EndsWith('"', $script:WikiOrd)) -or ($b.StartsWith("'", $script:WikiOrd) -and $b.EndsWith("'", $script:WikiOrd)))) { $b = $b.Substring(1, $b.Length - 2) } } } }
+        $b = ''; $era = $false; $tk = $false
+        if ($raw[0] -ceq '---') { for ($k = 1; $k -lt $raw.Length; $k++) { if ($raw[$k] -ceq '---') { break }; if ((-not $tk) -and $raw[$k].StartsWith('task:', $script:WikiOrd)) { $tk = $true; $era = Test-WtKey (Get-WdgUnquoted $raw[$k].Substring(5)) }; if ((-not $b) -and $raw[$k].StartsWith('branch:', $script:WikiOrd)) { $b = $raw[$k].Substring(7).Trim(' ', [char]9); if (($b.Length -ge 2) -and (($b.StartsWith('"', $script:WikiOrd) -and $b.EndsWith('"', $script:WikiOrd)) -or ($b.StartsWith("'", $script:WikiOrd) -and $b.EndsWith("'", $script:WikiOrd)))) { $b = $b.Substring(1, $b.Length - 2) } } } }
         if ($b -and ($b -cne $script:WtBranch)) { continue }
         if ($b -and -not $newb) { $newb = $true; $new = $n } elseif (-not $new) { $new = $n }
-        if ($bestb -or ((-not $b) -and $best)) { continue }
+        if ($era -or $bestb -or ((-not $b) -and $best)) { continue }
         $t = Get-WdgRules (Read-WdgPage $raw)
         if ($null -eq $t) { continue }
         $best = $n; $bestb = [bool]$b; $lines = $t

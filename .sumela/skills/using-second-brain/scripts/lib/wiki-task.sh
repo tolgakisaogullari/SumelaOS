@@ -940,6 +940,14 @@ _wt_abs() {  # <key>: this checkout's record path as git spells the work tree
 # Key and ID checks run no process (they run once per record file); the character sets are
 # spelled out, because a range such as [a-z] can match other letters under some locales.
 _WT_D='[0123456789]'
+# fmtask(<line>): awk: the task key a frontmatter line "task: <key>" gives (quotes aside), "" when the
+# line is none or the key is no key (_wt_key_ok's rule). A session summary with one is of the record era:
+# its rules were copied from that record [R1-25]
+_WT_AWK_FMTASK='
+function fmtask(s) { if (s !~ /^task:/) return ""
+  sub(/^task:[ \t]*/, "", s); sub(/[ \t\r]+$/, "", s); if (s ~ /^".*"$/ || s ~ /^\047.*\047$/) s = substr(s, 2, length(s) - 2)
+  return (length(s) <= 60 && s ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[a-z0-9][a-z0-9-]*$/) ? s : "" }
+'
 _wt_key_ok() {  # <key>: <YYYY-MM-DD>-<slug>, the slug of a-z, 0-9 and -, at most 60 characters
   case "$1" in
     $_WT_D$_WT_D$_WT_D$_WT_D-$_WT_D$_WT_D-$_WT_D$_WT_D-[abcdefghijklmnopqrstuvwxyz0123456789]*) ;;
