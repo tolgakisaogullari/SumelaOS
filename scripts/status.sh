@@ -8,9 +8,29 @@
 # developer runs one diagnosis and then one fixer, no manual editing.
 #
 # Usage:   bash scripts/status.sh
-# Exit:    0 = all healthy, 1 = one or more items need attention
+#          bash scripts/status.sh --decline agents-tier3
+# Exit:    0 = all healthy, 1 = one or more items need attention, 2 = usage
+#
+# --decline is no report and the one call that writes: the user does not want the AGENTS.md lines
+# suggested under "Second brain". It adds that name to status-declined in this developer's state
+# directory (scripts/lib/sumela-state.sh) and prints the file; no report suggests them again.
+#
+# "Second brain" is information only: no row of it is an attention, and a wiki that is missing, old
+# or broken never fails the report. It never runs lint; it shows the last whole-wiki run that
+# lib/wiki-lint.sh recorded (its header: THE LAST RUN), the W25 count included. Its one longer read
+# is the wiki tool's own list of tasks in flight (task list --legacy-pending: refs of the last 30
+# days, at most 40).
 # -----------------------------------------------------------------------------
 set -uo pipefail
+
+DECLINE=""
+case "$#:${1:-}" in
+  0:) ;;
+  2:--decline)
+    [ "$2" = agents-tier3 ] || { echo "status: --decline takes agents-tier3" >&2; exit 2; }
+    DECLINE="$2" ;;
+  *) echo "usage: bash scripts/status.sh [--decline agents-tier3]" >&2; exit 2 ;;
+esac
 
 # --- Anchor to the nearest .sumela/ (works from any subdir; monorepo-safe) ---
 ROOT="$(pwd)"
@@ -20,6 +40,24 @@ cd "$ROOT"
 
 SCRIPTS_DIR="$ROOT/scripts"
 WIKI_PATH="${WIKI_PATH:-docs/second-brain/wiki}"
+
+state_dir() {  # this developer's state directory, or nothing
+  [ -f "$SCRIPTS_DIR/lib/sumela-state.sh" ] || return 1
+  # shellcheck source=lib/sumela-state.sh
+  ( . "$SCRIPTS_DIR/lib/sumela-state.sh" && sumela_state_dir --root "$ROOT" ) 2>/dev/null
+}
+declined() {  # <name>: did the user decline this suggestion?
+  local d; d="$(state_dir)" && [ -f "$d/status-declined" ] && tr -d '\r' < "$d/status-declined" | grep -qxF -- "$1"
+}
+if [ -n "$DECLINE" ]; then
+  if ! declined "$DECLINE"; then
+    [ -f "$SCRIPTS_DIR/lib/sumela-state.sh" ] || { echo "status: scripts/lib/sumela-state.sh is missing; nothing was recorded" >&2; exit 1; }
+    printf '%s\n' "$DECLINE" | ( . "$SCRIPTS_DIR/lib/sumela-state.sh" && sumela_state_write --root "$ROOT" --append status-declined ) && declined "$DECLINE" ||
+      { echo "status: the decline was not recorded" >&2; exit 1; }
+  fi
+  echo "status: $DECLINE is declined; no report suggests it again. To undo: delete that line from $(state_dir)/status-declined"
+  exit 0
+fi
 
 # --- Colors (plain if no tput / non-terminal) ---
 if command -v tput >/dev/null 2>&1 && [ -t 1 ]; then
@@ -89,6 +127,10 @@ if [ -f "$SCRIPTS_DIR/sumela-migrate.sh" ]; then
       info "$((mig_repo + mig_dev)) migration step(s) pending ($mig_repo repo, $mig_dev developer) — see: bash scripts/sumela-migrate.sh plan"
     else
       ok "no pending migration steps"
+    fi
+    mig_n="$(printf '%s\n' "$mig_out" | LC_ALL=C sed -n 's/^declined_repo=\([0-9][0-9]*\) declined_developer=\([0-9][0-9]*\)$/\1 \2/p' | head -1)"
+    if [ -n "$mig_n" ]; then
+      info "$((${mig_n% *} + ${mig_n#* })) migration step(s) declined (${mig_n% *} repo, ${mig_n#* } developer); they can still be run — see: bash scripts/sumela-migrate.sh plan"
     fi
   else
     head -3 "$mig_err" | sed 's/^ */  /'
@@ -195,6 +237,71 @@ else
   info "no _improvement-queue/ under $WIKI_PATH — second-brain not initialized here"
 fi
 
+# --- Second brain (information only; the header says what it reads) ----------
+section "Second brain"
+WTOOL=".sumela/skills/using-second-brain/scripts/sumela-wiki.sh"
+WRUN="bash $WTOOL"
+sb_git() { git -C "$ROOT" -c core.fsmonitor=false "$@" 2>/dev/null; }
+second_brain() {
+  local gd f l n day z v codes rest agents i old new shown
+  if [ ! -d "$ROOT/$WIKI_PATH" ]; then info "no wiki at $WIKI_PATH — skipped"; return 0; fi
+  if [ ! -f "$ROOT/$WTOOL" ]; then info "the wiki tool ($WTOOL) is not in this install — skipped"; return 0; fi
+  if ! sb_git rev-parse --is-inside-work-tree | grep -qx true; then
+    info "not a git work tree — lint, bases, developer key and tasks skipped"
+  else
+    # The last lint of the whole wiki in this worktree: a line that is not exactly lint's counts as none.
+    l=""; gd="$(sb_git rev-parse --absolute-git-dir)"; f="$gd/sumela-wiki/lint-last.tsv"
+    if [ -n "$gd" ] && [ ! -L "$gd/sumela-wiki" ] && [ -f "$f" ] && [ ! -L "$f" ]; then
+      l="$(head -c 1000 "$f" 2>/dev/null | LC_ALL=C awk -F '\t' '{ sub(/\r$/, "") }
+        NR == 1 && NF == 6 && $1 == "sumela-lint" && $2 == "1" && $3 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/ &&
+        $4 ~ /^[0-9]+$/ && length($4) < 10 && $5 ~ /^(-|W[0-9][0-9]=[0-9]+( W[0-9][0-9]=[0-9]+)*)$/ && $6 ~ /^lint: [ -~]+$/ && length($6) <= 120 {
+          z = 0; if (match($5, /W25=[0-9]+/)) z = substr($5, RSTART + 4, RLENGTH - 4)
+          print ($4 + 0) "|" substr($3, 1, 10) "|" (z + 0) "|" $6 }')"
+    fi
+    if [ -z "$l" ]; then
+      info "lint not run in this checkout yet — run: $WRUN lint --summary"
+    else
+      n="${l%%|*}"; l="${l#*|}"; day="${l%%|*}"; l="${l#*|}"; z="${l%%|*}"; l="${l#*|}"
+      if [ "$n" = 0 ]; then ok "$l (last run $day)"; else info "$l (last run $day) — list them: $WRUN lint"; fi
+      [ "$z" = 0 ] || info "tasks still marked active after their branches landed or went (W25) in that run — list them: $WRUN lint"
+    fi
+    [ -n "$(sb_git config --local --get-all sumela.baseRefs)" ] ||
+      info "sumela.baseRefs unset — I can detect it: $WRUN bases --detect"
+    v="$(sb_git config --local --get sumela.devKey)"
+    if [ -z "$v" ]; then info "sumela.devKey unset, so no task counts as yours — I can propose one: $WRUN team key --detect"
+    elif [ "${v#-}" != "$v" ] || [ "${#v}" -gt 40 ] || [ -n "$(printf '%s' "$v" | LC_ALL=C tr -d 'a-z0-9-')" ]; then info "sumela.devKey is not a valid key — propose one: $WRUN team key --detect"; fi
+    n="$(bash "$ROOT/$WTOOL" -C "$ROOT" task list --legacy-pending --mine 2>/dev/null </dev/null | LC_ALL=C grep -c '^branch ')"
+    [ "${n:-0}" = 0 ] || info "$n branch(es) in flight with ground rules of the old format and no task record — see: $WRUN task list --legacy-pending --mine"
+    # A wiki that git ignores is never checked out, so its line ends are nobody's concern.
+    if ! sb_git check-ignore -q -- "$WIKI_PATH/_LOG.md" && [ "$(sb_git check-attr eol -- "$WIKI_PATH/_LOG.md" | sed 's/.*: //')" != lf ]; then
+      info "no LF rule for the wiki in .gitattributes — add \"$WIKI_PATH/** text eol=lf\" (migration step 0.20.1-02)"
+    fi
+    [ "$(sb_git config --type=bool --get sumela.checkoutDigest)" != false ] ||
+      info "sumela.checkoutDigest is off: no task rules are printed after a branch switch — on again: git config --unset sumela.checkoutDigest"
+  fi
+  # The AGENTS.md lines of 0.19 that send a reader to whole index files. AGENTS.md is the project's
+  # own, so no updater edits it. tests/test_status_rows.sh holds the new lines to AGENTS.md.template.
+  agents="$ROOT/AGENTS.md"; shown=false
+  [ -f "$agents" ] && ! declined agents-tier3 || return 0
+  for i in 1 2 3; do
+    case "$i" in
+      1) old='| `wiki/_INDEX.md` | Human-readable catalog |'
+         new='| `wiki/_INDEX.md` | Human-readable catalog, read with `sumela-wiki.sh catalog index` (never whole) |' ;;
+      2) old='| `wiki/_SEARCH_INDEX.md` | Agent-optimized keyword search table |'
+         new='| `wiki/_SEARCH_INDEX.md` | Agent-optimized keyword table, searched with `sumela-wiki.sh search "<terms>"` (never read whole) |' ;;
+      3) old='| 3 | Obsidian wiki (`_SEARCH_INDEX.md` + pages) | Curated knowledge — ADRs, sprint plans, entity definitions | Architectural rationale, sprint state, domain entities |'
+         new='| 3 | Curated wiki (`sumela-wiki.sh catalog index` → `sumela-wiki.sh search "<terms>"`, then the matched pages) | Curated knowledge — ADRs, sprint plans, entity definitions | Architectural rationale, sprint state, domain entities |' ;;
+    esac
+    tr -d '\r' < "$agents" | grep -qxF -- "$old" || continue
+    if [ "$shown" = false ]; then
+      shown=true
+      info "AGENTS.md names whole index files where the wiki tool now answers. If the user agrees, replace each old line with its new one; if not: bash scripts/status.sh --decline agents-tier3"
+    fi
+    printf '            old: %s\n            new: %s\n' "$old" "$new"
+  done
+}
+second_brain
+
 # --- 6. Git hooks -----------------------------------------------------------
 # Recognize ALL three wiring forms setup produces (see scripts/setup.sh), not just
 # the root one — otherwise a monorepo subdir/dispatcher install is mis-flagged as
@@ -241,14 +348,36 @@ else
 fi
 
 # --- 8. Memory plugins ------------------------------------------------------
+# Bootstrap vendors every plugin directory and the shipped registry lists them all, so neither says
+# that a plugin works here. What does is its artifact on this machine, in the main checkout, whose
+# caches every worktree uses: for qdrant-session-memory .sumela/_migration/.migrated (written once a
+# script reached Qdrant), for graphify-code-graph graphify-out/graph.json.
 section "Memory plugins"
+plugin_set_up() {  # <plugin>: 0 set up on this machine, 1 not, 2 no signal known
+  local d
+  for d in "$ROOT" "$MAIN_INSTALL"; do
+    case "$1" in
+      qdrant-session-memory) [ ! -s "$d/.sumela/_migration/.migrated" ] || return 0 ;;
+      graphify-code-graph)   [ ! -s "$d/graphify-out/graph.json" ] || return 0 ;;
+      *) return 2 ;;
+    esac
+  done
+  return 1
+}
 if [ -d "$ROOT/.sumela/memory-plugins" ]; then
-  found=""
+  MAIN_INSTALL="$ROOT"
+  _c="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
+  case "$_c" in */.git) MAIN_INSTALL="${_c%/.git}/$(git -C "$ROOT" rev-parse --show-prefix 2>/dev/null)"; MAIN_INSTALL="${MAIN_INSTALL%/}" ;; esac
+  up="" down="" other=""
   for p in "$ROOT"/.sumela/memory-plugins/*/; do
     [ -d "$p" ] || continue
-    found="$found $(basename "$p")"
+    p="$(basename "$p")"; plugin_set_up "$p"
+    case $? in 0) up="$up $p" ;; 1) down="$down $p" ;; *) other="$other $p" ;; esac
   done
-  [ -n "$found" ] && info "installed:$found" || info "no memory plugins installed (optional)"
+  [ -z "$up" ]    || info "set up on this machine:$up"
+  [ -z "$down" ]  || info "files only, not set up on this machine (optional):$down — to set one up: bash scripts/setup-memory.sh --plugins <name>"
+  [ -z "$other" ] || info "present:$other"
+  [ -n "$up$down$other" ] || info "no memory plugins present (optional)"
 else
   info "no memory-plugins directory (optional)"
 fi

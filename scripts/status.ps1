@@ -4,11 +4,17 @@
     Answers "is my SumelaOS install healthy, and what needs attention?" without
     modifying anything. Every finding routes to the automated fixer that resolves
     it (update, setup, or /evolve): one diagnosis, then one fixer, no hand-editing.
+.PARAMETER Decline
+    agents-tier3: no report but the one call that writes: the user does not want the AGENTS.md
+    lines suggested under "Second brain". Adds that name to status-declined in this developer's
+    state directory (scripts/lib/sumela-state.ps1); no report suggests them again.
 .NOTES
-    Exit 0 = all healthy, 1 = one or more items need attention.
+    Exit 0 = all healthy, 1 = one or more items need attention, 2 = usage.
+    "Second brain" is information only and never runs lint: scripts/status.sh's header says more.
     Keep this file ASCII-only: Windows PowerShell 5.1 reads a script without a BOM as ANSI.
     Non-ASCII output characters are built from char codes.
 #>
+param([string]$Decline = '')
 
 # Windows PowerShell 5.1 does not always start in the directory it is started in. It reads that
 # path as a wildcard pattern: with [ or ] in it, 5.1 starts in its own program directory, in
@@ -78,6 +84,36 @@ $psExe = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
 $psRun = if ([string]::Equals([string]$PSVersionTable.PSEdition, 'Core', [StringComparison]::Ordinal)) { 'pwsh -NoProfile -File' } else { 'powershell -NoProfile -File' }
 $dash = [string][char]0x2014
 
+if ($args.Count -gt 0) { [Console]::Error.WriteLine('usage: scripts/status.ps1 [-Decline agents-tier3]'); exit 2 }
+if ($PSBoundParameters.ContainsKey('Decline') -and -not [string]::Equals($Decline, 'agents-tier3', [StringComparison]::Ordinal)) {
+    [Console]::Error.WriteLine('status: -Decline takes agents-tier3'); exit 2
+}
+$stateLib = Join-Path $scriptsDir 'lib/sumela-state.ps1'
+if (Test-Path -LiteralPath $stateLib) { . $stateLib }
+function Get-DeclineFile {
+    # <state dir>/status-declined, or $null: no library, no git, no state directory
+    if (-not (Test-Path -LiteralPath $stateLib)) { return $null }
+    $d = $null
+    try { $d = Get-SumelaStateDir -Root $root -WarningAction SilentlyContinue } catch { $d = $null }
+    if ($d) { return [IO.Path]::Combine($d, 'status-declined') }
+    return $null
+}
+function Test-Declined([string]$Name) {
+    $f = Get-DeclineFile
+    if ((-not $f) -or -not [IO.File]::Exists($f)) { return $false }
+    try { foreach ($l in [IO.File]::ReadAllLines($f)) { if ([string]::Equals($l, $Name, [StringComparison]::Ordinal)) { return $true } } } catch { }
+    return $false
+}
+if ($Decline) {
+    if (-not (Test-Declined $Decline)) {
+        if (-not (Test-Path -LiteralPath $stateLib)) { [Console]::Error.WriteLine('status: scripts/lib/sumela-state.ps1 is missing; nothing was recorded'); exit 1 }
+        try { Write-SumelaStateFile -Name 'status-declined' -Content ($Decline + [char]10) -Append -Root $root } catch { [Console]::Error.WriteLine($_.Exception.Message) }
+        if (-not (Test-Declined $Decline)) { [Console]::Error.WriteLine('status: the decline was not recorded'); exit 1 }
+    }
+    Write-Host "status: $Decline is declined; no report suggests it again. To undo: delete that line from $(Get-DeclineFile)"
+    exit 0
+}
+
 $script:attention = 0
 function Ok($m)        { Write-Host "  ok        $m" -ForegroundColor Green }
 function Info($m)      { Write-Host "  info      $m" -ForegroundColor Cyan }
@@ -135,10 +171,13 @@ if (Test-Path -LiteralPath $migPs) {
     $migAll = @(& $psExe -NoProfile -File $migPs status 2>&1)
     $migRc = $LASTEXITCODE
     $migN = $null
+    $migD = $null
     foreach ($l in $migAll) {
         if ($l -is [System.Management.Automation.ErrorRecord]) { continue }
         $m = [regex]::Match([string]$l, '^pending_repo=([0-9]+) pending_developer=([0-9]+)$')
-        if ($m.Success) { $migN = $m; break }
+        if ($m.Success -and -not $migN) { $migN = $m }
+        $m = [regex]::Match([string]$l, '^declined_repo=([0-9]+) declined_developer=([0-9]+)$')
+        if ($m.Success -and -not $migD) { $migD = $m }
     }
     if (($migRc -eq 0) -and $migN) {
         $migRepo = [int]$migN.Groups[1].Value
@@ -147,6 +186,11 @@ if (Test-Path -LiteralPath $migPs) {
             Info "$($migRepo + $migDev) migration step(s) pending ($migRepo repo, $migDev developer) $dash see: $psRun scripts/sumela-migrate.ps1 plan"
         } else {
             Ok "no pending migration steps"
+        }
+        if ($migD) {
+            $migRepo = [int]$migD.Groups[1].Value
+            $migDev = [int]$migD.Groups[2].Value
+            Info "$($migRepo + $migDev) migration step(s) declined ($migRepo repo, $migDev developer); they can still be run $dash see: $psRun scripts/sumela-migrate.ps1 plan"
         }
     } else {
         $migAll | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | Select-Object -First 3 |
@@ -259,6 +303,84 @@ if (Test-Path -LiteralPath $qdir) {
     Info "no _improvement-queue/ under $wikiPath $dash second-brain not initialized here"
 }
 
+# --- Second brain (information only) ----------------------------------------
+Section "Second brain"
+function Invoke-SbGit {
+    # git in the install, quiet: the first line of its output, or ''
+    $o = @(& git -C $root -c core.fsmonitor=false @args 2>$null)
+    if ($o.Count -gt 0) { return ([string]$o[0]).TrimEnd([char]13) }
+    return ''
+}
+function Test-PlainPath([string]$Path) {
+    # exists and is no link
+    try { return (([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint) -eq 0) } catch { return $false }
+}
+function Get-LastLint {
+    # @(findings, day, W25 count, summary) of the last lint of the whole wiki in this worktree
+    # (lib/wiki-lint.sh: THE LAST RUN), or $null: a line that is not exactly lint's counts as none
+    $gd = Invoke-SbGit rev-parse --absolute-git-dir
+    if (-not $gd) { return $null }
+    $f = "$gd/sumela-wiki/lint-last.tsv"
+    if (-not ((Test-PlainPath "$gd/sumela-wiki") -and [IO.File]::Exists($f) -and (Test-PlainPath $f))) { return $null }
+    try { $t = [IO.File]::ReadAllLines($f) } catch { return $null }
+    if ($t.Count -lt 1) { return $null }
+    $m = [regex]::Match($t[0], '^sumela-lint\t1\t([0-9]{4}-[0-9]{2}-[0-9]{2})T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\t([0-9]{1,9})\t(-|W[0-9]{2}=[0-9]+(?: W[0-9]{2}=[0-9]+)*)\t(lint: [ -~]{1,114})\z')
+    if (-not $m.Success) { return $null }
+    $z = [regex]::Match($m.Groups[3].Value, 'W25=0*([0-9]+)')
+    return @([int]$m.Groups[2].Value, $m.Groups[1].Value, $(if ($z.Success) { $z.Groups[1].Value } else { '0' }), $m.Groups[4].Value)
+}
+function Show-SecondBrain {
+    $tool = '.sumela/skills/using-second-brain/scripts/sumela-wiki.ps1'
+    $run = "$psRun $tool"
+    if (-not [IO.Directory]::Exists("$root/$wikiPath")) { Info "no wiki at $wikiPath $dash skipped"; return }
+    if (-not [IO.File]::Exists("$root/$tool")) { Info "the wiki tool ($tool) is not in this install $dash skipped"; return }
+    if (-not (Get-Command git -ErrorAction SilentlyContinue) -or ((Invoke-SbGit rev-parse --is-inside-work-tree) -cne 'true')) {
+        Info "not a git work tree $dash lint, bases, developer key and tasks skipped"
+    } else {
+        $l = Get-LastLint
+        if ($null -eq $l) { Info "lint not run in this checkout yet $dash run: $run lint --summary" }
+        else {
+            if ($l[0] -eq 0) { Ok "$($l[3]) (last run $($l[1]))" } else { Info "$($l[3]) (last run $($l[1])) $dash list them: $run lint" }
+            if ($l[2] -cne '0') { Info "tasks still marked active after their branches landed or went (W25) in that run $dash list them: $run lint" }
+        }
+        if (-not (Invoke-SbGit config --local --get-all sumela.baseRefs)) { Info "sumela.baseRefs unset $dash I can detect it: $run bases --detect" }
+        $v = Invoke-SbGit config --local --get sumela.devKey
+        if (-not $v) { Info "sumela.devKey unset, so no task counts as yours $dash I can propose one: $run team key --detect" }
+        elseif ($v -cnotmatch '^[a-z0-9][a-z0-9-]{0,39}\z') { Info "sumela.devKey is not a valid key $dash propose one: $run team key --detect" }
+        $n = @(& $psExe -NoProfile -File "$root/$tool" -C $root task list --legacy-pending --mine 2>$null | Where-Object { ([string]$_).StartsWith('branch ', [StringComparison]::Ordinal) }).Count
+        if ($n -gt 0) { Info "$n branch(es) in flight with ground rules of the old format and no task record $dash see: $run task list --legacy-pending --mine" }
+        # A wiki that git ignores is never checked out, so its line ends are nobody's concern.
+        & git -C $root check-ignore -q -- "$wikiPath/_LOG.md" 2>$null
+        if (($LASTEXITCODE -ne 0) -and -not (Invoke-SbGit check-attr eol -- "$wikiPath/_LOG.md").EndsWith(': lf', [StringComparison]::Ordinal)) {
+            Info "no LF rule for the wiki in .gitattributes $dash add `"$wikiPath/** text eol=lf`" (migration step 0.20.1-02)"
+        }
+        if ((Invoke-SbGit config --type=bool --get sumela.checkoutDigest) -ceq 'false') { Info "sumela.checkoutDigest is off: no task rules are printed after a branch switch $dash on again: git config --unset sumela.checkoutDigest" }
+    }
+    # The AGENTS.md lines of 0.19 that send a reader to whole index files (scripts/status.sh says more).
+    $agentsFile = "$root/AGENTS.md"
+    if (-not [IO.File]::Exists($agentsFile) -or (Test-Declined 'agents-tier3')) { return }
+    $arrow = [string][char]0x2192
+    $tail = " | Curated knowledge $dash ADRs, sprint plans, entity definitions | Architectural rationale, sprint state, domain entities |"
+    $pairs = @(
+        @('| `wiki/_INDEX.md` | Human-readable catalog |', '| `wiki/_INDEX.md` | Human-readable catalog, read with `sumela-wiki.sh catalog index` (never whole) |'),
+        @('| `wiki/_SEARCH_INDEX.md` | Agent-optimized keyword search table |', '| `wiki/_SEARCH_INDEX.md` | Agent-optimized keyword table, searched with `sumela-wiki.sh search "<terms>"` (never read whole) |'),
+        @(('| 3 | Obsidian wiki (`_SEARCH_INDEX.md` + pages)' + $tail), ('| 3 | Curated wiki (`sumela-wiki.sh catalog index` ' + $arrow + ' `sumela-wiki.sh search "<terms>"`, then the matched pages)' + $tail)))
+    try { $have = [IO.File]::ReadAllLines($agentsFile) } catch { return }
+    $shown = $false
+    foreach ($p in $pairs) {
+        $hit = $false
+        foreach ($h in $have) { if ([string]::Equals($h, $p[0], [StringComparison]::Ordinal)) { $hit = $true; break } }
+        if (-not $hit) { continue }
+        if (-not $shown) {
+            $shown = $true
+            Info "AGENTS.md names whole index files where the wiki tool now answers. If the user agrees, replace each old line with its new one; if not: $psRun scripts/status.ps1 -Decline agents-tier3"
+        }
+        Write-Host ('            old: ' + $p[0])
+        Write-Host ('            new: ' + $p[1])
+    }
+}
+Show-SecondBrain
+
 # --- 6. Git hooks -----------------------------------------------------------
 Section "Git hooks"
 $isGit = $false
@@ -305,12 +427,28 @@ if (Get-Command gitleaks -ErrorAction SilentlyContinue) {
 }
 
 # --- 8. Memory plugins ------------------------------------------------------
+# A plugin counts as set up by its artifact on this machine, in this checkout or the main one, never
+# by its vendored directory: scripts/status.sh says which artifact and why.
 Section "Memory plugins"
 $plugDir = Join-Path $root ".sumela/memory-plugins"
 if (Test-Path -LiteralPath $plugDir) {
-    $names = @(Get-ChildItem -LiteralPath $plugDir -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
-    if ($names.Count -gt 0) { Info ("installed: " + ($names -join " ")) }
-    else { Info "no memory plugins installed (optional)" }
+    $homes = @($root)
+    if ($isGit) {
+        $c = Invoke-SbGit rev-parse --path-format=absolute --git-common-dir
+        if ($c.EndsWith('/.git', [StringComparison]::Ordinal)) { $homes += ($c.Substring(0, $c.Length - 4) + (Invoke-SbGit rev-parse --show-prefix)).TrimEnd('/') }
+    }
+    $signals = @{ 'qdrant-session-memory' = '.sumela/_migration/.migrated'; 'graphify-code-graph' = 'graphify-out/graph.json' }
+    $up = @(); $down = @(); $other = @()
+    foreach ($n in @([IO.Directory]::GetDirectories($plugDir) | ForEach-Object { [IO.Path]::GetFileName($_) } | Sort-Object)) {
+        if (-not $signals.ContainsKey($n)) { $other += $n; continue }
+        $is = $false
+        foreach ($h in $homes) { $fi = New-Object IO.FileInfo ($h + '/' + $signals[$n]); if ($fi.Exists -and ($fi.Length -gt 0)) { $is = $true } }
+        if ($is) { $up += $n } else { $down += $n }
+    }
+    if ($up.Count -gt 0) { Info ("set up on this machine: " + ($up -join " ")) }
+    if ($down.Count -gt 0) { Info ("files only, not set up on this machine (optional): " + ($down -join " ") + " $dash to set one up: $psRun scripts/setup-memory.ps1 -Plugins <name>") }
+    if ($other.Count -gt 0) { Info ("present: " + ($other -join " ")) }
+    if (($up.Count + $down.Count + $other.Count) -eq 0) { Info "no memory plugins present (optional)" }
 } else {
     Info "no memory-plugins directory (optional)"
 }
