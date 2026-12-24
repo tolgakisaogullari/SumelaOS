@@ -833,7 +833,7 @@ _sumela_record_integrity() {
   _sumela_tool_find || return 0
   if [ "$1" = commit ]; then
     range="$(git rev-parse --verify --quiet HEAD)" && [ -n "$range" ] || return 0
-    case "$(git log -g -1 --format=%gs HEAD)" in
+    case "$(git -c log.showSignature=false log -g -1 --format=%gs HEAD)" in
       'commit (amend)'*) ;;
       *) key="$(git rev-parse --verify --quiet 'HEAD^1')" && [ -n "$key" ] || return 0
          range="$key..$range" ;;
@@ -871,7 +871,7 @@ _sumela_merge_range() {
   head="$(git rev-parse --verify --quiet 'HEAD^{commit}')" || return 1
   orig="$(git rev-parse --verify --quiet 'ORIG_HEAD^{commit}')" || orig=""
   [ -z "$orig" ] || git merge-base --is-ancestor "$orig" "$head" || orig=""
-  log="$(git log -g -2 --format=%H HEAD)" || log=""
+  log="$(git -c log.showSignature=false log -g -2 --format=%H HEAD)" || log=""
   case "$log" in "$head"$'\n'*) log="${log#*$'\n'}" ;; *) log="" ;; esac
   [ -z "$log" ] || git merge-base --is-ancestor "$log" "$head" || log=""
   if [ -n "$log" ] && [ "$log" != "$orig" ] && { [ -z "$orig" ] || git merge-base --is-ancestor "$orig" "$log"; }; then

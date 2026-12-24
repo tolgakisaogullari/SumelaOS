@@ -220,6 +220,15 @@ hooked "$M" commit -q -m "Merge hosted"
 has "a lossy merge that a conflicted pull brings in" "$OUT" "lost R2 in $h"
 hooked "$M" commit -q --amend -m "Merge hosted, reworded"
 same "an amend does not name it again" "0:" "$RC:$OUT"
+# signed commits with log.showSignature: git log prints the check first; the amend is still seen as one
+if ssh-keygen -q -t ed25519 -N '' -f "$WORK/sign" > /dev/null 2>&1; then
+  printf 'fixture@example.invalid %s\n' "$(cat "$WORK/sign.pub")" > "$WORK/signers"
+  for kv in "gpg.format ssh" "user.signingkey $WORK/sign" "gpg.ssh.allowedSignersFile $WORK/signers" "log.showSignature true" "commit.gpgsign true"; do git -C "$M" config "${kv%% *}" "${kv#* }"; done
+  hooked "$M" commit -q --amend -m "Merge hosted, signed"; quiet -C "$M" commit -q --amend -m "again"
+  hooked "$M" commit -q --amend -m "Merge hosted, signed twice"
+  same "...nor with signed commits and log.showSignature" "0:" "$RC:$OUT"
+  for k in gpg.format user.signingkey gpg.ssh.allowedSignersFile log.showSignature commit.gpgsign; do git -C "$M" config --unset "$k"; done
+else echo "  SKIP  no ssh-keygen: signed amends"; fi
 printf z > "$M/z.txt"; quiet -C "$M" add -A
 hooked "$M" commit -q -m plain
 same "an ordinary commit prints nothing" "0:" "$RC:$OUT"
