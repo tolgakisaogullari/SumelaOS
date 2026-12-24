@@ -420,6 +420,25 @@ has "this branch's own legacy rules, verbatim" "$S" "- rule of the parent branch
 has "...said to be of its newest summary" "$S" "Task Ground Rules of this branch, from its newest session summary $W/session-summaries/2026-10-21-parent.md (IN FORCE until a record holds them):"
 has "...with the import offer" "$S" "Offer the user: task import-legacy --branch feat/parent puts them into a task record"
 hasnt "...and never task new, which refuses there [A-H1t]" "$S" "task new"
+# a record of mine without a block for this branch, chosen by rule 2: the old rules no record holds still show
+NEWR="$(wdf_file "$WORK/l/par" 2026-10-02-new mk)"; wdf_record "$WORK/l/par" 2026-10-02-new dev-one active "" 2026-10-02 0 0; DG "$WORK/l/par" --branch
+LH="Task Ground Rules of this branch, from its newest session summary $W/session-summaries/2026-10-21-parent.md (IN FORCE until a record holds them):"
+has "a record without this branch's block: none in force in it, and the old rules below" "$OUT" "Task Ground Rules: none in force in this record$NL$LH$NL- rule of the parent branch$NL"
+has "...with both ways to import them" "$OUT" "Offer the user: task import-legacy --branch feat/parent puts them into a record of their own, with --key 2026-10-02-new into this one (it proposes first)"
+DG "$WORK/l/par"; has "...in the full page too" "$(sect '# Your work')" "$LH"
+wdf_record "$WORK/l/par" 2026-10-02-new dev-one active "" 2026-10-02 9 30 210; DG "$WORK/l/par" --branch; whole "...beside many rules and decisions: within the cap" 2900
+has "...the record's own rules whole" "$OUT" "- R9 "; has "...the old ones as well" "$OUT" "$LH$NL- rule of the parent branch$NL"
+wdf_record "$WORK/l/par" 2026-10-02-new dev-one active "" 2026-10-02 12 5 300; wdf_summary "$WORK/l/par" 2026-10-23-long feat/parent "$(LC_ALL=C awk 'BEGIN { while (n++ < 300) printf "a long rule " }')"; DG "$WORK/l/par" --branch
+whole "...both over the budget: within the cap" 2900; has "...each says that it continues" "$OUT" "read that summary's Task Ground Rules"; has "..." "$OUT" "task show --task 2026-10-02-new --rules"
+aside "$WORK/l/par/$W/session-summaries/2026-10-23-long.md"
+wdf_record "$WORK/l/par" 2026-10-02-new dev-one active "" 2026-10-02 0 0; wdf_touch_rule "$NEWR" R1 2026-10-02 "rule of the parent branch"; DG "$WORK/l/par" --branch; hasnt "...not once the record holds them" "$OUT" "of this branch, from its"
+wdf_record "$WORK/l/par" 2026-10-02-new dev-one active feat/parent 2026-10-02 0 0; DG "$WORK/l/par" --branch; hasnt "...nor with a block for this branch" "$OUT" "of this branch, from its"
+wdf_record "$WORK/l/par" 2026-10-02-new dev-one active "" 2026-10-02 0 0; "$SH" "$TOOL" -C "$WORK/l/par" task import-legacy --branch feat/parent --decline > /dev/null; DG "$WORK/l/par" --branch
+hasnt "...nor after the user declined them" "$OUT" "of this branch, from its"; has "...then none are in force, as before" "$OUT" "Task Ground Rules: none in force$NL"
+aside "$NEWR"; for x in $(find "$XDG_STATE_HOME" "$HOME/.local/state" -name task-legacy-declined 2> /dev/null); do aside "$x"; done
+# no summary or plan here has such a section: git is not asked about them
+wdf_record "$WORK/l/par" 2026-10-02-new dev-one active "" 2026-10-02 0 0; mkdir -p "$WORK/lq"; mv "$WORK/l/par/$W/session-summaries" "$WORK/lq/s"; wdf_gitlog "$WORK/lq/log" "$SH" "$TOOL" -C "$WORK/l/par" digest --branch > /dev/null 2>&1
+same "no such section in this checkout: no git call for it" 0 "$(grep -c 'diff-filter=A\|ls-files -o ' "$WORK/lq/log")"; mv "$WORK/lq/s" "$WORK/l/par/$W/session-summaries"; aside "$NEWR"
 hasnt "...and no notice that says it again" "$(sect '# Notices')" "import-legacy"
 git -C "$WORK/l/par" worktree add -q -b feat/child "$WORK/l/chi" feat/parent
 DG "$WORK/l/chi"

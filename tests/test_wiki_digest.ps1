@@ -209,6 +209,11 @@ wdf_record "$W0/copies/w3" 2026-10-06-a dev-one active feature/x "$TODAY" 1 0; w
 # legacy ground rules of a branch, and a closed record
 wdf_repo "$W0/legacy" || die legacy; M="$W0/legacy/main"; git -C "$M" worktree add -q -b feat/parent "$W0/legacy/par" main; wdf_summary "$W0/legacy/par" 2026-10-21-parent feat/parent "a legacy rule"; wdf_commit "$W0/legacy/par" s
 git -C "$M" worktree add -q -b feat/child "$W0/legacy/chi" feat/parent; wdf_summary "$W0/legacy/chi" 2026-10-22-child "" "names no branch"; git -C "$M" worktree add -q -b feat/era "$W0/legacy/era" main; for x in "2026-10-21-old:type: session-summary" '2026-10-22-era:task: "2026-10-08-done"'; do wdf_summary "$W0/legacy/era" "${x%%:*}" feat/era "a rule of ${x%%:*}"; sed "s/^type: session-summary/${x#*:}/" "$W0/legacy/era/$W/session-summaries/${x%%:*}.md" > "$W0/x.md" && cp "$W0/x.md" "$W0/legacy/era/$W/session-summaries/${x%%:*}.md"; done
+for x in new both held decl; do git -C "$M" worktree add -q -b "feat/$x" "$W0/legacy/$x" main; wdf_summary "$W0/legacy/$x" 2026-10-21-old "feat/$x" "an old rule of $x"; wdf_record "$W0/legacy/$x" "2026-10-0$((${#x} + 1))-$x" dev-one active "" 2026-10-02 0 0; done
+wdf_record "$W0/legacy/both" 2026-10-05-both dev-one active "" 2026-10-02 12 5 300; wdf_summary "$W0/legacy/both" 2026-10-22-long feat/both "$(LC_ALL=C awk 'BEGIN { while (n++ < 300) printf "a long rule " }')"
+wdf_touch_rule "$(wdf_file "$W0/legacy/held" 2026-10-05-held)" R1 2026-10-02 "an old rule of held"
+git -C "$M" worktree add -q -b feat/after "$W0/legacy/after" main; P="$W0/legacy/after"; mkdir -p "$P/docs/second-brain/artifacts/plans"; printf '# P\n' > "$P/docs/second-brain/artifacts/plans/2026-10-20-p.md"; wdf_summary "$P" 2026-10-21-n feat/after None; wdf_commit "$P" a
+printf '\n## Task Ground Rules\n- added later\n' >> "$P/docs/second-brain/artifacts/plans/2026-10-20-p.md"; wdf_commit "$P" b; wdf_record "$P" 2026-10-06-after dev-one active "" 2026-10-02 0 0
 git -C "$M" worktree add -q -b feat/done "$W0/legacy/done" main; wdf_record "$W0/legacy/done" 2026-10-08-done dev-one done feat/done "$TODAY" 1 0
 # losses: one, and many
 wdf_repo "$W0/loss" || die loss; M="$W0/loss/main"; wdf_record "$M" 2026-10-10-merged dev-one active "" 2026-10-10 1 0; wdf_commit "$M" r; wdf_lossy_merge "$M" 2026-10-10-merged R2 R3 1 || die loss
@@ -244,7 +249,7 @@ wdf_shapes "$W0/fx" || die shapes
     foreach ($d in @('rich/wt', 'rich/main', 'rich/none', 'rich/det', 'rules/wt', 'copies/main', 'copies/w3', 'legacy/par', 'evil/wt', 'utf/wt')) {
         foreach ($v in $variants) { [void](Compare-Digest ("digest " + [string]::Join(' ', $v) + " @ $d") (Join-Path $work $d) $v $null) }
     }
-    foreach ($d in @('rules/one', 'rules/main', 'over/main', 'big/main', 'huge/main', 'link', 'copies/w2', 'legacy/chi', 'legacy/era', 'legacy/done', 'legacy/main', 'loss/main', 'losses/main', 'evil/main', 'utf/main', 'nogit', 'fresh', 'solo', 'mono/main/pkg/app', 'shallow/pkg/app')) {
+    foreach ($d in @('rules/one', 'rules/main', 'over/main', 'big/main', 'huge/main', 'link', 'copies/w2', 'legacy/chi', 'legacy/era', 'legacy/new', 'legacy/both', 'legacy/held', 'legacy/decl', 'legacy/after', 'legacy/done', 'legacy/main', 'loss/main', 'losses/main', 'evil/main', 'utf/main', 'nogit', 'fresh', 'solo', 'mono/main/pkg/app', 'shallow/pkg/app')) {
         $e = $null; if ($d -ceq 'nogit') { $e = @{ GIT_CEILING_DIRECTORIES = $w } }
         $p = Compare-Digest "digest @ $d" (Join-Path $work $d) @() $e
         if (-not ($p.Out -cmatch ('-- end of wiki digest \([0-9]+ B; cut: [0-9]+ sections\) --' + $LF + '\z'))) { Bad "...$d ends with the last line" }
@@ -260,6 +265,12 @@ wdf_shapes "$W0/fx" || die shapes
 
     $q = Invoke-Child $hostExe @('-NoProfile', '-File', $toolPs, '-C', (Join-Path $work 'legacy/era'), 'digest', '--branch') $work $null
     Has 'the rules of the summary without task: are the legacy ones' $q.Out ('- a rule of 2026-10-21-old' + $LF); Same '...never those of a summary that names a record' $false ($q.Out.Contains('a rule of 2026-10-22-era'))
+    foreach ($x in @(@('new', '- an old rule of new'), @('both', 'read that summary''s Task Ground Rules'), @('after', '- added later'), @('held', ''), @('decl', ''))) {
+        # the decline is kept in the developer's state directory: both twins read the one it was written to
+        $e = $null; if ($x[0] -ceq 'decl') { $e = Get-StateEnv 'declined'; $q = Invoke-Child $bash @((P $toolSh), '-C', (Join-Path $work 'legacy/decl'), 'task', 'import-legacy', '--branch', 'feat/decl', '--decline') $work $e; Same 'declining: exit 0' 0 $q.Code }
+        $q = Compare-Digest ('digest --branch @ legacy/' + $x[0]) (Join-Path $work ('legacy/' + $x[0])) @('--branch') $e
+        if ($x[1]) { Has ('a record without this branch''s block: the old rules no record holds (' + $x[0] + ')') $q.Out $x[1] } else { Same ('...none when held or declined (' + $x[0] + ')') $false ($q.Out.Contains('of this branch, from its')) }
+    }
     Has 'the handoff file' $p.Out 'ewest handoff (of any task): .sumela/.handoff/latest-1.md'
     $p = Invoke-Child $hostExe @('-NoProfile', '-File', $toolPs, '-C', (Join-Path $work 'huge/main'), 'digest') $work $null
     Has 'a 120 KB legacy page: the page is there' $p.Out ('# Current state (base')
