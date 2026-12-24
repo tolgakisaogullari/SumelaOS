@@ -37,18 +37,18 @@
 # state, and the rules in force, which the digest prints whole inside its 8,000 B. Sizes in
 # bytes; a KB in the plan is 1,000 B here.
 eager-member	CLAUDE.md.template	457	-	-	no	the Claude Code pointer (CLAUDE.md), loaded with every session
-eager-member	AGENTS.md.template	12172	-	-	no	AGENTS.md, the pointer every IDE loads before the contract
-eager-member	.sumela/sumela-prompt.md	39942	-	-	no	the runtime contract, loaded through the pointer chain
-eager-member	.sumela/SKILL_REGISTRY.md	12818	-	-	no	STEP 1 read
+eager-member	AGENTS.md.template	12365	-	-	no	AGENTS.md, the pointer every IDE loads before the contract
+eager-member	.sumela/sumela-prompt.md	39873	-	-	no	the runtime contract, loaded through the pointer chain
+eager-member	.sumela/SKILL_REGISTRY.md	12909	-	-	no	STEP 1 read
 eager-member	.sumela/RULE_REGISTRY.md.template	12880	-	-	no	STEP 1 read of .sumela/RULE_REGISTRY.md, rendered from this template
 eager-member	.sumela/local.md.example	1747	-	-	no	STEP 1 read of .sumela/local.md; the example stands in for the per-developer file
-eager-member	.sumela/skills/using-superpowers/SKILL.md	10678	-	-	no	STEP 3 eager skill
-eager-member	.sumela/skills/context-handoff/SKILL.md	36052	-	-	no	STEP 3 eager skill
+eager-member	.sumela/skills/using-superpowers/SKILL.md	10531	-	-	no	STEP 3 eager skill
+eager-member	.sumela/skills/context-handoff/SKILL.md	35874	-	-	no	STEP 3 eager skill
 eager-member	.sumela/rules/engineering_philosophy.md	3246	-	-	no	STEP 4 universal rule
 eager-member	.sumela/rules/identity_and_behavior.md	5449	-	-	no	STEP 4 universal rule
 eager-const	digest	8000	-	-	no	STEP 2 command output: the digest at its cap (wiki-output digest)
-eager-total	*	143441	-	-	no	the eager set: the 10 eager-member files plus the digest at its cap (v0.19.0: 134,641 B, with a wiki as a fresh install has it)
-file	.sumela/sumela-prompt.md	39942	-	-	no	the contract on its own, apart from the eager set it belongs to
+eager-total	*	143331	-	-	no	the eager set: the 10 eager-member files plus the digest at its cap (v0.19.0: 134,641 B, with a wiki as a fresh install has it)
+file	.sumela/sumela-prompt.md	39873	-	-	no	the contract on its own, apart from the eager set it belongs to
 wiki-output	digest	8000	-	-	no	the digest (STEP 2), sentinel included: every session reads it before its first answer
 wiki-output	digest-branch	2900	-	-	no	digest --branch: your work (section 3), as the post-checkout hook prints it
 wiki-output	digest-wip	4000	-	-	yes	digest --wip
@@ -58,8 +58,8 @@ wiki-output	catalog	16000	-	-	yes	catalog <kind>: one line per document, newest 
 wiki-output	search	4000	20	-	yes	search: at most 20 result lines
 wiki-output	entry-list	8000	-	-	yes	entry <page> --list: one line per entry, then a cut marker
 wiki-output	entry-id	16000	-	-	yes	entry <page> <ID>: every entry with that ID
-wiki-page	_INDEX.md	8000	-	200	yes	the catalog of wiki pages: one line per page; the digest prints a head of 450 B
-wiki-page	active-project-context.md	3000	-	300	no	current state: the digest shows it whole, from the base version
+wiki-page	_INDEX.md	8000	120	200	yes	the catalog of wiki pages: one line per page; the digest prints a head of 450 B
+wiki-page	active-project-context.md	3000	45	300	no	current state: the digest shows it whole, from the base version
 wiki-page	_SEARCH_INDEX.md	24000	-	-	yes	the search table: one row per curated page; read by search, never whole
 wiki-page	_LOG.md	524288	-	500	yes	the log: rotated above this size, in a change of its own; lint checks its longest line and its entries (log-entry), not its size
 wiki-page	index/*	24000	-	-	yes	a sub-index _INDEX.md names; its longest line is _INDEX.md's

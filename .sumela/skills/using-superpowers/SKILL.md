@@ -11,7 +11,7 @@ Run this dispatch loop BEFORE every response. Do NOT skip it for "simple" tasks.
 
 Order: user explicit instructions → `.sumela/sumela-prompt.md` → loaded skill bodies → `.sumela/rules/*.md` → IDE default. User instructions ALWAYS override; the user is in control. If a skill body and the prompt file disagree on session bootstrap or signal capture, the prompt file wins. If a rule contradicts a loaded skill workflow, the skill wins for that workflow phase.
 
-**Forked-skill override.** When you load `brainstorming` or `writing-plans` and its body does not contain `ARTIFACT REGISTRATION`, the SUPERSEDED clause of the contract's STEP 2 applies to it: skip its CRITICAL WIKI LINKING step and the preflight check for that link, and record Task Ground Rules with `task rule`, not in the plan.
+**Forked-skill override.** When you load `brainstorming` or `writing-plans` and it does not contain `ARTIFACT REGISTRATION`, apply the SUPERSEDED clause of the contract's STEP 2 to it.
 
 ## STEP 2 — Signal capture from previous turn (silent)
 

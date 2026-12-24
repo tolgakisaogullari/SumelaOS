@@ -194,7 +194,7 @@ Use when: The current task is fully finished and verified.
 - If TEAM-level state changed, revise `wiki/active-project-context.md` in place. Never add sprint markers or progress counters: progress goes to the summary, the plan's `[CHECKPOINT]` and `task continue`.
 - If this was a maintenance/audit/session-summary-only handoff with no active sprint state change, do not force `active-project-context.md`; preserve the state in the session summary and the task record.
 - If a real loggable operation occurred, append the matching entry to `_LOG.md` (`code-commit`, `decision`, `evolve`, `migration`, etc.). Do not create a `_LOG.md` entry solely because a handoff prompt was generated.
-- **Critical:** The next session's eager-load reads `active-project-context.md` first, then index/search surfaces. Stale active state is dangerous; unnecessary active-context churn is also dangerous.
+- **Critical:** The next session's digest prints current state from this page. Stale active state is dangerous; unnecessary active-context churn is also dangerous.
 
 **Step 2 — Decision Triage (MANDATORY — degradable ONLY per `<minimum_viable_handoff>`):**
 - Execute `<decision_triage>` for every decision made this session. It runs BEFORE the `/evolve`
@@ -260,8 +260,7 @@ Use when: You are mid-task and context is running low.
 - Same as Protocol A Step 3.
 
 **Step 6 — Session Summary (MANDATORY — degradable ONLY per `<minimum_viable_handoff>`):**
-- Same as Protocol A Step 4. Create session summary following `using-second-brain` `<session_summary_protocol>` (canonical).
-   - Immediately after creating the summary, execute the applicable `<session_memory_ingestion>` steps: always index the session summary, and run code-graph/wiki memory maintenance only when the session changed code or other memory-sync inputs. **Relay the structured report output to the user in the project's configured language**.
+- Same as Protocol A Step 4, the `<session_memory_ingestion>` steps and the relayed report included.
 
 **Step 6b — Task Record and Memory Commit:** same as Protocol A Step 4b.
 
@@ -285,8 +284,7 @@ What is specific to context-handoff:
 
 During context-handoff, the agent runs the appropriate steps below without offloading manual decisions to the user, and **presents the output as a summary in the project's configured language**:
 
-1. **Create Session Summary** — per `using-second-brain` `<session_summary_protocol>` (canonical: substantive content + the queryable `developer`/`domains`/`spec_artifact`/`plan_artifact` frontmatter). Do NOT write a thin "main topic + decisions" stub.
-   - Format: `wiki/session-summaries/YYYY-MM-DD-topic.md`
+1. **Create Session Summary** — as `<session_summary_protocol>` above says; never a thin stub.
 
 2. **Auto-Index to Qdrant**
    ```bash

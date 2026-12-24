@@ -1615,7 +1615,7 @@ function Get-WdgFallback {
     return ,([string[]]@(
         '# Fallback for a digest without its end line (contract STEP 2); tell the user once'
         ('tool: ' + $tw)
-        '1. The other shell''s twin of the same command:'
+        '1. The line for your shell tool (never bash from PowerShell: it may be WSL):'
         '  bash .sumela/skills/using-second-brain/scripts/sumela-wiki.sh digest'
         '  powershell -NoProfile -File .sumela/skills/using-second-brain/scripts/sumela-wiki.ps1 digest'
         '2. No tool at all:'
