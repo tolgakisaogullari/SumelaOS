@@ -1,0 +1,41 @@
+# unit: .sumela/skills/using-second-brain/SKILL.md
+# The skill's load-bearing sentences: where ground rules live, how the wiki is read, how records are committed.
+# Row format: tests/invariants/sumela-prompt.pins.
+
+# The artifacts layer: one append block; ground rules live in the record, not in the plan.
+require	One DESIGNATED APPEND BLOCK is the only exception: `> **[CHECKPOINT …]**` (where the work stopped), written by `context-handoff`; appending it is not a modification, rewriting a step to encode it is. Task Ground Rules do NOT live in the plan: they live in the task record (`wiki/_tasks/<key>.md`). A `## Task Ground Rules` block in a plan written before v0.20.1 is imported once with `task import-legacy` and never edited again.
+forbid	Two DESIGNATED APPEND BLOCKS
+
+# <task_records>, line by line.
+require	A task record (`docs/second-brain/wiki/_tasks/<key>.md`, written only by `scripts/sumela-wiki.sh task …`) is the ONE durable home of a task's ground rules and decisions, across every session and branch of the task.
+require	- Create it at the FIRST of: a ground rule or decision agreed, the spec saved, the plan started, a handoff with no record, an explicit request (`task new "<title>"`).
+require	- Record a rule or decision WHEN it is agreed (`task rule`, `task decide`), not only at handoff: a session can simply end. Pass `--task <key>` whenever more than one task is in play; the tool refuses (exit 3) rather than guess.
+require	- Rules and decisions are never deleted: `task lift`, `task supersede`. A rule recorded with `--by agent` is unconfirmed until the user confirms it (`task confirm`).
+require	- Commit records only in `docs(memory)` pathspec commits: after `task attach`, at each handoff, at finishing's close-out. Never stage them with code.
+require	- READ `task-records.md` BEFORE the first `task` write of a session, and before opening or closing a record, attaching a branch, importing legacy rules, or resolving a record conflict. Never hand-merge a record: `task merge --resolve`.
+require	- Who works on what → `team show`; your focus line → `team focus`.
+require	Never stage them with code
+
+# Reading: bounded commands, never a whole index or register.
+require	read at QUERY time
+require	never read whole
+require	never read the register whole
+require	when it fails, never pick a number yourself
+require	only with the list the user confirmed
+require	An excerpt marked `(struck)` is retired text, never current.
+require	NEVER auto-run lint
+require	check `task show --task <key>` before relying on a decision in it
+forbid	Read this FIRST every session
+
+# The session summary: rules copied from the record, stamped, committed with it.
+require	`task` ←
+require	the verbatim output of `task show --task <key> --rules`
+require	never edited by hand; lifted rules appear struck, never deleted
+require	No index or search rows for summaries
+require	4b. Record the session in the task record: `task session --task <key> <summary-path>`
+require	never together with code
+require	BEFORE any merge or push
+
+# Index maintenance.
+require	updated in place (never appended per update)
+require	only when TEAM-level state changed
