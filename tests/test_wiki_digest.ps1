@@ -207,7 +207,8 @@ git -C "$M" merge -q --no-ff -m "Merge branch 'task/two'" task/two; git -C "$M" 
 wdf_record "$W0/copies/w3" 2026-10-06-a dev-one active feature/x "$TODAY" 1 0; wdf_record "$W0/copies/w3" 2026-10-07-b dev-one active feature/x "$TODAY" 1 0
 # legacy ground rules of a branch, and a closed record
 wdf_repo "$W0/legacy" || die legacy; M="$W0/legacy/main"; git -C "$M" worktree add -q -b feat/parent "$W0/legacy/par" main; wdf_summary "$W0/legacy/par" 2026-10-21-parent feat/parent "a legacy rule"; wdf_commit "$W0/legacy/par" s
-git -C "$M" worktree add -q -b feat/child "$W0/legacy/chi" feat/parent; wdf_summary "$W0/legacy/chi" 2026-10-22-child "" "names no branch"; git -C "$M" worktree add -q -b feat/done "$W0/legacy/done" main; wdf_record "$W0/legacy/done" 2026-10-08-done dev-one done feat/done "$TODAY" 1 0
+git -C "$M" worktree add -q -b feat/child "$W0/legacy/chi" feat/parent; wdf_summary "$W0/legacy/chi" 2026-10-22-child "" "names no branch"; git -C "$M" worktree add -q -b feat/era "$W0/legacy/era" main; for x in "2026-10-21-old:type: session-summary" '2026-10-22-era:task: "2026-10-08-done"'; do wdf_summary "$W0/legacy/era" "${x%%:*}" feat/era "a rule of ${x%%:*}"; sed "s/^type: session-summary/${x#*:}/" "$W0/legacy/era/$W/session-summaries/${x%%:*}.md" > "$W0/x.md" && cp "$W0/x.md" "$W0/legacy/era/$W/session-summaries/${x%%:*}.md"; done
+git -C "$M" worktree add -q -b feat/done "$W0/legacy/done" main; wdf_record "$W0/legacy/done" 2026-10-08-done dev-one done feat/done "$TODAY" 1 0
 # losses: one, and many
 wdf_repo "$W0/loss" || die loss; M="$W0/loss/main"; wdf_record "$M" 2026-10-10-merged dev-one active "" 2026-10-10 1 0; wdf_commit "$M" r; wdf_lossy_merge "$M" 2026-10-10-merged R2 R3 1 || die loss
 wdf_repo "$W0/losses" || die losses; M="$W0/losses/main"; i=1; while [ $i -le 7 ]; do wdf_record "$M" "2026-10-1$i-a-long-task-name-to-fill-the-line" dev-one active "" 2026-10-10 1 0; i=$((i + 1)); done; wdf_commit "$M" r
@@ -241,7 +242,7 @@ wdf_shapes "$W0/fx" || die shapes
     foreach ($d in @('rich/wt', 'rich/main', 'rich/none', 'rich/det', 'rules/wt', 'copies/main', 'copies/w3', 'legacy/par', 'evil/wt', 'utf/wt')) {
         foreach ($v in $variants) { [void](Compare-Digest ("digest " + [string]::Join(' ', $v) + " @ $d") (Join-Path $work $d) $v $null) }
     }
-    foreach ($d in @('rules/one', 'rules/main', 'over/main', 'big/main', 'huge/main', 'link', 'copies/w2', 'legacy/chi', 'legacy/done', 'legacy/main', 'loss/main', 'losses/main', 'evil/main', 'utf/main', 'nogit', 'fresh', 'solo', 'mono/main/pkg/app', 'shallow/pkg/app')) {
+    foreach ($d in @('rules/one', 'rules/main', 'over/main', 'big/main', 'huge/main', 'link', 'copies/w2', 'legacy/chi', 'legacy/era', 'legacy/done', 'legacy/main', 'loss/main', 'losses/main', 'evil/main', 'utf/main', 'nogit', 'fresh', 'solo', 'mono/main/pkg/app', 'shallow/pkg/app')) {
         $e = $null; if ($d -ceq 'nogit') { $e = @{ GIT_CEILING_DIRECTORIES = $w } }
         $p = Compare-Digest "digest @ $d" (Join-Path $work $d) @() $e
         if (-not ($p.Out -cmatch ('-- end of wiki digest \([0-9]+ B; cut: [0-9]+ sections\) --' + $LF + '\z'))) { Bad "...$d ends with the last line" }
@@ -255,6 +256,8 @@ wdf_shapes "$W0/fx" || die shapes
     Has 'the rules in force' $p.Out ('Task Ground Rules (IN FORCE):' + $LF + '- R1 ')
     Has 'a stale Next line' $p.Out 'stale: the branch changed after it): wire the parser through'
 
+    $q = Invoke-Child $hostExe @('-NoProfile', '-File', $toolPs, '-C', (Join-Path $work 'legacy/era'), 'digest', '--branch') $work $null
+    Has 'the rules of the summary without task: are the legacy ones' $q.Out ('- a rule of 2026-10-21-old' + $LF); Same '...never those of a summary that names a record' $false ($q.Out.Contains('a rule of 2026-10-22-era'))
     Has 'the handoff file' $p.Out 'ewest handoff (of any task): .sumela/.handoff/latest-1.md'
     $p = Invoke-Child $hostExe @('-NoProfile', '-File', $toolPs, '-C', (Join-Path $work 'huge/main'), 'digest') $work $null
     Has 'a 120 KB legacy page: the page is there' $p.Out ('# Current state (base')

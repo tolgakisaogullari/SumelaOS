@@ -1165,6 +1165,12 @@ hasnt "...without its text" "$S" "billing schema"
 has "...and the newest handoff" "$S" "Newest handoff (of any task): .sumela/.handoff/latest-x.md"; hasnt "...the summary is named once, as the source of the rules" "$S" "Last summary"
 wdf_summary "$UP" 2026-12-22-two feature/alpha-search "None"; DG "$UP"; S="$(sect '# Your work')"
 hasnt "a newer summary whose list is None: no rule is in force" "$S" "IN FORCE"; has "...it is the last summary" "$S" "Last summary: $W/session-summaries/2026-12-22-two.md"; has "...the plan is still named" "$S" "The plan $PL has"
+# a summary that names a task record (task:) holds rules copied from it: no legacy rules [R1-25]
+wdf_summary "$UP" 2026-12-24-era feature/alpha-search "a rule copied from the record"; ERA="$UP/$W/session-summaries/2026-12-24-era.md"; sed 's/^branch:/task: 2026-12-20-x\
+&/' "$ERA" > "$WORK/x" && cp "$WORK/x" "$ERA"; aside "$UP/$W/session-summaries/2026-12-22-two.md"
+DG "$UP"; S="$(sect '# Your work')"; hasnt "a summary that names a task record: its rules are not shown as legacy rules" "$S" "a rule copied from the record"
+has "...the older summary without task: is the source still" "$S" "- a rule of the summary"; has "...it is the last summary all the same" "$S" "Last summary: $W/session-summaries/2026-12-24-era.md"
+aside "$ERA"
 wdf_summary "$UP" 2026-12-23-three other/branch "of another branch"; DG "$UP"; hasnt "a summary of another branch: never" "$(sect '# Your work')" "2026-12-23-three"
 
 # whose line: this branch's first, with the lines under it; the rest counted; a long one cut, and said

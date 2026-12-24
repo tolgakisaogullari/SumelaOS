@@ -29,6 +29,8 @@
 #   a deleted one named in a notice [I1]; a plan rewritten as a new file never brings back a rule an
 #   older list held and the newest summary dropped [I2]; a later run commits the record a failed
 #   --commit left in the kept worktree [I4]
+#   t_record_era_summary_is_no_source    a summary that names a task record: no source for the import, --scan
+#                                         or list --legacy-pending; an older one without task: stays one [R1-25]
 #   t_usage_errors
 #
 # Run from anywhere:  bash tests/test_wiki_task_legacy.sh
@@ -461,6 +463,46 @@ same "...no hook ran on the temporary worktree's checkout" no "$( [ -e "$WORK/po
 rm -f "$HOOKS/post-checkout" "$HOOKS/commit-msg"
 same "...the other worktree's administrative directory is still there" yes "$( [ -d "$EXTADM" ] && echo yes)"
 same "...no temporary worktree is left" "" "$(ls -A "$TMPDIR" | grep '^sumela-import' || true)"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_record_era_summary_is_no_source [R1-25]"
+mkfx "$WORK/e" || { echo "FAIL: building a fixture"; exit 1; }
+EM="$WORK/e/main"; EX="$WORK/e/X"; git -C "$EM" worktree add -q -b feature/era "$EX" main
+# era <worktree> <name> <the task: line>: a summary whose rules were copied with task show --rules
+era() { { printf -- '---\ntype: session-summary\nsession_date: %s\ndeveloper: Fixture Dev\n%s\nplan_artifact: ../../artifacts/plans/2026-11-01-feature.md\n---\n\n## Decisions Made\n- An era decision %s why\n\n## Task Ground Rules\n- R1 %s 2026-11-02 %s user %s A copied rule %s why\n' "$TODAY" "$3" "$MDASH" "$DOT" "$DOT" "$DOT" "$MDASH"; } > "$1/$S/$2"; }
+era "$EX" "$TODAY-e2.md" "task: 2026-11-02-era"
+T "$EM" import-legacy --scan
+hasnt "--scan: an untracked summary that names a record is not listed" "$OUT" "$TODAY-e2.md"
+git -C "$EX" add -A && git -C "$EX" commit -qm e2
+T "$EM" list --legacy-pending
+same "list --legacy-pending: nor is a branch that holds nothing else" "(none)" "$OUT"
+T "$EM" import-legacy --branch feature/era
+same "the import of that branch: exit 3" 3 "$RC"; has "...no source, and says why" "$ERR" "no legacy source on feature/era (no plan or summary added there (a summary that names a task record is none)"
+T "$EX" import-legacy --summary "$S/$TODAY-e2.md"
+same "--summary naming one: exit 3" 3 "$RC"; has "...points to the record" "$ERR" "names a task record (task:), so its rules were copied from that record"
+# an older summary of the branch, without task:, is a source still, and the newest list
+summ "$EX" 2026-11-02-e1.md 2026-11-02 "An old rule $MDASH why"; printf '# Feature\n\n## Task Ground Rules\n- An old rule %s why\n' "$MDASH" > "$EX/$P/2026-11-01-feature.md"
+git -C "$EX" add -A && git -C "$EX" commit -qm e1
+for x in "--branch feature/era" "--plan $P/2026-11-01-feature.md"; do
+  # shellcheck disable=SC2086  # an option and its value, no blanks in either
+  T "$EX" import-legacy $x
+  same "with an older summary ($x): exit 0" 0 "$RC"; has "...its rule is in force" "$OUT" "- R1 $DOT 2026-11-0"; has "..." "$OUT" "An old rule $MDASH why"
+  hasnt "...the copied rule is not proposed" "$OUT" "A copied rule"; hasnt "...nor the decision" "$OUT" "An era decision"; hasnt "...nor the summary as a source" "$OUT" "$TODAY-e2.md"
+done
+T "$EX" import-legacy --plan "$P/2026-11-01-feature.md"
+eval "set -- $(printf '%s\n' "$OUT" | sed -n 's/^  task \(import-legacy .* --apply [0-9a-f]*\)$/\1/p')"; T "$EX" "$@"
+same "...the command the proposal printed runs: exit 0" 0 "$RC"; aside_rec="$(ls "$EX/$TASKS")"; rm -f "$EX/$TASKS/$aside_rec"
+T "$EM" import-legacy --scan
+has "--scan: the branch, with its two legacy sources" "$OUT" "branch feature/era $DOT 2 legacy source(s) with 2 rule line(s)"
+# the same from the branch's tree, with no worktree
+git -C "$EM" worktree remove --force "$EX"; T "$EM" import-legacy --branch feature/era
+same "a branch with no worktree: exit 0" 0 "$RC"; hasnt "...the copied rule is not proposed" "$OUT" "A copied rule"
+# on the base; and a task: line that holds no key, or stands in the body, makes no record-era summary
+era "$EM" "$TODAY-b1.md" 'task: "2026-11-02-era"'; era "$EM" "$TODAY-b2.md" "task: <key>"; era "$EM" "$TODAY-b3.md" "tags: x"; printf '\ntask: 2026-11-02-era\n' >> "$EM/$S/$TODAY-b3.md"
+git -C "$EM" add -A && git -C "$EM" commit -qm b && git -C "$EM" push -q origin main && git -C "$EM" fetch -q origin
+T "$EM" import-legacy --scan
+hasnt "--scan: a base summary that names a record (quoted) is not listed" "$OUT" "$TODAY-b1.md"
+has "...one whose task: is no key is" "$OUT" "summary $S/$TODAY-b2.md"; has "...one with task: in its body only is" "$OUT" "summary $S/$TODAY-b3.md"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_usage_errors"
