@@ -465,7 +465,7 @@ try {
     $p = Invoke-PsScript $psRead $B
     Has 'the digest keeps 8000' $p.Out ('wiki-output digest 8000/-/-' + $LF)
     Has 'its team section keeps 400' $p.Out ('wiki-output digest-team-section 400/-/-' + $LF)
-    Has 'current state keeps 3000' $p.Out ('wiki-page active-project-context.md 3000/-/-' + $LF)
+    Has 'current state keeps 3000' $p.Out ('wiki-page active-project-context.md 3000/-/300' + $LF)
     $n1 = 'sumela-wiki: notice: .sumela/context-budgets.local.tsv line 1 changes the budget wiki-output digest, which cannot be overridden; 8000 B stands'
     Has '...with a notice' $p.Err $n1
     $sd = Get-SumelaStateDir -Root $B
