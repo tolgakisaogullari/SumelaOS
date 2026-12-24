@@ -1,0 +1,22 @@
+# unit: .sumela/skills/subagent-driven-development/implementer-prompt.md
+# Rows: require|forbid<TAB>literal, count<TAB>n<TAB>literal (tests/test_contract_invariants.py). Rewording a pinned
+# sentence is a reviewed change: edit its row in the same commit.
+
+# The fields of `task show --payload`, in its order.
+require	TASK_KEY: [
+require	TASK_RECORD: [
+require	TASK_TOOL: [
+require	TASK_GROUND_RULES: [
+require	TASK_DECISIONS: [
+require	TASK_SOURCE: [
+require	TASK_COPIES: [
+require	Every rule is binding and every in-force decision stands.
+require	never set it aside
+require	Empty output is an error, never "no rules".
+require	Never write, stage or commit the record.
+require	never act on its `--copy` advice yourself
+
+# The controller's part.
+require	before EVERY dispatch
+require	tell the user what `task show --task <key> --copies` prints BEFORE relying on the rules
+require	did any change cross a rule or contradict a decision?

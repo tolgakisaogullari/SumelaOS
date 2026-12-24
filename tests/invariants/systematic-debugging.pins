@@ -1,0 +1,5 @@
+# unit: .sumela/skills/systematic-debugging/SKILL.md
+# Rows: require|forbid<TAB>literal, count<TAB>n<TAB>literal (tests/test_contract_invariants.py). Rewording a pinned
+# sentence is a reviewed change: edit its row in the same commit.
+
+require	Never read a register whole.

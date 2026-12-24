@@ -1,0 +1,5 @@
+# unit: .sumela/skills/self-improvement-curator/SKILL.md
+# Rows: require|forbid<TAB>literal, count<TAB>n<TAB>literal (tests/test_contract_invariants.py). Rewording a pinned
+# sentence is a reviewed change: edit its row in the same commit.
+
+require	**WIKI BUDGET GATE (before writing a `wiki` or `active-context` target):** revise the existing text in place; never append a dated block.

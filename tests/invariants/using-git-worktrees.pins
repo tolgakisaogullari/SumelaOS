@@ -1,0 +1,7 @@
+# unit: .sumela/skills/using-git-worktrees/SKILL.md
+# Rows: require|forbid<TAB>literal, count<TAB>n<TAB>literal (tests/test_contract_invariants.py). Rewording a pinned
+# sentence is a reviewed change: edit its row in the same commit.
+
+require	run `sumela-wiki.sh task attach --task <key> --worktree <path>` NOW, from the checkout you are in
+require	run `sumela-wiki.sh digest --branch` by the tool's absolute path
+require	is ALLOWED only with explicit user approval

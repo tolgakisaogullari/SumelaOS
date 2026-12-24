@@ -1,0 +1,1 @@
+- **Fallback:** If Qdrant unavailable or score < 0.5 → skip, let Tier-3 (_SEARCH_INDEX.md) handle it	Tier 3 is the bounded lookup tools	"- **Fallback:** … let Tier-3 (`sumela-wiki.sh catalog index` → `search`) handle it; …"

@@ -1,0 +1,5 @@
+# unit: .sumela/memory-plugins/qdrant-session-memory/SKILL.md
+# Rows: require|forbid<TAB>literal, count<TAB>n<TAB>literal (tests/test_contract_invariants.py). Rewording a pinned
+# sentence is a reviewed change: edit its row in the same commit.
+
+require	is checked against `task show --task <key>` before a decision in it is relied on

@@ -1,0 +1,11 @@
+# unit: .sumela/skills/executing-plans/SKILL.md
+# Rows: require|forbid<TAB>literal, count<TAB>n<TAB>literal (tests/test_contract_invariants.py). Rewording a pinned
+# sentence is a reviewed change: edit its row in the same commit.
+
+require	Read the task's ground rules and decisions BEFORE writing any code.
+require	show it to the user and, on their yes, run it again with `--apply <set ID>`
+require	conflict to raise with the user, NOT a rule to quietly set aside
+require	before EACH task
+require	CRITICAL: DO NOT use `git commit` during this phase.
+require	Never stage those files with code
+require	(the `docs(memory)` pathspec commit of Step 3 is the only exception)
