@@ -24,30 +24,31 @@
 #                        entry-list (entry <page> --list) and
 #                        entry-id (entry <page> <ID>)
 #   wiki-page    <path>  a wiki page, by its path under the wiki directory (WIKI_PATH); max_line
-#                        is the longest line it should hold
+#                        is the longest line it should hold. Three keys name groups: index/* (the
+#                        sub-indexes), registers (the two register pages), * (other curated pages).
+#                        lint (W01-W03, W16) reads these rows; W02 checks the lines column, and
+#                        '-' there means no line limit
 #   wiki-record  <name>  the per-task and per-developer files: task (one task record),
 #                        rules-in-force (a record's Task Ground Rules in force),
-#                        rules-in-force-info (the size from which lint reports them, as info)
-#                        and focus (one developer's focus file)
+#                        rules-in-force-info (the size from which lint reports them, as info),
+#                        focus (one developer's focus file) and log-entry (one entry of _LOG.md)
 # A local row with the same kind and key replaces an overridable=yes row. For an overridable=no
 # row the tool keeps this table's value and records a notice: the digest's own caps, current
 # state, and the rules in force, which the digest prints whole inside its 8,000 B. Sizes in
 # bytes; a KB in the plan is 1,000 B here.
 eager-member	CLAUDE.md.template	457	-	-	no	the Claude Code pointer (CLAUDE.md), loaded with every session
 eager-member	AGENTS.md.template	12172	-	-	no	AGENTS.md, the pointer every IDE loads before the contract
-eager-member	.sumela/sumela-prompt.md	35723	-	-	no	the runtime contract, loaded through the pointer chain
+eager-member	.sumela/sumela-prompt.md	39792	-	-	no	the runtime contract, loaded through the pointer chain
 eager-member	.sumela/SKILL_REGISTRY.md	12818	-	-	no	STEP 1 read
 eager-member	.sumela/RULE_REGISTRY.md.template	12880	-	-	no	STEP 1 read of .sumela/RULE_REGISTRY.md, rendered from this template
 eager-member	.sumela/local.md.example	1747	-	-	no	STEP 1 read of .sumela/local.md; the example stands in for the per-developer file
-eager-member	docs/second-brain/template/wiki/_INDEX.md.template	1328	-	-	no	STEP 2 read of the whole _INDEX.md, as a fresh install has it
-eager-member	docs/second-brain/template/wiki/active-project-context.md.template	2358	-	-	no	STEP 2 read of the whole active-project-context.md, as a fresh install has it
-eager-member	.sumela/skills/using-superpowers/SKILL.md	10345	-	-	no	STEP 3 eager skill
+eager-member	.sumela/skills/using-superpowers/SKILL.md	10678	-	-	no	STEP 3 eager skill
 eager-member	.sumela/skills/context-handoff/SKILL.md	36052	-	-	no	STEP 3 eager skill
 eager-member	.sumela/rules/engineering_philosophy.md	3246	-	-	no	STEP 4 universal rule
 eager-member	.sumela/rules/identity_and_behavior.md	5449	-	-	no	STEP 4 universal rule
-eager-const	log-tail+imp-count	66	-	-	no	STEP 2 command output on a fresh install: the _LOG.md tail (64 B) and the pending-signal count (2 B)
-eager-total	*	134641	-	-	no	the eager set measured on v0.19.0: the 12 eager-member files plus eager-const
-file	.sumela/sumela-prompt.md	35723	-	-	no	the contract on its own, apart from the eager set it belongs to
+eager-const	digest	8000	-	-	no	STEP 2 command output: the digest at its cap (wiki-output digest)
+eager-total	*	143291	-	-	no	the eager set: the 10 eager-member files plus the digest at its cap (v0.19.0: 134,641 B, with a wiki as a fresh install has it)
+file	.sumela/sumela-prompt.md	39792	-	-	no	the contract on its own, apart from the eager set it belongs to
 wiki-output	digest	8000	-	-	no	the digest (STEP 2), sentinel included: every session reads it before its first answer
 wiki-output	digest-branch	2900	-	-	no	digest --branch: your work (section 3), as the post-checkout hook prints it
 wiki-output	digest-wip	4000	-	-	yes	digest --wip
@@ -58,8 +59,14 @@ wiki-output	search	4000	20	-	yes	search: at most 20 result lines
 wiki-output	entry-list	8000	-	-	yes	entry <page> --list: one line per entry, then a cut marker
 wiki-output	entry-id	16000	-	-	yes	entry <page> <ID>: every entry with that ID
 wiki-page	_INDEX.md	8000	-	200	yes	the catalog of wiki pages: one line per page; the digest prints a head of 450 B
-wiki-page	active-project-context.md	3000	-	-	no	current state: the digest shows it whole, from the base version
+wiki-page	active-project-context.md	3000	-	300	no	current state: the digest shows it whole, from the base version
+wiki-page	_SEARCH_INDEX.md	24000	-	-	yes	the search table: one row per curated page; read by search, never whole
+wiki-page	_LOG.md	524288	-	500	yes	the log: rotated above this size, in a change of its own; lint checks its longest line and its entries (log-entry), not its size
+wiki-page	index/*	24000	-	-	yes	a sub-index _INDEX.md names; its longest line is _INDEX.md's
+wiki-page	registers	48000	-	-	yes	architecture-decisions.md and tech-debt-and-known-issues.md, each: lint W16 above it (read with entry); their longest line is the * row's
+wiki-page	*	24000	-	2000	yes	every other curated page
 wiki-record	task	12000	-	-	yes	one task record, _tasks/<key>.md: the STEP 2 fallback reads it whole; lint W22 above it
 wiki-record	rules-in-force	2000	-	-	no	a record's Task Ground Rules in force: the digest prints them verbatim and never cuts them
 wiki-record	rules-in-force-info	1500	-	-	yes	lint W22 reports the rules in force from this size on (info)
 wiki-record	focus	600	-	-	yes	one focus file per developer and branch, _team/<dev-key>/<branch slug>.md (lint W21)
+wiki-record	log-entry	1500	-	-	yes	one _LOG.md entry a change adds (lint W13)

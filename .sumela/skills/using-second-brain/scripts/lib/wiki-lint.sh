@@ -153,8 +153,8 @@
 #   W25 W            a zombie: a record still active on the first base, not updated for 7 days, whose
 #                    branches are all gone or merged, the last landing over 7 days ago [RT-05]; one
 #                    line per developer
-#   Budgets come from lib/wiki-common.sh's table; for a row or column the table does not pin yet,
-#   the numbers above hold.
+#   Budgets come from lib/wiki-common.sh's table (wiki-page and wiki-record rows); the numbers above are
+#   its own. A column a row does not pin ("-") is not checked.
 #
 # THE SUMMARY. One line, at most 120 B, no newline inside:
 #     lint[ --<diff mode>]: clean | <n> finding[s] (<code> <n>, <code> <n>, <code> <n>[, +<k> codes])[; W20 off: no dev key]
@@ -302,18 +302,11 @@ _wl_start() {  # the run directory, what every group needs, the empty rows
   : > "$RT/rows"
 }
 
-# _wl_limit <var> <kind> <key> <column> <default>: a budget, or the default where the table has no
-# row or pins nothing (wiki_budget stops on a missing row)
+# _wl_limit <var> <kind> <key> <column>: a budget of the table; 0, no limit, where the row pins nothing
 _wl_limit() {
-  local _wm_k _wm_key _wm_b _wm_l _wm_m _wm_v=""
-  while IFS="$WIKI_TAB" read -r _wm_k _wm_key _wm_b _wm_l _wm_m; do
-    [ "$_wm_k" = "$2" ] && [ "$_wm_key" = "$3" ] || continue
-    case "$4" in bytes) _wm_v="$_wm_b" ;; lines) _wm_v="$_wm_l" ;; *) _wm_v="$_wm_m" ;; esac
-    break
-  done <<EOF
-$WIKI_BUDGETS
-EOF
-  case "$_wm_v" in ''|-) _wm_v="$5" ;; esac
+  local _wm_v
+  wiki_budget _wm_v "$2" "$3" "$4"
+  [ "$_wm_v" != - ] || _wm_v=0
   printf -v "$1" '%s' "$_wm_v"
 }
 
@@ -505,9 +498,9 @@ _wl_diff_pages() {
     _wt_branch_state
     if [ "$WT_TASKBR" = true ]; then task=1 br="$WT_BRANCH"; fi
   fi
-  _wl_limit xidx wiki-page _INDEX.md max_line 200; _wl_limit xact wiki-page active-project-context.md max_line 300
-  _wl_limit xlog wiki-page _LOG.md max_line 500; _wl_limit xpag wiki-page '*' max_line 2000
-  _wl_limit ents wiki-record log-entry bytes 1500
+  _wl_limit xidx wiki-page _INDEX.md max_line; _wl_limit xact wiki-page active-project-context.md max_line
+  _wl_limit xlog wiki-page _LOG.md max_line; _wl_limit xpag wiki-page '*' max_line
+  _wl_limit ents wiki-record log-entry bytes
   _wl_git --no-literal-pathspecs diff "${WL_DARGS[@]}" -U0 --inter-hunk-context=0 --text --no-renames --src-prefix=a/ --dst-prefix=b/ --no-color --no-ext-diff \
     --no-textconv --ignore-submodules -- "$WL_SPEC" > "$RT/patch" || internal_error "git diff failed (the wiki's added lines)"
   WL_W="$WIKI_TOP_REL/" WL_SUMP="$(_wl_sump)" WL_RT="$RT" WL_BR="$br" WL_TOP="$WIKI_TOP" LC_ALL=C awk -v today="$(date -u +%Y-%m-%d)" -v task="$task" -v busy="$( [ "$WL_BUSY" = false ] && [ -z "$WL_LAND" ] || echo true)" \
@@ -607,7 +600,7 @@ _wl_diff_records() {
   _wt_me
   # what a fix names: the commit that holds the text before this change
   from="$WL_FROM"; [ "$from" != HEAD ] || from="$(_wl_git rev-parse -q --verify HEAD^{commit})" || from=""
-  _wl_limit rec wiki-record task bytes 12000; _wl_limit hard wiki-record rules-in-force bytes 2000; _wl_limit foc wiki-record focus bytes 600
+  _wl_limit rec wiki-record task bytes; _wl_limit hard wiki-record rules-in-force bytes; _wl_limit foc wiki-record focus bytes
   words="$(wiki_git config --get sumela.looseningWords)" || words=""
   # the archives a stub names: this side's (the index, or the working tree) and the old side's
   : > "$RT/arch"
@@ -854,12 +847,12 @@ _wl_merges() {
 _wl_whole_pages() {
   local d n p upd cut30 lands="" xidx xact xlog xpag bidx bsub bact bsrc bpag breg lidx lact
   _wl_load entry catalog
-  _wl_limit xidx wiki-page _INDEX.md max_line 200; _wl_limit xact wiki-page active-project-context.md max_line 300
-  _wl_limit xlog wiki-page _LOG.md max_line 500; _wl_limit xpag wiki-page '*' max_line 2000
-  _wl_limit bidx wiki-page _INDEX.md bytes 8000; _wl_limit bsub wiki-page 'index/*' bytes 24000
-  _wl_limit bact wiki-page active-project-context.md bytes 3000; _wl_limit bsrc wiki-page _SEARCH_INDEX.md bytes 24000
-  _wl_limit bpag wiki-page '*' bytes 24000; _wl_limit breg wiki-page registers bytes 48000
-  _wl_limit lidx wiki-page _INDEX.md lines 0; _wl_limit lact wiki-page active-project-context.md lines 0
+  _wl_limit xidx wiki-page _INDEX.md max_line; _wl_limit xact wiki-page active-project-context.md max_line
+  _wl_limit xlog wiki-page _LOG.md max_line; _wl_limit xpag wiki-page '*' max_line
+  _wl_limit bidx wiki-page _INDEX.md bytes; _wl_limit bsub wiki-page 'index/*' bytes
+  _wl_limit bact wiki-page active-project-context.md bytes; _wl_limit bsrc wiki-page _SEARCH_INDEX.md bytes
+  _wl_limit bpag wiki-page '*' bytes; _wl_limit breg wiki-page registers bytes
+  _wl_limit lidx wiki-page _INDEX.md lines; _wl_limit lact wiki-page active-project-context.md lines
   cut30="$(_wt_days_ago 30)" || internal_error "date failed"
   wiki_lookup_md_files "$WIKI_DIR" deep > "$RT/files" || internal_error "cannot list the wiki's pages"
   # the artifacts folders that hold something
@@ -1030,8 +1023,8 @@ _wl_whole_records() {
     _wt_me
     [ -n "$WT_ME" ] || printf '0\tN\tW20\t-\t-\t0\tno developer key\t-\n' >> "$RT/rows"
   fi
-  _wl_limit rec wiki-record task bytes 12000; _wl_limit hard wiki-record rules-in-force bytes 2000
-  _wl_limit info wiki-record rules-in-force-info bytes 1500; _wl_limit foc wiki-record focus bytes 600
+  _wl_limit rec wiki-record task bytes; _wl_limit hard wiki-record rules-in-force bytes
+  _wl_limit info wiki-record rules-in-force-info bytes; _wl_limit foc wiki-record focus bytes
   cut30="$(_wt_days_ago 30)" && cut7="$(_wt_days_ago 7)" || internal_error "date failed"
   _wt_scan_here
   printf '%s\n' "$WT_ROWS" > "$RT/recs"

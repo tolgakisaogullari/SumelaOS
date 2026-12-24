@@ -119,15 +119,10 @@ function Get-WlKind([string]$P) {
 function Add-WlRow([int]$Rank, [string]$Sev, [string]$Code, [string]$Cls, [string]$Path, [int]$Line, [string]$Text, [string]$Fix) {
     $script:WlRows.Add([object[]]@($Rank, $Sev, $Code, $Cls, $Path, $Line, $Text, $Fix)); return
 }
-function Get-WlLimit([string]$Kind, [string]$Key, [string]$Column, [int]$Default) {
-    # _wl_limit: a budget, or the default where the table has no row or pins nothing
-    Import-WikiBudgets
-    $k = $Kind + $script:WikiTab + $Key
-    if (-not $script:WikiBudgets.ContainsKey($k)) { return $Default }
-    $b = $script:WikiBudgets[$k]
-    $v = $b.Bytes
-    if (Test-WlEq $Column 'lines') { $v = $b.Lines } elseif (Test-WlEq $Column 'max_line') { $v = $b.MaxLine }
-    if (Test-WlEq $v '-') { return $Default }
+function Get-WlLimit([string]$Kind, [string]$Key, [string]$Column) {
+    # _wl_limit: a budget of the table; 0, no limit, where the row pins nothing
+    $v = Get-WikiBudget $Kind $Key $Column
+    if (Test-WlEq $v '-') { return 0 }
     return [int]$v
 }
 
@@ -424,7 +419,7 @@ function Invoke-WlDiffPages {
         if ($script:WtTaskBr) { $task = $true; $script:WlBranch = Get-WlBytes $script:WtBranch }
     }
     Set-WlLimits
-    $script:WlEnts = Get-WlLimit 'wiki-record' 'log-entry' 'bytes' 1500
+    $script:WlEnts = Get-WlLimit 'wiki-record' 'log-entry' 'bytes'
     $ids = New-WlSet
     foreach ($f in $pages) {
         if (Test-WlEq $f.Kind 'page') { continue }
@@ -464,8 +459,8 @@ function Invoke-WlDiffPages {
     }
 }
 function Set-WlLimits {
-    $script:WlXidx = Get-WlLimit 'wiki-page' '_INDEX.md' 'max_line' 200; $script:WlXact = Get-WlLimit 'wiki-page' 'active-project-context.md' 'max_line' 300
-    $script:WlXlog = Get-WlLimit 'wiki-page' '_LOG.md' 'max_line' 500; $script:WlXpag = Get-WlLimit 'wiki-page' '*' 'max_line' 2000
+    $script:WlXidx = Get-WlLimit 'wiki-page' '_INDEX.md' 'max_line'; $script:WlXact = Get-WlLimit 'wiki-page' 'active-project-context.md' 'max_line'
+    $script:WlXlog = Get-WlLimit 'wiki-page' '_LOG.md' 'max_line'; $script:WlXpag = Get-WlLimit 'wiki-page' '*' 'max_line'
 }
 
 # --- The whole wiki (the bash twin's _wl_whole_pages, _WL_AWK_WHOLE, _WL_AWK_LINKS) --------------------
@@ -611,9 +606,9 @@ function Get-WlNames($Set) {
 }
 function Invoke-WlWholePages {
     Set-WlLimits
-    $b = [pscustomobject]@{ Idx = (Get-WlLimit 'wiki-page' '_INDEX.md' 'bytes' 8000); Sub = (Get-WlLimit 'wiki-page' 'index/*' 'bytes' 24000); Act = (Get-WlLimit 'wiki-page' 'active-project-context.md' 'bytes' 3000)
-        Search = (Get-WlLimit 'wiki-page' '_SEARCH_INDEX.md' 'bytes' 24000); Page = (Get-WlLimit 'wiki-page' '*' 'bytes' 24000); Reg = (Get-WlLimit 'wiki-page' 'registers' 'bytes' 48000)
-        IdxLines = (Get-WlLimit 'wiki-page' '_INDEX.md' 'lines' 0); ActLines = (Get-WlLimit 'wiki-page' 'active-project-context.md' 'lines' 0) }
+    $b = [pscustomobject]@{ Idx = (Get-WlLimit 'wiki-page' '_INDEX.md' 'bytes'); Sub = (Get-WlLimit 'wiki-page' 'index/*' 'bytes'); Act = (Get-WlLimit 'wiki-page' 'active-project-context.md' 'bytes')
+        Search = (Get-WlLimit 'wiki-page' '_SEARCH_INDEX.md' 'bytes'); Page = (Get-WlLimit 'wiki-page' '*' 'bytes'); Reg = (Get-WlLimit 'wiki-page' 'registers' 'bytes')
+        IdxLines = (Get-WlLimit 'wiki-page' '_INDEX.md' 'lines'); ActLines = (Get-WlLimit 'wiki-page' 'active-project-context.md' 'lines') }
     $script:WlCut30 = [DateTime]::UtcNow.AddDays(-30).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
     $script:WlLinks = New-Object System.Collections.Generic.List[object]; $script:WlFirst = New-WlMap; $script:WlEntryLines = New-WlSet
     $script:WlSuf = New-WlMap; $script:WlKnown = New-WlSet; $script:WlArtSeen = New-WlSet; $script:WlUpd = ''
