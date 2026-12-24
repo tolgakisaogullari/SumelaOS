@@ -352,7 +352,7 @@ function Show-SecondBrain {
         # A wiki that git ignores is never checked out, so its line ends are nobody's concern.
         & git -C $root check-ignore -q -- "$wikiPath/_LOG.md" 2>$null
         if (($LASTEXITCODE -ne 0) -and -not (Invoke-SbGit check-attr eol -- "$wikiPath/_LOG.md").EndsWith(': lf', [StringComparison]::Ordinal)) {
-            Info "no LF rule for the wiki in .gitattributes $dash add `"$wikiPath/** text eol=lf`" (migration step 0.20.1-02)"
+            Info "no LF rule for the wiki in .gitattributes $dash add `"$wikiPath/** text=auto eol=lf`" (migration step 0.20.1-02)"
         }
         if ((Invoke-SbGit config --type=bool --get sumela.checkoutDigest) -ceq 'false') {
             # The scope that wins, and what undoes it there; a value from an included file has no such command.

@@ -183,7 +183,7 @@ $path
   echo "crlf=$EOL_CRLF"
   [ "$EOL_CRLF" -eq 0 ] && return 0
   if [ -s "$RT/eol.paths" ]; then
-    wiki_err "still CRLF: git writes these with CRLF line ends here (core.autocrlf=true, or core.eol=crlf), and no 'eol=lf' rule in .gitattributes covers them. Add '$(wiki_safe "$EOL_SPEC")/** text eol=lf' (migration step 0.20.1-02), then run this again:"
+    wiki_err "still CRLF: git writes these with CRLF line ends here (core.autocrlf=true, or core.eol=crlf), and no 'eol=lf' rule in .gitattributes covers them. Add '$(wiki_safe "$EOL_SPEC")/** text=auto eol=lf' (migration step 0.20.1-02), then run this again:"
     _wiki_eol_list "$RT/eol.paths" 20 >&2
   fi
   if [ -s "$RT/eol.blob" ]; then

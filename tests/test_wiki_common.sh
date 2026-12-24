@@ -790,7 +790,7 @@ git -C "$E2" add -A && git -C "$E2" commit -qm crlf
 ( cd "$E2" && bash "$TOOL" eol --recheckout ) > "$WORK/e.out" 2> "$WORK/e.err"; rc=$?
 same "no 'text eol=lf' rule under core.autocrlf=true: exit 1 (files were rewritten, so not 3)" 1 "$rc"
 same "…stdout says what it did and what is left" "checked out again: 1 files under docs/second-brain/wiki|crlf=1" "$(tr '\n' '|' < "$WORK/e.out" | sed 's/|$//')"
-has "…stderr names the cause and the fix" "$(cat "$WORK/e.err")" "Add 'docs/second-brain/wiki/** text eol=lf' (migration step 0.20.1-02)"
+has "…stderr names the cause and the fix" "$(cat "$WORK/e.err")" "Add 'docs/second-brain/wiki/** text=auto eol=lf' (migration step 0.20.1-02)"
 has "…and the file" "$(cat "$WORK/e.err")" "  docs/second-brain/wiki/_LOG.md"
 same "…git status stays clean" "" "$(git -C "$E2" status --porcelain)"
 if [ "$ON_WINDOWS" = true ]; then skip "a committed file name with control bytes (Windows names cannot hold them)"

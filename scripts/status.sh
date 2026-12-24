@@ -274,7 +274,7 @@ second_brain() {
     [ "${n:-0}" = 0 ] || info "$n branch(es) in flight with ground rules of the old format and no task record — see: $WRUN task list --legacy-pending --mine"
     # A wiki that git ignores is never checked out, so its line ends are nobody's concern.
     if ! sb_git check-ignore -q -- "$WIKI_PATH/_LOG.md" && [ "$(sb_git check-attr eol -- "$WIKI_PATH/_LOG.md" | sed 's/.*: //')" != lf ]; then
-      info "no LF rule for the wiki in .gitattributes — add \"$WIKI_PATH/** text eol=lf\" (migration step 0.20.1-02)"
+      info "no LF rule for the wiki in .gitattributes — add \"$WIKI_PATH/** text=auto eol=lf\" (migration step 0.20.1-02)"
     fi
     if [ "$(sb_git config --type=bool --get sumela.checkoutDigest)" = false ]; then
       # The scope that wins, and what undoes it there; a value from an included file has no such command.

@@ -308,7 +308,7 @@ run_status "$I"; S="$(row "$OUT" "Second brain")"
 has "lint never run" "$S" "info      lint not run in this checkout yet — run: $SRUN lint --summary"
 has "baseRefs unset" "$S" "info      sumela.baseRefs unset — I can detect it: $SRUN bases --detect"
 has "devKey unset" "$S" "info      sumela.devKey unset, so no task counts as yours — I can propose one: $SRUN team key --detect"
-has "no LF rule for the wiki" "$S" 'info      no LF rule for the wiki in .gitattributes — add "docs/second-brain/wiki/** text eol=lf" (migration step 0.20.1-02)'
+has "no LF rule for the wiki" "$S" 'info      no LF rule for the wiki in .gitattributes — add "docs/second-brain/wiki/** text=auto eol=lf" (migration step 0.20.1-02)'
 hasnt "no legacy task: no row" "$S" "old format"
 hasnt "checkoutDigest not set: no row" "$S" "checkoutDigest"
 same "all of it is info: exit 0" "0 0" "$RC $(n_attention "$OUT")"
@@ -318,7 +318,7 @@ same "...and ran no lint" no "$([ -e "$I/.git/sumela-wiki/lint-last.tsv" ] && ec
 run_status "$I"; S="$(row "$OUT" "Second brain")"
 has "the real tool's last run is read" "$S" "$(cat "$WORK/lint.out") (last run $(date -u +%Y-%m-%d))"
 lintrec "$I" 'sumela-lint\t1\t2026-12-01T10:00:00Z\t4\tW01=1 W25=3\tlint: 4 findings (W25 3, W01 1)\n'
-printf 'docs/second-brain/wiki/** text eol=lf\n' > "$I/.gitattributes"
+printf 'docs/second-brain/wiki/** text=auto eol=lf\n' > "$I/.gitattributes"
 git -C "$I" config sumela.baseRefs main; git -C "$I" config sumela.devKey dev-01; git -C "$I" config sumela.checkoutDigest off
 git -C "$I" checkout -q -b feature/legacy
 mkdir -p "$I/docs/second-brain/wiki/session-summaries"

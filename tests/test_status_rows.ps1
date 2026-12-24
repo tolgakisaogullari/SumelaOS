@@ -441,12 +441,12 @@ try {
     Has 'lint never run' $s 'info      lint not run in this checkout yet '
     Has 'baseRefs unset' $s 'info      sumela.baseRefs unset '
     Has 'devKey unset' $s 'info      sumela.devKey unset, so no task counts as yours '
-    Has 'no LF rule for the wiki' $s 'add "docs/second-brain/wiki/** text eol=lf" (migration step 0.20.1-02)'
+    Has 'no LF rule for the wiki' $s 'add "docs/second-brain/wiki/** text=auto eol=lf" (migration step 0.20.1-02)'
     Same 'all of it is info: exit 0' '0 0' "$rc $(Get-AttentionCount $out)"
     Same 'status wrote nothing' '' (Get-GitLines -C $i status --porcelain --untracked-files=all)
     Compare-Shells 'nothing set' $i 'Second brain'
     Set-LintRecord $i ([string]::Join($tab, @('sumela-lint', '1', '2026-12-01T10:00:00Z', '4', 'W01=1 W25=3', 'lint: 4 findings (W25 3, W01 1)')) + $LF)
-    Write-Utf8 "$i/.gitattributes" ('docs/second-brain/wiki/** text eol=lf' + $LF)
+    Write-Utf8 "$i/.gitattributes" ('docs/second-brain/wiki/** text=auto eol=lf' + $LF)
     tgit -C $i config sumela.baseRefs main | Out-Null
     tgit -C $i config sumela.devKey dev-01 | Out-Null
     tgit -C $i config sumela.checkoutDigest off | Out-Null
