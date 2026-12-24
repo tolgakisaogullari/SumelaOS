@@ -11,8 +11,9 @@ flag="$3"
 
 # Only branch checkouts (flag=1); ignore per-file checkouts.
 [ "$flag" = "1" ] || exit 0
-# No-op if HEAD did not actually move.
-[ "$prev" != "$new" ] || exit 0
+# HEAD did not move: nothing to sync. The branch can be another one all the same (a task branch
+# at the same commit), so its task block still prints.
+[ "$prev" != "$new" ] || { sumela_task_block; exit 0; }
 
 # On a fresh clone, prev is all-zeros. Diff the new HEAD against the empty tree
 # so every existing summary is treated as added (initial local population).
@@ -39,7 +40,8 @@ esac
 # which pinned Ollama at 68% CPU and never converged) and forces a full graphify
 # rebuild of the main checkout, while the worktree gains nothing.
 #
-# Only sumela_update_check runs — a rate-limited notice, unrelated to the tree.
+# Only sumela_update_check (a rate-limited notice, unrelated to the tree) and
+# sumela_task_block (the new worktree's task and its rules; it reads, it syncs nothing) run.
 # sumela_collections_migrate is skipped with the syncs: its only job is to prepare
 # the collections BEFORE an ingest, and no ingest runs on this path.
 #
@@ -52,6 +54,7 @@ if [ "$first" = 1 ] && [ -z "${SUMELA_WORKTREE_SYNC:-}" ] && _sumela_is_linked_w
   _sumela_qdrant_up && \
     echo "sumela: new worktree — derived caches belong to the main checkout and are already built; skipping sync (SUMELA_WORKTREE_SYNC=1 forces it)"
   sumela_update_check
+  sumela_task_block
   exit 0
 fi
 
@@ -66,4 +69,5 @@ if sumela_collections_migrate; then
 fi
 sumela_graph_sync  "$prev" "$new"   # graphify code graph
 sumela_update_check                 # notice if a newer SumelaOS is available (rate-limited)
+sumela_task_block                   # the branch's task and its rules in force, last: read next
 exit 0

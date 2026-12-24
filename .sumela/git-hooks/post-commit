@@ -6,7 +6,7 @@
 # instead. Without this hook, a conflicted pull would never refresh the local
 # Qdrant/graph caches — a teammate's conflicting changes would silently never reach
 # your semantic index. This hook closes that gap by running the SAME sync functions
-# as post-merge, but only when HEAD is a merge commit.
+# as post-merge, and its check of the task records, but only when HEAD is a merge commit.
 #
 # No double-firing with post-merge: a CLEAN merge creates its merge commit via git's
 # merge machinery, which does NOT run commit hooks (only post-merge fires); a
@@ -36,4 +36,5 @@ sumela_memory_sync "$from" "HEAD"   # Qdrant chat_history (session summaries)
 sumela_wiki_sync   "$from" "HEAD"   # Qdrant wiki_pages   (curated wiki)
 sumela_code_sync   "$from" "HEAD"   # Qdrant code_chunks
 sumela_graph_sync  "$from" "HEAD"   # graphify code graph
+sumela_record_integrity commit      # task records that lost lines in this merge or one it brought in
 exit 0

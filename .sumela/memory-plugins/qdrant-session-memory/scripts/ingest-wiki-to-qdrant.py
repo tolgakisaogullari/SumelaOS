@@ -8,8 +8,8 @@ Usage:
 What it does:
     1. Walks docs/second-brain/wiki/ — plus any project-configured EXTRA doc dirs
        (EXTRA_INGEST_DIRS env / .sumela/ingest.conf, default none) — for .md files
-       (excluding special files, the improvement queue, and the task records and
-       focus files in the wiki root's _tasks/ and _team/ directories),
+       (excluding special files, the improvement queue, and the task records, focus
+       files and task archives in the wiki root's _tasks/, _team/ and archive/tasks/),
        symlink-safe and deduped by resolved path.
     2. Parses YAML frontmatter (type, tags, date_updated).
     3. Chunks body by WORDS (512, 50 overlap), then hard-bounds each chunk by TOKENS —
@@ -166,20 +166,24 @@ EXCLUDED_FILES = {
 EXCLUDED_DIRS = {
     "_improvement-queue",
 }
-# Subdirectories pruned only DIRECTLY UNDER THE WIKI ROOT: the per-task records
-# (wiki/_tasks/) and the per-developer focus files (wiki/_team/) that the wiki tool
-# writes from v0.20.1. They hold one developer's working state, not curated project
-# knowledge, so they never enter wiki_pages. They are matched by path, not by name:
+# Subdirectories pruned only AT THESE PATHS UNDER THE WIKI ROOT ("/"-separated): the
+# per-task records (wiki/_tasks/), the per-developer focus files (wiki/_team/) and the
+# records' archived entries (wiki/archive/tasks/) that the wiki tool writes from v0.20.1.
+# The first two hold one developer's working state, not curated project knowledge; the
+# archives hold struck and lifted rules, which a search must never bring back as if they
+# applied. So they never enter wiki_pages. They are matched by path, not by name:
 # EXCLUDED_DIRS prunes a NAME at any depth, which would also drop a project's own pages
-# under, say, wiki/runbooks/team/ or wiki/runbooks/_team/. They are pruned wherever a walk
-# reaches the wiki root, so an extra dir that contains the wiki cannot bring them back, and
+# under, say, wiki/runbooks/team/, wiki/runbooks/_team/ or the rest of wiki/archive/.
+# They are pruned wherever a walk reaches them through the wiki root, so an extra dir that
+# contains the wiki cannot bring them back, and
 # a file whose real path lies inside one is skipped, so neither can an extra dir configured
 # at or inside one. The pull hook's wiki filter (sumela_wiki_sync in
-# .sumela/git-hooks/_lib.sh) drops the same two paths, so a pull that touches only them
+# .sumela/git-hooks/_lib.sh) drops the same paths, so a pull that touches only them
 # starts no re-ingest.
 EXCLUDED_ROOT_DIRS = {
     "_tasks",
     "_team",
+    "archive/tasks",
 }
 
 
@@ -189,21 +193,20 @@ def _walk_md(root: Path, excluded_files: set, excluded_dirs: set):
     extra dirs: even if `root` itself validated clean, a symlink committed INSIDE it
     must not let the walk read files outside the repo.
 
-    EXCLUDED_ROOT_DIRS are pruned where `dirpath` is the wiki root, in every walk, and
+    EXCLUDED_ROOT_DIRS are pruned at their path under the wiki root, in every walk, and
     a file whose real path lies inside one is skipped: a walk that starts at or inside
     one (an extra dir configured there) never passes the wiki root."""
     # The wiki walk starts at WIKI_DIR as configured; an extra dir is resolved, so a
     # walk from one that contains the wiki arrives at the wiki's real path.
     wiki_real = Path(os.path.realpath(WIKI_DIR))
-    wiki_roots = {WIKI_DIR, wiki_real}
+    pruned = {r / d for r in (WIKI_DIR, wiki_real) for d in EXCLUDED_ROOT_DIRS}
     excluded_real = {wiki_real / d for d in EXCLUDED_ROOT_DIRS}
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        at_wiki_root = Path(dirpath) in wiki_roots
         # Prune excluded + symlinked subdirs in place (os.walk respects this).
         dirnames[:] = [
             d for d in dirnames
             if d not in excluded_dirs and d not in ALWAYS_SKIP_DIRS
-            and not (at_wiki_root and d in EXCLUDED_ROOT_DIRS)
+            and Path(dirpath, d) not in pruned
             and not os.path.islink(os.path.join(dirpath, d))
         ]
         for fn in filenames:
@@ -235,7 +238,7 @@ def collect_doc_files():
         # so the operator notices.
         if any(d == x or d in x.parents or x in d.parents for x in wiki_forms):
             print(f"[warn] extra ingest dir {d} overlaps the wiki dir — pages deduped and "
-                  f"_tasks/, _team/ still excluded, but consider narrowing the config",
+                  f"_tasks/, _team/, archive/tasks/ still excluded, but consider narrowing the config",
                   file=sys.stderr)
         # Extra dirs: no wiki-specific excludes, except EXCLUDED_ROOT_DIRS (see _walk_md).
         sources.append((d, set(), set()))

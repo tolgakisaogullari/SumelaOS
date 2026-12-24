@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # post-merge — fires after `git merge` and after the merge step of `git pull`.
-# Re-ingests session summaries that arrived in this merge into the local Qdrant.
+# Re-ingests session summaries that arrived in this merge into the local Qdrant, and names
+# what the merges it brought in lost of a task record (one made on a host's website included).
 #
 # NOTE: `git pull --rebase` does NOT trigger post-merge. Rebase-pull users get
 # coverage from post-checkout (HEAD moves) or can re-ingest manually; the
@@ -24,4 +25,5 @@ if sumela_collections_migrate; then
 fi
 sumela_graph_sync  "$from" "HEAD"   # graphify code graph
 sumela_update_check                 # notice if a newer SumelaOS is available (rate-limited)
+sumela_record_integrity merge       # task records that lost lines in a merge of this range
 exit 0

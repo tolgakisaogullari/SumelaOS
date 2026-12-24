@@ -1,7 +1,7 @@
 # SumelaOS Git Hooks
 
 Wired via `git config core.hooksPath .sumela/git-hooks` (done by `setup.sh` /
-`/initSumela`, once per clone). Two concerns live here:
+`/initSumela`, once per clone). Three concerns live here:
 
 - **`pre-commit` — enforcement.** Runs the structure validation (the same check as
   CI) before a commit that touches the agent-control surface, so a broken registry
@@ -12,6 +12,9 @@ Wired via `git config core.hooksPath .sumela/git-hooks` (done by `setup.sh` /
   committed to git, so a decision a teammate recorded becomes semantically searchable
   right after a `git pull`. `post-commit` is the safety net for **conflicted** merges,
   which skip `post-merge`. (Self-gating: inert without the Qdrant plugin.)
+- **`post-checkout` / `post-merge` / `post-commit` — task records.** Show the task of the
+  branch you switched to, with its rules, and name what a merge lost of a record. See
+  [Task records](#task-records).
 
 ```
 teammate's session ──commit summary.md──► git (shared source of truth)
@@ -26,18 +29,15 @@ teammate's session ──commit summary.md──► git (shared source of truth)
 The markdown summaries in git are the shared source of truth; your Qdrant is a
 derived local cache. These hooks are the cache-invalidation step.
 
-This directory holds two independent concerns: **enforcement** (`pre-commit`) and
-**team memory sync** (`post-merge`/`post-checkout`/`post-commit`).
-
 ## Hooks
 
 | Hook | Fires on | What it does |
 |---|---|---|
 | `pre-commit` | `git commit` | Runs `scripts/validate-structure.sh --check-placeholders` when the commit touches the agent-control surface / second-brain. Blocks on failure. Bypass: `git commit --no-verify`; disable: `export SUMELA_DISABLE_PRECOMMIT=1`. Same check as CI. What `sumela-wiki.sh lint --staged` finds in the wiki prints as `[WARN]` lines and never blocks; a commit that only deletes or renames wiki files, or whose wiki is at another `WIKI_PATH`, gets those lines without the validation. |
-| `post-merge` | `git merge`, merge step of `git pull` (clean merges only) | Re-ingest session summaries / wiki / code changed in `ORIG_HEAD..HEAD` into local Qdrant + refresh the code graph. Self-gates: no-op without the Qdrant plugin. |
-| `post-checkout` | `git checkout`/`switch`, `git clone`, `git worktree add` | Same, for `prev..new` (empty-tree on clone). On **`git worktree add`** the Qdrant syncs are skipped — the collections are per-project and `graphify-out/` belongs to the main checkout, whose tree did not change, so every sync is skipped (only the rate-limited update check runs). See *Worktrees* below. |
-| `post-commit` | `git commit` (acts only on **merge commits**) | Safety net for **conflicted** merges: git skips `post-merge` on a conflict and runs commit hooks on the manual resolution commit instead. On a merge commit (≥2 parents) runs the same syncs for `HEAD^1..HEAD`; on any ordinary commit it is a cheap no-op (immediate `exit 0`). |
-| `_lib.sh` | (sourced by the memory hooks) | shared memory-sync logic |
+| `post-merge` | `git merge`, merge step of `git pull` (clean merges only) | Re-ingest session summaries / wiki / code changed in `ORIG_HEAD..HEAD` into local Qdrant + refresh the code graph. Self-gates: no-op without the Qdrant plugin. Then names the task records that lost lines in a merge of that range. |
+| `post-checkout` | `git checkout`/`switch`, `git clone`, `git worktree add` | Same, for `prev..new` (empty-tree on clone). On **`git worktree add`** the Qdrant syncs are skipped — the collections are per-project and `graphify-out/` belongs to the main checkout, whose tree did not change, so every sync is skipped (only the rate-limited update check runs). See *Worktrees* below. After every branch checkout, `git worktree add` included, prints the branch's task and its rules, when it has a record. |
+| `post-commit` | `git commit` (acts only on **merge commits**) | Safety net for **conflicted** merges: git skips `post-merge` on a conflict and runs commit hooks on the manual resolution commit instead. On a merge commit (≥2 parents) runs the same syncs and the same check of the task records for `HEAD^1..HEAD`; on any ordinary commit it is a cheap no-op (immediate `exit 0`). |
+| `_lib.sh` | (sourced by the memory hooks) | shared memory-sync logic, the task block and the record check |
 
 `pre-commit` is useful for every project; the memory hooks self-gate, so wiring
 `core.hooksPath` is safe even without the Qdrant plugin.
@@ -65,6 +65,37 @@ mutually exclusive, so a given merge is synced exactly once.
 
 Re-ingesting is safe because `session-ingest.py` uses deterministic point IDs
 (delete-by-session + upsert), so a summary is never duplicated in Qdrant.
+
+## Task records
+
+Two functions of `_lib.sh` run the wiki tool (`sumela-wiki.sh`) of the install the hook belongs
+to, on the checkout git just changed, and show what it says about task records
+(`<wiki>/_tasks/`). They write nothing to the wiki or to git.
+
+- **The task block** (`sumela_task_block`, `post-checkout`). After a switch to a branch that has
+  a task record, or a `git worktree add` of one, the hook prints `digest --branch --if-record`:
+  the task, its ground rules in force word for word, the next step and the decisions, at most
+  2,900 bytes, the last line `-- end of wiki digest (…) --`. An agent that switches branches
+  reads the rules in the result of its own command. A branch without a record, the base branch
+  and a detached HEAD print nothing. Turn it off with `git config sumela.checkoutDigest false`.
+- **The record check** (`sumela_record_integrity`, `post-merge` and `post-commit`). A merge can
+  drop a rule or a decision without a conflict, above all one made on a host's website. After a
+  merge the hook runs `task verify-merge --unrepaired` over the merges that just arrived and
+  prints one line for each loss your copy still has, from either side:
+
+  ```
+  sumela: record <key> lost <IDs> in <merge> — run: bash <tool> -C <checkout> task merge --repair <key>
+  ```
+
+  The command runs as printed, from any directory. (When a path holds a quote or an invisible
+  character, the line names the command in words.) After 20 lines, one line counts the rest. A merge
+  is named when it arrives in a branch, not at the next merge; the digest's notices show an
+  unrepaired loss until it is repaired.
+
+Neither can fail or hold up git: the exit status never changes, the tool has 8 seconds and is
+then ended with everything it started, and it cannot prompt. When it fails or runs out of time,
+one line says so and gives the command. An install without the tool prints nothing, and neither
+function runs inside a rebase.
 
 ## Installation
 
@@ -131,6 +162,19 @@ names, which nobody sets by hand, is exempt.
 
 Background ingestion logs to `.sumela/.memory-sync.log` (gitignored, per-developer;
 auto-truncated past ~512 KB).
+
+## Settings in git config
+
+Not environment variables: set one with `git config <name> <value>` for a clone, with `--global`
+for all of yours.
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `sumela.checkoutDigest` | `true` | `false`: `post-checkout` does not print the [task block](#task-records) |
+| `sumela.pushOnAttach` | `off` | `offer`: after `task attach`, the wiki tool prints the command that pushes the branch, so teammates see the task in the team view. It never pushes by itself |
+| `sumela.teamRemotes` | (unset) | More remotes whose branches the team view reads, separated by spaces. By default it reads only the remotes the base branches live on (`origin` for `origin/main`) |
+| `sumela.teamPullRefs` | `false` | `true`: the team view also reads refs named like pull or merge requests (`<remote>/pr/…`, `pull/…`, `mr/…`, `merge-requests/…`). Whoever can open one writes what it shows |
+| `sumela.looseningWords` | (unset) | More words, separated by commas, that make lint warn about a new task rule that loosens a check (W24), next to the built-in ones (`skip`, `disable`, `no test`, `without review`, `without test`, `--no-verify`): for a team that writes its rules in another language |
 
 ## Upstream update check
 
@@ -203,8 +247,8 @@ Every derived cache therefore belongs to the main checkout: the Qdrant collectio
 (namespaced per project) and `graphify-out/` alike. Creating a worktree changes nothing
 in the main checkout's tree, so there is nothing to refresh; with `prev` rewritten to the
 empty tree, graphify's change filter would always match and rebuild main's graph in full
-for no reason. Only `sumela_update_check` runs — a rate-limited notice unrelated to the
-tree — and `sumela_collections_migrate` is skipped with the syncs, since its only job is
+for no reason. Only `sumela_update_check` (a rate-limited notice unrelated to the tree) and
+the [task block](#task-records) run; `sumela_collections_migrate` is skipped with the syncs, since its only job is
 to prepare the collections *before* an ingest and no ingest runs here.
 
 The skip notice is printed only when Qdrant is actually reachable: the plugin directory
@@ -222,13 +266,14 @@ Note that this gate applies **only** to worktree *creation* (the all-zero HEAD).
 
 ## Known limitations
 
-- **`git pull --rebase`** does not fire `post-merge` (rebased commits are not
+- **`git pull --rebase`** that rebases commits does not fire `post-merge` (rebased commits are not
   merges, so `post-commit` does not catch them either). Coverage falls back to
   `post-checkout` (when HEAD moves) and the session-bootstrap backstop that
-  flags summaries not yet in local memory.
+  flags summaries not yet in local memory. The record check does not run then either; the
+  digest checks the merges of the branch's history at the next session.
 - **`git merge --squash`** produces a single-parent commit, not a merge commit, so
-  the `post-commit` merge-commit guard (≥2 parents) does **not** detect it, and a
-  squash merge does not fire `post-merge` either. The squashed changes are still in
+  the `post-commit` merge-commit guard (≥2 parents) does **not** detect it, and
+  git runs `post-merge` before that commit exists, over an empty range. The squashed changes are still in
   git and get picked up by the next clean merge / branch checkout (`post-merge` /
   `post-checkout`) or a manual re-ingest. This is an accepted gap, not a regression.
 - **`git commit --amend` on a merge commit** re-fires `post-commit` and re-runs the
@@ -280,16 +325,17 @@ Note that this gate applies **only** to worktree *creation* (the all-zero HEAD).
 ## Security
 
 `core.hooksPath` points git at this **version-controlled** directory, so git
-executes `post-merge`/`post-checkout`/`post-commit` (and the `_lib.sh` they source)
-on every `merge`/`checkout`/`commit`/`pull`. Consequences to be aware of:
+executes `post-merge`/`post-checkout`/`post-commit` (and the `_lib.sh` they source,
+and the wiki tool it runs) on every `merge`/`checkout`/`commit`/`pull`. Consequences to be aware of:
 
 - A `git clone` alone does **not** auto-run these hooks: `core.hooksPath` is local
   config that each developer sets once per clone (via setup). Cloning untrusted
   code does not execute them.
 - **But** once wired, pulling or checking out an **untrusted branch** runs the
   *then-current* hook scripts before you review the diff. Treat changes under
-  `.sumela/git-hooks/**` as security-sensitive.
-- Recommended: protect this directory with a `CODEOWNERS` rule
+  `.sumela/git-hooks/**` and `.sumela/skills/using-second-brain/scripts/**` as
+  security-sensitive.
+- Recommended: protect both directories with `CODEOWNERS` rules
   (`/.sumela/git-hooks/ @your-security-owners`) so hook changes require explicit
   review, and audit hook diffs in PRs.
 

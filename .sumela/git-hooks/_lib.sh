@@ -25,6 +25,12 @@
 # removed summary is intentionally retained (deleting a file does not retract a
 # past decision from memory).
 #
+# Two functions show what the wiki tool reports about task records, in the terminal or the
+# agent's tool result that ran git. They change nothing and run in the foreground, for at most
+# $_sumela_tool_secs seconds (their section at the end of this file says how):
+#   * sumela_task_block       — after a branch switch: the branch's task and its rules in force
+#   * sumela_record_integrity — after a merge: what the merges it brought in lost of a record
+#
 # Opt out / tune per developer. This list names every SUMELA_* variable a hook in this
 # directory reads, including the three `pre-commit:` lines (that hook, or
 # scripts/validate-structure.sh for it, reads them; it does not source this file). The one
@@ -411,7 +417,7 @@ _sumela_extra_ingest_dirs() {  # $1 = install root
 # just-pulled updates. The tracked markdown is already current (git), but its LOCAL
 # embedding is not — this re-ingests it. Same contract: incremental (only when a
 # tracked doc changed — wiki session-summaries, underscore-special/derived files and
-# the wiki root's _tasks/ and _team/ are excluded), non-blocking, best-effort, and it
+# the wiki root's _tasks/, _team/ and archive/tasks/ are excluded), non-blocking, best-effort, and it
 # writes ONLY to Qdrant (a local cache), never the tracked tree.
 sumela_wiki_sync() {  # $1 = "from" ref, $2 = "to" ref
   local from="$1" to="$2"
@@ -428,7 +434,7 @@ sumela_wiki_sync() {  # $1 = "from" ref, $2 = "to" ref
   local scope="${install_rel:+$install_rel/}"
   local wikidir="${WIKI_PATH:-docs/second-brain/wiki}"
   # Normalise the spelling the way git prints paths (no leading ./, no //), or the
-  # _tasks/ and _team/ prefix test below never matches. git reads the pathspec either way.
+  # _tasks/, _team/ and archive/tasks/ prefix test below never matches. git reads the pathspec either way.
   while :; do
     case "$wikidir" in
       ./*)  wikidir="${wikidir#./}" ;;
@@ -441,7 +447,7 @@ sumela_wiki_sync() {  # $1 = "from" ref, $2 = "to" ref
   # (-> chat_history, handled by memory-sync) and the underscore-special/derived
   # files (_LOG/_INDEX/_SEARCH_INDEX/_SCHEMA) the ingest script itself excludes —
   # so e.g. a union-merged _LOG.md alone never triggers a pointless re-ingest.
-  # (The wiki root's _tasks/ and _team/ are dropped from the union below.)
+  # (The wiki root's _tasks/, _team/ and archive/tasks/ are dropped from the union below.)
   # --no-renames (see sumela_memory_sync): a moved page is D old + A new, so the old
   # path's points are pruned and the new path is ingested.
   local wiki_chg wiki_del
@@ -452,7 +458,7 @@ sumela_wiki_sync() {  # $1 = "from" ref, $2 = "to" ref
 
   # Project-configured EXTRA doc dirs (default none). These are NOT wiki, so the
   # wiki-special filters above do NOT apply — every .md counts, except the wiki
-  # root's _tasks/ and _team/ (see the union below). Pathspecs go AFTER the `--`,
+  # root's _tasks/, _team/ and archive/tasks/ (see the union below). Pathspecs go AFTER the `--`,
   # so a dir name can never be read as a git option.
   local extra_chg="" extra_del=""
   local extra_dirs; extra_dirs="$(_sumela_extra_ingest_dirs "$install")"
@@ -467,17 +473,18 @@ sumela_wiki_sync() {  # $1 = "from" ref, $2 = "to" ref
 
   # Union (sort -u also dedupes a file reachable from both wiki and an extra dir).
   # Then drop the task records and focus files in the wiki root's _tasks/ and _team/
-  # (v0.20.1+), which the ingest never indexes, whichever diff reported them: an extra
-  # dir that contains the wiki would bring them back otherwise. Anchored at the wiki
-  # root, so a project's own runbooks/_team/ page still counts. A literal prefix test,
+  # and the archived entries of task records in its archive/tasks/ (v0.20.1+), which the
+  # ingest never indexes, whichever diff reported them: an extra dir that contains the
+  # wiki would bring them back otherwise. Anchored at the wiki root, so a project's own
+  # runbooks/_team/ page, or another page under archive/, still counts. A literal prefix test,
   # not a regex: an install directory or WIKI_PATH holding regex characters (c++, (v2),
   # a|b; BSD grep -E rejects the first) cannot break or widen it. git prints
   # repo-root-relative paths, hence the ${scope}.
   local changed deleted wiki_root="${scope}${wikidir%/}/"
   changed="$(printf '%s\n%s\n' "$wiki_chg" "$extra_chg" | grep -E '\.md$' | LC_ALL=C sort -u \
-    | LC_ALL=C awk -v w="$wiki_root" 'index($0, w "_tasks/") != 1 && index($0, w "_team/") != 1')"
+    | LC_ALL=C awk -v w="$wiki_root" 'index($0, w "_tasks/") != 1 && index($0, w "_team/") != 1 && index($0, w "archive/tasks/") != 1')"
   deleted="$(printf '%s\n%s\n' "$wiki_del" "$extra_del" | grep -E '\.md$' | LC_ALL=C sort -u \
-    | LC_ALL=C awk -v w="$wiki_root" 'index($0, w "_tasks/") != 1 && index($0, w "_team/") != 1')"
+    | LC_ALL=C awk -v w="$wiki_root" 'index($0, w "_tasks/") != 1 && index($0, w "_team/") != 1 && index($0, w "archive/tasks/") != 1')"
   [ -n "$changed$deleted" ] || return 0
 
   _sumela_qdrant_up || { echo "sumela: wiki_pages sync skipped (Qdrant not reachable)"; return 0; }
@@ -689,4 +696,186 @@ sumela_update_check() {
     printf "sumela: SumelaOS %s is available (you are on %s). Ask your agent to upgrade by the release's scripts/sumela-migrations/README.md — never run an older update.sh or update.ps1.  (silence: export SUMELA_DISABLE_UPDATE_CHECK=1)\n" "$remote" "$local_ver"
   fi
   return 0
+}
+
+# --- Task records: the checkout block and the merge check ------------------------------------
+#
+# Both functions run the wiki tool of this install (.sumela/skills/using-second-brain/scripts/
+# sumela-wiki.sh) on the checkout git just changed: "$PWD" (git runs a hook at the top of the
+# work tree), plus the install's directory in the repository when it is not at the top. On
+# `git worktree add` that is the main checkout's tool reading the new worktree.
+#
+#   * They never change a hook's exit status: they return 0 whatever happens.
+#   * They print the tool's result, or nothing, or, when the tool failed or ran out of time, one
+#     line. Nothing when there is nothing to run or to read: a checkout without .sumela/, an
+#     install without the tool, a tool that refuses (exit 3: a version without the subcommand).
+#   * They run at most $_sumela_tool_secs seconds, plus one for a tool that ignores TERM (macOS
+#     has no `timeout`). The tool runs in a process group of its own, which is killed as a whole
+#     when the time is up, when git is interrupted, and after the tool has ended; its temporary
+#     files go to one private directory, removed at the end. It cannot prompt (no stdin), and
+#     its git takes no optional lock, so a kill leaves no index.lock behind.
+#   * They do nothing inside a rebase or `git am`.
+
+_sumela_tool_secs=8        # the time limit; not an environment variable
+_sumela_loss_lines=20      # the most losses printed one by one after a merge
+
+# In the subshell of a function below: finds the tool and the install it reads. Sets _st_tool
+# and _st_at; 1 when there is nothing to run.
+_sumela_tool_find() {
+  local prefix p
+  # In a linked worktree git hands its hooks a GIT_DIR, which would answer for any directory.
+  unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_PREFIX CDPATH
+  [ -n "${SUMELA_INSTALL_ROOT:-}" ] || return 1
+  _st_tool="$SUMELA_INSTALL_ROOT/.sumela/skills/using-second-brain/scripts/sumela-wiki.sh"
+  [ -f "$_st_tool" ] || return 1
+  prefix="$(git -C "$SUMELA_INSTALL_ROOT" rev-parse --show-prefix)" || return 1
+  _st_at="$PWD${prefix:+/${prefix%/}}"
+  [ -d "$_st_at/.sumela" ] || return 1
+  for p in rebase-merge rebase-apply; do
+    p="$(git rev-parse --git-path "$p")" || return 1
+    [ ! -d "$p" ] || return 1
+  done
+}
+
+# _sumela_tool_run <argument>...: runs the tool on $_st_at within the time limit. Sets _st_dir
+# (its stdout is $_st_dir/out) and _st_rc: its exit status, "late" when the time ran out.
+# Call it once per subshell, with stderr closed off (bash reports a killed job there).
+_sumela_tool_run() {
+  _st_dir="" _st_pid="" _st_dog="" _st_rc=1
+  trap _sumela_tool_end EXIT
+  trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+  _st_dir="$(mktemp -d "${TMPDIR:-/tmp}/sumela-hook.XXXXXX")" && [ -n "$_st_dir" ] && [ -d "$_st_dir" ] ||
+    { _st_dir=""; return 0; }
+  set -m            # each background job leads its own process group
+  TMPDIR="$_st_dir" GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 \
+    bash "$_st_tool" -C "$_st_at" "$@" > "$_st_dir/out" 2> /dev/null < /dev/null &
+  _st_pid=$!
+  ( sleep "$_sumela_tool_secs"; : > "$_st_dir/late"; kill -TERM -- "-$_st_pid"
+    sleep 1; kill -KILL -- "-$_st_pid" ) > /dev/null 2>&1 < /dev/null &
+  _st_dog=$!
+  set +m
+  wait "$_st_pid"; _st_rc=$?
+  if [ "$_st_rc" -ne 0 ] && [ -e "$_st_dir/late" ]; then _st_rc=late; fi
+  _sumela_tool_stop
+  return 0
+}
+_sumela_tool_stop() {   # both groups gone and reaped, whatever they still ran
+  local p
+  for p in $_st_dog $_st_pid; do kill -KILL -- "-$p"; wait "$p"; done
+  _st_dog="" _st_pid=""
+}
+_sumela_tool_end() {
+  trap '' HUP INT TERM
+  _sumela_tool_stop
+  [ -z "$_st_dir" ] || rm -rf -- "${_st_dir:?}"
+}
+
+# _sumela_tool_cmd <arguments>: the command that runs the tool on this checkout from any
+# directory, as one line that can be pasted into a POSIX shell or PowerShell. Paths are quoted;
+# with one that no quoting makes safe in both (a quote, a control or an invisible character), it
+# says it in words instead. The arguments must need no quoting.
+_sumela_tool_cmd() {
+  local LC_ALL=C p q="" w
+  for p in "$_st_tool" "$_st_at"; do
+    case "$p" in
+      *[[:cntrl:]]*|*\'*|*$'\342\200'*|*$'\342\201'*|*$'\302'[$'\200'-$'\237']*|*$'\302\255'*|*$'\330\234'*|*$'\341\240\216'*|*$'\357\273\277'*|*$'\363\240'*)
+        printf 'the wiki tool (sumela-wiki.sh) in this checkout: %s' "$1"; return 0 ;;
+      *[!A-Za-z0-9_./:@%+=,-]*) w="'$p'" ;;
+      *) w="$p" ;;
+    esac
+    q="$q${q:+ -C }$w"
+  done
+  printf 'bash %s %s' "$q" "$1"
+}
+_sumela_tool_why() {  # why the tool gave no result
+  if [ "$_st_rc" = late ]; then printf 'stopped after %s s' "$_sumela_tool_secs"; else printf 'the wiki tool failed, exit %s' "$_st_rc"; fi
+}
+
+# After a branch checkout: the task of the branch, its rules in force first, as `digest --branch
+# --if-record` prints it (at most 2,900 B, "-- end of wiki digest" last); nothing when the branch
+# has no record. An agent that switches branches or enters a worktree reads it in its own tool
+# result. Off: git config sumela.checkoutDigest false
+sumela_task_block() {
+  ( _sumela_task_block ) 2> /dev/null < /dev/null || :
+  return 0
+}
+_sumela_task_block() {
+  local last=""
+  _sumela_tool_find || return 0
+  [ "$(git config --type=bool --get sumela.checkoutDigest)" != false ] || return 0
+  git symbolic-ref -q HEAD > /dev/null || return 0           # a detached HEAD has no task
+  # No records directory, no record: most projects' checkouts end here, without the tool
+  [ -n "${WIKI_PATH:-}" ] || [ -d "$_st_at/docs/second-brain/wiki/_tasks" ] || return 0
+  _sumela_tool_run digest --branch --if-record
+  [ "$_st_rc" != 3 ] || return 0
+  if [ "$_st_rc" = 0 ]; then
+    [ -s "$_st_dir/out" ] || return 0
+    last="$(tail -n 1 "$_st_dir/out")"
+    case "$last" in "-- end of wiki digest ("*) cat "$_st_dir/out"; return 0 ;; esac
+  fi
+  printf 'sumela: the task rules of this branch are not shown (%s). Before the first edit, run: %s\n' \
+    "$(_sumela_tool_why)" "$(_sumela_tool_cmd 'digest --branch')"
+}
+
+# After a merge: every rule, decision, question, note, strike, confirmation or home of a task
+# record that a merge in the range lost, from any of its parents, unless this checkout's copy
+# holds it already (`task verify-merge --unrepaired`), each with the command that repairs it.
+#   sumela_record_integrity merge     from post-merge: the merges in <HEAD before>..HEAD
+#   sumela_record_integrity commit    from post-commit, HEAD being a merge: HEAD^1..HEAD, the
+#                                     merge and those it brought in; HEAD alone after an amend,
+#                                     which brings in nothing new
+sumela_record_integrity() {  # $1 = merge | commit
+  ( _sumela_record_integrity "$1" ) 2> /dev/null < /dev/null || :
+  return 0
+}
+_sumela_record_integrity() {
+  local range n=0 line key rest
+  _sumela_tool_find || return 0
+  if [ "$1" = commit ]; then
+    range="$(git rev-parse --verify --quiet HEAD)" && [ -n "$range" ] || return 0
+    case "$(git log -g -1 --format=%gs HEAD)" in
+      'commit (amend)'*) ;;
+      *) key="$(git rev-parse --verify --quiet 'HEAD^1')" && [ -n "$key" ] || return 0
+         range="$key..$range" ;;
+    esac
+  else
+    range="$(_sumela_merge_range)" && [ -n "$range" ] || return 0
+  fi
+  case "$range" in *..*) [ -n "$(git rev-list --merges --max-count=1 "$range")" ] || return 0 ;; esac
+  _sumela_tool_run task verify-merge --unrepaired "$range"
+  [ "$_st_rc" != 3 ] || return 0
+  if [ "$_st_rc" != 0 ]; then
+    printf 'sumela: the task records of this merge are not checked (%s). To check them, run: %s\n' \
+      "$(_sumela_tool_why)" "$(_sumela_tool_cmd "task verify-merge --unrepaired $range")"
+    return 0
+  fi
+  while IFS= read -r line; do
+    rest="${line#record }"; key="${rest%% *}"
+    [ "$rest" != "$line" ] || continue
+    case "$key" in ''|-*|*[!a-z0-9-]*) continue ;; esac
+    n=$((n + 1))
+    [ "$n" -le "$_sumela_loss_lines" ] || continue
+    printf 'sumela: %s — run: %s\n' "$line" "$(_sumela_tool_cmd "task merge --repair $key")"
+  done < "$_st_dir/out"
+  [ "$n" -le "$_sumela_loss_lines" ] ||
+    printf 'sumela: +%s more — run: %s\n' "$((n - _sumela_loss_lines))" "$(_sumela_tool_cmd "task verify-merge --unrepaired $range")"
+}
+
+# The range the merge that just ended brought in, as <commit>..<commit> (a command printed with
+# it means the same later), or HEAD's id alone, or nothing. git writes ORIG_HEAD before every
+# merge, and HEAD's reflog then holds the same commit one entry back. Another program that runs
+# this hook may leave an ORIG_HEAD of an earlier merge, rebase or reset, or none: the reflog
+# wins when it is the later of the two, and an ORIG_HEAD outside HEAD's history does not count.
+_sumela_merge_range() {
+  local head orig log
+  head="$(git rev-parse --verify --quiet 'HEAD^{commit}')" || return 1
+  orig="$(git rev-parse --verify --quiet 'ORIG_HEAD^{commit}')" || orig=""
+  [ -z "$orig" ] || git merge-base --is-ancestor "$orig" "$head" || orig=""
+  log="$(git log -g -2 --format=%H HEAD)" || log=""
+  case "$log" in "$head"$'\n'*) log="${log#*$'\n'}" ;; *) log="" ;; esac
+  [ -z "$log" ] || git merge-base --is-ancestor "$log" "$head" || log=""
+  if [ -n "$log" ] && [ "$log" != "$orig" ] && { [ -z "$orig" ] || git merge-base --is-ancestor "$orig" "$log"; }; then
+    orig="$log"
+  fi
+  if [ -n "$orig" ]; then printf '%s..%s' "$orig" "$head"; else printf '%s' "$head"; fi
 }
