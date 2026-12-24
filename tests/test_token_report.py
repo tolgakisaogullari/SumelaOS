@@ -1455,7 +1455,8 @@ def t_static_footprint():
               and eager["AGENTS.md"].get("live") is True, eager.get("AGENTS.md"))
         check("--static falls back to the template when the live file is absent (CLAUDE.md)",
               eager.get("CLAUDE.md", {}).get("live") is False, eager.get("CLAUDE.md"))
-        check("--static reports the pinned eager total", sec(rep, "static_footprint", "eager_total_pinned_bytes") == 134641)
+        pinned = [int(r.split("\t")[2]) for r in BUDGETS.read_text(encoding="utf-8").splitlines() if r.startswith("eager-total\t")]
+        check("--static reports the pinned eager total", [sec(rep, "static_footprint", "eager_total_pinned_bytes")] == pinned)
         rc, out, err = fx.run("--static")
         check("--static text output", rc == 0 and "Static footprint" in out, out[:200])
         tsv = fx.root / "scripts" / "lib" / "sumela-context-budgets.tsv"

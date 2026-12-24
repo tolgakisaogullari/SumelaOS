@@ -266,15 +266,19 @@ EOF
 if [ "$n_rows" -gt 0 ] && [ -z "$row_bad" ]; then ok "every wiki row of the table reads back as the table has it ($n_rows rows)"
 else bad "wiki rows read back ($n_rows rows):$row_bad"; fi
 # The rows the plan names, with the plan's numbers (a KB is 1,000 B).
+set -f    # a key can be *
 for want in "wiki-output digest 8000 no" "wiki-output digest-branch 2900 no" "wiki-output digest-wip 4000 yes" \
             "wiki-output digest-team 4000 yes" "wiki-output digest-team-section 400 no" "wiki-output catalog 16000 yes" "wiki-output search 4000 yes" \
             "wiki-output entry-list 8000 yes" "wiki-output entry-id 16000 yes" "wiki-page active-project-context.md 3000 no" \
             "wiki-page _INDEX.md 8000 yes" "wiki-record task 12000 yes" "wiki-record rules-in-force 2000 no" \
-            "wiki-record rules-in-force-info 1500 yes" "wiki-record focus 600 yes"; do
+            "wiki-record rules-in-force-info 1500 yes" "wiki-record focus 600 yes" "wiki-record log-entry 1500 yes" \
+            "wiki-page _SEARCH_INDEX.md 24000 yes" "wiki-page _LOG.md 524288 yes" "wiki-page index/* 24000 yes" \
+            "wiki-page registers 48000 yes" "wiki-page * 24000 yes"; do
   set -- $want
   got="$(LC_ALL=C awk -F '\t' -v k="$1" -v key="$2" '{ sub(/\r$/, "") } $1 == k && $2 == key { print $3 " " $6 }' "$TSV")"
   same "the table has $1 $2 at $3 B, overridable=$4" "$3 $4" "$got"
 done
+set +f
 same "…and _INDEX.md's lines at most 200 B" 200 "$(lib "$B" pb wiki-page _INDEX.md max_line)"
 same "…and search at most 20 lines" 20 "$(lib "$B" pb wiki-output search lines)"
 same "no local file: the table's value" 16000 "$(lib "$B" pb wiki-output catalog)"
