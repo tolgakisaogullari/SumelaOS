@@ -72,7 +72,7 @@ CEILINGS = {
 # not necessarily one.
 VOLUME = {
     # Measured, not guessed. Lower each as the skill genuinely shrinks.
-    "context-handoff": 35344,
+    "context-handoff": 35431,
     "init-sumela": 38440,
     "requesting-code-review": 64446,
 }

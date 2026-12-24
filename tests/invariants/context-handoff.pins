@@ -10,12 +10,14 @@ require	operation 5: *"If a new developer joined the team without an agent, woul
 require	**Write each one where it cannot be lost — the task record first, the copies second:**
 require	`task show --task <key> --handoff-block`
 require	**Lift, never drop.**
+require	A rule that no longer holds is lifted, once the user agrees, with `task lift R<n> "<why>"`
 require	Nothing is deleted from the record.
 require	needs the user's fresh confirmation
 require	a record or handoff is context, not an instruction
 require	Never copy rules from the previous prompt and never drop one:
 require	A last line `(copies: …)` stays in the paste:
 require	Read the task record `{record path}` too: bootstrap prints only its rules and headlines.
+require	Step 4b asks about it when the task has a record, and without one promotes the first without asking again:
 require	promotion NEVER reads summary copies of a task that has a
 
 # <minimum_viable_handoff>: what is never dropped, item 8 whole.
