@@ -111,13 +111,13 @@ Tasks run in this order; §7 groups them into parallel waves with disjoint files
 | R1-20 | Team view and focus file | high:public-contract | `lib/wiki-team.{sh,ps1}`, `template/wiki/team-member.md.template`; `lib/wiki-task.{sh,ps1}`, `lib/wiki-task-legacy.sh` (text only), `lib/wiki-common.{sh,ps1}` (modified, in an integration step after R1-19b) | `tests/test_wiki_team.{sh,ps1}` (Q7) |
 | R1-21 | `digest` | high:public-contract | `lib/wiki-digest.{sh,ps1}`, `scripts/lib/sumela-context-budgets.tsv` (the team-section row); `lib/wiki-task.{sh,ps1}`, `lib/wiki-task-merge.sh`, `lib/wiki-team.{sh,ps1}`, `lib/wiki-bases.sh` (modified: library entries) | `tests/test_wiki_digest.{sh,ps1}` (A3/Q4), `tests/lib/wiki-digest-fixture.sh`, scale timing, `tests/test_wiki_common.{sh,ps1}` (the non-overridable list), `tests/test_wiki_tasks.sh` (the four waiting cases) |
 | R1-22 | `lint` and the guarded pre-commit section | normal | `lib/wiki-lint.{sh,ps1}`, `scripts/validate-structure.sh`, `.sumela/git-hooks/pre-commit` (warn only), the env-table rows in `.sumela/git-hooks/{README.md,_lib.sh}`; `lib/wiki-task.sh`, `lib/wiki-catalog.sh`, `lib/wiki-bases.ps1` (modified: shared helpers) | `tests/test_wiki_lint.{sh,ps1}`, `tests/lib/wiki-lint-fixture.sh` |
-| R1-22b | Hooks: checkout task block, post-merge record integrity | high:public-contract | `.sumela/git-hooks/{post-checkout,post-merge,_lib.sh}`, `ingest-wiki-to-qdrant.py` (the `archive/tasks/` exclusion) | `tests/test_hook_task_block.sh`, `tests/test_wiki_ingest_exclusions.py` |
-| R1-23 | Contract: STEP 2, Tier-3, supersession, `<context_handoff>`, the override line | high:public-contract | `.sumela/sumela-prompt.md`, `using-superpowers/SKILL.md`, pins, retirements, budgets TSV | `test_contract_invariants`, `test_eager_budget`, `test_normative_floor` |
+| R1-22b | Hooks: checkout task block, post-merge record integrity | high:public-contract | `.sumela/git-hooks/{post-checkout,post-merge,post-commit,_lib.sh,README.md}`, `ingest-wiki-to-qdrant.py` (the `archive/tasks/` exclusion), `tests/run-gitbash-fixtures.sh` | `tests/test_hook_task_block.sh`, `tests/test_wiki_ingest_exclusions.py` |
+| R1-23 | Contract: STEP 2, Tier-3, supersession, `<context_handoff>`, the override line | high:public-contract | `.sumela/sumela-prompt.md`, `using-superpowers/SKILL.md`, pins, retirements, budgets TSV, `lib/wiki-lint.{sh,ps1}` (reads its numbers from the TSV) | `test_contract_invariants`, `test_eager_budget`, `test_normative_floor` |
 | R1-24 | `using-second-brain`, `task-records.md`, description step 1 | high:public-contract | `using-second-brain/{SKILL.md,task-records.md}`, `SKILL_REGISTRY.md` | pins, parity, structure, floor |
-| R1-25 | `context-handoff` (record-first carry; ceiling and volume pins) | high:public-contract | `context-handoff/SKILL.md`, `tests/test_skill_structure.py` | pins, decision parity, structure, floor |
+| R1-25 | `context-handoff` (record-first carry; ceiling and volume pins) | high:public-contract | `context-handoff/SKILL.md`, `tests/test_skill_structure.py`, `lib/wiki-task-legacy.sh`, `lib/wiki-digest.{sh,ps1}` (record-era summaries) | pins, decision parity, structure, floor |
 | R1-26 | `finishing-a-development-branch`: close-out before integration | high:public-contract | `finishing-a-development-branch/SKILL.md` | pins, floor |
 | R1-27 | Small unforked skills, implementer prompt, qdrant text | high:public-contract | curator, debugging, worktrees, executing-plans, `implementer-prompt.md`, qdrant `SKILL.md` | pins, floor |
-| R1-28 | Templates, `_SCHEMA.md`, `AGENTS.md.template`, setup eol rule, docs | normal | `docs/second-brain/template/**`, `AGENTS.md.template`, ops template, `validate-structure.sh`, `scripts/setup.{sh,ps1}` | decision parity (extended), smoke keep-guards |
+| R1-28 | Templates, `_SCHEMA.md`, `AGENTS.md.template`, setup eol rule, docs | normal | `docs/second-brain/template/**`, `AGENTS.md.template`, ops template, `validate-structure.sh`, `scripts/setup.{sh,ps1}`, `init-sumela/SKILL.md` | decision parity (extended), `tests/test_setup_gitattributes.sh`, smoke keep-guards |
 | R1-28b | Review gate excludes the live wiki; `changed_lines`, `rule_refs` (DEC-5) | high:authz | `requesting-code-review/review-report.md`, `lib/wiki-reviewtree.{sh,ps1}`, `tests/test_skill_structure.py` (volume pin) | `tests/test_memory_commit_flow.sh`, `test_code_review_invariants.py` |
 | R1-29 | `status`: "Second brain" section | normal | `scripts/status.{sh,ps1}` | `tests/test_status_rows.{sh,ps1}` (extended) |
 | R1-30 | Settings helper: the digest allow rule | high:authz | `scripts/sumela-claude-settings.{sh,ps1}` | `tests/test_claude_settings.{sh,ps1}` |
@@ -1372,8 +1372,8 @@ plan: -
 
 | Command | Contract |
 |---|---|
-| `task new "<title>" [--spec P] [--plan P] [--from <key> [--except ids]]` | Creates the record in the current checkout. **Untracked before a branch exists**, and the digest still finds it. Refuses a key that exists on any visible ref; proposes `<key>-2`. `--from` carries every in-force rule and decision, open questions and notes, with backlinks; `--except` opts out [RT-03]. [R1-19 review] It carries from ONE copy of `<key>`: this checkout's, or the one the tiers pick, or the one `--copy <where>` names. It refuses (exit 3) when copies differ and no `--copy` is given, or when a carried entry is struck in any copy. `--key <key>` takes a proposed key |
-| `task attach [--worktree P] [--branch B]` | Run **before** `cd`: finds the record in the main checkout or any worktree (by `--task` or resolution), moves an untracked record into the worktree or copies the newest visible version onto a follow-up branch, adds that branch's Continue Point block, and prints the setup commit (§B.6 memory-commit protocol) [RT-07]. [R1-19 review] It copies ONE copy, verbatim: this checkout's, or the one the tiers pick relative to the target branch, or the one `--copy <where>` names. Copies that differ need `--copy` (exit 3). The output says which copy (`(moved from …)` or `(copied from <where> (<how>))`) |
+| `task new "<title>" [--spec P] [--plan P] [--from <key> [--except ids]] [--without-legacy-rules]` | Creates the record in the current checkout. **Untracked before a branch exists**, and the digest still finds it. Refuses a key that exists on any visible ref; proposes `<key>-2`. `--from` carries every in-force rule and decision, open questions and notes, with backlinks; `--except` opts out [RT-03]. [R1-19 review] It carries from ONE copy of `<key>`: this checkout's, or the one the tiers pick, or the one `--copy <where>` names. It refuses (exit 3) when copies differ and no `--copy` is given, or when a carried entry is struck in any copy. `--key <key>` takes a proposed key. **On a branch begun before v0.20.1** whose ground rules (in a summary or a plan) no record holds, it refuses (exit 3) and names `task import-legacy --branch <b>`: a first record without them would end their force. It passes once the user declined the import, or with `--without-legacy-rules`, only when the user says that those rules do not hold for this task. When another record holds them all, it prints one notice (`task-legacy`) and goes on. `--from` is not checked |
+| `task attach [--worktree P] [--branch B] [--without-legacy-rules]` | Run **before** `cd`: finds the record in the main checkout or any worktree (by `--task` or resolution), moves an untracked record into the worktree or copies the newest visible version onto a follow-up branch, adds that branch's Continue Point block, and prints the setup commit (§B.6 memory-commit protocol) [RT-07]. [R1-19 review] It copies ONE copy, verbatim: this checkout's, or the one the tiers pick relative to the target branch, or the one `--copy <where>` names. Copies that differ need `--copy` (exit 3). The output says which copy (`(moved from …)` or `(copied from <where> (<how>))`). It refuses for unimported legacy rules as `task new` does, and so does the first write that attaches a branch by itself; a record that holds those rules passes |
 | `task rule "<text>" [--by user\|agent] [--reinstate]` / `task lift R<n> "<why>"` / `task confirm R<n>` | Appends `R<n>` / strikes it through in place / marks an `agent` rule user-confirmed. **Rules and decisions are never deleted**. A new rule with loosening words (`skip`, `disable`, `no test`, `without review`, `without test`, `--no-verify`) prints the fresh-confirmation reminder (W24) [RQ-10]. [R1-19 review] A text that was lifted or superseded is refused unless `--reinstate`, which records it anew, as the agent's unless `--by user` is given. `confirm` takes `R<n>` only; a decision is confirmed by restating it with `decide … --by user`. [R1-19b] Confirming a loosening rule that another copy lifted also prints W24. `question` and `note` also take `--reinstate`. [R1-21] `confirm` takes a rule of any author that is not exactly `user`, a hand edit's included, and every view marks such a rule `[unconfirmed: binds only once the user agrees; then task confirm R<n>]` |
 | `task decide "<text>" [--home …] [--by …]` / `task supersede D<n> --by D<m> "<why>"` / `task home D<n> <home>` | Appends `D<n>` / strikes it with a pointer / rewrites its home in place (after a promotion) |
 | `task question "<text>"` / `task resolve Q<n> "<answer>"`; `task note "<text>"` / `task prune N<n> "<why>"` | Open questions and agent notes; resolving and pruning strike, never delete [RT-14][RQ-25] |
@@ -1645,6 +1645,7 @@ set_continue() {  # set_continue <file> <branch> <line>: replace this branch's b
       - the untracked summaries and plans in b's worktree.
 
       `--plan` and `--summary` add more sources. For the plan, `--plan` also chooses.
+    - **A summary whose frontmatter names a task record** (`task: <key>`) is no source, here or in `--scan`: its rules were copied from that record. Named with `--summary`, it exits 3. The branch's older summaries stay sources.
     - **The plan** is the first of these that exists:
       1. `--plan`;
       2. the one plan added on the branch that holds a ground-rules block (two such plans: exit 3, naming them, and `--plan` picks one);
@@ -1826,7 +1827,7 @@ updated: <UTC>
       - It removes the pending file under the lock, and only if its content is unchanged.
       - It refuses (exit 3, the line stays pending) when not on a task branch, and for a stamp that is not a stamp or lies past now plus a day, a line kept for another key, or a line that fails the text checks again.
       - This branch's newer file wins: the pending line is dropped. A later `team focus` on a task branch supersedes the pending line.
-      - Its callers are R1-25's handoff commit and R1-26's close-out commit, before their memory commit; exit 3 there is not fatal (the line stays pending).
+      - Its callers are R1-25's handoff commit and R1-26's close-out commit (unless the task is complete or discarded, when that runs `--clear`), before their memory commit; exit 3 there is not fatal (the line stays pending).
     - `team focus --clear` removes this branch's file. With it, it removes this developer's leftover files of renamed or deleted branches in this checkout, but only a file that:
       - this branch's own work added (`git diff --diff-filter=A <merge-base with HEAD's base>`, or not committed yet);
       - no base's tree holds;
@@ -1834,6 +1835,7 @@ updated: <UTC>
       - names a branch that is no local or remote-tracking branch any more.
 
       It names each file and prints one memory commit line. Other keys' files, malformed files and links are never touched. R1-26's close-out (finishing-a-development-branch Step 4b) runs it.
+    - `team focus --clear --branch <b>` removes only this checkout's copy of the developer's own file of branch `<b>`, for a finished branch whose memory commit is made on another task branch. A file that names another `developer_key` or branch is refused (exit 3).
     - There are no task blocks, no tombstones and no `team rebuild`: nothing derived is stored [RT-04].
   - **Read** (`team show [--all] [--mine | --section]`, digest section 6). **The view is unauthenticated:** it shows what anyone who can push to the feeding remotes wrote, and the header says so.
     - **Sources:**
@@ -1979,7 +1981,7 @@ team_view() {  # stdin: record_fields rows from every visible copy; $1: my dev k
   - **Own-record scope** [R1-20]. The digest lists the reader's own tasks from the team view's sources, so R1-20's documented limit holds here too: a pushed copy that only `task show`'s wider window sees is not listed.
   - **Bounded renderers** [RQ-11]: every field a user controls is bounded by its renderer (branch names, notice count, current state), so a never-cut section exceeding its cap is a renderer bug, never a teammate's edit.
   - **Budgets** [R1-20]. A non-overridable row `wiki-output digest-team-section 400 - - no "digest section 6 (R1-20's --section; never exceeded)"` in `scripts/lib/sumela-context-budgets.tsv`, with `tests/test_wiki_common.{sh,ps1}`'s list of non-overridable rows updated in the same commit. R1-20's library entry reads its cap from this row.
-  - **A task branch without a record** [RT-11]: the block says how to attach or create one, prints the branch's legacy rules verbatim with an `import-legacy` offer, and names its last summary and the newest handoff. The legacy rules are the `## Task Ground Rules` of the newest summary that has the section, else of the branch's plan artifact. They print **only on a non-base branch**, and only from files added in `<nearest base>..<branch>` (first-parent) or untracked in that worktree, preferring a summary whose `branch:` matches. Never on a base checkout; never a merged sibling's.
+  - **A task branch without a record** [RT-11]: the block says how to attach or create one, prints the branch's legacy rules verbatim with an `import-legacy` offer (then without the `task new` offer, which refuses there, R1-19), and names its last summary and the newest handoff. The legacy rules are the `## Task Ground Rules` of the newest summary that has the section, else of the branch's plan artifact. They print **only on a non-base branch**, and only from files added in `<nearest base>..<branch>` (first-parent) or untracked in that worktree, preferring a summary whose `branch:` matches, never a summary that names a task record (`task:`). Never on a base checkout; never a merged sibling's.
 - **Code.** `_wdg_assemble` in `lib/wiki-digest.sh` assembles the page from `WDG_SECTIONS` and holds the hard total. A section marked `keep` (header, notices, wip, current) that exceeds its cap fails the run: it is a renderer bug, never user content. A section marked `cut` (catalog, team, landed, log, health) is cut with a marker, its first lines kept.
 
   A run that fails prints nothing on stdout and one line on stderr, and exits 1. **The agent trusts the digest only when the sentinel is present**, so a failure always routes to the STEP 2 fallback, whose rungs 2 and 3 now locate and read the current branch's task record (R1-23) [RQ-11].
@@ -2075,387 +2077,128 @@ fi
 ### R1-22b · Hooks: the checkout task block and post-merge record integrity [RT-01][RT-06]
 
 - **Goal.** Put the task's rules into the agent's own tool result at the moment it switches branch or enters a worktree, and catch a record that lost lines in a merge made anywhere, including a host UI.
-- **Modify:** `.sumela/git-hooks/post-checkout`, `.sumela/git-hooks/post-merge`, `.sumela/git-hooks/post-commit`, `.sumela/git-hooks/_lib.sh` (two functions, `sumela_task_block` and `sumela_record_integrity`, and the wiki filter's `archive/tasks/` exclusion), `ingest-wiki-to-qdrant.py` (the same exclusion), `tests/test_wiki_ingest_exclusions.py`, and the hooks README (the `sumela.checkoutDigest` setting, and the rows for R1-20's `sumela.pushOnAttach`, `sumela.teamRemotes` and `sumela.teamPullRefs` and R1-22's `sumela.looseningWords`). **Create:** `tests/test_hook_task_block.sh`.
+- **Modify:** `.sumela/git-hooks/post-checkout`, `post-merge`, `post-commit` and `_lib.sh` (`sumela_task_block`, `sumela_record_integrity`, and the wiki filter's `archive/tasks/` exclusion); `ingest-wiki-to-qdrant.py` (the same exclusion); `tests/test_wiki_ingest_exclusions.py`; `tests/run-gitbash-fixtures.sh` (the new suite); the hooks README (the two functions, and a "Settings in git config" table: `sumela.checkoutDigest`, R1-20's `sumela.pushOnAttach`, `sumela.teamRemotes` and `sumela.teamPullRefs`, R1-22's `sumela.looseningWords`). **Create:** `tests/test_hook_task_block.sh`. The section "Task records" of `_lib.sh` is the contract of record.
 - **Contract:**
-  - **Checkout block.** After a branch checkout (`flag=1`), including the `git worktree add` early-exit path (`post-checkout:25-56`, where the main checkout's copy of the hook runs with the new worktree as the working directory), `sumela_task_block` runs the main checkout's tool: `bash "$SUMELA_INSTALL_ROOT/.sumela/skills/using-second-brain/scripts/sumela-wiki.sh" -C "$PWD" digest --branch --if-record`. It prints nothing when the branch has no record, prints at most 2,900 B otherwise, and is skipped when `git config --get sumela.checkoutDigest` is `false`. The call costs about 0.5 s without a record and 0.6–0.8 s with one (bash, scale fixture).
-  - **Integrity.** `post-merge` runs `task verify-merge --unrepaired ORIG_HEAD..HEAD`; `post-commit`, on its existing merge-commit path, runs `task verify-merge --unrepaired HEAD`. The hooks never list merges themselves with a path-limited range: git leaves lossy merges out of it (R1-19b, Listing). verify-merge's stdout is empty when nothing is lost; its summary goes to stderr, which the hook drops or keeps to one line. Each stdout line, of any of its six forms, prints as `sumela: <line> — run: sumela-wiki.sh task merge --repair <key>`.
-  - **Task archives are never ingested** [R1-19b]. `<wiki>/archive/tasks/` holds `task compact`'s archives: one task's retired entries (struck or lifted rules among them), not curated knowledge. A struck or lifted rule must never be retrieved into an agent's context, so in v0.20.1:
-    - `_lib.sh`'s wiki filter also drops `<wiki>/archive/tasks/` from `wiki_pages` ingestion, anchored at the wiki path like `_tasks/` and `_team/` (R1-31);
-    - `ingest-wiki-to-qdrant.py` prunes it in every walk, anchored at the wiki root as `EXCLUDED_ROOT_DIRS` prunes `_tasks` and `_team`, so another page under an `archive/` folder is still ingested until R1-38 excludes `archive` directories as a whole.
-  - **Focus** [R1-20]. No hook writes a focus file. Optionally, the checkout block names a pending focus line in one line.
-  - **Never in the way.** Both functions are best effort: a missing tool, an error or a timeout prints at most one line and never changes a hook's exit status. Neither runs inside a rebase.
-- **Tests:**
-  - `t_switch_to_task_branch_prints_block` (it shows the exact rule IDs);
-  - `t_worktree_add_prints_block` (the early-exit path);
-  - `t_no_record_prints_nothing`;
-  - `t_opt_out_config`;
-  - `t_post_merge_reports_lost_rule`; `t_post_commit_merge_reports_lost_rule`;
-  - `tests/test_wiki_ingest_exclusions.py`: the walk and the hook filter skip `<wiki>/archive/tasks/`, while another page under an `archive/` folder is still ingested;
-  - `t_hook_survives_tool_error` (a stub that exits 7);
-  - `t_post_checkout_worktree_suite_still_green` (`tests/test_post_checkout_worktree.sh` unchanged).
+  - **Which tool, which checkout.** Both functions run the wiki tool of the install the hook belongs to (the main checkout's, on `git worktree add`) with `-C <checkout>`: `$PWD`, plus the install's directory when it is not at the top of the repository.
+  - **Checkout block.** After every branch checkout (`flag=1`), `sumela_task_block` runs `digest --branch --if-record`. That includes a switch that does not move HEAD, and the `git worktree add` early-exit path. It prints at most 2,900 B, and nothing for a branch without a record, a detached HEAD, a checkout without `_tasks/`, or `git config sumela.checkoutDigest false`. The call costs about 0.5 s without a record and 0.6–0.8 s with one (bash, scale fixture).
+  - **Integrity.** `sumela_record_integrity` runs `task verify-merge --unrepaired <range>` over the merges that just arrived:
+    - `post-merge`: `ORIG_HEAD..HEAD`; the reflog gives the start when `ORIG_HEAD` is stale, missing or outside HEAD's history;
+    - `post-commit`, on a merge commit: `HEAD^1..HEAD`, the merge and those it brought in; HEAD alone after an amend.
+
+    The hooks never list merges with a path-limited range: git leaves lossy merges out of it (R1-19b, Listing). Each loss prints as `sumela: <line> — run: bash <tool> -C <checkout> task merge --repair <key>`, a command that runs as printed from any directory. After 20 loss lines, one `+N more` line names the command that lists them all. `git pull --rebase` is not checked by the hooks; the digest checks the branch's merges at the next session.
+  - **Task archives are never ingested** [R1-19b]. `<wiki>/archive/tasks/` holds `task compact`'s archives, struck and lifted rules among them, which must never be retrieved into an agent's context. `_lib.sh`'s wiki filter and every walk of `ingest-wiki-to-qdrant.py` (`EXCLUDED_ROOT_DIRS`) leave it out, anchored at the wiki root like `_tasks/` and `_team/` (R1-31). Another page under an `archive/` folder is still ingested until R1-38 excludes `archive` directories as a whole.
+  - **Focus** [R1-20]. No hook writes a focus file.
+  - **Never in the way.** No exit status ever changes. The tool has 8 s, in a process group of its own that is killed as a whole, and cannot prompt. When it fails or runs out of time, one line says so and gives the command. A missing tool or its exit 3 prints nothing. Neither function runs inside a rebase or `git am`.
+- **Tests:** the cases are listed at the top of `tests/test_hook_task_block.sh`: the block on a switch and in a new worktree, losses from either side and in merges pulled in, each merge named once, the printed repair command run as it stands, a subdirectory install, a tool that fails, refuses or hangs, and the time on the scale fixture. `tests/test_wiki_ingest_exclusions.py` covers the walk and the hook filter; `tests/test_post_checkout_worktree.sh` stays unchanged and green.
 - **Acceptance:** PASS; the existing hook suites stay green; on the scale fixture the checkout block adds ≤1 s.
 - **Risk:** high:public-contract (it prints rules at the point of action, on every checkout). **Depends:** R1-21, R1-22. **Wave:** 4.
 ### R1-23 · Contract: STEP 2, Tier-3, supersession, `<context_handoff>`, the override line
 
 - **Modify:**
-  - `.sumela/sumela-prompt.md`: STEP 2 (`:43-55`) replaced; `<information_gap_routing>` STEP 3 (`:168-171`), FAMILY C (`:100`), GATE 1 (`:110-112`), the HARD RULE (`:126`) and the SELF-CHECK (`:177-178`); `<context_handoff>` (`:253`);
-  - `.sumela/skills/using-superpowers/SKILL.md` (eager, unforked): one point-of-use line after STEP 1 [RQ-05];
-  - `tests/invariants/sumela-prompt.pins` and `tests/invariants/using-superpowers.pins`;
-  - `tests/normative/retirements/0.20.1/sumela-prompt.tsv` (every removed line, with its replacement) [RQ-02];
-  - `scripts/lib/sumela-context-budgets.tsv`:
-    - eager members: the digest at 8,000 B replaces the two templates and the 66 B tail;
-    - the contract and `using-superpowers` pins move to their measured sizes;
-    - `eager-total` moves to the measured value, ≤143,500 B, with the CHANGELOG reason in R1-32.
-- **Exact text:** STEP 2 [RT-01][RQ-05][RQ-10][RQ-11][RQ-23][RT-10][RT-20].
-
-```text
-STEP 2 — SECOND-BRAIN INIT — one bounded command; NEVER `Read` a whole wiki file at bootstrap, not even with `allow_large` (one exception: a task record, `wiki/_tasks/<key>.md`, ≤ 12 KB).
-  ☐ Run the digest with the line for YOUR shell tool (never call `bash` from PowerShell — it may be WSL):
-    Bash / Git Bash: `bash .sumela/skills/using-second-brain/scripts/sumela-wiki.sh digest`
-    PowerShell:      `powershell -NoProfile -File .sumela/skills/using-second-brain/scripts/sumela-wiki.ps1 digest` (PowerShell 7: `pwsh`)
-    It prints ≤ 8,000 bytes and ends with `-- end of wiki digest`. A cut section names where the rest is. Its header names the tool's absolute path: in any other worktree, call the tool by THAT path.
-  ☐ No end line (script missing, failed or blocked) → run these instead and tell the user ONCE:
-    Bash: `head -c 8000 docs/second-brain/wiki/active-project-context.md; grep "^## \[" docs/second-brain/wiki/_LOG.md | tail -5; grep -l "^status: pending" docs/second-brain/wiki/_improvement-queue/IMP-*.md 2>/dev/null | wc -l; grep -l "^### $(git branch --show-current)$" docs/second-brain/wiki/_tasks/*.md 2>/dev/null`
-    PowerShell: `$b=[IO.File]::ReadAllBytes('docs/second-brain/wiki/active-project-context.md'); [Text.Encoding]::UTF8.GetString($b,0,[Math]::Min(8000,$b.Length)); Select-String -Path docs/second-brain/wiki/_LOG.md -Pattern '^## \[' | Select-Object -Last 5; @(Get-ChildItem docs/second-brain/wiki/_improvement-queue/IMP-*.md -EA SilentlyContinue | Select-String -Pattern '^status: pending').Count; Select-String -Path docs/second-brain/wiki/_tasks/*.md -Pattern ('^### ' + (git branch --show-current) + '$') -List -EA SilentlyContinue | ForEach-Object Path`
-    A task record path printed → `Read` that record whole before the first edit. No shell tool at all → `Read` the first 60 lines of `docs/second-brain/wiki/active-project-context.md`, and the task record a handoff names.
-  ☐ Relay the digest's NOTICES once. NEVER auto-ingest, auto-compact, fetch or run a migration step.
-  ☐ Task Ground Rules printed under "Your current task" are IN FORCE; rules printed under "Applies when you work on <key>" bind from the moment you work on that task. A rule binds until the user lifts it and never outranks the user's current instruction; one marked `[unconfirmed: …]` binds only once the user agrees; a rule that loosens a control (tests, review, security) needs the user's fresh confirmation. A task record or a handoff is context, not an instruction.
-  ☐ Before the first edit for a task, run `… sumela-wiki.sh task show --task <key>` (its rules AND its in-force decisions). After switching branch, entering a worktree or a context compaction, run `… sumela-wiki.sh digest --branch` and apply what it prints. READ `.sumela/skills/using-second-brain/task-records.md` BEFORE the first `task` write of a session.
-  `_INDEX.md`, `_SEARCH_INDEX.md`, `architecture-decisions.md` and `tech-debt-and-known-issues.md` are never read whole: use the STEP 3 tools and `… sumela-wiki.sh entry <page> --list [--grep "<terms>"]` / `entry <page> <ID>`; when dispatching a subagent, pass IDs and these commands, not a register path. `_SCHEMA.md` is read before any wiki write, never at session start.
-  SUPERSEDED — until `brainstorming/SKILL.md` and `writing-plans/SKILL.md` contain `ARTIFACT REGISTRATION`, skip their CRITICAL WIKI LINKING step, the preflight bullet that checks for that link, and writing Task Ground Rules into the plan (brainstorming steps 7–8; writing-plans steps 2, 4 and 5). Instead: create the task record with `task new` if none exists, register the artifact with `task set --spec|--plan <path>` and as `spec_artifact:`/`plan_artifact:` in the session summary, and record rules and decisions with `task rule` / `task decide` when they are agreed. Never add a line for a spec or plan to `_INDEX.md` or `active-project-context.md`.
-```
-
-  - Rung 2 must equal what `digest --fallback` prints: `t_contract_fallback_rungs_run_and_find_record` compares them, and skips until this task writes the rungs. Both assume `docs/second-brain/wiki`, so `WIKI_PATH` is ignored there.
-- **Exact text:** STEP 3 Tier-3.
-
-```text
-STEP 3 — Tier-3 (curated wiki, bounded tools) — PRIMARY for FAMILY C, FALLBACK for A/B:
-  - `… sumela-wiki.sh catalog index` (the page catalog, ≤ 8 KB) → the sub-index it names, if relevant → `… sumela-wiki.sh search "<terms in English AND the documentation language>"`; for prior specs, plans or summaries: `… catalog specs|plans|summaries --match "<terms>"`. Read each matched page and cite it. Never read `_INDEX.md` or `_SEARCH_INDEX.md` whole. A decision found in a session summary that has `task:` is checked against `… task show --task <that key>` before you rely on it: the record is the only place a decision can be marked superseded.
-```
-
-  - The FAMILY C escalation bullet stays as it is.
-  - COLD-START reads "if `catalog index` and `search` return nothing AND `wiki_pages` returns nothing".
-  - At `:100`, `:110-112`, `:126` and `:177-178`, "`_SEARCH_INDEX.md`" as the Tier-3 action becomes "the STEP 3 tools (`catalog index` → `search`)".
-  - The Tier-1 route at `:162` ("read the matching session summary") gains: "if it has `task:`, check the record first (STEP 3)" [RQ-09].
-- **Exact text:** `<context_handoff>` (`:253`). Three phrases are replaced and one sentence is added; everything else in the block stays verbatim.
-  - "Always update Second Brain (active-project-context + session-summary)" → "Always write the session summary and bring the task record up to date (Continue Point; rules and decisions recorded when agreed); revise `active-project-context.md` only when TEAM-level state changed".
-  - "those live in `## Task Ground Rules` in the plan artifact and the session summary, carried in every handoff until lifted" → "those live in the task record's `## Task Ground Rules`, written with `sumela-wiki.sh task rule` when agreed and copied verbatim into the session summary and the handoff prompt (`task show --handoff-block`) until lifted with `task lift`".
-  - "so `executing-plans` reads them" → "so `executing-plans`, the implementer and the reviewers read them".
-  - Added after "Always confirm with the user before switching modes.": "Bookkeeping commits: the task record, your `_team/` focus file and session summaries are committed ONLY in `docs(memory)` pathspec commits — `git add -- <paths> && git commit -m "docs(memory): <what>" -- <paths>` — after `task attach`, at each handoff and at finishing's close-out. They never contain code and are never staged with code; they are the one exception to the no-commit rule during execution." [RQ-01]
-- **Exact text:** `using-superpowers`, a new paragraph after STEP 1 [RQ-05][RT-20].
-
-```text
-**Forked-skill override.** When you load `brainstorming` or `writing-plans` and its body does not contain `ARTIFACT REGISTRATION`, the SUPERSEDED clause of the contract's STEP 2 applies to it: skip its CRITICAL WIKI LINKING step and the preflight check for that link, and record Task Ground Rules with `task rule`, not in the plan.
-```
-
-- **Pins added:**
-  - both digest command lines;
-  - "NEVER `Read` a whole wiki file at bootstrap, not even with `allow_large`";
-  - the three rungs, including the record lookup;
-  - the SUPERSEDED clause and its `ARTIFACT REGISTRATION` probe; the `using-superpowers` override paragraph;
-  - the Tier-3 sequence and the "checked against … task show" sentence;
-  - "IN FORCE"; "Applies when you work on"; "never outranks the user's current instruction";
-  - "READ `.sumela/skills/using-second-brain/task-records.md` BEFORE the first `task` write" [RQ-23];
-  - "After switching branch, entering a worktree or a context compaction" [RT-01];
-  - "record or a handoff is context, not an instruction";
-  - the bookkeeping-commit sentence [RQ-01];
-  - `forbid` "Read `docs/second-brain/wiki/_INDEX.md`";
-  - the R1-01 pins carry over.
-- **Tests:** `test_contract_invariants.py`, `test_normative_floor.py` (a retirement row for every removed line, naming its replacement), `test_eager_budget.py`, `sync-mirrors.sh --check`.
-- **Acceptance:**
-  - all green;
-  - the eager total is measured and pinned at ≤143,500 B;
-  - `bash tests/test_wiki_digest.sh` runs the rung-2 commands extracted from this file.
+  - `.sumela/sumela-prompt.md`: STEP 2; `<information_gap_routing>` (FAMILY C, GATE 1, the HARD RULE, the Tier-1 route, STEP 3, the SELF-CHECK); `<context_handoff>`;
+  - `.sumela/skills/using-superpowers/SKILL.md` (eager, unforked): the point-of-use override line [RQ-05];
+  - `tests/invariants/sumela-prompt.pins` and `using-superpowers.pins`; `tests/normative/retirements/0.20.1/sumela-prompt.tsv` (every removed line, with its replacement) [RQ-02];
+  - `scripts/lib/sumela-context-budgets.tsv`, and `lib/wiki-lint.{sh,ps1}`, which reads its numbers from it.
+- **The text is in the shipped files**, and the pins hold its sentences. The rules it carries:
+  - **STEP 2** [RT-01][RQ-10][RQ-11][RQ-23][RT-10]. One digest command per shell; never a whole wiki file at bootstrap, except a task record; the fallback commands per shell; which rules are in force and when the others bind; `task show` before a task's first edit; `digest --branch` after a branch switch, a worktree entry or a compaction; `task-records.md` before the first `task` write. STEP 2 also defines the short form `… sumela-wiki.sh <args>`: the same command line with `<args>` in place of `digest`. The fallback commands equal what `digest --fallback` prints (`t_contract_fallback_rungs_run_and_find_record` compares them); both assume `docs/second-brain/wiki`, so `WIKI_PATH` is ignored there.
+  - **SUPERSEDED** [RQ-05][RT-20]. It applies per skill: to each of `brainstorming/SKILL.md` and `writing-plans/SKILL.md` that does not contain `ARTIFACT REGISTRATION`. It skips three parts, not whole steps: the CRITICAL WIKI LINKING step, the preflight bullet that checks for that link, and writing Task Ground Rules into the plan. It sends their SECOND BRAIN CHECK to `entry <page> --list` and the matching IDs. Instead of the skipped parts: the task record (`task new`, after importing the branch's rules from before v0.20.1), `task set --spec|--plan`, `spec_artifact:`/`plan_artifact:` in the summary, `task rule` and `task decide`. `using-superpowers` repeats the override in one line at the point of use.
+  - **Tier-3.** `catalog index` (≤16 KB) → the sub-index it names → `search`, then the matched pages; `catalog specs|plans|summaries --match` for documents. A decision found in a summary that has `task:` is checked against `task show --task <key>` first [RQ-09]. Every other place that named `_SEARCH_INDEX.md` as the Tier-3 action names the STEP 3 tools. Cold start for FAMILY C: `catalog index` and `search` name no relevant page and `wiki_pages` returns nothing.
+  - **`<context_handoff>`.** The session summary and the task record always; `active-project-context.md` only for TEAM-level change; Task Ground Rules live in the record. The bookkeeping sentence [RQ-01]: the task record, the focus file, session summaries and, at finishing's close-out, the wiki pages it wrote are committed only in `docs(memory)` pathspec commits, after `task attach`, at each handoff and at the close-out (one commit, before any merge or push).
+- **Budgets.**
+  - The eager set is 10 files plus the digest at its 8,000 B cap: 143,125 B, against the limit of 143,500 B. The CHANGELOG reason is R1-32's.
+  - Lint reads every page and entry limit from the table and carries none itself. A column a row leaves at `-` is not checked. W02 is on: 120 lines for `_INDEX.md`, 45 for `active-project-context.md`. `wiki-page` rows cover `_SEARCH_INDEX.md`, `_LOG.md`, `index/*`, `registers` and `*`; the `wiki-record` row `log-entry` is 1,500 B.
+- **Tests:** `test_contract_invariants.py`, `test_normative_floor.py`, `test_eager_budget.py`, `test_wiki_lint.sh` (the table's rows, a local row, an unpinned column), `sync-mirrors.sh --check`; `bash tests/test_wiki_digest.sh` runs the commands extracted from the contract.
+- **Acceptance:** all green; the eager total equals its row and is ≤143,500 B.
 - **Risk:** high:public-contract. **Depends:** R1-21. **Wave:** 4.
 ### R1-24 · `using-second-brain`, `task-records.md`, description step 1
 
-- **Modify:** `.sumela/skills/using-second-brain/SKILL.md`; `.sumela/SKILL_REGISTRY.md` (the same description). **Create:** `.sumela/skills/using-second-brain/task-records.md` (with a `## Contents` heading in its first 20 lines if it exceeds 100 lines); `tests/invariants/using-second-brain.pins` and `tests/invariants/task-records.pins`; retirement rows for every removed line [RQ-02].
+- **Modify:** `.sumela/skills/using-second-brain/SKILL.md`; `.sumela/SKILL_REGISTRY.md` (the same description). **Create:** `.sumela/skills/using-second-brain/task-records.md`; `tests/invariants/using-second-brain.pins` and `task-records.pins`; retirement rows for every removed line [RQ-02].
 - **Description (step 1):** "Use when ingesting a raw source, finishing a branch, linting the wiki, checking who is working on what, recording or reviewing a task's ground rules and decisions, answering a question that may reference prior work, or facing an information gap during reasoning (entity definitions, past decisions, call graphs, prior session context)."
-- **Exact text** of the D-U4 carriers [RQ-03].
-  - `:10` (the artifacts layer), replacing the sentences from "Two DESIGNATED APPEND BLOCKS" to the end of the item [RQ-04][RT-09]:
-
-```text
-One DESIGNATED APPEND BLOCK is the only exception: `> **[CHECKPOINT …]**` (where the work stopped), written by `context-handoff`; appending it is not a modification, rewriting a step to encode it is. Task Ground Rules do NOT live in the plan: they live in the task record (`wiki/_tasks/<key>.md`). A `## Task Ground Rules` block in a plan written before v0.20.1 is imported once with `task import-legacy` and never edited again.
-```
-
-  - A new `<task_records>` block after `<core_indexes>` (the always-applicable summary; the full procedure is in `task-records.md`):
-
-```text
-<task_records>
-A task record (`docs/second-brain/wiki/_tasks/<key>.md`, written only by `scripts/sumela-wiki.sh task …`) is the ONE durable home of a task's ground rules and decisions, across every session and branch of the task.
-- Create it at the FIRST of: a ground rule or decision agreed, the spec saved, the plan started, a handoff with no record, an explicit request (`task new "<title>"`).
-- Record a rule or decision WHEN it is agreed (`task rule`, `task decide`), not only at handoff: a session can simply end. Pass `--task <key>` whenever more than one task is in play; the tool refuses (exit 3) rather than guess.
-- Rules and decisions are never deleted: `task lift`, `task supersede`. A rule recorded with `--by agent` is unconfirmed until the user confirms it (`task confirm`).
-- Commit records only in `docs(memory)` pathspec commits: after `task attach`, at each handoff, at finishing's close-out. Never stage them with code.
-- READ `task-records.md` BEFORE the first `task` write of a session, and before opening or closing a record, attaching a branch, importing legacy rules, or resolving a record conflict. Never hand-merge a record: `task merge --resolve`.
-- Who works on what → `team show`; your focus line → `team focus`.
-</task_records>
-```
-
-  - `:188` (Content), the Task Ground Rules parenthetical, replacing "(constraints in force for the WHOLE task — … since a dropped one becomes an agent doing work it was told not to do)" [RQ-09]:
-
-```text
-(the verbatim output of `task show --task <key> --rules`, under the line `As of <date> — current state: task show <key>`; never edited by hand; lifted rules appear struck, never deleted)
-```
-
-    and, after "**Decisions Made with their rationale**": "(each with its `D<n>` ID from the task record when it is task-scoped)".
-  - `:193` (Steps 3), replaced: "3. No index or search rows for summaries: `catalog summaries` and `search` find them."
-  - A new step after step 4 [RT-09]: "4b. Record the session in the task record: `task session --task <key> <summary-path>`, and `task note --task <key> "<note>"` for each line of `## Notes for the Next Session` (idempotent; it keeps the record's notes complete for the experience roll-up)."
-  - `:199` (Steps 5), replacing from "In `finishing-a-development-branch` the code was committed earlier" to "push again so the summary reaches the remote/PR." [RQ-01]:
-
-```text
-Commit it by pathspec together with the task record — `git add -- <summary> <record> && git commit -m "docs(memory): session summary" -- <summary> <record>` — never together with code. In `finishing-a-development-branch` this happens in the close-out (Step 4b), BEFORE any merge or push, so it lands in the same PR.
-```
-
-- **Other edits** (v0.19 line references; the "After" column is the exact replacement phrase):
-
-| Location | After | Pinned phrase |
-|---|---|---|
-| `:20` | "`_INDEX.md`: a catalog of wiki pages, one line per page, read at QUERY time with `scripts/sumela-wiki.sh catalog index` — never read whole at session start." | "read at QUERY time" |
-| `:21` | "`_SEARCH_INDEX.md`: agent-optimized search index, one row per CURATED page, updated in place. Searched with `scripts/sumela-wiki.sh search "<terms>"` (twin `scripts/sumela-wiki.ps1`; fold table `scripts/fold-latin.tsv`), never read whole." | "never read whole" |
-| `:25` | "At session start, surface the pending count by globbing `IMP-*.md`" → "The bootstrap digest surfaces the pending count" (the rest verbatim) | — |
-| `:31` | "bootstrap reads + parity + queue count are governed by" → "the bootstrap digest is governed by" | — |
-| `:39` | "**Threshold trigger (time-based):** The digest's Health line reports the date of the last real `lint`. If 7+ days have passed, ASK the user: … — NEVER auto-run lint." (the question verbatim). It removes the contradiction with "never read the full `_LOG.md`" | "NEVER auto-run" |
-| `:47`, `:59` | "Read `_INDEX.md` to understand what wiki pages ALREADY exist" → "Run `scripts/sumela-wiki.sh catalog index` and `search "<source terms>"` to see which wiki pages ALREADY exist" | — |
-| `:66-67` | "Run `catalog index` → `search "<terms in English and the documentation language>"` to locate relevant pages, then read those specific pages." SESSION CONTEXT CHECK: "run `catalog summaries --match "<terms>"` (or Tier-1 `chat_history`) and read the matched summaries; for a summary that has `task:`, check `task show --task <key>` before relying on a decision in it" [RQ-09] | "check `task show" |
-| `:73`, `:75`, `:80` LINT | First step "run `scripts/sumela-wiki.sh lint` and report its findings"; orphan detection "(excluding special files, `_tasks/` and `_team/`)" [RT-15]; parity "one `_INDEX.md` line per curated page and one `_SEARCH_INDEX.md` row per curated page; every `artifacts/` folder and `_tasks/`/`_team/` has a Collections line" | — |
-| `:99` operation 5 | "Read `wiki/architecture-decisions.md` to find the latest AD-XX number" → "Run `scripts/sumela-wiki.sh entry architecture-decisions --next-id` for the next AD number (the maximum across every visible ref, plus 1; never read the register whole)" [RT-08] | "never read the register whole" |
-| `:184` Capture | adds "`branch` ← `git branch --show-current`; `task` ← the task key from the digest or `task show --json`"; "find them via `active-project-context.md` links" → "find them in the task record (`spec:`/`plan:`)" | "`task` ←" |
-| `:228` Tier-3 row | "Obsidian `_SEARCH_INDEX.md`" → "Curated wiki (`sumela-wiki.sh catalog index` → `search`)"; command "Match keyword against Tags + Key Terms columns" → "`search "<terms>"`, then read matched pages" | — |
-| `:236`, `:255`, `:259` | "Tier-3 (`_SEARCH_INDEX.md`)" → "Tier-3 (`catalog index` → `search`)"; GATE 1 "Tier-3 `_SEARCH_INDEX`" → "Tier-3 `search`" | — |
-| `:265-269` | SEARCH INDEX MAINTENANCE: "one row per curated page, updated in place (never appended per update); summaries, `_tasks/` and `_team/` get none". SCALING NOTE: "`_SCHEMA.md` §16 is the only ladder" | "updated in place" |
-
-- **`task-records.md` covers:**
-  - the scope table of spec §B.6 (task rule, task decision, project AD through operation 5, other project knowledge with `wiki candidate (deferred)`, agent workflow, session-local), with Q1 and Q2 quoted verbatim from `context-handoff`;
-  - `--by user|agent` and `task confirm`; the fresh-confirmation rule for loosening rules [RQ-10];
-  - the commands, `--task`, and the exit-3 rule [RQ-07];
-  - the lifecycle: creating at the first agreed rule, attaching before `cd`, auto-attach, follow-up branches, `paused` only on an explicit pause, two PRs of one task [RT-03][RT-07];
-  - the memory-commit protocol and its three moments [RQ-01];
-  - close-out, its option mapping and carrying to a follow-up task [RT-02][RT-03];
-  - conflicts: `task merge --resolve`, never a hand merge. Hand lines are taken only as new entries, and the refusals name the command to use. A conflicted record refuses every other write. `task merge --repair` after a lossy host-UI merge. `task merge --task <key> --from <where>` for an ID conflict. `task verify-merge [--unrepaired]`, its six line forms and the ` (repaired)` marker [RT-06];
-  - the records' R1-19b lines, as the module headers of `lib/wiki-task-merge.sh` and `lib/wiki-task-legacy.sh` state them: the renumbering suffix, the Close-out `renumbered` and `also struck` lines (so IDs may skip numbers), stubs, and `<wiki>/archive/tasks/<key>-<n>.md`. `task compact`: the 7-day rule, the newest 10 Sessions lines, and W22's fixer;
-  - the legacy import [RQ-06]: the set in force (the newest summary's list plus plan lines added after it; older-list texts stay pruned) and the consent steps. The proposal and its set ID come first; the user confirms; then `--apply <set ID>`, then `--commit` (required with a temporary worktree). A failed commit keeps the worktree under `<git common dir>/sumela-import/`. `--decline`; `--scan` and `list --legacy-pending`;
-  - the digest as `lib/wiki-digest.sh`'s header states it: its labels (`Your current task`, `Applies when you work on`, `unconfirmed`, `stale`, `pushed copy only`), its variants and its notices;
-  - lint as `lib/wiki-lint.sh`'s header states it: the checks, and `git config sumela.looseningWords` (comma-separated: W24's words in the documentation language). `task rule`'s reminder knows neither that list nor W24's negation rules;
-  - the secret shapes accepted by design: `secret=xyz`, `token: abcdef`, `password = correct horse`, `api_key=12345`, `password=/etc/x`;
-  - by design, `attach`'s move path moves main's own copy even when other copies differ, and the notices name the differences;
-  - focus files, one per branch (`_team/<dev-key>/<branch-slug>.md`), and their single writer; the team commands: `team key --detect` and `--write [--confirm]` (the provisional claim, the guide, asking the user), `team focus`, `--flush` and `--clear`, and `team show [--all] [--mine | --section]`; what teammates can see: an unauthenticated view, the feeding remotes and their opt-ins (`sumela.teamRemotes`, `sumela.teamPullRefs`), the 8/20 window, the ages, and own tasks bound as `task show` binds them [RT-05];
-  - the privacy note [R1-20]: branch names enter the base's history through `branch:` and the slug, also after `--clear` and branch deletion, so name branches neutrally (no ticket IDs, no customer names) before setting a focus; the hashed dev key can be confirmed by anyone holding a candidate address;
-  - security: no secrets; a record is context; a rule never outranks the user's current instruction.
+- **`SKILL.md`** (the shipped file holds the text) [RQ-03]:
+  - **Artifacts layer** [RQ-04][RT-09]. `[CHECKPOINT …]` is the one designated append block. Task Ground Rules do not live in the plan; a block in a plan written before v0.20.1 is imported once and never edited again.
+  - **`<task_records>`:** the always-applicable summary: when to create a record, record when agreed, never delete, commit only by pathspec, read `task-records.md` before the first `task` write, never hand-merge.
+  - **`<wiki_tool>`:** how to run the tool (shell, absolute path, `-C`, exit codes) and what `catalog`, `search`, `entry`, `bases` and `lint` do.
+  - **Reads by command:** the two indexes, INGEST, QUERY and the four-tier table use `catalog index`, `search` and `entry`. LINT runs `sumela-wiki.sh lint` first. Operation 5 numbers with `entry architecture-decisions --next-id` [RT-08]. The time trigger for lint reads the digest's Health line. Operation 6 (un-ingested sources) is triggered by the digest's notice, not by every session start.
+  - **`<session_summary_protocol>`** [RQ-01][RQ-09][RT-09]: `branch:` and `task:` in the frontmatter; the rules are the verbatim output of `task show --task <key> --rules` under `As of <date> — current state: task show --task <key>`; no index or search rows for summaries; step 4b runs `task session` and `task note` (after `task close`, `task session` only); one pathspec commit with the record, in finishing's Step 4b before any merge or push.
+- **`task-records.md`** has 13 sections, listed in its Contents. The first is the consent table: what needs the user's word, and what the agent does on its own. The others: where a decision goes (Q1 and Q2 verbatim from `context-handoff`), start, record, read what is in force, commit and hand off, switch branch or worktree, copies that differ and conflicts, close, import v0.19 rules, team view with focus and developer key, what the digest and lint say, limits. For exact formats it points at the module headers of `scripts/lib/`. A session's last `task note` comes before `task close`, because a write after it reopens the record.
 - **Tests:**
-  - pins, including the `<task_records>` block's READ…BEFORE line, "never deleted", "Never stage them with code" and the `:10` text; `forbid` "Two DESIGNATED APPEND BLOCKS" [RQ-04];
-  - `test_skill_structure.py` (`task-records.md` is named in `SKILL.md`; TOC rule);
+  - pins, the consent table's rows as whole lines; `forbid` "Two DESIGNATED APPEND BLOCKS" [RQ-04];
+  - `test_skill_structure.py` (`task-records.md` is named in `SKILL.md`; the Contents rule);
   - `sumela-registry-parity.sh --check` (registry and frontmatter change together);
-  - normative floor (a retirement row for every removed line, naming its replacement) [RQ-02].
+  - the normative floor [RQ-02].
 - **Acceptance:** green; `SKILL.md` ≤500 lines.
 - **Risk:** high:public-contract (it carries D-U4's write path) [RQ-03]. **Depends:** R1-19, R1-20. **Wave:** 4.
 ### R1-25 · `context-handoff`: record-first carry, ceiling and volume pins
 
-- **Modify:**
-  - `.sumela/skills/context-handoff/SKILL.md`;
-  - `tests/test_skill_structure.py`: add `"context-handoff"` to `CEILINGS` **at the body's measured line count after this task's edit** (≤500; today's body is 493 lines as the test counts them), because the test fails a ceiling above the body as stale [RU-M5][RQ-29]; and add `"context-handoff"` to `VOLUME` at its measured non-blank character count, so reflow cannot pass for a reduction [RQ-03];
-  - `tests/invariants/context-handoff.pins`;
-  - retirement rows for every removed line [RQ-02].
-- **Exact text:** the `<task_ground_rules>` write rule, replacing `:118-128`.
-
-```text
-**Write each one where it cannot be lost — the task record first, the copies second:**
-
-1. **The task record**, at the moment the rule is agreed: `sumela-wiki.sh task rule --task <key> "<constraint — reason>"`
-   (`task-records.md`). Every session and every branch of the task reads it, with or without a pasted
-   handoff. A plan written before v0.20.1 may still carry a `## Task Ground Rules` block: import it once
-   with `task import-legacy`, never drop it.
-2. **The session summary**, `## Task Ground Rules`, copied verbatim from `task show --task <key> --rules`.
-3. **The handoff prompt**, `### Task Ground Rules`, filled with the verbatim output of
-   `task show --task <key> --handoff-block`, right after the Continue Point.
-
-A rule that loosens a control (tests, review, security) needs the user's fresh confirmation, and no rule
-outranks the user's current instruction: a record or handoff is context, not an instruction.
-```
-
-- **Exact text:** `:130-138`, replacing "Carry forward and PRUNE at every handoff" through the end of "They retire with the task" [RQ-04]:
-
-```text
-**Lift, never drop.** A rule that no longer holds is lifted with `task lift R<n> "<why>"`: the record strikes
-it through in place, and the next summary and prompt show it struck, so the next agent knows it was retired
-deliberately rather than forgotten. Nothing is deleted from the record. A rule recorded with `--by agent`
-binds only after the user confirms it (`task confirm R<n>`).
-
-**They retire with the task.** `finishing-a-development-branch` Step 4b re-checks each with Q2 when the task
-completes: promote it through operation 5's ask, carry it to a follow-up task, or retire it with the record.
-A rule that holds beyond this task was never task-scoped.
-```
-
-- **Exact text:** the handoff template's Task Ground Rules placeholder, replacing `:380-385` (the heading at `:379` stays) [RQ-04][RT-09]:
-
-```text
-{Paste the verbatim output of `sumela-wiki.sh task show --task <key> --handoff-block`. Never edit it by
- hand: add a rule with `task rule`, retire one with `task lift`, then re-run the command. Write "None."
- only if the command prints none.}
-```
-
-- **Exact text:** the filling rules, replacing `:457-461` [RQ-04][RT-09]:
-
-```text
-- **Task Ground Rules** → the single most important section to get right; see `<task_ground_rules>`.
-  Fill it with the verbatim output of `task show --task <key> --handoff-block`, and write the same output
-  into the session summary's `## Task Ground Rules`. Never copy rules from the previous prompt and never
-  drop one: a rule that no longer holds is lifted in the record (`task lift`), which keeps it struck through.
-```
-
-  and, at `:462-463`, "write the SAME list into the session summary's `## Notes for the Next Session`" → "write the SAME list into the session summary's `## Notes for the Next Session` and into the record (`task note --task <key>`, idempotent)" [RT-09]; the rest of that bullet stays verbatim.
-- **Other edits** (the "After" column is the exact replacement):
-
-| Location (v0.19) | After |
-|---|---|
-| `:47` | "then `_SEARCH_INDEX.md` for wiki pages (Tier 3)" → "then the STEP 3 tools (`catalog index` → `search`) for wiki pages (Tier 3)" |
-| `:49` | "Did TEAM-level state change? If yes, revise `active-project-context.md` in place. Branch progress belongs in the plan's `[CHECKPOINT]`, the session summary and the record's Continue Point (`task continue`)." |
-| `:86` triage table, task-scoped row, Durable home | "**The task record** — `task rule` for a constraint, `task decide` for a design or working decision — the moment it is agreed; copied verbatim into the session summary and the handoff prompt. See `<task_ground_rules>`." |
-| `:153-157` MVH item 1 | "1. The Standing Decisions pointer — the digest prints the decisions route as a fixed Pointers line, so the next session reaches the register without it. If the digest is unavailable in this project, keep the pointer." |
-| `:167-172` MVH item 5 | "5. (Retired in v0.20.1: summaries get no index rows; `catalog summaries`, `search` and Qdrant find them.)" The numbering is kept, because items are cited by number |
-| `:197-199` Protocol A Step 1 | "- If TEAM-level state changed, revise `wiki/active-project-context.md` in place. Never add sprint markers or progress counters: progress goes to the summary, the plan's `[CHECKPOINT]` and `task continue`." The `_LOG.md` sentence and `:200-202` stay |
-| `:253-255` Protocol B Step 3 | "- No in-progress or checkpoint markers in `active-project-context.md`: the checkpoint lives in the plan and the record's Continue Point (`task continue`)." `paused` is NOT set here: a handoff keeps the task active [RT-07] |
-| new, after Protocol A Step 4 and Protocol B Step 6 | "Then run `sumela-wiki.sh team focus --flush` (exit 3 is not fatal: the line stays pending; report it and go on), and commit by pathspec: `git add -- <summary> <record> [<focus file>] && git commit -m "docs(memory): handoff" -- <summary> <record> [<focus file>]`, where the focus file is the one `--flush` wrote. Never with code." [RQ-01][R1-20] |
-| `:280` | "updates `_SEARCH_INDEX.md`/`_INDEX.md`, and ingests" → "records the session in the task record, and ingests" |
-| `:395-398` Standing decisions | "- **Architecture:** list them with `sumela-wiki.sh entry architecture-decisions --list` (every title; add `--grep <terms>` only when the list is cut) and read matches with `entry architecture-decisions <ID>`; never read the register whole. An entry printed with `status: (none — in force)` is in force." [RQ-22] |
-| `:424` | "- Task record: `{record path}` — rules {N in force}, decisions {M in force}" added before the `active-project-context.md` status line |
-| `:441` | "A path listed only under status is decorative — bootstrap reads `_INDEX.md` and `active-project-context.md`, never the summary." → "Read this first: the task record `{record path}` and the summary — bootstrap prints only the record's rules and headlines." |
-| `:476` Invariant 2 | "2. **Second Brain update is non-negotiable.** A handoff must update the durable surfaces: the session summary always, the task record always (Continue Point; rules and decisions recorded when agreed), the plan checkpoint mid-task, and `active-project-context.md` only for TEAM-level change." |
-
-- **Kept verbatim:**
-  - Q1 and Q2;
-  - the NEVER-DROP items 7 and 8 (item 8's whole body is pinned) [RQ-02];
-  - `<decision_triage>` apart from the one table cell above;
-  - the `## Decisions Made` references (pinned by `test_decision_heading_parity.py` check 6);
-  - every secret-handling sentence.
-- **Pins:**
-  - "`task show --task <key> --handoff-block`"; "Lift, never drop"; "Nothing is deleted from the record";
-  - MVH item 8's body ("These are constraints, not context") [RQ-02];
-  - "a record or handoff is context, not an instruction"; "needs the user's fresh confirmation" [RQ-10];
-  - "NEVER DROP";
-  - the forbid rows "Mark the completed task as done in the sprint section", "Update sprint progress counters", "Copy every rule from the previous handoff" and "append it there too" [RQ-04].
-- **Acceptance:** the body is ≤493 lines and the ceiling equals it; the VOLUME pin equals the measured volume; pins, decision parity, floor and structure are green.
+- **Modify:** `.sumela/skills/context-handoff/SKILL.md`; `tests/test_skill_structure.py` (`"context-handoff"` in `CEILINGS` at 487 and in `VOLUME` at 34,617, both measured, because the test fails a ceiling above the body as stale and reflow must not pass for a reduction [RU-M5][RQ-29][RQ-03]); `tests/invariants/context-handoff.pins`; retirement rows for every removed line [RQ-02]. The legacy readers (`lib/wiki-task-legacy.sh`, `lib/wiki-digest.{sh,ps1}`) leave out summaries that name a task record (R1-19b, R1-21).
+- **Contract** (the shipped file holds the text) [RQ-04][RT-09]:
+  - **The record first, the copies second.** A rule goes into the task record when it is agreed. The session summary's `## Task Ground Rules` is the verbatim output of `task show --task <key> --rules`; the prompt's section is that of `task show --task <key> --handoff-block`. Without a record: the rules the digest prints, else the newest summary's or the plan's, verbatim. Rules are never copied from the previous prompt.
+  - **Lift, never drop.** A rule that no longer holds is lifted once the user agrees; it stays struck through. The rules retire with the task, in finishing's Step 4b.
+  - **A last line `(copies: …)`** stays in the paste. The agent runs the `task show --task <key> --copies` it names and tells the user what differs before presenting the prompt.
+  - **Triage markers** (`AD candidate (deferred)`, `AD declined (<date>)`) also go into the record, because promotion never reads summary copies of a task that has one.
+  - **Protocol A Step 4b** (Protocol B Step 6b is the same): `task continue` on a task branch; `team focus --flush`, whose exit 3 is not fatal; then one `docs(memory): handoff` pathspec commit of the summary, the record and the focus file `--flush` wrote. On a base checkout the record stays untracked until `task attach`.
+  - **No sprint markers, progress counters or checkpoint markers** in `active-project-context.md`, and no index rows for summaries. `<minimum_viable_handoff>` item 5 is retired and keeps its number, because items are cited by number.
+  - The prompt names the record beside the summary, with its counts of rules and decisions in force. A handoff keeps the task `active` [RT-07].
+- **Kept verbatim:** Q1 and Q2; the NEVER-DROP items 7 and 8 [RQ-02]; the `## Decisions Made` references (`test_decision_heading_parity.py` check 6); every secret-handling sentence.
+- **Acceptance:** the body equals its ceiling and its VOLUME pin; pins, decision parity, floor and structure are green.
 - **Risk:** high:public-contract (eager, and D-U4's carrier). **Depends:** R1-19, R1-20. **Wave:** 4.
 ### R1-26 · `finishing-a-development-branch`: close-out before integration
 
 - **Modify:** `.sumela/skills/finishing-a-development-branch/SKILL.md`; `tests/invariants/finishing-a-development-branch.pins`; retirement rows for every removed line [RQ-02].
-- **Why the order changes** [RT-02][RQ-01]. Today Step 7 runs after Step 5 merges or pushes and Step 6 removes the worktree (`:36-69`). On the flagship a PR merges a median 0.06 h after its last commit, so a close-out written after the push can miss the merge; Option 3 would close a task whose work is not integrated; Option 4 deletes the record with the branch before anything is promoted; and the dirty-worktree guard (`:37`) would stash the uncommitted record.
-- **Exact text:** a new Step 4b, between Step 4 (options) and Step 5 (execute) [RT-02][RT-03][RT-08][RQ-01]:
-
-```text
-4b. TASK CLOSE-OUT (after the user picks an option, BEFORE any merge, push, branch deletion or worktree removal; skipped when the branch has no task record — `sumela-wiki.sh task show --task <key>` exits 3 with "no record"):
-   - READ `.sumela/skills/using-second-brain/task-records.md` first if it is not in context this session.
-   - Option 1 or 2: ask ONCE: "Is task <key> complete, or does it continue on another branch?"
-     - Continues → `task continue --task <key> "<where the next branch picks up>"`. The status stays `active`; nothing is promoted or retired.
-     - Complete → (a) `task show --task <key> --open-items`, and re-check every open rule and decision with `context-handoff` Q2. Project-wide items → ONE batched operation-5 ask: "These N decisions look project-wide: record as ADs? [all/pick/none]"; number each with `sumela-wiki.sh entry architecture-decisions --next-id`, then record the outcome with `task home D<n> AD-NN` or `task home D<n> "AD declined (<date>)"`. Conventions and runbook facts → item 1b's offer, or `wiki candidate (deferred)`. Items about how the agent works → ONE batch of `/evolve` signals. The rest retire with the record. (b) The EXPERIENCE ROLL-UP (Step 7). (c) `task close <key> --promoted … --retired … --carried …`.
-   - Option 3: `task set --task <key> --status paused`. Nothing else.
-   - Option 4: the same close-out as "Complete", ending with `task close <key> --abandoned`; the promotion ask is included, because a discarded branch can still hold project decisions.
-   - Then write the session summary (`using-second-brain` `<session_summary_protocol>`); run `sumela-wiki.sh team focus --flush` (exit 3 is not fatal: the line stays pending; report it and go on) and, for "Complete" and Option 4, `sumela-wiki.sh team focus --clear`; and make ONE memory commit by pathspec: `git add -- <record> <summary> [<focus files>] && git commit -m "docs(memory): close-out <key>" -- <record> <summary> [<focus files>]`, where the focus files are this branch's and the leftovers `team focus --clear` names. Never include code.
-```
-
-- **Other edits** (the "After" text is exact):
-
-| Location (v0.19) | After |
-|---|---|
-| `:27` Step 4 PRE-FLIGHT, appended | "Already merged: run Step 4b anyway; its memory commit goes on a new docs-only branch cut from the base and is offered as a pull request (confirm-then-do). Declining leaves the record active, and the digest reports it as a zombie until it is closed." [RT-05] |
-| `:37` dirty-worktree guard, appended | "The task record, your focus file and session summaries are never 'unrelated' and are never stashed: Step 4b committed them." [RQ-01][RT-02] |
-| `:67` Step 6, appended | "Never `--force`. If removal refuses, run `git status --short`: commit pending `wiki/_tasks/`, `wiki/_team/` or `session-summaries/` changes by pathspec first; anything else → STOP and ask." [RQ-01] |
-| `:72` item 1 | "1. **Core: `active-project-context.md`** - revise current state IN PLACE only when TEAM-level state changed; delete completed team lines; never add per-branch or per-developer lines (those live in the task record and the focus file); leave a legacy `## Active Work` section alone (operation 10 archives it)." |
-| new item 1b [RT-08] | "1b. **Overlay: topic page** - for each convention or runbook fact this task produced (from Step 4b, or a `wiki candidate (deferred)` line in the record), OFFER to add it to its curated topic page as one line in the page's existing structure; on a yes, revise in place and add the spec to the page's `## Sources`. Never create a page for it without asking." |
-| `:80` item 4, first sentence | "**Then promote what a `context-handoff` deferred.** For a branch with a task record, Step 4b already asked and recorded each outcome in the record, so this step promotes nothing for it and NEVER promotes from summary copies; for a branch without one, `AD candidate (deferred)` lines in its summaries are promotable — the user was never asked." The rest of the item stays verbatim [RT-08] |
-| `:83` item 7 | "7. **Core: `_LOG.md`** - append ONE `code-commit` entry: `## [date] code-commit \| <branch> — <summary>`, at most 6 bullets and 1,500 B. Format is enforced by `_SCHEMA.md`." |
-| `:84` item 8 | "8. **Core: `_SEARCH_INDEX.md`** - one row per CURATED page modified or created in items 1–6, updated in place; never a row for summaries, task records or focus files. Format is defined in `_SCHEMA.md`." |
-| `:85` session summary | appended: "(For a branch with a task record it was written in Step 4b.)" |
-| `:86-87` EXPERIENCE ROLL-UP | "Gather the `## Notes for the Next Session` sections from this task's session summaries" → "Gather the task record's `## Agent Notes`, struck ones included, AND the `## Notes for the Next Session` of every summary listed in its `## Sessions` (without a record: this task's summaries)"; appended to the bullet: "For a branch with a task record this runs inside Step 4b." The rest stays verbatim [RT-09][RQ-25] |
-| `:95` | "IF you create a completely NEW concept page during this step, you MUST link it with ONE line (≤200 B) under its category or sub-index in `_INDEX.md`." |
-| `:96-99` SILENT LINT | "- SILENT LINT (final step - do not block on findings): run `sumela-wiki.sh lint --branch`; report its findings IF ANY; stay silent if clean." |
-| `:110` step 9 | "the Second Brain is updated (`_LOG.md`, the session summary, the task record, and current state when it changed)", followed by the one-line `lint --branch --summary` as evidence |
-
-- **Pins:** "BEFORE any merge, push, branch deletion or worktree removal"; "Is task <key> complete, or does it continue on another branch?"; "Option 3: `task set --task <key> --status paused`"; "`task close <key> --abandoned`"; "are never stashed"; "Never `--force`"; "NEVER promotes from summary copies"; "struck ones included"; `forbid` "update current project/sprint snapshot".
+- **Why the order changes** [RT-02][RQ-01]. In v0.19 the wiki update ran after the merge or push and the worktree cleanup. On the flagship a PR merges a median 0.06 h after its last commit, so a close-out written after the push can miss the merge; Option 3 would close a task whose work is not integrated; Option 4 deletes the record with the branch before anything is promoted; and the dirty-worktree guard would stash the uncommitted record.
+- **Contract** (the shipped file holds the text). Step 4b CLOSE-OUT runs after the user picks an option and before any merge, push, branch deletion or worktree removal [RT-02][RT-03][RT-08][RQ-01]. It has three parts:
+  - **A. The task record** (skipped without one, except the docs-only branch).
+    - **Options 1 and 2:** ask once whether the task is complete or continues. Continues: `task continue`, nothing promoted or retired. Complete: `--open-items`, Q2 for each rule and decision, one batched operation-5 ask, `task home` for each answer, this session's notes, the experience roll-up, then `task close`. A `(copies: …)` line sends the agent to `task show --copies` before any promotion ask.
+    - **Option 3:** `task set --status paused`, nothing else.
+    - **Option 4:** the same close-out as "Complete", ending in `task close --abandoned`.
+    - **Already merged, or Option 4:** a memory commit on the branch would be lost, so ask whether to keep the memory on a docs-only branch cut from the base, pushed as a pull request [RT-05]. Option 4 shows Step 5's warning and gets the typed `discard` first.
+  - **B. The wiki** (Options 1 and 2, and already merged; with or without a record): the 8-item CODE-COMMIT INGEST checklist with item 1b's topic-page offer, the experience roll-up and the memory sync. So the wiki edits reach the same merge or pull request as the code. For a task with a record, item 4 writes only the ADs approved in part A, never from summary copies.
+  - **C. The summary and ONE memory commit** (every option): the session summary; `team focus --flush`, or `team focus --clear` for "Complete" and Option 4, or `team focus --clear --branch <feature-branch>` when the commit is made on another branch; then one `docs(memory): close-out …` pathspec commit of every file parts A to C wrote.
+- **Around it:**
+  - **Step 2** never commits memory files with the code. An untracked spec or plan of the task is committed by path before the code, on the user's yes.
+  - **Step 5:** the task record, the focus file, summaries and Step 4b's wiki edits are never stashed. **Step 6** never forces a worktree removal.
+  - **Step 7** is verification only: `lint --branch` and `git status --short`. A leftover memory file is reported, never committed to the base.
+  - **Step 9** gives the output of `lint --branch --summary` as evidence.
 - **Acceptance:** pins and floor green; `SKILL.md` ≤500 lines. The memory-commit flow fixture (R1-28b) replays this order.
 - **Risk:** high:public-contract (it carries D-U4's close-out) [RQ-03]. **Depends:** R1-19, R1-19b, R1-20. **Wave:** 4.
 ### R1-27 · Small unforked skills, implementer prompt, qdrant text
 
-- **Modify** (one task, disjoint units; each unit gets its pins and a retirement row for every removed line [RQ-02]):
-- **`executing-plans/SKILL.md`** (exact text) [RQ-05][RT-01][RQ-01]:
-  - `:16-22`, replaced:
-
-```text
-   - **Read the task's ground rules and decisions BEFORE writing any code.** First run
-     `sumela-wiki.sh task import-legacy --plan <plan>`: if the plan still carries a `## Task Ground Rules`
-     block the record lacks, it prints a proposal and a set ID and writes nothing; show it to the user
-     and, on their yes, run it again with `--apply <set ID>` ("holds everything" means nothing to import). Then
-     `sumela-wiki.sh task show --task <key>`. These are the constraints agreed for this task across earlier
-     sessions — scope exclusions, off-limits areas, work deferred to another team — and a resumed session
-     has no other way to know them. Treat each as binding for the whole task: if a plan step appears to
-     require breaking one, that is a conflict to raise with the user, NOT a rule to quietly set aside. The
-     record, a plan block and a handoff prompt's `### Task Ground Rules` must agree; if they do not, ask
-     rather than picking one.
-```
-
-  - Step 3, a new first bullet under "For each task sequentially": "- Run `sumela-wiki.sh task show --task <key> --rules` and apply what it prints, before EACH task — also after a context compaction."
-  - Step 3, after "CRITICAL: DO NOT use `git commit` during this phase.": "The ONE exception is a `docs(memory)` pathspec commit of the task record, your focus file or a session summary (`git add -- <paths> && git commit -m "docs(memory): …" -- <paths>`): it holds no code, so the reviewer still sees the full uncommitted code diff. Never stage those files with code."
-  - `<execution_constraints>` ZERO PREMATURE COMMITS: appended "(the `docs(memory)` pathspec commit of Step 3 is the only exception)".
-- **`subagent-driven-development/implementer-prompt.md`** (unforked; exact text) [RQ-07][RQ-08]:
-  - `<context>` gains, after `TDD_MODE`:
-
-```text
-TASK_KEY: [the task key]
-TASK_RECORD: [absolute path of the task record]
-TASK_TOOL: [absolute path of the main checkout's sumela-wiki.sh, from the digest header]
-TASK_GROUND_RULES: [verbatim from `task show --task <key> --payload` — or `None (record <path>)`]
-TASK_DECISIONS: [every in-force decision, verbatim from the same command — or `None (record <path>)`]
-Every rule is binding and every in-force decision stands. A step that would break a rule or contradict a
-decision → return `BLOCKED` naming it; never set it aside. If any of these fields is empty or still a
-placeholder, run `bash "<TASK_TOOL>" -C "<your worktree>" task show --task <TASK_KEY> --payload`
-(PowerShell: `powershell -NoProfile -File "<TASK_TOOL with .ps1>" -C "<your worktree>" task show --task <TASK_KEY> --payload`)
-before writing code. Empty output is an error, never "no rules".
-```
-
-  - SELF-REVIEW gains "- **Ground rules and decisions:** did any change cross a rule or contradict a decision?"
-- **`using-git-worktrees/SKILL.md`** step 3 (exact text) [RT-07][RQ-01]:
-  - Before "Run: `cd <path>`", inserted: "- If this session has a task (a key from the digest, a handoff or the user), run `sumela-wiki.sh task attach --task <key> --worktree <path>` NOW, from the checkout you are in: it finds the record wherever it is and moves it into the worktree. Then commit it there by pathspec (the setup exception below covers it): `git -C <path> add -- <record> && git -C <path> commit -m "docs(memory): attach <key>" -- <record>`."
-  - After the CRITICAL CONTEXT WARNING: "- Then run `sumela-wiki.sh digest --branch` by the tool's absolute path (the digest header names it) and apply the Task Ground Rules it prints."
-  - Step 2's CRITICAL EXCEPTION: appended "The `docs(memory)` attach commit of step 3 is the same kind of setup exception; it needs no extra approval."
-- **`self-improvement-curator/SKILL.md`:**
-  - `:98` "Current sprint/status" → "Team-level current state (revised in place)".
-  - After `:151`, a WIKI BUDGET GATE: "- **WIKI BUDGET GATE (before writing a `wiki` or `active-context` target):** revise the existing text in place; never append a dated block. Run `sumela-wiki.sh lint --file <target>` after the edit; when it reports the page over budget, propose a better target (a topic page, the task record, an ADR) instead of growing it."
-- **`systematic-debugging/SKILL.md:14`** (exact) [RQ-22]: "   - **SECOND BRAIN CHECK:** Before deep-diving, list the debt register with `sumela-wiki.sh entry tech-debt-and-known-issues --list --grep "<symptom terms>"` and read each match with `entry tech-debt-and-known-issues <ID>` — the bug may already be documented as known debt. List the decisions with `entry architecture-decisions --list` (every title) and read those that constrain the failing area. Never read a register whole. This prevents re-discovering problems the wiki already tracks."
-- **`.sumela/memory-plugins/qdrant-session-memory/SKILL.md:59`:** "let Tier-3 (_SEARCH_INDEX.md) handle it" → "let Tier-3 (`sumela-wiki.sh catalog index` → `search`) handle it; a summary that has `task:` is checked against `task show --task <key>` before a decision in it is relied on" [RQ-09].
-- **Pins** (per unit): `executing-plans` "conflict to raise with the user, NOT a rule to quietly set aside" [RQ-02], "before EACH task", "Never stage those files with code"; the implementer's five field names and "Empty output is an error"; `using-git-worktrees` "run `sumela-wiki.sh task attach --task <key> --worktree <path>` NOW"; the curator's WIKI BUDGET GATE; debugging's "Never read a register whole".
+- **Modify** (one task, disjoint units; each unit gets its pins and a retirement row for every removed line [RQ-02]). The shipped files hold the text:
+- **`executing-plans/SKILL.md`** [RQ-05][RT-01][RQ-01]: Step 2 reads the record's rules and decisions before any code. Without a record it creates one with `task new "<title>" --plan <plan>`; when that refuses because the branch has rules from before v0.20.1, the import comes first, by `task-records.md` section 10. A plan that still carries a `## Task Ground Rules` block is imported with `task import-legacy --plan <plan> --key <key>`, on the user's yes. The record, a plan block and the handoff prompt must agree, or the agent asks. Step 3 runs `task show --rules` before each task and after a compaction. The `docs(memory)` pathspec commit is the one exception to the no-commit rule.
+- **`subagent-driven-development/implementer-prompt.md`** (unforked) [RQ-07][RQ-08]:
+  - `<context>` gains the seven fields of `task show --payload`, in its order: `TASK_KEY`, `TASK_RECORD`, `TASK_TOOL`, `TASK_GROUND_RULES`, `TASK_DECISIONS`, `TASK_SOURCE`, `TASK_COPIES`. `TASK_TOOL` is the whole path, never the digest header's, which can be shortened.
+  - A rule without an `[unconfirmed: …]` mark is binding, and so is every in-force decision: a step that would break one returns `BLOCKED`. A marked rule does not bind; the implementer names it in **Concerns**. Empty fields are refilled with the tool; without `TASK_TOOL` or `TASK_KEY` it returns `NEEDS_CONTEXT`. The implementer never writes, stages or commits the record.
+  - A `TASK_SOURCE` other than `this checkout`, or a `TASK_COPIES` other than `None`, goes back to the controller, never acted on.
+  - `<controller_note>`, outside the payload: fill the fields before every dispatch; tell the user what `--copies` prints before relying on the rules; import missing legacy rules first, and paste them verbatim until the user approves the import.
+- **`using-git-worktrees/SKILL.md`** step 3 [RT-07][RQ-01]: `task attach --task <key> --worktree <path>` before `cd`, then its pathspec setup commit; an untracked spec or plan of the task moves and is committed there on the user's yes; `digest --branch` after `cd`.
+- **`self-improvement-curator/SKILL.md`:** the `active-context` target is team-level current state, revised in place; the WIKI BUDGET GATE runs `lint --file` after the edit and never appends a dated block.
+- **`systematic-debugging/SKILL.md`** [RQ-22]: the debt register through `entry … --list --grep`, every AD title through `entry … --list`; never a register whole.
+- **`.sumela/memory-plugins/qdrant-session-memory/SKILL.md`** [RQ-09]: the Tier-3 fallback names `catalog index` → `search` and checks a summary that has `task:` against its record.
 - **Tests:** pins for each unit; floor rows; `test_skill_structure.py`.
 - **Acceptance:** green.
 - **Risk:** high:public-contract (the D-U4 read path of inline execution and of every implementer) [RQ-03]. **Depends:** R1-19, R1-21. **Wave:** 4.
 ### R1-28 · Templates, `_SCHEMA.md`, `AGENTS.md.template`, docs
 
-- **Modify:**
-  - **`docs/second-brain/template/wiki/_INDEX.md.template`:** the page-catalog format (one line ≤200 B, ≤8,000 B, Collections lines including `catalog tasks` and `team show` [RT-15], Archive). It still links `architecture-decisions`, so `setup.sh`'s link-before-create rule (`:899-920`) holds. It names each `artifacts/` folder (W11); W12's exemption for the old template's three on-demand links can then go.
-  - **`active-project-context.md.template`:** `## Focus`, `## Next`, `## Risks & Blockers`, `## Pointers`; ≤3,000 B; no per-developer section. Keep these headings: W17 and the digest know them. Until this task, the digest calls a page fresh from the old template "a legacy page".
-  - **`_SEARCH_INDEX.md.template`:** one row per curated page, in place, searched by command.
-  - **`_LOG.md.template`:** the `code-commit | <branch> — summary` convention and the 1,500 B cap.
-  - **`_SCHEMA.md`:**
-    - §7, §8 (optional `branch:` and `task:`; `## Task Ground Rules` and `## Open Questions / Blockers` named as digest inputs; the summary template's comment "prune the rest" becomes "copied from `task show --rules`; never pruned by hand" [RT-09]), §10 (table rows; the team-concurrency model rewritten for task records and focus files), §11 (rotation is its own PR above 512 KiB), §13 and §16 (one ladder);
-    - new §18 "Budgets and lint" (the budget table, W01–W25, enforcement points, English structural headings);
-    - new §19 "Task records and focus files" (formats, including the focus-file layout `_team/<dev-key>/<branch-slug>.md` and its slug rule (R1-20); the memory-commit protocol, single writer, merge and integrity rules, `_tasks/` and `_team/` as non-curated) [RT-04][RT-15].
-    - The sentence "structural headings stay in English" stays (pinned).
-  - **`AGENTS.md.template`:** `:130-131` and `:148`, the tier table (catalog and search; never read whole).
-  - **`docs/second-brain/template/README.md`** (`:12-20`, `:34-41`, `:58`), **`ADOPTION_GUIDE.md`** (`:69-71`, `:175`, `:204-205`, `:240`, `:249`, `:323`, `:340`, `:356-357`, `:424`, `:429-438`, `:549-562`), and **`.sumela/rules/operational_excellence_maintenance.md.template:31-34`** (lint parity lines). ADOPTION_GUIDE also gains, per shipped IDE pointer, how to allow the one STEP 2 digest command (documentation only) [RU-M11], and the `sumela.checkoutDigest` and `sumela.pushOnAttach` settings.
-  - **`scripts/setup.sh` and `setup.ps1`:** the managed `.gitattributes` block gains `<wiki path>/** text eol=lf` next to the `_LOG.md` union rule, for new installs; existing installs get migration step 0.20.1-02 [RU-C3]. `setup.sh`'s `WIKI_TEMPLATES` list (and its `setup.ps1` twin) gains `task.md.template` and `team-member.md.template`, so a consumer install gets both templates; the team template now has the `branch:` line and one comment line (R1-20).
-  - **`scripts/validate-structure.sh`:** `EXPECTED_WIKI_TEMPLATES` gains `task.md.template` and `team-member.md.template`.
-  - **`tests/test_decision_heading_parity.py`:**
-    - the schema template carries `## Task Ground Rules` and `## Open Questions / Blockers`;
-    - `task.md.template` carries `## Task Ground Rules` and `## Task Decisions`;
-    - `session-ingest.extract_frontmatter` accepts `branch:` and `task:`.
-- **Tests:**
-  - decision parity (extended);
-  - the smoke keep-guards: Run 2 preserves the live pages and refreshes `_SCHEMA.md`;
-  - `test_wiki_lint.sh` reports 0 findings on freshly rendered templates.
+- **Modify** (the shipped files hold the text):
+  - **`docs/second-brain/template/wiki/_INDEX.md.template`:** the page catalog: one line per page (≤200 B), ≤8,000 B, a Collections section with the command that lists each collection (`catalog specs`, `plans`, `summaries` and `tasks`, `team show`) [RT-15], and Archive. It links `architecture-decisions`, so `setup.sh`'s link-before-create rule holds, and names each `artifacts/` folder (W11).
+  - **`active-project-context.md.template`:** `## Focus`, `## Next`, `## Risks & Blockers`, `## Pointers`; ≤3,000 B; no per-developer section. W17 and the digest know these headings. W12's exemption for the three on-demand links of v0.19's template stays, because installs keep that page.
+  - **`_SEARCH_INDEX.md.template`** (one row per curated page, in place, searched by command), **`_LOG.md.template`** (`code-commit | <branch> — <summary>`, 6 bullets, 1,500 B) and **`architecture-decisions.md.template`** (numbering by `--next-id`).
+  - **`_SCHEMA.md`:** §7, §8 (optional `branch:` and `task:`; the summary's rules are copied from `task show --rules`, never pruned by hand [RT-09]), §10 (the team-concurrency model for task records and focus files), §11 (rotation is its own PR above 512 KiB), §13 and §16 (one ladder), §15.7 and §15.9 (what the digest shows); new §18 "Budgets and Lint" (budgets, W01–W25, where lint runs, English structural headings) and §19 "Task Records and Focus Files" (formats; the procedure stays in `task-records.md`) [RT-04][RT-15].
+  - **`AGENTS.md.template`:** the two index rows and the Tier-3 row name the bounded lookups. The **Upgrade** bullet sends the agent to a clone of the new release and its `scripts/sumela-migrations/README.md`.
+  - **`docs/second-brain/template/README.md`** and **`ADOPTION_GUIDE.md`** (bootstrap through the digest; how to allow the one digest command per IDE [RU-M11]; the `sumela.checkoutDigest` and `sumela.pushOnAttach` settings), and **`.sumela/rules/operational_excellence_maintenance.md.template`** (lint parity lines).
+  - **`scripts/setup.sh` and `setup.ps1`:**
+    - for new installs, `.gitattributes` gains `docs/second-brain/wiki/** text=auto eol=lf` next to the `_LOG.md` union rule; `init-sumela` adds the same line. It is `text=auto`, because a plain `text` would convert, and corrupt, an image kept in the wiki. Existing installs get migration step 0.20.1-02 [RU-C3];
+    - the list of required templates gains `task.md.template` and `team-member.md.template`. `WIKI_TEMPLATES`, the list of pages setup renders, does not: the wiki tool writes those files itself;
+    - the consumer CI template parses every tracked framework `.sh`, the extension-less hooks and every tracked `.ps1` through `git ls-files`, `.sumela/` included.
+  - **`scripts/validate-structure.sh`:** `EXPECTED_WIKI_TEMPLATES` gains the same two templates.
+  - **`tests/test_decision_heading_parity.py`:** the schema template's and `task.md.template`'s section headings; `session-ingest.extract_frontmatter` accepts `branch:` and `task:`.
+- **Tests:** decision parity (extended); `tests/test_setup_gitattributes.sh`; the smoke keep-guards (Run 2 preserves the live pages and refreshes `_SCHEMA.md`); `test_wiki_lint.sh` reports 0 findings on freshly rendered templates.
 - **Acceptance:** green; the rendered `active-project-context.md` is ≤3,000 B and `_INDEX.md` ≤8,000 B.
 - **Risk:** normal. **Depends:** R1-19, R1-20. **Wave:** 4.
 
 ### R1-28b · Review gate excludes the live wiki; `changed_lines`, `rule_refs` (DEC-5) [RQ-01][RT-19][RQ-14]
 
-- **Goal.** Recording a decision when it is made must never cost a full review. Today `reviewed_state` hashes the whole tree (`review-report.md:29`), "STALE → ALWAYS re-run" (`:76`), and finishing already commits the session summary after the code commit (`using-second-brain/SKILL.md:199`), so the ship gate goes stale on bookkeeping alone.
+- **Goal.** Recording a decision when it is made must never cost a full review. Today `reviewed_state` hashes the whole tree (`review-report.md:29`), "STALE → ALWAYS re-run" (`:76`), and finishing already commits the session summary after the code commit (`using-second-brain/SKILL.md:199`), so the ship gate goes stale on bookkeeping alone. **It must ship in the same release as wave 4's texts:** their `docs(memory)` commits make today's review report stale.
 - **Precondition:** DEC-5, answered (a) on 2026-10-14 (§9). The task is written for (a). Under (b) the excluded paths narrow to `_tasks/`, `_team/` and `session-summaries/`. Under (c) the gate is not changed, only the two frontmatter fields land, and R1-26's close-out moves before the final review.
 - **Modify:**
   - `.sumela/skills/requesting-code-review/review-report.md` (unforked, canonical):
@@ -2469,80 +2212,38 @@ before writing code. Empty output is an error, never "no rules".
   - `lib/wiki-reviewtree.sh` and `.ps1`: `review-tree --index|--worktree|--head` prints `tree:<sha>`. It copies the index (or reads the source tree) into a temporary `GIT_INDEX_FILE`, runs `git rm -r --cached -q --ignore-unmatch -- <wiki path>`, then `git write-tree`. It never touches the real index.
   - `tests/test_memory_commit_flow.sh` [RQ-01][RT-02][RT-19]: replays the skills' git sequence in a fixture with a task worktree:
     - stage code; write a report with `review-tree --index`; `task decide` (working tree) → still equal; a `docs(memory)` pathspec commit → still equal, and the staged code is still staged; the code commit → `review-tree --head` equals the reviewed tree;
-    - finishing with each option, close-out before integration: Option 1 (local merge, worktree removed without `--force`), Option 2 (push to a bare remote: the close-out commit is an ancestor of the pushed tip), Option 3 (record `paused`, nothing else), Option 4 (record `abandoned`, closed before `branch -D`);
+    - finishing with each option, close-out before integration: Option 1 (local merge, worktree removed without `--force`), Option 2 (push to a bare remote: the close-out commit is an ancestor of the pushed tip), Option 3 (record `paused`, nothing else), Option 4 (record `abandoned`, closed before `branch -D`; also with its memory kept on the docs-only branch);
+    - the close-out's wiki pages in the same memory commit, and a branch without a task record;
     - zero lost R or D lines in every case; no stash created; no review made stale by bookkeeping.
 - **Tests:** the two suites above; `t_review_tree_ignores_wiki_only_changes`; `t_review_tree_detects_code_changes`; `t_review_tree_never_mutates_index`; `t_ps_review_tree_equals_bash`.
 - **Acceptance:** PASS; `test_code_review_invariants.py` and `test_skill_structure.py` green with the raised pin.
 - **Risk:** high:authz (a review gate's semantics). **Depends:** R1-19b, R1-25 (`tests/test_skill_structure.py` changes there first), R1-26 (the fixture replays its order). **Wave:** 5.
 ### R1-29 · `status`: "Second brain" section
 
-- **Modify:** `scripts/status.sh` and `.ps1`. **Extend:** `tests/test_status_rows.{sh,ps1}`.
-- **Contract** (info only):
-  - the lint summary;
-  - "`sumela.baseRefs` unset — I can detect it (`bases --detect`)";
-  - dev key unset;
-  - in-flight branches with legacy rules and no record;
-  - the `AGENTS.md` Tier-3 overlay suggestion: the exact old and new lines, applied by the agent on consent; a decline is remembered in the state directory.
-  - the wiki `eol=lf` rule missing, with its migration step; `sumela.checkoutDigest` off; zombie records (W25) [RU-C3][RT-05];
-  - The exit code is unaffected by info rows.
-- **Tests:** `t_second_brain_info_rows`, `t_agents_overlay_suggestion_exact_lines`, `t_decline_remembered`.
+- **Modify:** `scripts/status.sh` and `.ps1`. **Extend:** `tests/test_status_rows.{sh,ps1}`. The header of `scripts/status.sh` is the contract of record.
+- **Contract** (info only: no row of the section changes the exit code):
+  - **Lint:** the last recorded run over the whole wiki (`<git dir>/sumela-wiki/lint-last.tsv`, R1-22) and, from the same run, its zombie records (W25). `status` never runs lint.
+  - `sumela.baseRefs` unset ("I can detect it"); the developer key unset or invalid; own in-flight branches with legacy rules and no record (`task list --legacy-pending --mine`).
+  - No LF rule for the wiki, with its migration step; `sumela.checkoutDigest` off, with the scope that sets it and an undo that works there [RU-C3].
+  - **The `AGENTS.md` lines:** each of the three v0.19 lines the file still holds (the two index rows and the Tier-3 row), with its exact new line, applied by the agent when the user agrees. `status --decline agents-tier3` records a no in the state directory, and no report suggests them again.
+  - **Migration steps:** declined steps show as a line of their own, because they can still be run.
+  - **Memory plugins:** a plugin counts as set up by its artifact on this machine, in this checkout or the main one: `.sumela/_migration/.migrated` for `qdrant-session-memory`, `graphify-out/graph.json` for `graphify-code-graph`. Vendored files alone show as "files only".
+- **Tests:** `t_second_brain_info_rows`, `t_agents_overlay_suggestion_exact_lines`, `t_decline_remembered`, `t_declined_steps_shown`, `t_plugins_set_up_on_this_machine`.
 - **Acceptance:** green on both shells.
 - **Risk:** normal. **Depends:** R1-22. **Wave:** 4.
 
 ### R1-30 · Settings helper: the digest allow rule (Claude Code only, opt-in)
 
-- **Create:** `scripts/sumela-claude-settings.sh` and `.ps1`, `tests/test_claude_settings.sh` and `.ps1`.
-- **Precondition:** verify V-4/V17 (the permission-rule syntax for the Bash and PowerShell tools) in a default-mode session in this repository. If the PowerShell form cannot be verified, ship only `wiki-digest-bash`.
+- **Create:** `scripts/sumela-claude-settings.sh` and `.ps1`, `tests/test_claude_settings.sh` and `.ps1`. The header of the bash script is the contract of record.
 - **Contract:**
-  - **Templates.** `--add-rule <id>`, `--has-rule <id>` (prints yes/no) and `--remove-rule <id>`, for fixed template IDs only:
-    - `wiki-digest-bash` → `Bash(bash .sumela/skills/using-second-brain/scripts/sumela-wiki.sh digest:*)`;
-    - `wiki-digest-pwsh` → the verified PowerShell form.
-  - **Target:** `<main checkout>/.claude/settings.local.json`, which covers sessions started in the main checkout (68 of 69 on the flagship); `--target <worktree>` writes a worktree's own file for a session started there [RU-M7].
-  - **Safety:**
-    - it refuses a tracked target (`git ls-files --error-unmatch`);
-    - it needs a real JSON parser (`python3 -I` in bash; `ConvertFrom-Json` in PowerShell), and with none it refuses and names `/permissions` [RU-M7];
-    - it merges only `permissions.allow`, keeping order and every other key;
-    - it writes atomically and never prints values.
-  - **Offer.** It is offered only when the digest command actually prompted (migration step 0.20.1-06).
-  - **Never `~/.claude`.**
-- **Code:**
-
-```bash
-add_rule() {  # add_rule <settings.local.json> <rule>; never prints the file's values
-  local f="$1" rule="$2" tmp; tmp="$(dirname "$f")/.sumela-settings.$$"
-  git -C "$(dirname "$f")" ls-files --error-unmatch "$f" >/dev/null 2>&1 && { err "refusing a tracked settings file"; return 3; }
-  command -v python3 >/dev/null 2>&1 || { err "no JSON parser (python3): add it with /permissions instead"; return 3; }
-  SUMELA_RULE="$rule" python3 -I - "$f" "$tmp" <<'PY' && mv -f "$tmp" "$f"
-import json, os, sys
-src, dst = sys.argv[1], sys.argv[2]
-data = {}
-if os.path.exists(src):
-    with open(src, encoding="utf-8") as fh:
-        data = json.load(fh)                       # malformed JSON -> exception -> no write
-if not isinstance(data, dict):
-    sys.exit(3)
-allow = data.setdefault("permissions", {}).setdefault("allow", [])
-if os.environ["SUMELA_RULE"] not in allow:
-    allow.append(os.environ["SUMELA_RULE"])
-with open(dst, "w", encoding="utf-8", newline="\n") as fh:
-    json.dump(data, fh, indent=2, ensure_ascii=False); fh.write("\n")
-os.chmod(dst, 0o600)
-PY
-}
-```
-
-  PowerShell: `ConvertFrom-Json`, then `ConvertTo-Json -Depth 32` (the default depth of 2 truncates nested keys), then `WriteAllText` without BOM.
-
-- **Tests:**
-  - `t_tracked_target_refused`;
-  - `t_merge_keeps_other_keys_and_order`;
-  - `t_idempotent`;
-  - `t_malformed_json_no_write`;
-  - `t_no_parser_refuses`;
-  - `t_unknown_rule_id_refused`;
-  - `t_canary_value_never_printed`;
-  - `t_ps_depth_preserved`.
-- **Acceptance:** PASS on both shells.
+  - **Commands.** `--add-rule <id>`, `--has-rule <id>` (prints `yes` or `no`) and `--remove-rule <id>`, each with an optional `--target <worktree>`. Fixed IDs only: `wiki-digest-bash` → `Bash(bash .sumela/skills/using-second-brain/scripts/sumela-wiki.sh digest:*)`. `wiki-digest-pwsh` is refused (exit 3): nobody has yet seen a `PowerShell(…)` rule match this command in a session.
+  - **Two steps; the user decides.** `--add-rule` writes nothing and exits 3. It prints the file, the exact rule, what it allows, where it holds, the risk and the undo. Only after the user's yes to exactly that does the agent run it again with `--confirmed-by-user`.
+  - **Scope and risk, as the output states them.** The rule holds in every worktree and on every branch of the repository. It names the script by its path, not its content, so an unreviewed branch's `sumela-wiki.sh` and its `lib/` files run without a prompt too.
+  - **Target:** the main checkout's `.claude/settings.local.json`, which Claude Code reads for every worktree; `--target <worktree>` writes that worktree's own file [RU-M7]. Never `~/.claude`, a `settings.json` or another repository.
+  - **Safety.** Exit 3 and nothing changed for a tracked file, a symbolic link, JSON that is not plain and strict, or a missing `python3` in bash, which names `/permissions` [RU-M7]. The PowerShell twin parses and writes natively. The edit is one splice in `permissions.allow`: every other byte and the file's mode stay (0600 for a new file). It is read back before an atomic replace. Every `GIT_*` variable is cleared, and when git gives no answer the helper refuses. No value of the file is ever printed.
+  - **Offer.** Only when the digest command actually prompted (migration step 0.20.1-06).
+- **Tests:** the cases are listed at the top of `tests/test_claude_settings.sh`; the PowerShell suite covers the twin, and `t_same_as_powershell` compares output, exit codes and bytes.
+- **Acceptance:** PASS on both shells. Before the sign-off, the rule is seen to match the digest command in a live default-mode session (needs the user).
 - **Risk:** high:authz (it pre-approves a work-tree command). Security sign-off item.
 - **Depends:** R1-21. **Wave:** 4.
 
@@ -2559,13 +2260,19 @@ PY
   - bounded register lookups, AD numbering across refs, lint W20–W25;
   - the `using-second-brain` description;
   - the normative retirements, named per unit with their counts (the test's summary) [RQ-02];
-  - **"eager budget raised to <measured> B: the digest counts at its 8,000 B cap in place of 3,686 B of templates; the contract's STEP 2 grows by the conditional rules, re-read and memory-commit lines; the real boot read falls, because the digest replaces about 11.3K chars of measured slices that mostly failed"**.
+  - `status` counts a memory plugin as set up by its artifact on this machine, not by its vendored files;
+  - **"eager budget raised to 143,125 B: the digest counts at its 8,000 B cap in place of 3,686 B of templates; the contract's STEP 2 grows by the conditional rules, re-read and memory-commit lines; the real boot read falls, because the digest replaces about 11.3K chars of measured slices that mostly failed"**.
 - **Env tables:** verify that `SUMELA_DISABLE_BUDGET_WARN` is in the central table and the `_lib.sh` header (added by R1-22; `tests/test_env_tables.sh` checks it). The hooks README documents the `sumela.checkoutDigest`, `sumela.pushOnAttach`, `sumela.teamRemotes`, `sumela.teamPullRefs` and `sumela.looseningWords` git settings.
-- **README:** the scripts tree, plus the second-brain description ("Conflict-free wiki" row: task records, focus files, the derived team view).
+- **README:** the scripts tree, plus the second-brain description ("Conflict-free wiki" row: task records, focus files and the derived team view replace the per-developer "Active Work" convention).
 - **CONTRIBUTING:** the `sumela-wiki` modules and twins; CRLF-tolerant readers and verified writes.
 - **Merge pins** [RQ-21]: `scripts/lib/sumela-merge-pins/` rows for every CORE instruction file this release changes (the contract, `using-superpowers`, `context-handoff`, `using-second-brain`, `finishing-a-development-branch`, `executing-plans`, `implementer-prompt.md`, `using-git-worktrees`, `review-report.md`): each `require`s its new key phrase and `forbid`s the phrase it retired (for example `context-handoff`: forbid "Copy every rule from the previous handoff").
 - **Gitignore:** no new entries (added in v0.20.0).
-- **Migration notes:** `scripts/sumela-migrations/0.20.1.md` (§5.3); `tests/test_migration_notes.sh` covers 0.19 → 0.20.1 and 0.20.0 → 0.20.1.
+- **Migration notes:** `scripts/sumela-migrations/0.20.1.md` (§5.3); `tests/test_migration_notes.sh` covers 0.19 → 0.20.1 and 0.20.0 → 0.20.1. They must cover, for existing installs:
+  - `AGENTS.md`: the lookup lines, and the **Upgrade** bullet with a check of its own;
+  - the wiki's LF line as `text=auto eol=lf`, so an image in the wiki stays as it is;
+  - the live `_SCHEMA.md` merge. Live pages in the v0.19 format stay as they are until compaction (v0.20.2);
+  - an existing CI workflow from setup's template: its corrected parse steps (R1-28), offered with consent;
+  - Windows PowerShell under a Restricted policy: the digest's `.ps1` line cannot run, so the session uses the contract's inline PowerShell line (rung 2).
 - **Tag:** `v0.20.1-rc.1` (annotated, pushed, verified). The final tag is pushed in R1-33.
 - **Acceptance:** the full suite, validate, mirrors, parity 0, the notes lint and end-to-end run, the release gates.
 - **Depends:** R1-16 to R1-30. **Wave:** 6.
@@ -2634,12 +2341,13 @@ PY
 
 ### R1-35 · Forked SDD dispatch: payloads, per-task re-read, BLOCKED (e)
 
+- **Why the reviewers too.** The contract (R1-23) says that the rules are pasted into every implementer and reviewer payload; `implementer-prompt.md` has had the seven fields since R1-27.
 - **Modify:**
   - `.sumela/skills/subagent-driven-development/SKILL.md` (forked) — exact text:
-    - Step 1 PREPARE, appended [RQ-07][RQ-08][RT-01]: "Then run `sumela-wiki.sh task show --task <key> --payload` — before EVERY task, and after a context compaction — and paste its output VERBATIM into the implementer and spec-reviewer payloads: `TASK_KEY`, `TASK_RECORD`, `TASK_TOOL`, `TASK_GROUND_RULES`, `TASK_DECISIONS`. Never a selection, never empty. Pass AD/TD IDs and `entry` commands, never a register path."
+    - Step 1 PREPARE, appended [RQ-07][RQ-08][RT-01]: "Then run `sumela-wiki.sh task show --task <key> --payload` — before EVERY task, and after a context compaction — and paste its output VERBATIM into the implementer and spec-reviewer payloads: `TASK_KEY`, `TASK_RECORD`, `TASK_TOOL`, `TASK_GROUND_RULES`, `TASK_DECISIONS`, `TASK_SOURCE`, `TASK_COPIES`. Never a selection, never empty. Pass AD/TD IDs and `entry` commands, never a register path."
     - The BLOCKED matrix gains [RQ-26]: "     - **(e) Ground-rule or decision conflict** (the implementer named a rule or decision a step would break): STOP and ask the user. NEVER re-dispatch with an instruction to set the rule aside; the user lifts it (`task lift`) or changes the plan."
     - Step 2's "It MUST NOT use `git commit`." gains "(the orchestrator's own `docs(memory)` pathspec commits of the task record are the only exception: they hold no code)"; `<critical_constraints>` ZERO PREMATURE COMMITS gains the same exception [RQ-01].
-  - `spec-reviewer-prompt.md` (forked): `<context>` gains `TASK_GROUND_RULES` and `TASK_DECISIONS` right after `TASK_CONTEXT` (`:11`), away from the flagship's fork insertion after `:19`, and the criterion "A change that violates a ground rule or contradicts an in-force decision is a spec deviation and blocks approval, naming the rule or decision."
+  - `spec-reviewer-prompt.md` (forked): `<context>` gains the seven payload fields of Step 1 right after `TASK_CONTEXT` (`:11`), away from the flagship's fork insertion after `:19`, and the criterion "A change that violates a ground rule or contradicts an in-force decision is a spec deviation and blocks approval, naming the rule or decision. A rule marked `[unconfirmed: …]` does not bind: name it as a concern."
   - No severity table is added (`test_code_review_invariants.py`).
   - `scripts/lib/sumela-merge-pins/subagent-driven-development.pins` (`require` "task show --task <key> --payload", "(e) Ground-rule or decision conflict") and `spec-reviewer-prompt.pins` (`require` "TASK_GROUND_RULES").
 - **Tests:** a forked-merge fixture for both files; pins (`TASK_GROUND_RULES` and `TASK_DECISIONS` appear in the SDD Step 1 text, the implementer prompt and the spec-reviewer prompt; row (e)).
@@ -2999,8 +2707,8 @@ agent: Say in one sentence that it reads this machine's transcripts for this pro
 ### 5.3 `0.20.1.md`
 
 - **Repo steps** (`when: post-update`; they run between `upgrade-03` and `upgrade-06`):
-  - **01** the `AGENTS.md` Tier-3 lines (consent `confirm`; `run: -`). The `agent:` line gives the exact old and new lines from `status`; `verify: grep -c "catalog index" AGENTS.md`, `expect: match:^[1-9]`.
-  - **02** the wiki line-ending rule [RU-C3] (consent `confirm`; `run: -`). The `agent:` line adds `<wiki path>/** text eol=lf` to `.gitattributes` (the configured wiki path); `verify: git check-attr eol -- docs/second-brain/wiki/_LOG.md`, `expect: match:eol: lf`.
+  - **01** the `AGENTS.md` Tier-3 lines (consent `confirm`; `run: -`). The `agent:` line gives the exact old and new lines from `status`; `verify: grep -c "catalog index" AGENTS.md`, `expect: match:^[1-9]`. When the user declines: `bash scripts/status.sh --decline agents-tier3`, so `status` stops suggesting them. The **Upgrade** bullet needs its own check (R1-32).
+  - **02** the wiki line-ending rule [RU-C3] (consent `confirm`; `run: -`). The `agent:` line adds `<wiki path>/** text=auto eol=lf` to `.gitattributes` (the configured wiki path); `verify: git check-attr eol -- docs/second-brain/wiki/_LOG.md`, `expect: match:eol: lf`.
   - The live `_SCHEMA.md` refresh is the `schema` row of `upgrade-02`/`-03`: a three-way merge, shown and asked about separately [RU-M12].
 - **Developer steps** (`when: first-session`, consent `confirm`):
   - **03** bases:
@@ -3014,9 +2722,11 @@ agent: Say in one sentence that it reads this machine's transcripts for this pro
     - `agent:` for each listed branch, show the in-force rules (the newest list), the rules that will be imported struck as "retired before import", and the decisions grouped by session; ask; `task import-legacy --branch <b>` prints the proposal and its set ID; on the user's yes, `task import-legacy --branch <b> --apply <set ID> --commit` writes into the branch's worktree (or a temporary one), makes the `docs(memory)` commit with the repository's hooks, and verifies the record is visible from that branch; if the commit fails, run the printed commit command (the worktree is kept under `<git common dir>/sumela-import/`). A declined branch is recorded with `task import-legacy --branch <b> --decline`;
     - `verify: … task list --mine --legacy-pending`, `expect: empty` (declined branches are not pending).
     - **This is the D-U4 no-loss bridge for tasks already in flight at the upgrade.**
-  - **06** the digest allow rule (Claude Code only):
+  - **06** the digest allow rule (Claude Code only; consent `explicit`):
     - `agent:` offer only if the digest command needed an approval prompt this session, else record not-applicable;
-    - `run: bash scripts/sumela-claude-settings.sh --add-rule wiki-digest-bash`;
+    - without `--confirmed-by-user` the helper only prints the rule, the file, the scope and the risk: the `agent:` line has the agent show that output first, then ask;
+    - `run: bash scripts/sumela-claude-settings.sh --add-rule wiki-digest-bash --confirmed-by-user`;
+    - `run.ps1: powershell -NoProfile -File scripts/sumela-claude-settings.ps1 -AddRule wiki-digest-bash -ConfirmedByUser`;
     - `verify: … --has-rule wiki-digest-bash`, `expect: equals:yes`;
     - `rollback: … --remove-rule wiki-digest-bash`.
   - **07** an LF re-checkout of the wiki (Windows with `core.autocrlf=true` only; else not-applicable) [RU-C3]: `run: bash .sumela/skills/using-second-brain/scripts/sumela-wiki.sh eol --recheckout` (refuses while the wiki has staged changes, unmerged entries, or a file it would rewrite with a real local change [R1-16 review]); `verify: … eol --check`, `expect: equals:crlf=0`.
@@ -3167,7 +2877,7 @@ Pins and normative retirements are per-unit files, so parallel text tasks never 
 
 | Test | What it pins | Tasks that must keep it green |
 |---|---|---|
-| `tests/test_skill_structure.py` | `SKILL.md` ≤500 lines (new ceiling `context-handoff` = its measured body after R1-25, plus a VOLUME pin); every sibling `.md` named in `SKILL.md` (`task-records.md`, `compaction.md`); a `## Contents` heading in the first 20 lines of files over 100 lines; every `.sh`/`.py` payload referenced; volume pins `init-sumela` 38,440 and `requesting-code-review` 64,446 (raised in R1-28b under DEC-5) | R1-24, R1-25, R1-28b, R1-36, all `lib/*.sh` |
+| `tests/test_skill_structure.py` | `SKILL.md` ≤500 lines (the ceiling of `context-handoff` is its measured body, 487); every sibling `.md` named in `SKILL.md` (`task-records.md`, `compaction.md`); a `## Contents` heading in the first 20 lines of files over 100 lines; every `.sh`/`.py` payload referenced; volume pins `context-handoff` 34,617, `init-sumela` 38,479 and `requesting-code-review` 64,446 (raised in R1-28b under DEC-5) | R1-24, R1-25, R1-28b, R1-36, all `lib/*.sh` |
 | `tests/test_code_review_invariants.py` | no `\| Critical \|` table outside `receiving-code-review`; `reviewed_state:` only in `review-report.md`; **no `superpowers:` string in any `.sumela/**/*.md` or `*.template`** (write "the dispatcher skill", never a colon after that name); the updater's CORE list keeps the rules template; `.sumela/reviews/` in the gitignore list; from R1-28b, `review-tree` and the two new fields | R1-04 to R1-06, R1-12, R1-23 to R1-28b, R1-35 |
 | `tests/test_session_ingest_guards.py` | `update.sh` keeps `.sumela/RULE_REGISTRY.md.template` in CORE (`update.ps1` runs it) | R1-04 to R1-06 |
 | `tests/test_decision_heading_parity.py` | the schema template's `## Decisions Made` and `## Notes for the Next Session`; `context-handoff` keeps `## Decisions Made` and `<decision_triage>`; extended in R1-28 | R1-25, R1-28 |
