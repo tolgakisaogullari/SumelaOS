@@ -15,9 +15,9 @@ Execute these steps strictly in order. This is the inline/fallback execution pat
    - Review the plan critically before executing. Identify unclear instructions, missing files, unsafe assumptions, impossible verification steps, scope gaps, or conflicts with Second Brain state.
    - **Read the task's ground rules and decisions BEFORE writing any code.** Run
      `sumela-wiki.sh task show --task <key>` (exit 3, no record: `task new "<title>" --plan <plan>`). If the
-     plan still carries a `## Task Ground Rules` block with a rule the record does not hold, in force or
-     struck, run `sumela-wiki.sh task import-legacy --plan <plan> --key <key>`: it prints a proposal and a
-     set ID and writes nothing; show it to the user and, on their yes, run it again with `--apply <set ID>`
+     plan still carries a `## Task Ground Rules` block, run
+     `sumela-wiki.sh task import-legacy --plan <plan> --key <key>`: it prints a proposal and a set ID and
+     writes nothing; show it to the user and, on their yes, run it again with `--apply <set ID>`
      ("holds everything" means nothing to import), then `task show` again. These are the constraints agreed
      for this task across earlier sessions — scope exclusions, off-limits areas, work deferred to another
      team — and a resumed session has no other way to know them. Treat each as binding for the whole task:
