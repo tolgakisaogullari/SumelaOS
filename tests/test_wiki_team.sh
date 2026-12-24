@@ -397,6 +397,22 @@ has "nothing to clear: said, exit 0" "$RC $OUT" "0 team focus --clear: nothing t
 TM "$A0" focus --clear
 same "--clear on a base checkout: exit 3" 3 "$RC"
 same "...another branch's file is untouched" 1 "$([ -f "$(ffile "$WORK/f0/fa" dev-a feat/a)" ] && echo 1)"
+# --clear --branch: the file of a finished branch, from another branch of the same developer [A-M2t]
+wdt() { mkdir -p "$1/$TEAM/$2" && printf -- '---\ntype: team-member\ndeveloper_key: %s\nbranch: %s\n---\n\n## Focus\n- x\nupdated: 2026-10-10T10:00:00Z\n' "$3" "$4" > "$1/$TEAM/$2/$5.md"; }
+CB="$TEAM/dev-a/$(slug task/finished).md"; wdt "$A1" dev-a dev-a task/finished "$(slug task/finished)"; TM "$A1" focus "mine stays"
+git -C "$A1" add -- "$CB"; TM "$A1" focus --clear --branch task/finished
+same "--clear --branch: exit 0, that file removed, this branch's kept" "0 no yes" "$RC $([ -e "$A1/$CB" ] && echo yes || echo no) $([ -e "$A1/$TEAM/dev-a/$(slug task/a1).md" ] && echo yes || echo no)"
+has "...with the memory commit for it alone" "$OUT" "commit -m 'docs(memory): clear focus dev-a' -- $CB"
+git -C "$A1" reset -q -- "$CB"
+TM "$A1" focus --clear --branch task/finished; has "...again: nothing to clear" "$RC $OUT" "0 team focus --clear: nothing to clear ($CB does not exist)"
+wdt "$A1" dev-a dev-b task/finished "$(slug task/finished)"; TM "$A1" focus --clear --branch task/finished
+same "a file that names another developer: exit 3, kept" "3 yes" "$RC $([ -e "$A1/$CB" ] && echo yes)"; has "...and says why" "$ERR" "does not name dev-a (developer_key:) and task/finished (branch:)"
+rm -f "$A1/$CB"; wdt "$A1" dev-b dev-b task/finished "$(slug task/finished)"; TM "$A1" focus --clear --branch task/finished
+same "another developer's file of that branch: never touched" "0 yes" "$RC $([ -e "$A1/$TEAM/dev-b/$(slug task/finished).md" ] && echo yes)"; rm -f "$A1/$TEAM/dev-b/$(slug task/finished).md"
+TM "$A0" focus --clear --branch task/a1; same "--clear --branch on a base checkout: exit 3" 3 "$RC"
+TM "$A1" focus --branch task/a1; same "--branch without --clear: exit 2" 2 "$RC"
+TM "$A1" focus --clear --branch; same "--branch without a value: exit 2" 2 "$RC"
+TM "$A1" focus --clear > /dev/null
 # a renamed branch leaves its old file: --clear removes it too, naming it; nothing else is touched
 wt "$A0" task/old "$WORK/f0/ren"; R0="$WORK/f0/ren"
 TM "$R0" focus "on the old name"; git -C "$R0" add -A && git -C "$R0" commit -qm "docs(memory): focus old"
