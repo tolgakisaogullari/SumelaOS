@@ -14,7 +14,8 @@
 #                                        repo-wide *.sh rule)
 #   t_setup_sh_writes_pins_once          a fresh install: each line once, under one marker, and
 #                                        `git check-attr eol` says lf for a framework script and a
-#                                        hook; a second run leaves .gitattributes byte for byte
+#                                        hook; the wiki gets its own rule, which leaves an image as
+#                                        it is; a second run leaves .gitattributes byte for byte
 #   t_setup_sh_from_its_own_directory    `cd scripts && bash setup.sh` still finds the lists beside
 #                                        it: the pins and the managed .gitignore block are written
 #   t_setup_sh_backfills_missing_lines   an install that has the marker and some of the lines,
@@ -47,6 +48,8 @@ export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=Te
 g() { git -c commit.gpgsign=false -c core.hooksPath="$WORK/no-hooks" -c init.defaultBranch=main "$@"; }
 PWSH="$(command -v pwsh 2>/dev/null || true)"
 MARKER="# SumelaOS — LF line ends for framework files: bash in WSL, Linux or macOS cannot run them with CRLF"
+
+WIKI_LINE="docs/second-brain/wiki/** text=auto eol=lf"
 
 [ -f "$LIST" ] || { echo "FAIL: $LIST missing"; exit 1; }
 list_lines() { tr -d '\r' < "$LIST" | grep -vE '^[[:space:]]*(#|$)'; }
@@ -105,6 +108,14 @@ EOF
     same "…under one marker" 1 "$(count_line "$P/.gitattributes" "$MARKER")"
     same "…in the list's order, right below the marker" "$LINES" "$(tr -d '\r' < "$P/.gitattributes" | M="$MARKER" awk 'f { print } $0 == ENVIRON["M"] { f = 1 }')"
     same "…next to the union rule, which stays" 1 "$(count_line "$P/.gitattributes" "docs/second-brain/wiki/_LOG.md merge=union")"
+    same "…and one LF rule for the wiki" 1 "$(count_line "$P/.gitattributes" "$WIKI_LINE")"
+    same "git check-attr: the wiki's pages, at any depth, are eol=lf" "lf lf" "$(attr "$P" docs/second-brain/wiki/_LOG.md docs/second-brain/wiki/_tasks/2026-01-05-alpha.md)"
+    # an image saved under the wiki, and a page written with CRLF
+    printf '\211PNG\r\n\032\n\000\000\000\rIHDR\r\n\000' > "$P/docs/second-brain/wiki/shot.png"; printf 'a\r\nb\r\n' > "$P/docs/second-brain/wiki/crlf.md"
+    g -C "$P" add docs/second-brain/wiki/shot.png docs/second-brain/wiki/crlf.md 2> /dev/null
+    if git -C "$P" cat-file blob :docs/second-brain/wiki/shot.png | cmp -s - "$P/docs/second-brain/wiki/shot.png"; then ok "…an image under the wiki is stored byte for byte"; else bad "…an image under the wiki is stored byte for byte"; fi
+    same "…and a CRLF page is stored with LF" 0 "$(git -C "$P" cat-file blob :docs/second-brain/wiki/crlf.md | LC_ALL=C tr -cd '\r' | wc -c | tr -d ' ')"
+    same "the live wiki holds no page made from the task and focus templates" "" "$(cd "$P/docs/second-brain/wiki" && ls | grep -E '^(task|team-member)' || true)"
     same "git check-attr: a framework script, a lib, a hook and a skill script are eol=lf" "lf lf lf lf" \
       "$(attr "$P" scripts/update.sh scripts/lib/sumela-state.sh .sumela/git-hooks/pre-commit .sumela/skills/brainstorming/scripts/start-server.sh)"
     same "…and the project's own scripts/deploy.sh is not pinned" unspecified "$(attr "$P" scripts/deploy.sh)"
@@ -145,6 +156,7 @@ EOF
   same "[$label] …the marker is not repeated" 1 "$(count_line "$P/.gitattributes" "$MARKER")"
   same "[$label] …the unterminated last line was ended, not joined to an added one" 1 "$(count_line "$P/.gitattributes" "$third")"
   same "[$label] …the project's own line stays" 1 "$(count_line "$P/.gitattributes" "*.png binary")"
+  same "[$label] …the wiki's rule is added, once" 1 "$(count_line "$P/.gitattributes" "$WIKI_LINE")"
   same "[$label] …and git reads every pin" "lf lf" "$(attr "$P" scripts/update.sh .sumela/git-hooks/pre-commit)"
 }
 backfill sh bash scripts/setup.sh --non-interactive --project-name Demo --ides claude

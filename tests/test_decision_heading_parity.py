@@ -24,6 +24,7 @@ REPO = Path(__file__).resolve().parent.parent
 INGEST = REPO / ".sumela/memory-plugins/qdrant-session-memory/scripts/session-ingest.py"
 SCHEMA = REPO / "docs/second-brain/template/wiki/_SCHEMA.md"
 SKILL = REPO / ".sumela/skills/context-handoff/SKILL.md"
+TASK = REPO / "docs/second-brain/template/wiki/task.md.template"
 
 failures = []
 
@@ -86,7 +87,7 @@ def session_summary_template(schema: str) -> str:
 
 
 def main():
-    for path in (INGEST, SCHEMA, SKILL):
+    for path in (INGEST, SCHEMA, SKILL, TASK):
         if not path.exists():
             print(f"FAIL: missing {path.relative_to(REPO)}")
             return 1
@@ -142,6 +143,28 @@ def main():
           "has lost its input")
     check("<decision_triage>" in skill,
           "context-handoff lost its <decision_triage> section")
+
+    # 7. The headings the task tools read: `task import-legacy` and the digest take the rules from
+    #    a summary's section, `task` and the digest take rules and decisions from a record's.
+    for heading in ("## Task Ground Rules", "## Open Questions / Blockers"):
+        check(re.search("^" + re.escape(heading) + "$", template, re.M) is not None,
+              f"the Session Summary Page Template lost its '{heading}' heading")
+    task = TASK.read_text(encoding="utf-8")
+    for heading in ("## Task Ground Rules", "## Task Decisions"):
+        check(re.search("^" + re.escape(heading) + "$", task, re.M) is not None,
+              f"task.md.template lost its '{heading}' heading")
+
+    # 8. The optional branch: and task: fields are in the template and survive the parser.
+    raw = ingest.extract_frontmatter(template)
+    check("branch" in raw and "task" in raw,
+          f"the template's frontmatter lost branch: or task: ({sorted(raw)})")
+    filled = ingest.extract_frontmatter(
+        "---\ntype: session-summary\nbranch: feat/card-limits\ntask: 2026-06-04-card-limits\n"
+        "developer: Ada\n---\n\n# x\n")
+    check(filled.get("branch") == "feat/card-limits"
+          and filled.get("task") == "2026-06-04-card-limits"
+          and filled.get("developer") == "Ada",
+          f"extract_frontmatter() does not carry branch: and task: ({filled!r})")
 
     if failures:
         for f in failures:

@@ -66,7 +66,7 @@ wl_changes() {  # <install>: every diff-scoped finding, in the working tree
   local m="$1" i
   long 260 | LC_ALL=C sed 's/^/- /' >> "$m/$WIKI/_INDEX.md"
   printf -- '- [z](../artifacts/specs/2026-01-04-z.md) - new\n- [[session-summaries/2026-01-04-z#top|the session]] - too\n' >> "$m/$WIKI/_INDEX.md"
-  for i in "- the export waits for feature/one" "- **@alice**: the retry flow" "- 2026-01-02: shipped the export" "- [x] the export" "- a \`~~code~~\` span is no strike" "- [the design](<../artifacts/specs/2026-01-05-\303\247ay.md>)"; do after "$m/$WIKI/active-project-context.md" "## Next Steps" "$(printf '%b' "$i")"; done
+  for i in "- the export waits for feature/one" "- **@alice**: the retry flow" "- 2026-01-02: shipped the export" "- [x] the export" "- a \`~~code~~\` span is no strike" "- [the design](<../artifacts/specs/2026-01-05-\303\247ay.md>)"; do after "$m/$WIKI/active-project-context.md" "## Next" "$(printf '%b' "$i")"; done
   printf '| [[architecture-decisions]] | decision | a | b | again |\n| [[session-summaries/2026-01-01-x]] | s | a | b | c |\n| [[topic\\|alias]] | concept | c |\n| [[page]] | concept | `a|b` | c | d |\n' >> "$m/$WIKI/_SEARCH_INDEX.md"
   { printf '\n## no brackets\n\n- x\n\n## [%s] code-commit | long\n\n' "$TODAY"; i=0; while [ $i -lt 24 ]; do printf -- '- a bullet of an entry that says far too much about one small change, again and again\n'; i=$((i + 1)); done; } >> "$m/$WIKI/_LOG.md"
   printf '\n## AD-01: one\n\n## **AD-1**: another\n\n| TD-1 | x |\n' >> "$m/$WIKI/architecture-decisions.md"
@@ -78,7 +78,8 @@ wl_whole() {  # <install>: a page for every whole-file check
   local m="$1" i ad="$1/$WIKI/architecture-decisions.md" old
   old="$(date -u -d '-40 days' +%Y-%m-%d 2>/dev/null || date -u -v-40d +%Y-%m-%d)"
   wl_changes "$m"
-  after "$m/$WIKI/active-project-context.md" "## Active Work (Per Developer)" "- **@bob**: the cache"
+  # two sections of v0.19's page: a per-developer bullet, and links to pages a project may not have yet
+  printf '\n## Active Work (Per Developer)\n\n- **@bob**: the cache\n\n## References\n\n- [[domain-entities]] [[tech-debt-and-known-issues]] [[api-registry]]\n' >> "$m/$WIKI/active-project-context.md"
   edit "$m/$WIKI/active-project-context.md" 's/^date_updated: .*/date_updated: 2025-01-02/'
   edit "$m/$WIKI/_LOG.md" 's/^## \[....-..-..\] migration/## [2025-01-02] migration/'
   printf -- '- [[architecture-decisions]] - again\n- [gone](gone.md) - [[topic]]\n* [[Insights/A-Page.md#top\\|x]] and [b](insights/b%%20c.md?x#y)\n- [[no-such-page]] [[../outside/x]] [[YYYY-MM-DD-x]] [[v1.2]] <!-- [[in-a-comment]] --> `[[in-code]]`\n' >> "$m/$WIKI/_INDEX.md"

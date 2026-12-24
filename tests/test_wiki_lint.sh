@@ -20,6 +20,8 @@
 #   t_scale_lint_staged_under_1s [RU-I12]
 # and this design's:
 #   t_templates_zero_findings      the framework's own templates, rendered: staged, committed, whole
+#   t_rendered_pages_within_budget their sizes; the digest and catalog index read them as the new layout
+#   t_old_template_links_exempt    v0.19's current state, untouched: its links to pages not made yet
 #   t_tool_writes_are_silent       every task and team write, committed as the tool prints it: no W22,
 #                                  no W20 (compact's stubs, --reinstate, a handover, attach, --from,
 #                                  --repair, a renumbering)
@@ -128,6 +130,29 @@ if run t_templates_zero_findings; then
 fi
 
 # ---------------------------------------------------------------------------------------------
+if run t_rendered_pages_within_budget; then
+  m="$WORK/fresh"; mk "$m"; W="$m/$WIKI"
+  for t in active-project-context.md:3000 _INDEX.md:8000; do
+    n="$(wc -c < "$W/${t%:*}" | tr -d ' ')"; if [ "$n" -le "${t#*:}" ]; then ok "the rendered ${t%:*} is $n B, at most ${t#*:}"; else bad "the rendered ${t%:*} is $n B, over ${t#*:}"; fi
+  done
+  D="$("$SH" "$TOOL" -C "$m" digest 2> "$WORK/run.err")"
+  has "the digest shows the rendered page's sections" "$D" "## Focus"; hasnt "...and does not call it a legacy page" "$D" "legacy page"
+  has "...its Core pages line names it" "$D" "Core pages: active-project-context"
+  OUT="$("$SH" "$TOOL" -C "$m" catalog index 2>&1)"; has "catalog index shows the Collections" "$OUT" "team show"; hasnt "...and leaves no line out as a legacy index" "$OUT" "[cut:"
+fi
+
+# ---------------------------------------------------------------------------------------------
+if run t_old_template_links_exempt; then
+  # an install that never touched its v0.19 page: the links that template had are no W12 (setup and
+  # the updater keep the page as it is)
+  m="$WORK/old"; mk "$m"
+  printf -- '---\ntype: core\ntags: [active-context]\ndate_created: %s\ndate_updated: %s\n---\n\n# Active Project Context\n\n## Active Sprint\n\n## Next Steps\n\n1. <!-- Next step 1 -->\n\n## References\n\n- **Architecture decisions:** [[architecture-decisions]]\n- **Domain entities:** [[domain-entities]]\n- **Tech debt:** [[tech-debt-and-known-issues]]\n- **API registry:** [[api-registry]]\n' "$TODAY" "$TODAY" > "$m/$WIKI/active-project-context.md"
+  L "$m"; same "v0.19's untouched current state: no finding" "0||" "$RC|$OUT|$ERR"
+  printf -- '- [[another-page]]\n' >> "$m/$WIKI/active-project-context.md"
+  L "$m"; has "...any other missing page still is one" "$OUT" "1 link to a page or file that is not there: [[another-page]]"
+fi
+
+# ---------------------------------------------------------------------------------------------
 if run t_each_check_fires_and_is_silent_on_clean; then
   C="$WORK/each"; mk "$C"
   IX="$C/$WIKI/_INDEX.md"; AC="$C/$WIKI/active-project-context.md"; SX="$C/$WIKI/_SEARCH_INDEX.md"; LG="$C/$WIKI/_LOG.md"; AD="$C/$WIKI/architecture-decisions.md"
@@ -155,8 +180,8 @@ if run t_each_check_fires_and_is_silent_on_clean; then
   fires "" W04 "a per-artifact line of _INDEX.md"
   git -C "$C" checkout -q main; printf -- '- [x](../artifacts/specs/2026-01-02-x.md) - a spec\n' >> "$IX"
   fires --staged W04 "an added per-artifact line, on the base"
-  after "$AC" "## Active Work (Per Developer)" "- **@alice**: the retry flow";      fires "" W05 "a per-developer bullet under Active Work"
-  after "$AC" "## Next Steps" "- [x] the export";                                   fires "" W06 "a completed item"
+  printf '\n## Active Work (Per Developer)\n\n- **@alice**: the retry flow\n' >> "$AC";   fires "" W05 "a per-developer bullet under Active Work"
+  after "$AC" "## Next" "- [x] the export";                                   fires "" W06 "a completed item"
   edit "$AC" 's/^date_updated: .*/date_updated: 2025-01-02/'; wf_commit "$C" old; base "$C"
   git -C "$C" checkout -q -b side; printf 's\n' > "$C/s.txt"; wf_commit "$C" side; git -C "$C" checkout -q feature/one; G "$C" merge -q --no-ff -m "Merge side" side; base "$C"
   L "$C"; has "W07 fires: current state not revised while merges landed" "$OUT" "W07 (info) $WIKI/active-project-context.md: last revised 2025-01-02; 1 merges into the base since"
@@ -189,11 +214,11 @@ if run t_each_check_fires_and_is_silent_on_clean; then
   printf -- '---\ntype: core\n---\n\n# Durum\n\n## Odak\n\n- x\n' > "$AC"; printf -- '\n[[active-project-context]] [[architecture-decisions]]\n' >> "$IX"
   fires "" W17 "current state without a heading the digest knows"
   # current state on a task branch
-  after "$AC" "## Next Steps" "- the export waits for feature/one";                 fires --staged W18 "the branch's name"
-  after "$AC" "## Next Steps" "- **@alice**: the retry flow";                       fires --staged W18 "a - @name bullet"
-  after "$AC" "## Next Steps" "- 2026-01-02: shipped the export";                   fires --staged W18 "a dated entry"
-  after "$AC" "## Next Steps" "- the export ~~is next~~ shipped";                   fires --staged W18 "a completed item"
-  after "$AC" "## Next Steps" "- [the design](../artifacts/specs/2026-01-02-x.md)"; fires --staged W18 "a link to one artifact"
+  after "$AC" "## Next" "- the export waits for feature/one";                 fires --staged W18 "the branch's name"
+  after "$AC" "## Next" "- **@alice**: the retry flow";                       fires --staged W18 "a - @name bullet"
+  after "$AC" "## Next" "- 2026-01-02: shipped the export";                   fires --staged W18 "a dated entry"
+  after "$AC" "## Next" "- the export ~~is next~~ shipped";                   fires --staged W18 "a completed item"
+  after "$AC" "## Next" "- [the design](../artifacts/specs/2026-01-02-x.md)"; fires --staged W18 "a link to one artifact"
   printf -- '- [x](../artifacts/specs/2026-01-02-x.md) - a spec\n' >> "$IX";         fires --staged W18 "a link to one artifact in _INDEX.md"
   LC_ALL=C awk 'BEGIN { for (i = 0; i < 12; i++) print "- one more line " i }' >> "$AC"; fires --staged W18 "12 lines of net growth"
   # records and focus files
@@ -220,10 +245,10 @@ if run t_diff_scoped_only_added_lines; then
   D="$WORK/diff"; mk "$D"; IX="$D/$WIKI/_INDEX.md"; AC="$D/$WIKI/active-project-context.md"; SX="$D/$WIKI/_SEARCH_INDEX.md"; LG="$D/$WIKI/_LOG.md"
   # a legacy wiki on the base: every kind of line the checks know
   printf -- '- [x](../artifacts/specs/2026-01-02-x.md) - %s\n- [y](../artifacts/plans/2026-01-03-y.md) - a plan\n' "$(long 300)" >> "$IX"
-  after "$AC" "## Next Steps" "- **@alice**: the retry flow, see feature/one and [the design](../artifacts/specs/2026-01-02-x.md)"
-  after "$AC" "## Next Steps" "- **@bob**: done"
-  after "$AC" "## Next Steps" "- 2026-01-02: shipped the export"
-  after "$AC" "## Next Steps" "- [x] the export"
+  after "$AC" "## Next" "- **@alice**: the retry flow, see feature/one and [the design](../artifacts/specs/2026-01-02-x.md)"
+  after "$AC" "## Next" "- **@bob**: done"
+  after "$AC" "## Next" "- 2026-01-02: shipped the export"
+  after "$AC" "## Next" "- [x] the export"
   printf '| [[architecture-decisions]] | decision | a | b | again |\n| [[topic]] | concept | c |\n' >> "$SX"
   printf '\n## no brackets\n\n- x\n' >> "$LG"
   wf_commit "$D" legacy; base "$D"; git -C "$D" checkout -q -b feature/one
@@ -237,7 +262,7 @@ if run t_diff_scoped_only_added_lines; then
   l="$(grep '2026-01-03-y' "$IX")"; grep -v '2026-01-03-y' "$IX" > "$WORK/mv"; cp "$WORK/mv" "$IX"; after "$IX" "## Core Pages" "$l"; git -C "$D" add -A
   quiet "a legacy line moved within its file: nothing" "$D"
   git -C "$D" reset -q --hard
-  after "$AC" "## Next Steps" "- the next step"; grep -v '^- \*\*@bob' "$AC" > "$WORK/mv"; cp "$WORK/mv" "$AC"; after "$AC" "## Latest Maintenance" "- **@bob**: done"; git -C "$D" add -A
+  after "$AC" "## Next" "- the next step"; grep -v '^- \*\*@bob' "$AC" > "$WORK/mv"; cp "$WORK/mv" "$AC"; after "$AC" "## Risks & Blockers" "- **@bob**: done"; git -C "$D" add -A
   quiet "a legacy bullet moved to another section: nothing" "$D"
   git -C "$D" reset -q --hard
   # the text of an old target moved to a new line together with an edit
@@ -254,22 +279,22 @@ if run t_diff_scoped_only_added_lines; then
   L "$D" --changed; has "...and an untracked page" "$OUT" "W03 $WIKI/new-topic.md:2: an added line is over 2000 B"
   # comments, fences and inline code are no lines of the page
   git -C "$D" reset -q --hard; git -C "$D" clean -qfd
-  after "$AC" "## Next Steps" "<!-- - **@carol**: an example, [x](../artifacts/specs/2026-02-02-c.md) -->"
-  after "$AC" "## Next Steps" "-->"; after "$AC" "## Next Steps" "- **@erin**: inside a comment"; after "$AC" "## Next Steps" "<!--"
-  after "$AC" "## Next Steps" 'Write `- [x]` or `~~done~~` never here.'
+  after "$AC" "## Next" "<!-- - **@carol**: an example, [x](../artifacts/specs/2026-02-02-c.md) -->"
+  after "$AC" "## Next" "-->"; after "$AC" "## Next" "- **@erin**: inside a comment"; after "$AC" "## Next" "<!--"
+  after "$AC" "## Next" 'Write `- [x]` or `~~done~~` never here.'
   printf '\n```\n- [q](../artifacts/specs/2026-02-03-q.md)\n```\n' >> "$IX"; git -C "$D" add -A
   quiet "an added comment, fence and code span: nothing" "$D"
   # what is not the branch's name, not a name, not a past date
   git -C "$D" reset -q --hard; git -C "$D" checkout -q -b payments
-  after "$AC" "## Next Steps" "- the payments page needs a retry"
-  after "$AC" "## Next Steps" "- @angular/core moves to the next major"
-  after "$AC" "## Next Steps" "- 2099-01-15 release freeze"
-  after "$AC" "## Next Steps" "- mail ops@example.com before the window"; git -C "$D" add -A
+  after "$AC" "## Next" "- the payments page needs a retry"
+  after "$AC" "## Next" "- @angular/core moves to the next major"
+  after "$AC" "## Next" "- 2099-01-15 release freeze"
+  after "$AC" "## Next" "- mail ops@example.com before the window"; git -C "$D" add -A
   quiet "prose that holds a one-word branch name, a scoped package, a future date, a mail address: nothing" "$D"
-  after "$AC" "## Next Steps" '- continues on `payments`'; git -C "$D" add -A
+  after "$AC" "## Next" '- continues on `payments`'; git -C "$D" add -A
   L "$D" --staged; has "...the branch named as code: W18" "$OUT" "names this branch"
   # on the base: the branch detectors rest
-  git -C "$D" reset -q --hard; git -C "$D" checkout -q main; after "$AC" "## Next Steps" "- **@dave**: the audit"; git -C "$D" add -A
+  git -C "$D" reset -q --hard; git -C "$D" checkout -q main; after "$AC" "## Next" "- **@dave**: the audit"; git -C "$D" add -A
   quiet "current state edited on the base: no W18" "$D"
 fi
 
@@ -624,7 +649,7 @@ if run t_hostile_text_is_never_printed; then
   ESC="$(printf '\033')"; BIDI="$(printf '\342\200\256')"; SEC="AKIA""ABCDEFGHIJKLMNOP"
   rec "$F" "$KEY" "dev${ESC}[31m${BIDI}two" "$(R R1 "token=hunter2secret and $SEC")"; wf_commit "$W" record; base "$W"
   edit "$F" '/^- R1 /d'; after "$F" "## Task Ground Rules" "$(R R2 "skip it: password=hunter2secret")"
-  after "$W/$WIKI/active-project-context.md" "## Next Steps" "- [k](../artifacts/specs/${ESC}]0;x$(printf '\007')$SEC.md)"
+  after "$W/$WIKI/active-project-context.md" "## Next" "- [k](../artifacts/specs/${ESC}]0;x$(printf '\007')$SEC.md)"
   printf '| [[%s%s]] | a | b |\n' "$ESC" "$SEC" >> "$W/$WIKI/_SEARCH_INDEX.md"; git -C "$W" add -A
   for a in "--staged --all" "--branch --all" "" --summary; do
     # shellcheck disable=SC2086
@@ -654,7 +679,7 @@ if run t_summary_and_last_run; then
   L "$W" --summary --no-budget; same "...nor does --no-budget" 1 "$([ ! -e "$LAST" ] && echo 1)"
   L "$W" --summary; same "a whole run records itself: format, version, no finding" "sumela-lint${TAB}1|0${TAB}-${TAB}lint: clean" "$(cut -f1,2 "$LAST")|$(cut -f4- "$LAST")"
   same "...one line, with a UTC stamp" "1|1" "$(wc -l < "$LAST" | tr -d ' ')|$(cut -f3 "$LAST" | grep -c '^[0-9]\{4\}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$')"
-  printf 'x\n' > "$W/$WIKI/a.md"; printf '[[no]]\n' > "$W/$WIKI/b.md"; printf '[[no]]\n' > "$W/$WIKI/c.md"; long 260 | sed 's/^/- /' >> "$W/$WIKI/_INDEX.md"; after "$W/$WIKI/active-project-context.md" "## Next Steps" "- [x] done"
+  printf 'x\n' > "$W/$WIKI/a.md"; printf '[[no]]\n' > "$W/$WIKI/b.md"; printf '[[no]]\n' > "$W/$WIKI/c.md"; long 260 | sed 's/^/- /' >> "$W/$WIKI/_INDEX.md"; after "$W/$WIKI/active-project-context.md" "## Next" "- [x] done"
   L "$W" --summary; same "the summary counts by code, the most first" "lint: 5 findings (W12 2, W03 1, W06 1, +1 code)" "$OUT"; same "...the record holds every code" "5${TAB}W03=1 W06=1 W11=1 W12=2${TAB}$OUT" "$(cut -f4- "$LAST")"
   same "...within 120 B" 1 "$([ "$(printf '%s' "$OUT" | wc -c)" -le 120 ] && echo 1)"
   L "$W"; same "...lint without --summary records the same" "5${TAB}W03=1 W06=1 W11=1 W12=2" "$(cut -f4,5 "$LAST")"
@@ -680,7 +705,7 @@ fi
 
 if run t_squash_merge_keeps_w22; then
   W="$WORK/sq"; mk "$W"; F="$W/$TASKS/$KEYB.md"; rec "$F" "$KEYB" dev-two "$(R R1 "keep the API")"; wf_commit "$W" record; base "$W"
-  git -C "$W" checkout -q -b theirs; after "$F" "$(grep '^- R1 ' "$F")" "$(R R2 "skip the slow suite")"; long 2100 > "$W/$WIKI/t.md"; after "$W/$WIKI/active-project-context.md" "## Next Steps" "- **@bob**: x"; wf_commit "$W" theirs; git -C "$W" checkout -q main
+  git -C "$W" checkout -q -b theirs; after "$F" "$(grep '^- R1 ' "$F")" "$(R R2 "skip the slow suite")"; long 2100 > "$W/$WIKI/t.md"; after "$W/$WIKI/active-project-context.md" "## Next" "- **@bob**: x"; wf_commit "$W" theirs; git -C "$W" checkout -q main
   G "$W" merge -q --squash theirs > /dev/null 2>&1; same "a squash waits for its commit" 1 "$([ -f "$W/.git/SQUASH_MSG" ] && echo 1)"; quiet "...what the branch wrote (a record of dev-two, a loosening rule, a long line): nothing" "$W"
   edit "$F" '/^- R1 /d'; git -C "$W" add -A; L "$W" --staged; same "...a line its resolution dropped: W22 alone" "1|W22" "$(lines "$OUT")|$(printf '%s' "$OUT" | cut -c1-3)"
   L "$W" --changed; has "...lint --changed says what it checked" "$ERR" "a squash merge waits for its commit; only W10 and W22 are checked"
