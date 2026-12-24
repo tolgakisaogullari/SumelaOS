@@ -2206,6 +2206,7 @@ fi
     - `<how_a_gate_checks_it>` item 2: "recompute with the same command (`review-tree --index` pre-commit, `review-tree --head` after) and compare";
     - one sentence in `<frontmatter>`'s explanation: "The live wiki is excluded so that bookkeeping — task records, focus files, session summaries, the log, current state — never makes a review stale; specs and plans under `artifacts/` stay inside the hash.";
     - two new fields: `changed_lines: <n>` (added plus removed lines of the reviewed change against its merge-base, from `git diff --numstat`) and `rule_refs: <comma-separated .sumela/rules/ paths the findings cite> | none` [RQ-14].
+  - **The commit of the spec and plan** (R1-26, finishing Step 2: on the user's yes, after the review) adds `artifacts/` files the reviewed tree did not hold, so the shipping gate would ask for a full re-review. Settle it here: commit them before the final review, or let the gate accept a commit that holds nothing else.
   - `tests/test_skill_structure.py`: the `requesting-code-review` VOLUME pin is raised by the measured size of this edit, with the CHANGELOG reason "review gate excludes the live wiki (DEC-5)" (ask-first: approved through DEC-5).
   - `tests/test_code_review_invariants.py`: pins for `review-tree --index`, `review-tree --head`, "never makes a review stale", `changed_lines:` and `rule_refs:`; `reviewed_state:` still appears only in `review-report.md`.
 - **Create:**

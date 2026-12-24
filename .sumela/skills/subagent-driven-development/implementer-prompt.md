@@ -4,7 +4,7 @@ description: "Payload template for the Implementer subagent. Executes tasks, ada
 ---
 
 <controller_note>
-Not part of the payload. Fill the `TASK_KEY` to `TASK_COPIES` fields with the verbatim output of `sumela-wiki.sh task show --task <key> --payload`, run in the worktree the subagent works in, before EVERY dispatch. When `TASK_SOURCE` is not `this checkout`, or `TASK_COPIES` is not `None`, tell the user what `task show --task <key> --copies` prints BEFORE relying on the rules, whether you see it here or a subagent reports it back. When the plan, a summary or the digest shows ground rules the record lacks, or there is no record: do `executing-plans` Step 2's record and import part first, and until the user approves the import paste those rules verbatim into `TASK_GROUND_RULES`. Write `None (no task record)` in a field only when none exist anywhere.
+Not part of the payload. Fill the `TASK_KEY` to `TASK_COPIES` fields with the verbatim output of `sumela-wiki.sh task show --task <key> --payload`, run in the worktree the subagent works in, before EVERY dispatch. When `TASK_SOURCE` is not `this checkout`, or `TASK_COPIES` is not `None`, tell the user what `task show --task <key> --copies` prints BEFORE relying on the rules, whether you see it here or a subagent reports it back. When the plan, a summary or the digest shows ground rules the record lacks, or there is no record: do `executing-plans` Step 2's record and import part first, and until the user answers the import paste those rules verbatim into `TASK_GROUND_RULES`; rules the user declined are neither pasted nor offered again. Write `None (no task record)` in a field only when none exist anywhere.
 </controller_note>
 
 <subagent_prompt_payload>

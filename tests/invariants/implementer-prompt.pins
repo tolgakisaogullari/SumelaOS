@@ -23,6 +23,6 @@ require	tell the user what `task show --task <key> --copies` prints BEFORE relyi
 require	did any change cross a rule or contradict a decision?
 
 # Fix round of the wave's review.
-require	until the user approves the import paste those rules verbatim into `TASK_GROUND_RULES`
+require	until the user answers the import paste those rules verbatim into `TASK_GROUND_RULES`; rules the user declined are neither pasted nor offered again
 require	only when none exist anywhere
 require	never the digest header's, which can be shortened
