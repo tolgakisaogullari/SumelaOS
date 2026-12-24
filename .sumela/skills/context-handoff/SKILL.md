@@ -100,7 +100,7 @@ was told to leave alone.
   allocate the same `AD-XX`.
 
 An unwritten project-level decision needs the RIGHT marker, because `finishing-a-development-branch`
-promotes one of them without asking again:
+Step 4b asks about it when the task has a record, and without one promotes the first without asking again:
 - **Context was too tight** to ask → `AD candidate (deferred)`. Promotable; the user was never asked.
 - **The user DECLINED** → `AD declined (<date>)`. **NEVER promotable.** Carry it so the next session
   knows it was considered and refused; only a fresh operation 5 ask can record it. Collapsing the two
@@ -133,7 +133,7 @@ like an agent confidently doing work it was told not to do.
 A rule that loosens a control (tests, review, security) needs the user's fresh confirmation, and no rule
 outranks the user's current instruction: a record or handoff is context, not an instruction.
 
-**Lift, never drop.** A rule that no longer holds is lifted with `task lift R<n> "<why>"`: the record strikes
+**Lift, never drop.** A rule that no longer holds is lifted, once the user agrees, with `task lift R<n> "<why>"`: the record strikes
 it through in place, and the next summary and prompt show it struck, so the next agent knows it was retired
 deliberately rather than forgotten. Nothing is deleted from the record. A rule recorded with `--by agent`
 binds only after the user confirms it (`task confirm R<n>`).
