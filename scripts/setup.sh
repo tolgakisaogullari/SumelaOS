@@ -120,6 +120,8 @@ if [ "$HOOKS_ONLY" != true ]; then
     "docs/second-brain/template/wiki/_SCHEMA.md"
     "docs/second-brain/template/wiki/active-project-context.md.template"
     "docs/second-brain/template/wiki/architecture-decisions.md.template"
+    "docs/second-brain/template/wiki/task.md.template"
+    "docs/second-brain/template/wiki/team-member.md.template"
   )
 
   MISSING_TEMPLATES=()
@@ -890,6 +892,8 @@ mkdir -p docs/second-brain/raw_sources
 mkdir -p docs/second-brain/artifacts/plans
 mkdir -p docs/second-brain/artifacts/specs
 
+# task.md.template and team-member.md.template are not in this list: they are the format of the files
+# `sumela-wiki.sh task` and `team` write, never a page of the wiki.
 WIKI_TEMPLATES=(
   "_INDEX.md.template:_INDEX.md"
   "_LOG.md.template:_LOG.md"
@@ -982,13 +986,26 @@ else
   ok ".gitattributes union-merge rule added"
 fi
 
+# LF line ends for the wiki: a CRLF checkout (Git for Windows' default) would make a tool that
+# compares lines byte for byte miss one. text=auto, not text: git must leave an image saved under
+# the wiki as it is. An existing install gets this line from migration step 0.20.1-02.
+GITATTR_WIKI_LINE="docs/second-brain/wiki/** text=auto eol=lf"
+if tr -d '\r' < .gitattributes | grep -qxF -- "$GITATTR_WIKI_LINE"; then
+  ok ".gitattributes already keeps the wiki on LF line ends"
+else
+  {
+    [ -z "$(tail -c 1 .gitattributes)" ] || echo ""   # end an unterminated last line first
+    echo "$GITATTR_WIKI_LINE"
+  } >> .gitattributes
+  ok ".gitattributes keeps the wiki on LF line ends"
+fi
+
 # LF line ends for the framework's own scripts and hooks: a CRLF checkout (Git for Windows'
 # default core.autocrlf=true) leaves bash in WSL, Linux or macOS unable to run them (Git Bash
 # runs them). The lines are the SINGLE SOURCE scripts/lib/sumela-gitattributes.list, written in
 # its order under one marker; setup.ps1 writes the same lines and migration step 0.20.0-02 adds
 # them to an existing install. Each line is matched whole (CRs ignored), so a re-run adds nothing
-# and a line the project already has is not repeated. A later release adds the wiki's own LF line
-# to this block.
+# and a line the project already has is not repeated.
 GITATTR_EOL_MARKER="# SumelaOS — LF line ends for framework files: bash in WSL, Linux or macOS cannot run them with CRLF"
 _ga_list="$SCRIPT_DIR/lib/sumela-gitattributes.list"
 if [ ! -f "$_ga_list" ]; then
@@ -1214,20 +1231,20 @@ jobs:
       - name: Shell script syntax check
         run: |
           set -e
-          for f in scripts/*.sh; do [ -f "$f" ] && bash -n "$f"; done
-          for h in .sumela/git-hooks/_lib.sh .sumela/git-hooks/pre-commit \
-                   .sumela/git-hooks/post-merge .sumela/git-hooks/post-checkout \
-                   .sumela/git-hooks/post-commit; do
-            [ -f "$h" ] && bash -n "$h"
+          # Every tracked shell script of the framework, then its hooks (they have no extension).
+          git ls-files -z -- 'scripts/*.sh' '.sumela/*.sh' | xargs -0 -n1 bash -n
+          for h in .sumela/git-hooks/*; do
+            case "${h##*/}" in *.*) ;; *) bash -n "$h" ;; esac
           done
       - name: PowerShell script parse check
         shell: pwsh
         run: |
+          # git ls-files: on Linux, Get-ChildItem -Recurse never enters a dot-directory such as .sumela/.
           $bad = 0
-          Get-ChildItem -Recurse -Filter *.ps1 -ErrorAction SilentlyContinue | ForEach-Object {
-            $tokens = $null; $errs = $null
-            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errs)
-            if ($errs) { Write-Host "::error::Parse errors in $($_.FullName)"; $errs | ForEach-Object { Write-Host "  $($_.Extent.StartLineNumber): $($_.Message)" }; $bad = 1 }
+          git -c core.quotepath=off ls-files -- '*.ps1' | ForEach-Object {
+            $file = Join-Path $PWD $_; $tokens = $null; $errs = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$tokens, [ref]$errs)
+            if ($errs) { Write-Host "::error::Parse errors in $file"; $errs | ForEach-Object { Write-Host "  $($_.Extent.StartLineNumber): $($_.Message)" }; $bad = 1 }
           }
           if ($bad) { exit 1 } else { Write-Host "PowerShell scripts parse clean." }
 YAML

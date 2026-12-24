@@ -309,7 +309,9 @@ if (-not $HooksOnly) {
         "docs/second-brain/template/wiki/_improvement-queue/README.md",
         "docs/second-brain/template/wiki/_SCHEMA.md",
         "docs/second-brain/template/wiki/active-project-context.md.template",
-        "docs/second-brain/template/wiki/architecture-decisions.md.template"
+        "docs/second-brain/template/wiki/architecture-decisions.md.template",
+        "docs/second-brain/template/wiki/task.md.template",
+        "docs/second-brain/template/wiki/team-member.md.template"
     )
 
     $MissingTemplates = @()
@@ -855,6 +857,7 @@ foreach ($dir in $wikiDirs) {
     }
 }
 
+# task.md.template and team-member.md.template are not in this list (see setup.sh).
 $WikiTemplates = @(
     @{ Src = "_INDEX.md.template"; Dst = "_INDEX.md" }
     @{ Src = "_LOG.md.template"; Dst = "_LOG.md" }
@@ -921,9 +924,20 @@ else {
     Write-Ok ".gitattributes union-merge rule added"
 }
 
+# LF line ends for the wiki (see setup.sh): text=auto, so git leaves an image there as it is.
+$gitAttrWikiLine = "docs/second-brain/wiki/** text=auto eol=lf"
+if (@(Read-Utf8Lines .gitattributes) -ccontains $gitAttrWikiLine) {
+    Write-Ok ".gitattributes already keeps the wiki on LF line ends"
+}
+else {
+    if (-not (Read-Utf8Text .gitattributes).EndsWith("`n")) { Add-Utf8Line .gitattributes "" }   # end an unterminated last line first
+    Add-Utf8Line .gitattributes $gitAttrWikiLine
+    Write-Ok ".gitattributes keeps the wiki on LF line ends"
+}
+
 # LF line ends for the framework's own scripts and hooks (see setup.sh): the lines of the single
 # source scripts/lib/sumela-gitattributes.list, in its order, under one marker; each matched as a
-# whole line, so a re-run adds nothing. A later release adds the wiki's own LF line to this block.
+# whole line, so a re-run adds nothing.
 $gitAttrEolMarker = "# SumelaOS $EmDash LF line ends for framework files: bash in WSL, Linux or macOS cannot run them with CRLF"
 $gaListFile = Join-Path $PSScriptRoot "lib/sumela-gitattributes.list"
 if (-not (Test-SetupPath $gaListFile)) {
@@ -1144,20 +1158,20 @@ jobs:
       - name: Shell script syntax check
         run: |
           set -e
-          for f in scripts/*.sh; do [ -f "$f" ] && bash -n "$f"; done
-          for h in .sumela/git-hooks/_lib.sh .sumela/git-hooks/pre-commit \
-                   .sumela/git-hooks/post-merge .sumela/git-hooks/post-checkout \
-                   .sumela/git-hooks/post-commit; do
-            [ -f "$h" ] && bash -n "$h"
+          # Every tracked shell script of the framework, then its hooks (they have no extension).
+          git ls-files -z -- 'scripts/*.sh' '.sumela/*.sh' | xargs -0 -n1 bash -n
+          for h in .sumela/git-hooks/*; do
+            case "${h##*/}" in *.*) ;; *) bash -n "$h" ;; esac
           done
       - name: PowerShell script parse check
         shell: pwsh
         run: |
+          # git ls-files: on Linux, Get-ChildItem -Recurse never enters a dot-directory such as .sumela/.
           $bad = 0
-          Get-ChildItem -Recurse -Filter *.ps1 -ErrorAction SilentlyContinue | ForEach-Object {
-            $tokens = $null; $errs = $null
-            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errs)
-            if ($errs) { Write-Host "::error::Parse errors in $($_.FullName)"; $errs | ForEach-Object { Write-Host "  $($_.Extent.StartLineNumber): $($_.Message)" }; $bad = 1 }
+          git -c core.quotepath=off ls-files -- '*.ps1' | ForEach-Object {
+            $file = Join-Path $PWD $_; $tokens = $null; $errs = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$tokens, [ref]$errs)
+            if ($errs) { Write-Host "::error::Parse errors in $file"; $errs | ForEach-Object { Write-Host "  $($_.Extent.StartLineNumber): $($_.Message)" }; $bad = 1 }
           }
           if ($bad) { exit 1 } else { Write-Host "PowerShell scripts parse clean." }
 '@
