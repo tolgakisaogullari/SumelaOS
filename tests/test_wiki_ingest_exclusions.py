@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Task records and focus files never enter `wiki_pages` (v0.20.0).
+"""Task records, focus files and task archives never enter `wiki_pages` (v0.20.0).
 
 From v0.20.1 the wiki tool writes per-developer working state into the wiki: one record
 per task under wiki/_tasks/ and one focus file per developer under wiki/_team/. It is
 not curated project knowledge, and it changes all the time. A teammate still on v0.20.0
 pulls a canary developer's records before any v0.20.1 code is installed, so this release
-already keeps both directories out of the index:
+already keeps both directories out of the index. v0.20.1 adds wiki/archive/tasks/, where
+`task compact` moves a record's retired entries: a struck or lifted rule must never be
+retrieved as if it applied.
 
   t_walk_skips_root_tasks_and_team     ingest-wiki-to-qdrant.py prunes _tasks/ and _team/
                                        directly under the wiki root, at every depth below
@@ -19,6 +21,9 @@ already keeps both directories out of the index:
                                        under wiki/runbooks/team/, runbooks/_team/ or
                                        runbooks/_tasks/, and wiki/team/, wiki/tasks/ and
                                        wiki/_teams/ at the root, are still ingested
+  t_task_archives_never_ingested       wiki/archive/tasks/ is out of both the walk and the
+                                       hook's filter in every case above, and another page
+                                       under an archive/ folder is still ingested
   t_hook_filter_anchored               sumela_wiki_sync (.sumela/git-hooks/_lib.sh) starts no
                                        re-ingest and no prune for a pull that touches only
                                        those two directories, still syncs every other page,
@@ -65,6 +70,8 @@ EXCLUDED = [
     "_tasks/dev-a/2026/feat-deep.md",       # every depth below the root directory
     "_team/dev-a.md",
     "_team/old/dev-b.md",
+    "archive/tasks/2026-01-05-retry-cap-1.md",
+    "archive/tasks/old/2026-01-06-deep-2.md",
 ]
 KEPT = [
     "concepts/retry-policy.md",
@@ -74,6 +81,10 @@ KEPT = [
     "team/charter.md",                      # the names without the underscore, at the root
     "tasks/backlog.md",
     "_teams/rotation.md",                   # a near miss at the root: not exactly _team
+    "archive/2025-decisions.md",            # another page under archive/
+    "archive/notes/tasks/backlog.md",
+    "archive/tasks-2025.md",
+    "runbooks/archive/tasks/drill.md",      # archive/tasks/ below the root
 ]
 OLDER_EXCLUSIONS = [                        # left out before v0.20.0, and still
     "_INDEX.md", "_SEARCH_INDEX.md", "_LOG.md", "_SCHEMA.md",
@@ -107,10 +118,13 @@ def w(rel):
     return f"{WIKI}/{rel}"
 
 
+ROOT_DIRS = ("_tasks", "_team", "archive/tasks")
+
+
 def leaks(page_paths, wikis=(WIKI,)):
-    """The page paths under <wiki>/_tasks/ or <wiki>/_team/, for each spelling of the wiki."""
+    """The page paths under <wiki>/_tasks/, _team/ or archive/tasks/, for each spelling of the wiki."""
     return [pp for pp in page_paths
-            if any(pp.startswith((f"{wk}/_tasks/", f"{wk}/_team/")) for wk in wikis)]
+            if any(pp.startswith(tuple(f"{wk}/{d}/" for d in ROOT_DIRS)) for wk in wikis)]
 
 
 def walk_visits(mod, root):
@@ -132,8 +146,8 @@ def walk_visits(mod, root):
 
 
 def entered(visited, wiki_dirs):
-    """The visited directories at or below <wiki>/_tasks or <wiki>/_team, per spelling."""
-    bad = [Path(wd) / d for wd in wiki_dirs for d in ("_tasks", "_team")]
+    """The visited directories at or below <wiki>/_tasks, _team or archive/tasks, per spelling."""
+    bad = [Path(wd) / d for wd in wiki_dirs for d in ROOT_DIRS]
     return [v for v in visited if any(Path(v) == b or b in Path(v).parents for b in bad)]
 
 
@@ -266,7 +280,8 @@ def ingest_tests(root):
 
     # Extra dirs AT or INSIDE them: such a walk never passes the wiki root, so only the
     # per-file guard (the file's real path) keeps the records out.
-    at_inside = [f"{WIKI}/_tasks", f"{WIKI}/_tasks/dev-a", f"{WIKI}/_team"]
+    at_inside = [f"{WIKI}/_tasks", f"{WIKI}/_tasks/dev-a", f"{WIKI}/_team",
+                 f"{WIKI}/archive/tasks", f"{WIKI}/archive/tasks/old"]
     mod3, _client3 = load_ingest(root, extra_dirs=",".join(at_inside))
     err = io.StringIO()
     with contextlib.redirect_stderr(err):
@@ -295,6 +310,16 @@ def ingest_tests(root):
           "root, and team/, tasks/ and _teams/ at it", not missing, "\n".join(missing))
     missing = [w(rel) for rel in KEPT if w(rel) not in upserted]
     check("each of them reaches wiki_pages", not missing, "\n".join(missing))
+
+    print("== t_task_archives_never_ingested (the walk) ==")
+    archived = [w(rel) for rel in EXCLUDED if rel.startswith("archive/tasks/")]
+    found = [pp for pp in walked + upserted + with_extra + listed if pp in archived]
+    check("no walk and no point holds a page of archive/tasks/", len(archived) == 2 and not found,
+          "\n".join(found))
+    kept = [w(rel) for rel in KEPT if "archive/" in rel]
+    missing = [pp for pp in kept if pp not in upserted]
+    check(f"the {len(kept)} other pages under an archive/ folder are still ingested",
+          len(kept) == 4 and not missing, "\n".join(missing))
 
 
 def symlinked_wiki_tests(root, kb, wiki_abs, docs):
@@ -483,6 +508,21 @@ def hook_tests(work):
     check("... while that extra dir's project pages still re-ingest (6 updated, deduped)",
           len(ingests(calls)) == 1 and "(6 updated, 0 removed)" in out, show(out, calls))
 
+    # archive/tasks/ (task compact's archives), for the plain install and the extra dir.
+    c5 = hk.commit(top, inst, add=["archive/tasks/2026-01-05-retry-cap-1.md"], msg="c5")
+    c6 = hk.commit(top, inst, change=["archive/tasks/2026-01-05-retry-cap-1.md"], msg="c6")
+    c7 = hk.commit(top, inst, delete=["archive/tasks/2026-01-05-retry-cap-1.md"], msg="c7")
+    c8 = hk.commit(top, inst, add=["archive/tasks/2026-01-06-other-1.md", "archive/2025-decisions.md",
+                                   "runbooks/archive/tasks/drill.md"], msg="c8")
+    for extra in ("", "docs"):
+        runs = [hk.run_sync(top, inst, a, b, extra=extra) for a, b in ((c4, c5), (c5, c6), (c6, c7))]
+        check("a pull that adds, changes or deletes only archive/tasks/ files starts nothing"
+              + (" (an extra dir above the wiki)" if extra else ""),
+              all(quiet(o, c) for o, c in runs), "\n".join(show(o, c) for o, c in runs))
+        out, calls = hk.run_sync(top, inst, c7, c8, extra=extra)
+        check("... and the other pages under an archive/ folder still re-ingest (2 updated)",
+              len(ingests(calls)) == 1 and "(2 updated, 0 removed)" in out, show(out, calls))
+
     # An install in a monorepo subdirectory whose name a regex would misread: as a grep -E
     # pattern, BSD grep rejects `c++` as an invalid repetition (so no page would ever sync),
     # and `(v2)` is a group, which never matches the literal parentheses.
@@ -491,10 +531,12 @@ def hook_tests(work):
     inst = hk.make_repo(top, sub)
     write(top / "README.md", "fixture\n")
     m0 = hk.commit(top, inst, add=["concepts/retry-policy.md", "_team/dev-a.md"], msg="m0")
-    m1 = hk.commit(top, inst, add=["_tasks/feat-retry-cap.md"], change=["_team/dev-a.md"], msg="m1")
+    m1 = hk.commit(top, inst, add=["_tasks/feat-retry-cap.md", "archive/tasks/2026-01-05-a-1.md"],
+                   change=["_team/dev-a.md"], msg="m1")
     m2 = hk.commit(top, inst, add=["runbooks/_team/handover.md"], msg="m2")
     got = sorted(hk.changed_paths(top, m0, m1))
-    want = sorted(f"{sub}/{w(r)}" for r in ("_tasks/feat-retry-cap.md", "_team/dev-a.md"))
+    want = sorted(f"{sub}/{w(r)}" for r in ("_tasks/feat-retry-cap.md", "_team/dev-a.md",
+                                             "archive/tasks/2026-01-05-a-1.md"))
     check("precondition: git reports the subdirectory install's _tasks/ and _team/ changes "
           "with the install's path in front", got == want, "\n".join(got))
     out, calls = hk.run_sync(top, inst, m0, m1)
@@ -511,7 +553,7 @@ def hook_tests(work):
     inst = hk.make_repo(top, "")
     kw = "notes/kb"
     k0 = hk.commit(top, inst, wiki=kw, add=["concepts/retry-policy.md", "_team/dev-a.md"], msg="k0")
-    k1 = hk.commit(top, inst, wiki=kw, add=["_tasks/feat-retry-cap.md"], change=["_team/dev-a.md"],
+    k1 = hk.commit(top, inst, wiki=kw, add=["_tasks/feat-retry-cap.md", "archive/tasks/2026-01-05-a-1.md"], change=["_team/dev-a.md"],
                    msg="k1")
     k2 = hk.commit(top, inst, wiki=kw, add=["runbooks/_team/handover.md"], msg="k2")
     for spelling in ("notes/kb", "notes/kb/", "./notes/kb", "notes//kb", "././notes//kb/"):
@@ -532,7 +574,7 @@ def main():
         "SUMELA_REPO_ROOT", "SUMELA_COLLECTION_PREFIX", "WIKI_DIR", "EXTRA_INGEST_DIRS",
         "EXTRA_INGEST_MAX_FILES", "WIKI_PAGES_COLLECTION")}
     saved_modules = {k: sys.modules.get(k) for k in ("qdrant_client", "qdrant_client.models", "requests")}
-    print("Task records and focus files never enter wiki_pages")
+    print("Task records, focus files and task archives never enter wiki_pages")
     try:
         with tempfile.TemporaryDirectory() as td:
             work = Path(td).resolve()
