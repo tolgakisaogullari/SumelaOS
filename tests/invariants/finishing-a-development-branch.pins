@@ -28,3 +28,9 @@ require	this item writes no AD the user did not approve there and NEVER promotes
 require	`AD declined` means the user was asked and refused
 require	struck ones included
 forbid	update current project/sprint snapshot
+
+# Fix round of the wave's review.
+require	run only `task session`, never `task note`
+require	on their yes commit it by path BEFORE the code, never with it
+require	MEMORY SYNC: run `python scripts/auto-update-memory.py` NOW
+require	`team focus --clear --branch <feature-branch>`

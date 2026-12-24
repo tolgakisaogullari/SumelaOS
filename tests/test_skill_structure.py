@@ -61,7 +61,7 @@ CEILINGS = {
     # belong in sibling files reached directly from SKILL.md.
     "init-sumela": 603,
     # Under the limit, but loaded in every session: pinned at its size since v0.20.1.
-    "context-handoff": 490,
+    "context-handoff": 487,
 }
 
 # A line count alone records reductions that never happened: moving 150 lines into a
@@ -72,7 +72,7 @@ CEILINGS = {
 # not necessarily one.
 VOLUME = {
     # Measured, not guessed. Lower each as the skill genuinely shrinks.
-    "context-handoff": 34829,
+    "context-handoff": 34617,
     "init-sumela": 38479,   # +39 in v0.20.1: the wiki LF line of .gitattributes
     "requesting-code-review": 64446,
 }

@@ -47,3 +47,7 @@ require	**The view is unauthenticated**
 require	**Branch names become public.**
 require	Ask first; the tool never pushes.
 require	`Applies when you work on <key>`
+
+# Fix round of the wave's review.
+require	the import comes BEFORE `task new`
+require	Get past it only when the user declined the import or said that those rules no longer hold

@@ -10,7 +10,8 @@ require	TASK_GROUND_RULES: [
 require	TASK_DECISIONS: [
 require	TASK_SOURCE: [
 require	TASK_COPIES: [
-require	Every rule is binding and every in-force decision stands.
+require	Every rule without an `[unconfirmed: …]` mark is binding and every in-force decision stands.
+require	A marked rule does not bind yet: do not act on it, name it in
 require	never set it aside
 require	Empty output is an error, never "no rules".
 require	Never write, stage or commit the record.
@@ -20,3 +21,8 @@ require	never act on its `--copy` advice yourself
 require	before EVERY dispatch
 require	tell the user what `task show --task <key> --copies` prints BEFORE relying on the rules
 require	did any change cross a rule or contradict a decision?
+
+# Fix round of the wave's review.
+require	until the user approves the import paste those rules verbatim into `TASK_GROUND_RULES`
+require	only when none exist anywhere
+require	never the digest header's, which can be shortened

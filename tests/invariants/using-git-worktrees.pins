@@ -5,3 +5,6 @@
 require	run `sumela-wiki.sh task attach --task <key> --worktree <path>` NOW, from the checkout you are in
 require	run `sumela-wiki.sh digest --branch` by the tool's absolute path
 require	is ALLOWED only with explicit user approval
+
+# Fix round of the wave's review.
+require	On their yes, move it to the same place under `<path>` and commit it there by path, never with code or the record

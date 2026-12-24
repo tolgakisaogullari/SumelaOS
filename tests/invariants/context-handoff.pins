@@ -40,3 +40,6 @@ forbid	Update sprint progress counters
 forbid	Copy every rule from the previous handoff
 forbid	Copy every rule from the
 forbid	append it there too
+
+# Fix round of the wave's review.
+require	copy the rules the digest prints, else the newest summary's or the plan's, verbatim.

@@ -39,3 +39,6 @@ require	BEFORE any merge or push
 # Index maintenance.
 require	updated in place (never appended per update)
 require	only when TEAM-level state changed
+
+# Fix round of the wave's review.
+require	After `task close`: `task session` only
