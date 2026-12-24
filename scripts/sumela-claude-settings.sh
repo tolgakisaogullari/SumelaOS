@@ -368,7 +368,10 @@ case "$MODE" in
       say "  adds:   one line in permissions.allow, and nothing else:"
       say "          $RULE"
       say "  allows: Claude Code runs that command, with any options after \"digest\", without asking you."
-      if [ -n "$TARGET" ]; then say "  where:  in every session that reads this file: those started in that worktree, whatever branch is checked out there."
+      # only a linked worktree reads a file of its own; the main checkout's reaches every one
+      linked=""; [ -z "$TARGET" ] || linked="$(g -C "$TARGET" rev-parse --path-format=absolute --git-dir)" || linked=""
+      case "$linked" in "$COMMON"/worktrees/?*) ;; *) linked="" ;; esac
+      if [ -n "$linked" ]; then say "  where:  in every session that reads this file: those started in that worktree, whatever branch is checked out there."
       else say "  where:  in every worktree and on every branch of this repository, not only this one."; fi
       say "  risk:   the rule names the script by its path, not its content. On a branch you did not review, that branch's"
       say "          sumela-wiki.sh and its lib/ files run without asking; so do changes an agent makes to them."

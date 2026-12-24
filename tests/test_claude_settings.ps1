@@ -195,6 +195,9 @@ try {
     Same 'from a worktree: the main checkout''s file' '0 True False' "$rc $([IO.File]::Exists($f)) $([IO.Directory]::Exists("$work/wt/.claude"))"
     CS -AddRule $id -Target "$work/wt"
     Has '-Target: where that one holds' $out 'those started in that worktree, whatever branch is checked out there.'
+    CS -RemoveRule $id; CS -AddRule $id -Target $main
+    Has '-Target naming the main checkout: its file reaches every worktree' $out 'in every worktree and on every branch of this repository'
+    CS -AddRule $id -ConfirmedByUser
     CS -AddRule $id -Target "$work/wt" -ConfirmedByUser
     Same '-Target: the worktree''s file' '0 True' "$rc $([IO.File]::Exists("$work/wt/.claude/settings.local.json"))"
     CS -AddRule $id -Target "$work/other" -ConfirmedByUser

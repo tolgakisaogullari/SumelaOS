@@ -394,7 +394,9 @@ if ($mode -ceq 'add') {
         Say '  adds:   one line in permissions.allow, and nothing else:'
         Say "          $rule"
         Say '  allows: Claude Code runs that command, with any options after "digest", without asking you.'
-        if ($target) { Say '  where:  in every session that reads this file: those started in that worktree, whatever branch is checked out there.' }
+        # only a linked worktree reads a file of its own; the main checkout's reaches every one
+        $linked = $false; if ($target) { $linked = ([string](G $t rev-parse --path-format=absolute --git-dir)).StartsWith($common + '/worktrees/', $ord) }
+        if ($linked) { Say '  where:  in every session that reads this file: those started in that worktree, whatever branch is checked out there.' }
         else { Say '  where:  in every worktree and on every branch of this repository, not only this one.' }
         Say '  risk:   the rule names the script by its path, not its content. On a branch you did not review, that branch''s'
         Say '          sumela-wiki.sh and its lib/ files run without asking; so do changes an agent makes to them.'

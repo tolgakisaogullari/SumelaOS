@@ -185,6 +185,9 @@ has "--target: the worktree's file" "$OUT" "file:   $W/.claude/settings.local.js
 has "...and where that one holds" "$OUT" "those started in that worktree, whatever branch is checked out there."
 has "...and the command it prints is quoted" "$OUT" "--target '$WORK/w t'\\''1' --confirmed-by-user"
 CMD="$(printf '%s\n' "$OUT" | tail -1)"; ( cd "$W" && eval "$CMD" ) > /dev/null; cs --has-rule $ID --target "$W"; same "...and runs as printed" yes "$OUT"
+cs --remove-rule $ID; cs --add-rule $ID --target "$MAIN"
+has "--target naming the main checkout: its file reaches every worktree" "$OUT" "in every worktree and on every branch of this repository"
+cs --add-rule $ID --confirmed-by-user
 cs --add-rule $ID --target "$WORK/other" --confirmed-by-user
 has "another repository" "$RC $OUT" "3 claude-settings: --target is no worktree of this repository"
 same "...untouched" no "$([ -e "$WORK/other/.claude" ] && echo yes || echo no)"
