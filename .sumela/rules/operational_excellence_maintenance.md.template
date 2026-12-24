@@ -28,14 +28,14 @@ Second Brain is project-critical infrastructure, not optional documentation.
 When delegated to repair or clean up the Second Brain, proactively address ALL
 of the following together — never fix one in isolation:
 - Schema/frontmatter parity (all pages follow _SCHEMA.md)
-- _INDEX.md ↔ wiki/ file parity (no orphaned pages, no missing entries)
-- _SEARCH_INDEX.md ↔ wiki/summaries/ parity (un-ingested sources flagged to user)
-- _SEARCH_INDEX.md ↔ wiki/ parity (every page has a row, key terms current)
-- active-project-context.md drift (reflects latest sprint state)
+- `sumela-wiki.sh lint` findings (each names its fix): one _INDEX.md line per curated page, broken links, duplicate IDs, budgets, task-record integrity
+- _SEARCH_INDEX.md: one row per curated page, key terms current
+- raw_sources/ ↔ wiki/summaries/ parity (un-ingested sources flagged to user)
+- active-project-context.md drift (reflects the team's current state)
 - _LOG.md completeness (no silent commits)
 
-Run explicit health checks (list mismatches, report count) before declaring
-Second Brain maintenance complete.
+Run `sumela-wiki.sh lint` again and report its findings and their count before
+declaring Second Brain maintenance complete.
 
 ## SPRINT PLANNING DETAIL STANDARD
 
