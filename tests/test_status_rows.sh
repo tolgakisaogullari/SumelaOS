@@ -26,6 +26,17 @@
 #                                            AGENTS.md.template ("**Governance mode:** `team`")
 #                                            is read, and so is a plain "governance: solo"; no
 #                                            line says "not declared in AGENTS.md §8"
+#   t_second_brain_info_rows (R1-29)         each row of "Second brain", all info, exit 0: lint's
+#                                            last run (a forged record counts as none), W25 from
+#                                            it, baseRefs, devKey, legacy tasks in flight, the
+#                                            wiki's LF rule, checkoutDigest; a missing wiki or
+#                                            tool is one row; status writes nothing
+#   t_agents_overlay_suggestion_exact_lines  the exact old and new AGENTS.md lines, only those the
+#                                            file holds; the new ones are AGENTS.md.template's
+#   t_decline_remembered                     --decline agents-tier3 writes the state directory
+#                                            only, and ends the suggestion; another name is usage
+#   t_declined_steps_shown                   a declined developer step is named
+#   t_plugins_set_up_on_this_machine         a plugin counts by its artifact, not its directory
 # tests/test_status_rows.ps1 runs the same cases against scripts/status.ps1.
 #
 # Every case builds a throwaway install under $WORK: a git repository holding the scripts status
@@ -258,7 +269,7 @@ hasnt "a clean install names no bare update.sh" "$OUT" "bash scripts/update.sh"
 has "no pending steps is ok" "$UROWS" "ok        no pending migration steps"
 has "parity is ok" "$(row "$OUT" "Skill registry")" "ok        skill descriptions match their frontmatter (2 checked)"
 has "the queue is ok" "$(row "$OUT" "Improvement queue")" "ok        no pending signals"
-same "the sections, in order" "Framework Upgrade Structure Skill registry Shared rules IDE mirrors Improvement queue Git hooks Secret scanning Memory plugins" \
+same "the sections, in order" "Framework Upgrade Structure Skill registry Shared rules IDE mirrors Improvement queue Second brain Git hooks Secret scanning Memory plugins" \
   "$(printf '%s\n' "$OUT" | awk 'prev == "" && NR > 1 && /^[A-Z]/ && !/^Healthy/ { printf "%s%s", sep, $0; sep = " " } { prev = $0 }')"
 
 echo "t_governance_mode_as_setup_writes_it"
@@ -279,6 +290,124 @@ hasline "a plain governance: line is still read" "$(row "$OUT" "Framework")" "  
 printf '# Agents\n\nNo mode here.\n' > "$I/AGENTS.md"
 run_status "$I"
 hasline "no line: not declared, naming the section" "$(row "$OUT" "Framework")" "  info      governance mode not declared in AGENTS.md §8"
+
+TOOL=.sumela/skills/using-second-brain
+SRUN="bash $TOOL/scripts/sumela-wiki.sh"
+# mksb <dir>: mkinstall plus the wiki tool, a wiki log and one more commit
+mksb() {
+  mkinstall "$1"
+  cp -R "$REPO_ROOT/$TOOL" "$1/.sumela/skills/"
+  printf '# Log\n' > "$1/docs/second-brain/wiki/_LOG.md"
+  git -C "$1" add -A && git -C "$1" -c commit.gpgsign=false commit -qm wiki
+}
+lintrec() { mkdir -p "$1/.git/sumela-wiki"; printf "$2" > "$1/.git/sumela-wiki/lint-last.tsv"; }
+
+echo "t_second_brain_info_rows"
+I="$WORK/sb"; mksb "$I"
+run_status "$I"; S="$(row "$OUT" "Second brain")"
+has "lint never run" "$S" "info      lint not run in this checkout yet — run: $SRUN lint --summary"
+has "baseRefs unset" "$S" "info      sumela.baseRefs unset — I can detect it: $SRUN bases --detect"
+has "devKey unset" "$S" "info      sumela.devKey unset, so no task counts as yours — I can propose one: $SRUN team key --detect"
+has "no LF rule for the wiki" "$S" 'info      no LF rule for the wiki in .gitattributes — add "docs/second-brain/wiki/** text eol=lf" (migration step 0.20.1-02)'
+hasnt "no legacy task: no row" "$S" "old format"
+hasnt "checkoutDigest not set: no row" "$S" "checkoutDigest"
+same "all of it is info: exit 0" "0 0" "$RC $(n_attention "$OUT")"
+same "status wrote nothing" "" "$(git -C "$I" status --porcelain --untracked-files=all)"
+same "...and ran no lint" no "$([ -e "$I/.git/sumela-wiki/lint-last.tsv" ] && echo yes || echo no)"
+( cd "$I" && $SRUN lint --summary > "$WORK/lint.out" 2>&1 )
+run_status "$I"; S="$(row "$OUT" "Second brain")"
+has "the real tool's last run is read" "$S" "$(cat "$WORK/lint.out") (last run $(date -u +%Y-%m-%d))"
+lintrec "$I" 'sumela-lint\t1\t2026-12-01T10:00:00Z\t4\tW01=1 W25=3\tlint: 4 findings (W25 3, W01 1)\n'
+printf 'docs/second-brain/wiki/** text eol=lf\n' > "$I/.gitattributes"
+git -C "$I" config sumela.baseRefs main; git -C "$I" config sumela.devKey dev-01; git -C "$I" config sumela.checkoutDigest off
+git -C "$I" checkout -q -b feature/legacy
+mkdir -p "$I/docs/second-brain/wiki/session-summaries"
+printf -- '---\ndeveloper: Test\n---\n\n## Task Ground Rules\n- Keep the old endpoint\n' > "$I/docs/second-brain/wiki/session-summaries/$(date -u +%Y-%m-%d)-session-001.md"
+git -C "$I" add -A
+GIT_AUTHOR_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" GIT_COMMITTER_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" git -C "$I" -c commit.gpgsign=false commit -qm legacy
+run_status "$I"; S="$(row "$OUT" "Second brain")"
+has "lint's summary and day" "$S" "info      lint: 4 findings (W25 3, W01 1) (last run 2026-12-01) — list them: $SRUN lint"
+has "zombies from that run" "$S" "info      tasks still marked active after their branches landed or went (W25) in that run"
+has "a legacy task in flight" "$S" "info      1 branch(es) in flight with ground rules of the old format and no task record — see: $SRUN task list --legacy-pending --mine"
+has "checkoutDigest off" "$S" "info      sumela.checkoutDigest is off"
+hasnt "baseRefs set: no row" "$S" "baseRefs"
+hasnt "devKey set: no row" "$S" "devKey"
+hasnt "the LF rule is there: no row" "$S" "LF rule"
+same "still exit 0, no attention" "0 0" "$RC $(n_attention "$OUT")"
+git -C "$I" config sumela.devKey 'Not A Key'
+for bad in 'sumela-lint\t1\t2026-12-01T10:00:00Z\t4\tW01=4\tlint: \033[31mred\n' 'sumela-lint\t2\t2026-12-01T10:00:00Z\t0\t-\tlint: clean\n' ''; do
+  lintrec "$I" "$bad"; run_status "$I"
+  has "a record that is not lint's counts as none" "$(row "$OUT" "Second brain")" "lint not run in this checkout yet"
+done
+has "a malformed devKey" "$OUT" "sumela.devKey is not a valid key"
+N="$WORK/sbnogit"; mksb "$N"; rm -rf "$N/.git"; run_status "$N"
+has "no git: one row" "$(row "$OUT" "Second brain")" "info      not a git work tree — lint, bases, developer key and tasks skipped"
+same "no git: exit 0" 0 "$RC"
+printf 'exit 9\n' > "$I/$TOOL/scripts/sumela-wiki.sh"; run_status "$I"
+same "a broken tool never fails the report" "0 0" "$RC $(n_attention "$OUT")"
+rm -r "${I:?}/$TOOL"; run_status "$I"
+same "no tool: one row" "  info      the wiki tool ($TOOL/scripts/sumela-wiki.sh) is not in this install — skipped" "$(row "$OUT" "Second brain")"
+rm -r "${I:?}/docs"; run_status "$I"
+same "no wiki: one row, exit 0" "  info      no wiki at docs/second-brain/wiki — skipped 0" "$(row "$OUT" "Second brain") $RC"
+
+echo "t_agents_overlay_suggestion_exact_lines"
+O1='| `wiki/_INDEX.md` | Human-readable catalog |'
+O2='| `wiki/_SEARCH_INDEX.md` | Agent-optimized keyword search table |'
+O3='| 3 | Obsidian wiki (`_SEARCH_INDEX.md` + pages) | Curated knowledge — ADRs, sprint plans, entity definitions | Architectural rationale, sprint state, domain entities |'
+I="$WORK/agents"; mksb "$I"
+printf '# Agents\r\n%s\r\n%s\r\n%s\r\n' "$O1" "$O2" "$O3" > "$I/AGENTS.md"
+cp "$I/AGENTS.md" "$WORK/agents.before"
+run_status "$I"; S="$(row "$OUT" "Second brain")"
+same "the three old lines, exactly" "$(printf '%s\n' "$O1" "$O2" "$O3")" "$(printf '%s\n' "$S" | sed -n 's/^            old: //p')"
+NEW="$(printf '%s\n' "$S" | sed -n 's/^            new: //p')"
+same "three new lines" 3 "$(printf '%s\n' "$NEW" | grep -c '^| .* |$')"
+has "the row asks for the user's consent and names the decline" "$S" "If the user agrees, replace each old line with its new one; if not: bash scripts/status.sh --decline agents-tier3"
+if cmp -s "$I/AGENTS.md" "$WORK/agents.before"; then ok "AGENTS.md is untouched"; else bad "AGENTS.md is untouched"; fi
+T="$REPO_ROOT/AGENTS.md.template"
+if grep -qxF -- "$O3" "$T"; then
+  same "the template (before R1-28) holds the three old lines" 3 "$(grep -cxF -e "$O1" -e "$O2" -e "$O3" "$T")"
+else
+  while IFS= read -r l; do if grep -qxF -- "$l" "$T"; then ok "the template holds the new line"; else bad "the template holds the new line: $l"; fi; done <<< "$NEW"
+fi
+printf '# Agents\n%s\n' "$O2" > "$I/AGENTS.md"; run_status "$I"
+same "only a line the file holds" "$O2" "$(printf '%s\n' "$OUT" | sed -n 's/^            old: //p')"
+printf '# Agents\n%s\n' "$NEW" > "$I/AGENTS.md"; run_status "$I"
+hasnt "applied: no suggestion" "$OUT" "names whole index files"
+has "...and migration step 01's check passes" "$(grep -c 'catalog index' "$I/AGENTS.md")" 2
+
+echo "t_decline_remembered"
+printf '# Agents\n%s\n' "$O3" > "$I/AGENTS.md"
+B="$(git -C "$I" status --porcelain)"
+for i in 1 2; do D="$(cd "$I" && bash scripts/status.sh --decline agents-tier3 2>&1)"; same "decline $i: exit 0" 0 $?; done
+has "it names the file" "$D" "/status-declined"
+same "recorded once" agents-tier3 "$(cat "${D##*from }")"
+run_status "$I"; hasnt "declined: no suggestion" "$OUT" "names whole index files"
+same "nothing written in the project" "$B" "$(git -C "$I" status --porcelain)"
+( cd "$I" && bash scripts/status.sh --decline other >/dev/null 2>&1 ); same "another name: usage" 2 $?
+( cd "$I" && bash scripts/status.sh --declin >/dev/null 2>&1 ); same "another option: usage" 2 $?
+
+echo "t_declined_steps_shown"
+I="$WORK/steps"
+( cd "$I" && bash scripts/sumela-migrate.sh record 0.20.0-01 declined && bash scripts/sumela-migrate.sh record 0.20.0-02 declined ) > "$WORK/rec.out" 2>&1
+run_status "$I"; U="$(row "$OUT" "Upgrade")"
+has "nothing pending" "$U" "ok        no pending migration steps"
+has "the declined steps are named" "$U" "info      2 migration step(s) declined (0 repo, 2 developer); they can still be run — see: bash scripts/sumela-migrate.sh plan"
+same "declined steps: exit 0" 0 "$RC"
+
+echo "t_plugins_set_up_on_this_machine"
+I="$WORK/plug"; mkinstall "$I"
+mkdir -p "$I/.sumela/memory-plugins/graphify-code-graph" "$I/.sumela/memory-plugins/qdrant-session-memory"
+printf 'x\n' | tee "$I/.sumela/memory-plugins/graphify-code-graph/README.md" > "$I/.sumela/memory-plugins/qdrant-session-memory/README.md"
+git -C "$I" add -A && git -C "$I" -c commit.gpgsign=false commit -qm plugins
+run_status "$I"
+same "vendored only: not set up" "  info      files only, not set up on this machine (optional): graphify-code-graph qdrant-session-memory — to set one up: bash scripts/setup-memory.sh --plugins <name>" "$(row "$OUT" "Memory plugins")"
+mkdir -p "$I/.sumela/_migration"; printf 'localhost:6333\tslug\n' > "$I/.sumela/_migration/.migrated"
+git -C "$I" worktree add -q "$WORK/plug-wt" -b other
+for d in "$I" "$WORK/plug-wt"; do
+  run_status "$d"; P="$(row "$OUT" "Memory plugins")"
+  has "qdrant reached (${d##*/}): set up" "$P" "info      set up on this machine: qdrant-session-memory"
+  has "graphify without a graph (${d##*/}): not" "$P" "(optional): graphify-code-graph — "
+done
 
 echo ""
 echo "test_status_rows: $PASS passed, $FAIL failed"

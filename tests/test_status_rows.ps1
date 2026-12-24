@@ -26,7 +26,10 @@
 #   test taken out), and under 5.1 every start of that case; called from a session elsewhere it
 #   keeps that location, also when that session was started on another status.ps1 whose path
 #   holds [ ], and under pwsh 7 also when that path, read as a pattern, matches it; a start
-#   directory it cannot go back to stops it with exit 1).
+#   directory it cannot go back to stops it with exit 1). R1-29: t_second_brain_info_rows,
+#   t_agents_overlay_suggestion_exact_lines, t_decline_remembered, t_declined_steps_shown and
+#   t_plugins_set_up_on_this_machine, as in the bash suite; outside Windows each state's rows are
+#   also compared with scripts/status.sh's, line for line, the commands' host and form aside.
 #
 # Labels and fixtures are ASCII: Windows PowerShell 5.1 reads a BOM-less script in the ANSI code
 # page. The assertions never span the em dash status prints: a console code page may not hold it.
@@ -383,7 +386,7 @@ try {
         if (($prev.Length -eq 0) -and ($l -cmatch '^[A-Z]') -and (-not $l.StartsWith('Healthy', [StringComparison]::Ordinal))) { $titles.Add($l) }
         $prev = $l
     }
-    Same 'the sections, in order' 'Framework|Upgrade|Structure|Skill registry|Shared rules|IDE mirrors|Improvement queue|Git hooks|Secret scanning|Memory plugins' ([string]::Join('|', $titles.ToArray()))
+    Same 'the sections, in order' 'Framework|Upgrade|Structure|Skill registry|Shared rules|IDE mirrors|Improvement queue|Second brain|Git hooks|Secret scanning|Memory plugins' ([string]::Join('|', $titles.ToArray()))
 
     Write-Host 't_governance_mode_as_setup_writes_it'
     $i = $work + '/governance'; New-Install $i
@@ -403,6 +406,137 @@ try {
     Write-Utf8 ($i + '/AGENTS.md') ('# Agents' + $LF + $LF + 'No mode here.' + $LF)
     Invoke-Status $i
     HasLine 'no line: not declared, naming the section' (Get-Rows $out 'Framework') ('  info      governance mode not declared in AGENTS.md ' + $sect + '8')
+
+    # --- R1-29 ---
+    $tool = '.sumela/skills/using-second-brain'
+    $toolPs = "$tool/scripts/sumela-wiki.ps1"
+    $run = "$hostRun $toolPs"
+    function New-SbInstall([string]$Dir) {
+        # New-Install plus the wiki tool, a wiki log and one more commit
+        New-Install $Dir
+        Copy-Item -LiteralPath "$repoRoot/$tool" -Destination "$Dir/.sumela/skills" -Recurse
+        Write-Utf8 "$Dir/docs/second-brain/wiki/_LOG.md" ('# Log' + $LF)
+        tgit -C $Dir add -A | Out-Null
+        tgit -C $Dir commit -qm wiki | Out-Null
+    }
+    function Get-Plain([string]$Text) { return [regex]::Replace($Text, '[^ -~\n]|\?', '') }   # a console code page may not hold a dash or an arrow
+    function Compare-Shells([string]$Label, [string]$Dir, [string]$Section) {
+        # the rows $out holds for <Section> are status.sh's
+        if ($onWindows) { Write-Host "  SKIP  ${Label}: as status.sh prints it (bash here may be WSL)"; return }
+        Push-Location -LiteralPath $Dir
+        try { $b = [string]::Join($LF, @(& bash scripts/status.sh 2>&1 | ForEach-Object { [string]$_ })) } finally { Pop-Location }
+        $w = Get-Rows $b $Section
+        $w = $w.Replace("bash $tool/scripts/sumela-wiki.sh", $run).Replace("$tool/scripts/sumela-wiki.sh", $toolPs)
+        $w = $w.Replace('bash scripts/status.sh --decline', "$hostRun scripts/status.ps1 -Decline").Replace('bash scripts/setup-memory.sh --plugins', "$hostRun scripts/setup-memory.ps1 -Plugins")
+        $w = $w.Replace('bash scripts/sumela-migrate.sh', "$hostRun scripts/sumela-migrate.ps1")
+        Same "${Label}: as status.sh prints it" (Get-Plain $w) (Get-Plain (Get-Rows $out $Section))
+    }
+    function Set-LintRecord([string]$Dir, [string]$Text) { Write-Utf8 "$Dir/.git/sumela-wiki/lint-last.tsv" $Text }
+    $tab = [string][char]9
+
+    Write-Host 't_second_brain_info_rows'
+    $i = $work + '/sb'; New-SbInstall $i
+    Invoke-Status $i
+    $s = Get-Rows $out 'Second brain'
+    Has 'lint never run' $s 'info      lint not run in this checkout yet '
+    Has 'baseRefs unset' $s 'info      sumela.baseRefs unset '
+    Has 'devKey unset' $s 'info      sumela.devKey unset, so no task counts as yours '
+    Has 'no LF rule for the wiki' $s 'add "docs/second-brain/wiki/** text eol=lf" (migration step 0.20.1-02)'
+    Same 'all of it is info: exit 0' '0 0' "$rc $(Get-AttentionCount $out)"
+    Same 'status wrote nothing' '' (Get-GitLines -C $i status --porcelain --untracked-files=all)
+    Compare-Shells 'nothing set' $i 'Second brain'
+    Set-LintRecord $i ([string]::Join($tab, @('sumela-lint', '1', '2026-12-01T10:00:00Z', '4', 'W01=1 W25=3', 'lint: 4 findings (W25 3, W01 1)')) + $LF)
+    Write-Utf8 "$i/.gitattributes" ('docs/second-brain/wiki/** text eol=lf' + $LF)
+    tgit -C $i config sumela.baseRefs main | Out-Null
+    tgit -C $i config sumela.devKey dev-01 | Out-Null
+    tgit -C $i config sumela.checkoutDigest off | Out-Null
+    tgit -C $i checkout -q -b feature/legacy | Out-Null
+    $now = [DateTime]::UtcNow
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    Write-Utf8 ("$i/docs/second-brain/wiki/session-summaries/" + $now.ToString('yyyy-MM-dd', $inv) + '-session-001.md') ([string]::Join($LF, @('---', 'developer: Test', '---', '', '## Task Ground Rules', '- Keep the old endpoint', '')))
+    tgit -C $i add -A | Out-Null
+    $env:GIT_AUTHOR_DATE = $now.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", $inv); $env:GIT_COMMITTER_DATE = $env:GIT_AUTHOR_DATE
+    tgit -C $i commit -qm legacy | Out-Null
+    $env:GIT_AUTHOR_DATE = '2026-10-14T00:00:00 +0000'; $env:GIT_COMMITTER_DATE = '2026-10-14T00:00:00 +0000'
+    Invoke-Status $i
+    $s = Get-Rows $out 'Second brain'
+    Has 'lint''s summary and day' $s 'info      lint: 4 findings (W25 3, W01 1) (last run 2026-12-01) '
+    Has 'zombies from that run' $s 'info      tasks still marked active after their branches landed or went (W25) in that run '
+    Has 'a legacy task in flight' $s 'info      1 branch(es) in flight with ground rules of the old format and no task record '
+    Has 'checkoutDigest off' $s 'info      sumela.checkoutDigest is off'
+    Hasnt 'baseRefs set: no row' $s 'baseRefs'
+    Hasnt 'devKey set: no row' $s 'devKey'
+    Hasnt 'the LF rule is there: no row' $s 'LF rule'
+    Same 'still exit 0, no attention' '0 0' "$rc $(Get-AttentionCount $out)"
+    Compare-Shells 'everything set' $i 'Second brain'
+    tgit -C $i config sumela.devKey 'Not A Key' | Out-Null
+    foreach ($bad in @(@('sumela-lint', '1', '2026-12-01T10:00:00Z', '4', 'W01=4', ('lint: ' + [char]27 + '[31mred')), @('sumela-lint', '2', '2026-12-01T10:00:00Z', '0', '-', 'lint: clean'), @(''))) {
+        Set-LintRecord $i ([string]::Join($tab, $bad) + $LF)
+        Invoke-Status $i
+        Has 'a record that is not lint''s counts as none' (Get-Rows $out 'Second brain') 'lint not run in this checkout yet'
+    }
+    Has 'a malformed devKey' $out 'sumela.devKey is not a valid key'
+    Compare-Shells 'a malformed record and key' $i 'Second brain'
+    Set-LintRecord $i ([string]::Join($tab, @('sumela-lint', '1', '2026-12-01T10:00:00Z', '0', '-', 'lint: clean')) + $LF)
+    Write-Utf8 "$i/$toolPs" ('exit 9' + $LF)
+    Invoke-Status $i
+    Has 'a clean run is ok' $out 'ok        lint: clean (last run 2026-12-01)'
+    Same 'a broken tool never fails the report' '0 0' "$rc $(Get-AttentionCount $out)"
+    [IO.File]::Delete("$i/$toolPs"); Invoke-Status $i
+    Has 'no tool: one row' (Get-Rows $out 'Second brain') "  info      the wiki tool ($toolPs) is not in this install "
+    [IO.Directory]::Move("$i/docs", "$i/docs-gone"); Invoke-Status $i
+    Has 'no wiki: one row' (Get-Rows $out 'Second brain') '  info      no wiki at docs/second-brain/wiki '
+    Same 'no wiki: exit 0' 0 $rc
+
+    Write-Host 't_agents_overlay_suggestion_exact_lines'
+    $em = [string][char]0x2014
+    $o1 = '| `wiki/_INDEX.md` | Human-readable catalog |'
+    $o2 = '| `wiki/_SEARCH_INDEX.md` | Agent-optimized keyword search table |'
+    $o3 = '| 3 | Obsidian wiki (`_SEARCH_INDEX.md` + pages) | Curated knowledge ' + $em + ' ADRs, sprint plans, entity definitions | Architectural rationale, sprint state, domain entities |'
+    $i = $work + '/agents'; New-SbInstall $i
+    Write-Utf8 "$i/AGENTS.md" ([string]::Join($CR + $LF, @('# Agents', $o1, $o2, $o3, '')))
+    Invoke-Status $i
+    $s = Get-Rows $out 'Second brain'
+    Same 'the three old lines, exactly' (Get-Plain ([string]::Join($LF, @($o1, $o2, $o3)))) (Get-Plain ([string]::Join($LF, @($s.Split([char]10) | Where-Object { $_.StartsWith('            old: ', [StringComparison]::Ordinal) } | ForEach-Object { $_.Substring(17) }))))
+    Has 'the row asks for the user''s consent and names the decline' $s "If the user agrees, replace each old line with its new one; if not: $hostRun scripts/status.ps1 -Decline agents-tier3"
+    Compare-Shells 'the suggestion' $i 'Second brain'
+    Write-Utf8 "$i/AGENTS.md" ('# Agents' + $LF + $o2 + $LF); Invoke-Status $i
+    Same 'only a line the file holds' 1 (@($out.Split([char]10) | Where-Object { $_.StartsWith('            old: ', [StringComparison]::Ordinal) }).Count)
+
+    Write-Host 't_decline_remembered'
+    $before = Get-GitLines -C $i status --porcelain
+    foreach ($k in 1, 2) { Start-Status $i @('-File', "$i/scripts/status.ps1", '-Decline', 'agents-tier3'); Same "decline ${k}: exit 0" 0 $script:rc }
+    $f = $script:out.Substring($script:out.LastIndexOf(' from ', [StringComparison]::Ordinal) + 6)
+    Same 'recorded once' ('agents-tier3' + $LF) ([IO.File]::ReadAllText($f))
+    Invoke-Status $i
+    Hasnt 'declined: no suggestion' $out 'names whole index files'
+    Compare-Shells 'declined, read by both shells' $i 'Second brain'
+    Same 'nothing written in the project' $before (Get-GitLines -C $i status --porcelain)
+    Start-Status $i @('-File', "$i/scripts/status.ps1", '-Decline', 'other'); Same 'another name: usage' 2 $script:rc
+
+    Write-Host 't_declined_steps_shown'
+    $i = $work + '/steps'
+    foreach ($id in '0.20.0-01', '0.20.0-02') { Start-Status $i @('-File', "$i/scripts/sumela-migrate.ps1", 'record', $id, 'declined') }
+    Invoke-Status $i
+    Has 'nothing pending' (Get-Rows $out 'Upgrade') 'ok        no pending migration steps'
+    Has 'the declined steps are named' (Get-Rows $out 'Upgrade') 'info      2 migration step(s) declined (0 repo, 2 developer); they can still be run '
+    Same 'declined steps: exit 0' 0 $rc
+    Compare-Shells 'declined steps' $i 'Upgrade'
+
+    Write-Host 't_plugins_set_up_on_this_machine'
+    $i = $work + '/plug'; New-Install $i
+    foreach ($n in 'graphify-code-graph', 'qdrant-session-memory') { Write-Utf8 "$i/.sumela/memory-plugins/$n/README.md" ('x' + $LF) }
+    tgit -C $i add -A | Out-Null
+    tgit -C $i commit -qm plugins | Out-Null
+    Invoke-Status $i
+    Has 'vendored only: not set up' (Get-Rows $out 'Memory plugins') '  info      files only, not set up on this machine (optional): graphify-code-graph qdrant-session-memory '
+    Hasnt '...and none set up' $out 'info      set up on this machine'
+    Compare-Shells 'vendored only' $i 'Memory plugins'
+    Write-Utf8 "$i/.sumela/_migration/.migrated" ('localhost:6333' + $tab + 'slug' + $LF)
+    tgit -C $i worktree add -q "$work/plug-wt" -b other | Out-Null
+    Invoke-Status "$work/plug-wt"
+    Has 'qdrant reached, seen from a worktree: set up' (Get-Rows $out 'Memory plugins') 'info      set up on this machine: qdrant-session-memory'
+    Compare-Shells 'one set up' "$work/plug-wt" 'Memory plugins'
 
     Write-Host 't_bracketed_path'
     # Every .ps1 under scripts/ is an entry point that a user, an agent, a migration step or another
@@ -502,7 +636,7 @@ try {
     Has '...the upgrade record is read' (Get-Rows $out 'Upgrade') 'ok        no partial upgrade (.sumela/.last-update.json)'
     Has '...the mirrors are checked' (Get-Rows $out 'IDE mirrors') 'ok        all configured mirrors match .sumela/sumela-prompt.md'
     Has '...the hooks directory is found' (Get-Rows $out 'Git hooks') 'ok        core.hooksPath = .sumela/git-hooks (validation + memory-sync active)'
-    Has '...the memory plugins are listed' (Get-Rows $out 'Memory plugins') 'info      installed: qdrant-session-memory'
+    Has '...the memory plugins are listed' (Get-Rows $out 'Memory plugins') 'not set up on this machine (optional): qdrant-session-memory '
     if ($haveBash) { Hasnt '...validate-structure.sh is run' (Get-Rows $out 'Structure') 'validate-structure.sh / bash unavailable' }
     else { Write-Host '  SKIP  ...validate-structure.sh is run (no bash here)' }
     if ($havePy3) {
