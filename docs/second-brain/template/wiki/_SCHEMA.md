@@ -717,7 +717,7 @@ At the start of a session:
 - If `_improvement-queue/` has 500+ entries, `superseded` and `rejected` files are moved to the `_improvement-queue/archive/YYYY/` subdirectory (files are not deleted)
 - `applied` entries are **never** archived (active learning, must remain challengeable)
 - Archiving is recorded with a `migration` log entry
-- The session-start eager-load reads only `pending` + the last 5 `applied` (context budget); the status directory is scanned with `grep -l "^status: <status>" IMP-*.md`
+- The session start shows only the count of `pending` entries (the digest's notice); the status directory is scanned with `grep -l "^status: <status>" IMP-*.md`
 
 ### 15.10 `_LOG.md` Integration
 

@@ -15,7 +15,7 @@ date_updated: {{date_created}}
 > because this is the only place that can record that a decision was later **superseded**.
 >
 > **Writers:** `using-second-brain` operation 5 (DECISION CAPTURE, mid-session, asks first) and
-> `finishing-a-development-branch` Step 7 item 4 (at branch close). `context-handoff` never writes
+> `finishing-a-development-branch` Step 4b item 4 (at branch close). `context-handoff` never writes
 > here directly — it routes to those, so the consent gate and AD numbering stay in one place.
 >
 > **Decisions about how the AGENT works** (rules, skills, workflow) do NOT belong here — they go to
@@ -30,11 +30,9 @@ This is a CONTAINER page: it holds many decisions as `## AD-XX` sections, which 
 frontmatter carries `type: decision` but no `decision_id` / `decision_status` — those are
 per-entry and live in each entry's **Status** line. Link one as `[[architecture-decisions#AD-NN]]`.
 
-- **Numbering:** zero-padded and sequential, allocated as `max + 1` by scanning the `## AD-` headings
-  under **Decisions** below (this preamble deliberately contains no allocatable id, so the first real
-  decision gets the first number). Allocate on the
-  integration branch, not inside a worktree — the read-modify-write is not locked, so two parallel
-  sessions can otherwise claim the same number.
+- **Numbering:** zero-padded and sequential. `sumela-wiki.sh entry architecture-decisions --next-id`
+  prints the next free number across every visible branch; when it fails, never pick one yourself
+  (this preamble deliberately contains no allocatable id).
 - **Never delete or rewrite a decision.** Reversing one means setting the old entry's **Status** to
   `superseded`, pointing its **Superseded by** at the new AD, and appending the new entry. History
   stays readable; only the status changes.

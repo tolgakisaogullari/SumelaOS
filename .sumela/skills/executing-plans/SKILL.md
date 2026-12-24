@@ -14,8 +14,9 @@ Execute these steps strictly in order. This is the inline/fallback execution pat
    - Read the implementation plan (`docs/second-brain/artifacts/plans/...`).
    - Review the plan critically before executing. Identify unclear instructions, missing files, unsafe assumptions, impossible verification steps, scope gaps, or conflicts with Second Brain state.
    - **Read the task's ground rules and decisions BEFORE writing any code.** Run
-     `sumela-wiki.sh task show --task <key>` (exit 3, no record: `task new "<title>" --plan <plan>`). If the
-     plan still carries a `## Task Ground Rules` block, run
+     `sumela-wiki.sh task show --task <key>` (exit 3, no record: `task new "<title>" --plan <plan>`; when it
+     refuses because the branch has rules from before v0.20.1, import them first: `task-records.md` section 10). If
+     the plan still carries a `## Task Ground Rules` block, run
      `sumela-wiki.sh task import-legacy --plan <plan> --key <key>`: it prints a proposal and a set ID and
      writes nothing; show it to the user and, on their yes, run it again with `--apply <set ID>`
      ("holds everything" means nothing to import), then `task show` again. These are the constraints agreed

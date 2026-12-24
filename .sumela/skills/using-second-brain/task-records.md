@@ -1,6 +1,6 @@
 # Task records: how to keep one
 
-A task record, `docs/second-brain/wiki/_tasks/<key>.md`, holds a task's ground rules (`R<n>`), decisions (`D<n>`), open questions (`Q<n>`), agent notes (`N<n>`), next step and sessions, for every session and branch of the task. Only the tool writes it. Commands below are arguments of `.sumela/skills/using-second-brain/scripts/sumela-wiki.sh` (`<skill>` below is its skill directory); `SKILL.md` `<wiki_tool>` says how to run it.
+A task record, `docs/second-brain/wiki/_tasks/<key>.md`, holds a task's ground rules (`R<n>`), decisions (`D<n>`), open questions (`Q<n>`), agent notes (`N<n>`), next step and sessions, for every session and branch of the task. Only the tool writes it. Commands below are arguments of `.sumela/skills/using-second-brain/scripts/sumela-wiki.sh` (`<skill>` below is its skill directory); `SKILL.md` `<wiki_tool>` says how to run it. At a handoff, sections 1, 4 and 6 are enough.
 
 ## Contents
 
@@ -66,6 +66,7 @@ task attach --task <key> --worktree <path>             BEFORE you cd: moves the 
 
 - Create the record at the first agreed rule, even before a branch exists: it waits untracked in this checkout, and the digest finds it.
 - `task new` exits 3 without a developer key: section 11.
+- A branch begun before v0.20.1 can have rules in its plan or summaries: the import comes BEFORE `task new`, and creates the record (section 10). `task new` refuses there, exit 3. Get past it only when the user declined the import or said that those rules no longer hold; its message names the way.
 - After `attach`, run the setup commit it prints.
 - Register artifacts as they appear: `task set --task <key> --spec <path>`, `--plan <path>`.
 - No attach yet? The first `task` write on a task branch attaches that branch and says so.
@@ -132,7 +133,7 @@ Then commit. A handoff keeps the task `active`; `paused` is for a pause the user
 
 ## 7. Switch branch or worktree
 
-- Another branch of the same task, also after its first pull request was merged: `task attach --task <key>` on the new branch (or `--worktree <path>` before `cd`). The task keeps its rules; each branch has its own next step.
+- Another branch of the same task, also after its first pull request was merged: `task attach --task <key>` on the new branch (or `--worktree <path>` before `cd`). The task keeps its rules; each branch has its own next step. Once the old branch is done, clear its focus file from the new one: `team focus --clear --branch <old branch>`.
 - A branch cut from the task's branch finds the record by itself. If the parent moved on since, pass `--task <key>` once.
 - `attach` exits 3 when copies differ: section 8.
 - `attach` moves an untracked record from another checkout even when other copies differ; its notices name the differences. That is intended.
@@ -192,6 +193,7 @@ If the commit fails (a hook, signing), the record is kept, for a branch without 
 team show [--all] [--mine]          who works on what
 team focus "<line>" ["<line>"]      this branch's focus file; on a base it waits for a task branch
 team focus --flush | --clear        write the waiting line | remove this branch's file (close-out)
+team focus --clear --branch <b>     remove the file of your finished branch <b>, from another checkout
 team key --detect                   proposes two keys, writes nothing
 team key --write <key> [--confirm]
 ```

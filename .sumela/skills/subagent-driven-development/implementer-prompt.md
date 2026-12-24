@@ -4,7 +4,7 @@ description: "Payload template for the Implementer subagent. Executes tasks, ada
 ---
 
 <controller_note>
-Not part of the payload. Fill the `TASK_KEY` to `TASK_COPIES` fields with the verbatim output of `sumela-wiki.sh task show --task <key> --payload`, run in the worktree the subagent works in, before EVERY dispatch. When `TASK_SOURCE` is not `this checkout`, or `TASK_COPIES` is not `None`, tell the user what `task show --task <key> --copies` prints BEFORE relying on the rules, whether you see it here or a subagent reports it back. No task record: write `None (no task record)` in each field.
+Not part of the payload. Fill the `TASK_KEY` to `TASK_COPIES` fields with the verbatim output of `sumela-wiki.sh task show --task <key> --payload`, run in the worktree the subagent works in, before EVERY dispatch. When `TASK_SOURCE` is not `this checkout`, or `TASK_COPIES` is not `None`, tell the user what `task show --task <key> --copies` prints BEFORE relying on the rules, whether you see it here or a subagent reports it back. When the plan, a summary or the digest shows ground rules the record lacks, or there is no record: do `executing-plans` Step 2's record and import part first, and until the user approves the import paste those rules verbatim into `TASK_GROUND_RULES`. Write `None (no task record)` in a field only when none exist anywhere.
 </controller_note>
 
 <subagent_prompt_payload>
@@ -16,13 +16,14 @@ ENVIRONMENT_CONTEXT: [Scene-setting, dependencies, architecture, security constr
 TDD_MODE: [Enabled / Skipped]
 TASK_KEY: [the task key]
 TASK_RECORD: [absolute path of the task record]
-TASK_TOOL: [absolute path of the main checkout's sumela-wiki.sh, from the digest header]
+TASK_TOOL: [verbatim from the same command: the whole path of sumela-wiki.sh, without quotes — never the digest header's, which can be shortened]
 TASK_GROUND_RULES: [verbatim from `task show --task <key> --payload` — or `None (record <path>)`]
 TASK_DECISIONS: [every in-force decision, verbatim from the same command — or `None (record <path>)`]
 TASK_SOURCE: [verbatim from the same command: the copy of the record these rules come from]
 TASK_COPIES: [verbatim from the same command: where other copies of the record differ — or `None`]
-Every rule is binding and every in-force decision stands. A step that would break a rule or contradict a
-decision → return `BLOCKED` naming it; never set it aside. If any of these fields is empty or still a
+Every rule without an `[unconfirmed: …]` mark is binding and every in-force decision stands. A step that would break
+one → return `BLOCKED` naming it; never set it aside. A marked rule does not bind yet: do not act on it, name it in
+**Concerns**. If any of these fields is empty or still a
 placeholder, run `bash "<TASK_TOOL>" -C "<your worktree>" task show --task <TASK_KEY> --payload`
 (PowerShell: `powershell -NoProfile -File "<TASK_TOOL with .ps1>" -C "<your worktree>" task show --task <TASK_KEY> --payload`)
 before writing code; without `TASK_TOOL` or `TASK_KEY`, return `NEEDS_CONTEXT`. Empty output is an error, never "no rules".

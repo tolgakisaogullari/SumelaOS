@@ -108,8 +108,8 @@ Step 4b asks about it when the task has a record, and without one promotes the f
 
 Either marker goes into the task record as well: `task decide --task <key> "<decision — why>" --home "<marker>"`
 (already recorded: `task home D<n> "<marker>"`): promotion NEVER reads summary copies of a task that has a
-record. No record yet → `task new "<title>"` first; without a developer key it refuses and says how to choose
-one WITH the user (if that must wait, declare the gap under `### Handoff Completeness`).
+record. No record yet → `task-records.md` section 3 first; without a developer key `task new` refuses and
+says how to choose one WITH the user (if that must wait, declare the gap under `### Handoff Completeness`).
 </decision_triage>
 
 <task_ground_rules>
@@ -326,9 +326,6 @@ During context-handoff, the agent runs the appropriate steps below without offlo
    > "Memory maintenance complete. Graphify code graph {'updated' | 'failed'}, wiki sync {'ok' | 'error'}, Qdrant {'reachable' | 'unreachable'}."
    If the script was skipped because conditions weren't met, write briefly and clearly in the handoff: "Graphify/wiki memory maintenance skipped; this handoff only updated the session summary and the task record."
 
-**Qdrant Query Tool — Session-to-Session Bridge:**
-After session summaries are indexed to Qdrant, the next session can semantically search this history via `python .sumela/memory-plugins/qdrant-session-memory/scripts/query-qdrant.py "<query>" --limit 3`. This forms Tier-1 of the REASONING AID workflow.
-
 **Rule:** Never ask the user "should I update Graphify/Qdrant?". Session summary ingestion runs on every handoff. `auto-update-memory.py` only runs when the above conditions are met. If it fails, notify the user; if it succeeds or is intentionally skipped, the agent should present a brief summary report in the project's configured language.
 </session_memory_ingestion>
 
@@ -373,9 +370,9 @@ Present the filled template inside a fenced code block so the user can copy-past
 
 ### Task Ground Rules — in force for this task
 {Paste the verbatim output of `sumela-wiki.sh task show --task <key> --handoff-block`. Never edit it by
- hand: add a rule with `task rule`, retire one with `task lift`, then re-run the command. Write "None."
- only if the command prints none, or the task has no record. Its first line is this heading with the
- record's path: keep that one.}
+ hand: add a rule with `task rule`, retire one with `task lift`, then re-run the command. No record:
+ copy the rules the digest prints, else the newest summary's or the plan's, verbatim. "None." only when there
+ are none anywhere. The command's first line is this heading with the record's path: keep that one.}
 
 ### Decisions — This Session
 {Every decision MADE this session, with its rationale and the durable home triage assigned it.
