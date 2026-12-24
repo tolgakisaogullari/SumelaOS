@@ -419,6 +419,7 @@ forget; DG "$WORK/l/par"; S="$(sect '# Your work')"
 has "this branch's own legacy rules, verbatim" "$S" "- rule of the parent branch"
 has "...said to be of its newest summary" "$S" "Task Ground Rules of this branch, from its newest session summary $W/session-summaries/2026-10-21-parent.md (IN FORCE until a record holds them):"
 has "...with the import offer" "$S" "Offer the user: task import-legacy --branch feat/parent puts them into a task record"
+hasnt "...and never task new, which refuses there [A-H1t]" "$S" "task new"
 hasnt "...and no notice that says it again" "$(sect '# Notices')" "import-legacy"
 git -C "$WORK/l/par" worktree add -q -b feat/child "$WORK/l/chi" feat/parent
 DG "$WORK/l/chi"

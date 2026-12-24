@@ -31,6 +31,9 @@
 #   --commit left in the kept worktree [I4]
 #   t_record_era_summary_is_no_source    a summary that names a task record: no source for the import, --scan
 #                                         or list --legacy-pending; an older one without task: stays one [R1-25]
+#   t_first_record_never_ends_legacy_rules   new, attach and the first write refuse (exit 3, nothing written)
+#                                         while a branch's v0.19 rules are in no record; what is not this
+#                                         branch's never blocks [A-H1t]
 #   t_usage_errors
 #
 # Run from anywhere:  bash tests/test_wiki_task_legacy.sh
@@ -503,6 +506,63 @@ git -C "$EM" add -A && git -C "$EM" commit -qm b && git -C "$EM" push -q origin 
 T "$EM" import-legacy --scan
 hasnt "--scan: a base summary that names a record (quoted) is not listed" "$OUT" "$TODAY-b1.md"
 has "...one whose task: is no key is" "$OUT" "summary $S/$TODAY-b2.md"; has "...one with task: in its body only is" "$OUT" "summary $S/$TODAY-b3.md"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_first_record_never_ends_legacy_rules [A-H1t]"
+mkfx "$WORK/g" || { echo "FAIL: building a fixture"; exit 1; }
+GM="$WORK/g/main"
+gw() { git -C "$GM" worktree add -q -b "$1" "$WORK/g/$2" "${3:-main}"; }     # <branch> <dir> [<from>]
+gc() { git -C "$1" add -A && git -C "$1" commit -qm "$2"; }
+gs() { printf -- '---\ntype: session-summary\nsession_date: 2026-11-02\n%s\n---\n\n## Task Ground Rules\n<!-- a comment -->\n- %s\n' "$3" "$4" > "$1/$S/$2.md"; }     # <tree> <name> <a line> <rule>
+recs() { ls "$1/$TASKS" 2>/dev/null | wc -l | tr -d ' '; }
+refused() {  # <description> <tree> <source>
+  same "$1: exit 3, nothing written" "3 ${4:-0}" "$RC $(recs "$2")"; has "...names the source" "$ERR" "($3) that no record holds"
+  has "...and the import, which asks the user" "$ERR" "shows a proposal, and writes it only when the user confirms it"; }
+gw feature/p p; PT="$WORK/g/p"
+printf '# P\n\n## Task Ground Rules\n- A plan rule %s why\n' "$MDASH" > "$PT/$P/2026-11-01-p.md"; gc "$PT" plan
+T "$PT" new "Pay"; refused "a plan's rules" "$PT" "plan $P/2026-11-01-p.md"
+gs "$PT" 2026-11-02-p "branch: feature/p" "A summary rule $MDASH why"
+T "$PT" new "Pay"; refused "an untracked summary's" "$PT" "summary $S/2026-11-02-p.md"
+has "...the exact import" "$ERR" "task import-legacy --branch feature/p shows"
+has "...the decline and the option, for the user's word" "$ERR" 'Only when the user says that they do not hold for this task: task import-legacy --branch feature/p --decline, or task new "<title>" --without-legacy-rules.'
+gc "$PT" s
+# a record made on the base: neither attach nor the write that attaches by itself ends them
+T "$GM" new "Made on main"; GK="$TODAY-made-on-main"
+T "$GM" attach --task "$GK" --worktree "$PT"; refused "attach" "$PT" "summary $S/2026-11-02-p.md"; has "...its option" "$ERR" "or task attach --task $GK --without-legacy-rules"
+same "...the record stays where it was" 1 "$(recs "$GM")"
+mkdir -p "$PT/$TASKS"; cp "$GM/$TASKS/$GK.md" "$PT/$TASKS/"; B4="$(cat "$PT/$TASKS/$GK.md")"
+T "$PT" rule "x $MDASH y"; refused "the first write" "$PT" "summary $S/2026-11-02-p.md" 1
+T "$PT" continue "next"; refused "task continue" "$PT" "summary $S/2026-11-02-p.md" 1
+same "...the record is as it was" "$B4" "$(cat "$PT/$TASKS/$GK.md")"
+T "$PT" close "$GK" --abandoned; same "closing it starts nothing: exit 0" 0 "$RC"; rm -f "$PT/$TASKS/$GK.md"
+T "$GM" attach --task "$GK" --worktree "$PT" --without-legacy-rules; same "attach --without-legacy-rules: exit 0" "0 1" "$RC $(recs "$PT")"
+T "$PT" import-legacy --branch feature/p; has "...the import can still put them into that record" "$OUT" "key $GK, existing"
+rm -f "$PT/$TASKS/$GK.md"
+T "$PT" new "Pay" --without-legacy-rules; same "new --without-legacy-rules: exit 0" "0 1" "$RC $(recs "$PT")"; rm -f "$PT/$TASKS/"*.md
+# imported: the branch has its record, and a second task starts freely
+T "$PT" import-legacy --branch feature/p; T "$PT" import-legacy --branch feature/p --apply "$(setid)"; same "the import itself is no first record that refuses: exit 0" 0 "$RC"
+T "$PT" new "Another"; same "with a record of the branch: exit 0" 0 "$RC"; rm -f "$PT/$TASKS/$TODAY-another.md"; gc "$PT" record; PK="$(ls "$PT/$TASKS" | sed 's/\.md$//')"
+# what is not this branch's own never blocks
+gw feature/child c feature/p~1
+T "$WORK/g/c" new "Child"; same "rules another record holds: exit 0" 0 "$RC"; has "...with a notice" "$ERR" "are in another task's record already"; rm -f "$WORK/g/c/$TASKS/"*.md
+T "$WORK/g/c" attach --task "$PK" --copy feature/p; same "attaching the record that holds them: exit 0" 0 "$RC"; hasnt "...no notice" "$ERR" "another task's record already"
+gw feature/sib s; gs "$WORK/g/s" 2026-11-03-s "tags: x" "A sibling's rule"; gc "$WORK/g/s" s; gw feature/m m; printf 'x\n' > "$WORK/g/m/x"; gc "$WORK/g/m" x; git -C "$WORK/g/m" merge -q --no-ff -m m feature/sib
+T "$WORK/g/m" new "Merged"; same "a merged sibling's: exit 0" "0 " "$RC $ERR"
+gw feature/o o; gs "$WORK/g/o" 2026-11-03-a "branch: feature/zzz" "Of another branch"; gs "$WORK/g/o" 2026-11-03-b "branch: feature/o" "None."; gs "$WORK/g/o" 2026-11-04-c "task: 2026-11-02-era" "Copied from a record"
+T "$WORK/g/o" new "O"; same "another branch's, a None list, a record-era summary: exit 0" "0 " "$RC $ERR"
+gw feature/l l; gs "$WORK/g/l" 2026-11-03-l "branch: feature/l" "~~Gone~~ $MDASH lifted 2026-11-03: why"
+T "$WORK/g/l" new "L"; same "only lifted rules: exit 0" "0 " "$RC $ERR"
+gw feature/f f; gs "$WORK/g/f" 2026-11-03-f "branch: feature/f" "An old rule"
+T "$WORK/g/f" new "Follow-up" --from "$PK" --copy feature/p; same "new --from: as before, exit 0" 0 "$RC"; rm -f "$WORK/g/f/$TASKS/"*.md
+T "$WORK/g/f" import-legacy --branch feature/f --decline; T "$WORK/g/f" new "F"; same "declined by the user: exit 0" 0 "$RC"
+gs "$GM" 2026-11-03-main "tags: x" "On the base checkout"; T "$GM" new "On main"; same "a base checkout: exit 0" 0 "$RC"
+# a plan's rule beside a newer summary whose list is None: in force only when it was added after it
+gw feature/n n; NT="$WORK/g/n"; printf '# N\n\n## Task Ground Rules\n- Dropped since\n' > "$NT/$P/2026-11-01-n.md"; at 1 -C "$NT" add -A; at 1 -C "$NT" commit -qm p; gs "$NT" 2026-11-02-n "branch: feature/n" "None"; at 2 -C "$NT" add -A; at 2 -C "$NT" commit -qm s
+T "$NT" new "N"; same "a plan rule the newest summary dropped: exit 0" 0 "$RC"; rm -f "$NT/$TASKS/"*.md
+printf -- '- Added later\n' >> "$NT/$P/2026-11-01-n.md"; at 3 -C "$NT" add -A; at 3 -C "$NT" commit -qm later
+T "$NT" new "N"; refused "one added to the plan after it" "$NT" "plan $P/2026-11-01-n.md"
+gw 'fix/a;b' ab; gs "$WORK/g/ab" 2026-11-03-ab "tags: x" "An odd rule"
+T "$WORK/g/ab" new "Ab"; has "a branch name the import does not take: by the file" "$ERR" "task import-legacy --summary $S/2026-11-03-ab.md shows"; hasnt "...no decline offered" "$ERR" "--decline"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_usage_errors"
