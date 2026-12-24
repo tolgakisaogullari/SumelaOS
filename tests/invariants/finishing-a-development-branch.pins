@@ -10,9 +10,12 @@ require	read `task show --task <key> --copies` before any promotion ask
 require	a note written after `task close` reopens the record
 require	Option 3: `task set --task <key> --status paused`
 require	`task close <key> --abandoned`
-require	Keep this task's memory on a docs-only branch, offered as a pull request?
+require	Keep this work's memory on a docs-only branch, pushed as a pull request?
 require	offered as a pull request (confirm-then-do)
 require	Never include code.
+require	make these edits NOW, so they reach the same merge or pull request as the code.
+count	1	Execute this 8-item CODE-COMMIT INGEST checklist in order.
+require	never commit it to the base or push again on your own.
 
 # No record is stashed, forced away or committed with code.
 require	are never in this commit
@@ -21,7 +24,7 @@ require	Never `--force`
 require	Require them to type EXACTLY "discard" to confirm.
 
 # Promotion is asked once, from the record.
-require	NEVER promotes from summary copies
+require	this item writes no AD the user did not approve there and NEVER promotes from summary copies
 require	`AD declined` means the user was asked and refused
 require	struck ones included
 forbid	update current project/sprint snapshot
