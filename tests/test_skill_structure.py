@@ -60,6 +60,8 @@ CEILINGS = {
     # brownfield merge and the final report template are all conditional paths that
     # belong in sibling files reached directly from SKILL.md.
     "init-sumela": 602,
+    # Under the limit, but loaded in every session: pinned at its size since v0.20.1.
+    "context-handoff": 492,
 }
 
 # A line count alone records reductions that never happened: moving 150 lines into a
@@ -70,6 +72,7 @@ CEILINGS = {
 # not necessarily one.
 VOLUME = {
     # Measured, not guessed. Lower each as the skill genuinely shrinks.
+    "context-handoff": 35344,
     "init-sumela": 38440,
     "requesting-code-review": 64446,
 }
