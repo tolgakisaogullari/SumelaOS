@@ -112,7 +112,9 @@ if ([string]::Equals($id, 'wiki-digest-pwsh', $ord)) { Refuse 'wiki-digest-pwsh 
 if (-not [string]::Equals($id, 'wiki-digest-bash', $ord)) { Usage 'unknown rule id: only wiki-digest-bash' }
 
 # --- The target file ---------------------------------------------------------------------------
-foreach ($n in @('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_PREFIX')) { [Environment]::SetEnvironmentVariable($n, [NullString]::Value) }
+# Every GIT_* variable goes, as in the .sh: each can make git answer for another repository, or find
+# no tracked file where there is one.
+foreach ($n in @([Environment]::GetEnvironmentVariables().Keys | ForEach-Object { [string]$_ } | Where-Object { $_.StartsWith('GIT_', [StringComparison]::OrdinalIgnoreCase) })) { [Environment]::SetEnvironmentVariable($n, [NullString]::Value) }
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
 function G([string]$Dir) {
     # git in <Dir>: $script:gitRc, and its output, LF between lines
@@ -154,16 +156,20 @@ if ($onWindows -and $prefix) {
 }
 if ($base -cmatch '[\x00-\x1f\x7f]') { Refuse 'the checkout''s path holds a control character' }
 $dir = "$base/.claude"; $file = "$base/.claude/settings.local.json"
-foreach ($h in @($env:HOME, $env:USERPROFILE)) { if (Test-SameDir $base $h) { Refuse 'that is the home directory''s .claude, which holds for every project' } }
+$account = ''      # the account's own home, whatever HOME says
+if ($onWindows) { $account = [Environment]::GetFolderPath('UserProfile') } else { try { $account = [string](& bash -c 'unset HOME; printf %s ~' 2>$null) } catch { } }
+foreach ($h in @($env:HOME, $env:USERPROFILE, $account)) { if (Test-SameDir $base $h) { Refuse 'that is the home directory''s .claude, which holds for every project' } }
 if (Test-SameDir $dir $env:CLAUDE_CONFIG_DIR) { Refuse 'that is Claude Code''s own configuration directory, which holds for every project' }
 if (Test-Link $dir) { Refuse "$dir is a symbolic link" }
 if ([IO.File]::Exists($dir)) { Refuse "$dir is no directory" }
 if (Test-Link $file) { Refuse "$file is a symbolic link" }
 if ([IO.Directory]::Exists($file)) { Refuse "$file is no regular file" }
 if ($mode -cne 'has') {
-    if ([IO.Directory]::Exists($dir) -and -not [string]::Equals((G $dir rev-parse --show-toplevel), (G $base rev-parse --show-toplevel), $ord)) { Refuse "$dir belongs to another git repository" }
+    $top = G $base rev-parse --show-toplevel
+    if ([IO.Directory]::Exists($dir) -and (-not $top -or -not [string]::Equals((G $dir rev-parse --show-toplevel), $top, $ord))) { Refuse "$dir belongs to another git repository" }
     $tracked = G $base ls-files -- ':(icase).claude/settings.local.json'
     if ($script:gitRc -ne 0) { Refuse "git cannot say whether $file is tracked" }
+    if ($tracked -and ($mode -cne 'add')) { Refuse "$file is tracked by git, so removing the rule would change a file others share: take the line out with /permissions in Claude Code or by hand, and commit that" }
     if ($tracked) { Refuse "$file is tracked by git, so a rule in it would reach everyone who pulls" }
 }
 
@@ -288,12 +294,23 @@ function Test-SameBytes($a, $b) {
     return [string]::Equals([BitConverter]::ToString($a), [BitConverter]::ToString($b), $ord)
 }
 function Edit-Settings([string]$what) {
-    # yes or no (check); or the edit (add, remove)
+    # Edit-Once, again while the file changes under it
+    for ($try = 0; $try -lt 20; $try++) {
+        $r = Edit-Once $what
+        if ($r -cne 'changed') { return $r }
+        [Threading.Thread]::Sleep(20)
+    }
+    No 'keeps changing while it is edited; run this again'
+}
+function Edit-Once([string]$what) {
+    # yes or no (check); or the edit (add, remove): done, already (a parallel run was first), or
+    # changed (the file is not what was read: nothing written)
     $raw = Read-Raw
     $s = $null
     $rules = New-Object System.Collections.Generic.List[string]
     if ($null -ne $raw) { $s = Read-Settings $raw; $rules = Get-Rules $s }
     if ($what -ceq 'check') { if ($rules.Contains($rule)) { return 'yes' } else { return 'no' } }
+    if ($rules.Contains($rule) -eq ($what -ceq 'add')) { return 'already' }
     $q = '"' + $rule + '"'
     $want = New-Object System.Collections.Generic.List[string]
     if ($what -ceq 'add') {
@@ -336,10 +353,13 @@ function Edit-Settings([string]$what) {
             }
             $fs.Write($out, 0, $out.Length); $fs.Flush($true)
         } finally { $fs.Dispose() }
-        if ((Test-Link $file) -or -not (Test-SameBytes (Read-Raw) $raw)) { No 'changed while it was edited; run this again' }
-        if ($null -eq $raw) { [IO.File]::Move($tmp, $file) } else { [IO.File]::Replace($tmp, $file, [NullString]::Value) }
+        if ((Test-Link $file) -or -not (Test-SameBytes (Read-Raw) $raw)) { return 'changed' }
+        if ($null -eq $raw) {
+            try { [IO.File]::Move($tmp, $file) } catch { if ([IO.File]::Exists($file)) { return 'changed' }; throw }
+        } else { [IO.File]::Replace($tmp, $file, [NullString]::Value) }
     } finally { if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) } }
-    if (-not (Test-SameBytes (Read-Raw) $out)) { throw 'the file does not read back as written' }
+    $now = Read-Raw
+    if (($null -eq $now) -or ((Get-Rules (Read-Settings $now)).Contains($rule) -ne ($what -ceq 'add'))) { throw 'the file does not read back as written' }
     return 'done'
 }
 function Edit([string]$what) {
@@ -360,17 +380,24 @@ function Show-IgnoredNote {
     if ($script:gitRc -ne 0) { Say 'note: git does not ignore this file here. Never commit it: the rule would reach everyone who pulls.' }
 }
 
+function Exit-There { Say 'claude-settings: the rule is there already; nothing was changed'; Say "  file: $file"; exit 0 }
+function Show-Elsewhere { Say 'Another settings file or a wider rule may still allow the command: /permissions in Claude Code shows them.' }
+function Exit-Gone { Say 'claude-settings: the rule is not in this file; nothing was changed'; Say "  file: $file"; Show-Elsewhere; exit 0 }
+
 $said = Edit 'check'
 if ($mode -ceq 'has') { Say $said; exit 0 }
 if ($mode -ceq 'add') {
-    if ($said -ceq 'yes') { Say 'claude-settings: the rule is there already; nothing was changed'; Say "  file: $file"; exit 0 }
+    if ($said -ceq 'yes') { Exit-There }
     if (-not $confirmed) {
         Say 'claude-settings: NOTHING IS WRITTEN YET. This is a permission for Claude Code, and the user decides on it, not the agent.'
         Say ("  file:   $file" + $(if ([IO.File]::Exists($file)) { '' } else { ' (new)' }))
         Say '  adds:   one line in permissions.allow, and nothing else:'
         Say "          $rule"
         Say '  allows: Claude Code runs that command, with any options after "digest", without asking you.'
-        Say '          The rule goes by the script''s path: it also covers a version of the script that someone, or an agent, changed.'
+        if ($target) { Say '  where:  in every session that reads this file: those started in that worktree, whatever branch is checked out there.' }
+        else { Say '  where:  in every worktree and on every branch of this repository, not only this one.' }
+        Say '  risk:   the rule names the script by its path, not its content. On a branch you did not review, that branch''s'
+        Say '          sumela-wiki.sh and its lib/ files run without asking; so do changes an agent makes to them.'
         Say "  undo:   $cmd --remove-rule $id$at"
         Show-IgnoredNote
         Say 'Agent: show the user these lines and wait. Only after their yes to exactly this, run:'
@@ -382,7 +409,8 @@ if ($mode -ceq 'add') {
         try { [void][IO.Directory]::CreateDirectory($dir) } catch { Err "cannot create $dir"; exit 1 }
         $made = $true
     }
-    try { [void](Edit 'add') } finally { if ($made -and ([IO.Directory]::GetFileSystemEntries($dir).Length -eq 0)) { [IO.Directory]::Delete($dir) } }
+    try { $said = Edit 'add' } finally { if ($made -and ([IO.Directory]::GetFileSystemEntries($dir).Length -eq 0)) { [IO.Directory]::Delete($dir) } }
+    if ($said -cne 'done') { Exit-There }
     Say 'claude-settings: added one permission rule for Claude Code, as the user decided'
     Say "  file: $file"
     Say "  rule: $rule"
@@ -390,9 +418,10 @@ if ($mode -ceq 'add') {
     Show-IgnoredNote
     exit 0
 }
-if ($said -ceq 'no') { Say 'claude-settings: the rule is not there; nothing was changed'; Say "  file: $file"; exit 0 }
-[void](Edit 'remove')
-Say 'claude-settings: removed the rule; Claude Code asks again before that command'
+if ($said -ceq 'no') { Exit-Gone }
+if ((Edit 'remove') -cne 'done') { Exit-Gone }
+Say 'claude-settings: removed the rule from this file'
 Say "  file: $file"
 Say "  rule: $rule"
+Show-Elsewhere
 exit 0

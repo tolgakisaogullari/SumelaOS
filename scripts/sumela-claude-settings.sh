@@ -21,10 +21,13 @@
 #   wiki-digest-pwsh   not in this release (exit 3): Claude Code documents PowerShell(...) rules, but
 #                      nobody has yet seen one match this command in a session
 #
-# WHAT THE RULE ALLOWS: that command with any options after "digest", from a directory holding that
-# path. Claude Code checks each part of a compound command and each redirect target on its own, so
-# nothing chained to it is covered. The rule names a script by its path, not its content: whoever
-# can change that file (an agent that may edit files too) changes what runs without a prompt.
+# WHAT THE RULE ALLOWS: that command with any options after "digest", in whatever directory the
+# session is in when that path exists there. So it holds in every worktree and on every branch of the
+# repository (with --target: in the sessions that read that worktree's file, whatever branch is
+# checked out there). It names the script by its path, not its content: on a branch the user did not
+# review, that branch's sumela-wiki.sh and the lib/ files it loads run without a prompt, and so does
+# what an agent that may edit files writes into them. Claude Code checks each part of a compound
+# command and each redirect target on its own, so nothing chained to it is covered.
 #
 # THE FILE: .claude/settings.local.json of the main checkout: where Claude Code (2.1.211+) reads
 # local settings for the whole repository, every worktree included. On Windows it reads them beside
@@ -38,14 +41,19 @@
 # no list of strings; there is no python3 to parse it (then: /permissions in Claude Code).
 # The edit is one splice in permissions.allow: every other byte stays, order and layout included.
 # It goes to a new file beside it (mode kept; 0600 for a new one), is parsed again, and replaces the
-# file by a rename, unless the file changed meanwhile. --remove-rule takes out exactly that string and
-# nothing else (an "allow": [] it leaves is harmless). No value of the file is ever printed.
+# file by a rename. A file that changed meanwhile is read again, so a rule that a parallel run added
+# is not added twice; one that keeps changing is refused. git answers for the repository alone: every
+# GIT_* variable is cleared, and no answer counts as a refusal. --remove-rule takes out exactly that string and
+# nothing else (an "allow": [] it leaves is harmless); another settings file or a wider rule may still
+# allow the command (/permissions shows them). No value of the file is ever printed.
 #
 # Exit: 0 done, or nothing to do; 1 internal error; 2 usage (an unknown id included); 3 refused, or
 # shown and waiting for the user's yes: nothing changed. bash 3.2 compatible.
 # -----------------------------------------------------------------------------
 set -u
-unset CDPATH GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_PREFIX
+# Every GIT_* variable goes: GIT_DIR, GIT_INDEX_FILE, GIT_LITERAL_PATHSPECS, GIT_CONFIG_* and others
+# can each make git answer for another repository, or find no tracked file where there is one.
+unset CDPATH ${!GIT_@}
 
 say()    { printf '%s\n' "$*"; }
 err()    { printf 'claude-settings: %s\n' "$*" >&2; }
@@ -104,7 +112,7 @@ case "$(uname -s 2>/dev/null)" in
 esac
 case "$BASE" in *[[:cntrl:]]*) refuse "the checkout's path holds a control character" ;; esac
 DIR="$BASE/.claude" FILE="$BASE/.claude/settings.local.json"
-for h in "${HOME:-}" "${USERPROFILE:-}"; do
+for h in "${HOME:-}" "${USERPROFILE:-}" "$(unset HOME; printf '%s' ~)"; do      # the last: the account's own, whatever HOME says
   [ -z "$h" ] || ! [ "$BASE" -ef "$h" ] || refuse "that is the home directory's .claude, which holds for every project"
 done
 [ -z "${CLAUDE_CONFIG_DIR:-}" ] || ! [ "$DIR" -ef "$CLAUDE_CONFIG_DIR" ] || refuse "that is Claude Code's own configuration directory, which holds for every project"
@@ -114,10 +122,13 @@ done
 [ ! -e "$FILE" ] || [ -f "$FILE" ] || refuse "$FILE is no regular file"
 if [ "$MODE" != has ]; then
   if [ -d "$DIR" ]; then
-    [ "$(g -C "$DIR" rev-parse --show-toplevel)" = "$(g -C "$BASE" rev-parse --show-toplevel)" ] || refuse "$DIR belongs to another git repository"
+    top="$(g -C "$BASE" rev-parse --show-toplevel)" && [ -n "$top" ] && [ "$(g -C "$DIR" rev-parse --show-toplevel)" = "$top" ] || refuse "$DIR belongs to another git repository"
   fi
   tracked="$(g -C "$BASE" ls-files -- ':(icase).claude/settings.local.json')" || refuse "git cannot say whether $FILE is tracked"
-  [ -z "$tracked" ] || refuse "$FILE is tracked by git, so a rule in it would reach everyone who pulls"
+  if [ -n "$tracked" ]; then
+    [ "$MODE" = add ] || refuse "$FILE is tracked by git, so removing the rule would change a file others share: take the line out with /permissions in Claude Code or by hand, and commit that"
+    refuse "$FILE is tracked by git, so a rule in it would reach everyone who pulls"
+  fi
 fi
 
 # --- The JSON ------------------------------------------------------------------------------------
@@ -126,7 +137,7 @@ if ! python3 -I -c 'import json' </dev/null >/dev/null 2>&1; then
 fi
 json() {  # json has|check|add|remove: prints yes or no (has, check), or why it refuses (exit 3)
   SUMELA_RULE="$RULE" PYTHONUTF8=1 python3 -I - "$1" "$FILE" <<'PY'
-import json, os, re, stat, sys
+import json, os, re, stat, sys, time
 from json.decoder import scanstring
 
 mode, path = sys.argv[1], sys.argv[2]
@@ -252,7 +263,20 @@ def read():
         return fh.read(MAX_BYTES + 1), stat.S_IMODE(os.fstat(fh.fileno()).st_mode)
 
 
+class Changed(Exception):
+    pass
+
+
 def main():
+    for _ in range(20):
+        try:
+            return once()
+        except Changed:
+            time.sleep(0.02)
+    raise No("keeps changing while it is edited; run this again")
+
+
+def once():
     raw, perms = read()
     if raw is None:
         t, data, allow = "", {}, []
@@ -260,6 +284,8 @@ def main():
         t, data, allow = load(raw)
     if mode in ("has", "check"):
         return "yes" if rule in allow else "no"
+    if (rule in allow) == (mode == "add"):      # a parallel run was first
+        return "already"
     if mode == "add":
         if raw is None:
             new = '{\n  "permissions": {\n    "allow": [\n      ' + quoted + "\n    ]\n  }\n}\n"
@@ -282,12 +308,21 @@ def main():
         if perms is not None:
             os.chmod(tmp, perms)
         if os.path.islink(path) or read()[0] != raw:
-            raise No("changed while it was edited; run this again")
-        os.replace(tmp, path)
-    except BaseException:
-        os.unlink(tmp)
-        raise
-    if read()[0] != out:
+            raise Changed
+        if raw is None:
+            try:
+                os.link(tmp, path)      # unlike a rename, never over a file created meanwhile
+            except FileExistsError:
+                raise Changed
+            except OSError:
+                os.replace(tmp, path)
+        else:
+            os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    now = read()[0]
+    if now is None or (rule in load(now)[2]) != (mode == "add"):
         raise RuntimeError("the file does not read back as written")
     return "done"
 
@@ -318,18 +353,25 @@ ignored_note() {
     say "note: git does not ignore this file here. Never commit it: the rule would reach everyone who pulls."
 }
 
+there() { say "claude-settings: the rule is there already; nothing was changed"; say "  file: $FILE"; exit 0; }
+elsewhere() { say "Another settings file or a wider rule may still allow the command: /permissions in Claude Code shows them."; }
+gone() { say "claude-settings: the rule is not in this file; nothing was changed"; say "  file: $FILE"; elsewhere; exit 0; }
+
 edit check
 case "$MODE" in
   has) say "$SAID" ;;
   add)
-    if [ "$SAID" = yes ]; then say "claude-settings: the rule is there already; nothing was changed"; say "  file: $FILE"; exit 0; fi
+    [ "$SAID" = no ] || there
     if [ "$CONFIRMED" = false ]; then
       say "claude-settings: NOTHING IS WRITTEN YET. This is a permission for Claude Code, and the user decides on it, not the agent."
       say "  file:   $FILE$([ -e "$FILE" ] || printf ' (new)')"
       say "  adds:   one line in permissions.allow, and nothing else:"
       say "          $RULE"
       say "  allows: Claude Code runs that command, with any options after \"digest\", without asking you."
-      say "          The rule goes by the script's path: it also covers a version of the script that someone, or an agent, changed."
+      if [ -n "$TARGET" ]; then say "  where:  in every session that reads this file: those started in that worktree, whatever branch is checked out there."
+      else say "  where:  in every worktree and on every branch of this repository, not only this one."; fi
+      say "  risk:   the rule names the script by its path, not its content. On a branch you did not review, that branch's"
+      say "          sumela-wiki.sh and its lib/ files run without asking; so do changes an agent makes to them."
       say "  undo:   $CMD --remove-rule $ID$AT"
       ignored_note
       say "Agent: show the user these lines and wait. Only after their yes to exactly this, run:"
@@ -337,19 +379,24 @@ case "$MODE" in
       exit 3
     fi
     made=false
-    if [ ! -d "$DIR" ]; then mkdir "$DIR" 2>/dev/null || { err "cannot create $DIR"; exit 1; }; made=true; fi
+    if [ ! -d "$DIR" ]; then
+      if mkdir "$DIR" 2>/dev/null; then made=true; elif [ ! -d "$DIR" ] || [ -L "$DIR" ]; then err "cannot create $DIR"; exit 1; fi
+    fi
     trap '[ "$made" = false ] || rmdir "$DIR" 2>/dev/null' EXIT      # an empty directory only
     edit add
+    [ "$SAID" = done ] || there
     say "claude-settings: added one permission rule for Claude Code, as the user decided"
     say "  file: $FILE"
     say "  rule: $RULE"
     say "  undo: $CMD --remove-rule $ID$AT"
     ignored_note ;;
   remove)
-    if [ "$SAID" = no ]; then say "claude-settings: the rule is not there; nothing was changed"; say "  file: $FILE"; exit 0; fi
+    [ "$SAID" = yes ] || gone
     edit remove
-    say "claude-settings: removed the rule; Claude Code asks again before that command"
+    [ "$SAID" = done ] || gone
+    say "claude-settings: removed the rule from this file"
     say "  file: $FILE"
-    say "  rule: $RULE" ;;
+    say "  rule: $RULE"
+    elsewhere ;;
 esac
 exit 0
