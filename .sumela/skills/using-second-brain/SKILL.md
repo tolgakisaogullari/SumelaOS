@@ -1,13 +1,13 @@
 ---
 name: using-second-brain
-description: "Use when starting a session, ingesting a raw source, finishing a branch, answering a question that may reference prior work, or facing an information gap during reasoning (entity definitions, past decisions, call graphs, prior session context)."
+description: "Use when ingesting a raw source, finishing a branch, linting the wiki, checking who is working on what, recording or reviewing a task's ground rules and decisions, answering a question that may reference prior work, or facing an information gap during reasoning (entity definitions, past decisions, call graphs, prior session context)."
 ---
 
 <brain_architecture>
 The Second Brain is stored in `docs/second-brain/` (or your chosen Obsidian vault). It has three distinct layers (Karpathy pattern):
 
 1. `raw_sources/`: IMMUTABLE. User-provided articles, logs, PDFs, meeting notes. You MUST READ from here but NEVER modify these files.
-2. `artifacts/`: IMMUTABLE (write-once). LLM-generated plans (`artifacts/plans/`) and specs (`artifacts/specs/`). Created by `writing-plans` and `brainstorming` skills. The BODY — intent, steps, acceptance criteria — is never modified: it is the record of what was agreed, and editing it destroys the ability to tell plan from outcome. Two DESIGNATED APPEND BLOCKS are the only exception, both written by `context-handoff` and both additive: `> **[CHECKPOINT …]**` (where the work stopped) and `## Task Ground Rules` (constraints that hold for the whole task). Appending to those is not a modification; rewriting a step to encode either one is.
+2. `artifacts/`: IMMUTABLE (write-once). LLM-generated plans (`artifacts/plans/`) and specs (`artifacts/specs/`). Created by `writing-plans` and `brainstorming` skills. The BODY — intent, steps, acceptance criteria — is never modified: it is the record of what was agreed, and editing it destroys the ability to tell plan from outcome. One DESIGNATED APPEND BLOCK is the only exception: `> **[CHECKPOINT …]**` (where the work stopped), written by `context-handoff`; appending it is not a modification, rewriting a step to encode it is. Task Ground Rules do NOT live in the plan: they live in the task record (`wiki/_tasks/<key>.md`). A `## Task Ground Rules` block in a plan written before v0.20.1 is imported once with `task import-legacy` and never edited again.
 3. `wiki/`: LIVE SYNTHESIS. A structured, interlinked directory of markdown files. You own this layer entirely. You create, update, and maintain cross-references here. This is where knowledge compounds.
 
 Schema (Configuration): Format rules live in `wiki/_SCHEMA.md`. Behavioral rules live in `.sumela/SKILL_REGISTRY.md` and this skill file.
@@ -17,18 +17,38 @@ Reliability invariant: For this skill, Second Brain correctness and recoverabili
 
 <core_indexes>
 The `wiki/` directory has FIVE special files (frontmatter-free, governed by `_SCHEMA.md`):
-- `_INDEX.md`: Human-optimized content catalog. Read this FIRST every session for navigation.
-- `_SEARCH_INDEX.md`: Agent-optimized search index. A table with per-page Type, Tags, Key Terms, and Summary columns. Use this for targeted search: match query terms against Key Terms/Tags → read only matched pages. Scales to hundreds of pages with zero runtime dependencies. Updated during every ingest/code-commit/lint.
+- `_INDEX.md`: a catalog of wiki pages, one line per page, read at QUERY time with `scripts/sumela-wiki.sh catalog index` — never read whole at session start.
+- `_SEARCH_INDEX.md`: agent-optimized search index, one row per CURATED page, updated in place. Searched with `scripts/sumela-wiki.sh search "<terms>"` (twin `scripts/sumela-wiki.ps1`; fold table `scripts/fold-latin.tsv`), never read whole.
 - `_LOG.md`: Chronological append-only log. Format: `## [YYYY-MM-DD] type | topic` (parse-friendly). Type whitelist: `ingest | query | lint | code-commit | decision | migration`. NEVER rewrite past entries — they are immutable history.
 - `_LOG.md` note: `_SCHEMA.md` is the canonical whitelist source; `evolve` is a valid log type for self-improvement applications.
 - `_SCHEMA.md`: Canonical format source. Read this BEFORE writing any wiki page. Defines page types, frontmatter schemas, naming, templates, and cross-ref conventions.
-- `_improvement-queue/`: Self-improvement queue — a directory, one `IMP-*.md` per signal. Managed by `self-improvement-curator` skill and reviewed via `/evolve`. At session start, surface the pending count by globbing `IMP-*.md` (never scan the whole dir — the `README.md` example would inflate the count). Do NOT modify as part of normal wiki operations — it has its own workflow.
+- `_improvement-queue/`: Self-improvement queue — a directory, one `IMP-*.md` per signal. Managed by `self-improvement-curator` skill and reviewed via `/evolve`. The bootstrap digest surfaces the pending count (never scan the whole dir — the `README.md` example would inflate the count). Do NOT modify as part of normal wiki operations — it has its own workflow.
 </core_indexes>
+
+<task_records>
+A task record (`docs/second-brain/wiki/_tasks/<key>.md`, written only by `scripts/sumela-wiki.sh task …`) is the ONE durable home of a task's ground rules and decisions, across every session and branch of the task.
+- Create it at the FIRST of: a ground rule or decision agreed, the spec saved, the plan started, a handoff with no record, an explicit request (`task new "<title>"`).
+- Record a rule or decision WHEN it is agreed (`task rule`, `task decide`), not only at handoff: a session can simply end. Pass `--task <key>` whenever more than one task is in play; the tool refuses (exit 3) rather than guess.
+- Rules and decisions are never deleted: `task lift`, `task supersede`. A rule recorded with `--by agent` is unconfirmed until the user confirms it (`task confirm`).
+- Commit records only in `docs(memory)` pathspec commits: after `task attach`, at each handoff, at finishing's close-out. Never stage them with code.
+- READ `task-records.md` BEFORE the first `task` write of a session, and before opening or closing a record, attaching a branch, importing legacy rules, or resolving a record conflict. Never hand-merge a record: `task merge --resolve`.
+- Who works on what → `team show`; your focus line → `team focus`.
+</task_records>
+
+<wiki_tool>
+Every `sumela-wiki.sh` in this skill is `.sumela/skills/using-second-brain/scripts/sumela-wiki.sh`: run it with `bash` (PowerShell: the `.ps1` twin, same arguments). In another worktree call it by the absolute path the digest's `tool` line gives; `-C <dir>` BEFORE the subcommand reads another checkout. Exit 0 done, 1 failed, 2 wrong usage, 3 refused: nothing changed, and the message names the next step.
+- `catalog index` lists the wiki pages; `catalog specs|plans|summaries|reviews|tasks [--match "<terms>"] [--since D] [--before D]` lists documents, newest first.
+- `search "<terms>" [--type wiki,tasks,summaries,specs,plans,archive,reviews] [--deep]`: a page matches when ANY term starts one of its words; case and Latin accents do not matter, so give terms in English and in the documentation language. It reads frontmatter, headings, index lines and task decisions; `--deep` adds page bodies, `_LOG.md` and `archive/`. An excerpt marked `(struck)` is retired text, never current.
+- `entry <page> --list [--grep "<terms>"] [--open]`, then `entry <page> <ID>`: a register (decisions, tech debt) without reading it whole. `status: (none — in force)` means in force. `entry <page> --next-id [<PREFIX>]` gives the next free ID and may skip numbers; when it fails, never pick a number yourself.
+- `bases --show` names the branches work is merged into. `bases --detect` only proposes a list; run `bases --write "<refs>"` only with the list the user confirmed.
+- `lint` checks the wiki; `task` and `team`: `<task_records>`. Rare options: the header of `scripts/lib/wiki-<subcommand>.sh`.
+A `[cut: …]` line means there is more and says how to get it.
+</wiki_tool>
 
 <trigger_conditions>
 Determine which workflow to execute based on these signals (highest specificity wins):
 
-- **Session start** → bootstrap reads + parity + queue count are governed by `.sumela/sumela-prompt.md` (`<session_bootstrap>`). This skill is invoked LAZILY when an information gap appears or one of the triggers below fires.
+- **Session start** → the bootstrap digest is governed by `.sumela/sumela-prompt.md` (`<session_bootstrap>`). This skill is invoked LAZILY when an information gap appears or one of the triggers below fires.
 - **User says** "save", "add to wiki", "ingest", "note this", "remember this" (or the equivalent in any language) → INGEST workflow.
 - **User drops multiple sources** or says "batch ingest", "process all" (or the equivalent in any language) → BATCH INGEST workflow.
 
@@ -36,7 +56,7 @@ Determine which workflow to execute based on these signals (highest specificity 
 - **Ad-hoc decision during conversation** — User makes or confirms an architectural/technology decision outside of a coding task (e.g., "let's use Redis", "select this pattern") → DECISION CAPTURE workflow.
 - **User says** "save this", "save this source", "ingest that URL" (or the equivalent in any language), or a lint data-gap suggestion is approved → WEB SOURCE CAPTURE workflow.
 - **Threshold trigger (ingest-based):** After writing a new `ingest` entry to `_LOG.md`, count total `ingest` entries. If count is a multiple of 5 (5, 10, 15, ...), ASK the user: *"After the last 5 ingests, I recommend a full lint — should I run it?"* — NEVER auto-run lint.
-- **Threshold trigger (time-based):** At session start, after reading `_LOG.md`, check the date of the last `lint` entry. If 7+ days have passed since the last lint, ASK the user: *"It's been 7+ days since the last lint — I recommend a health check. Should I run it?"* — NEVER auto-run lint.
+- **Threshold trigger (time-based):** The digest's Health line reports the date of the last real `lint`. If 7+ days have passed, ASK the user: *"It's been 7+ days since the last lint — I recommend a health check. Should I run it?"* — NEVER auto-run lint.
 - **Ingest with image references** → the standard INGEST workflow activates IMAGE READING WORKFLOW (operation 8) as a sub-step when `raw_sources/assets/` contains files referenced by the new source.
 </trigger_conditions>
 
@@ -44,7 +64,7 @@ Determine which workflow to execute based on these signals (highest specificity 
 When the user asks you to interact with the Second Brain, execute one of these strict workflows:
 
 1. INGEST (Processing new sources — interactive by default):
-   - **CONTEXT SCAN (MANDATORY FIRST STEP):** Read `_INDEX.md` to understand what wiki pages ALREADY exist. This prevents duplicate pages and ensures you UPDATE existing pages instead of creating redundant ones.
+   - **CONTEXT SCAN (MANDATORY FIRST STEP):** Run `scripts/sumela-wiki.sh catalog index` and `search "<source terms>"` to see which wiki pages ALREADY exist. This prevents duplicate pages and ensures you UPDATE existing pages instead of creating redundant ones.
    - Read the new file(s) from `raw_sources/`.
    - **INTERACTIVE DISCUSSION (DEFAULT):** Present key takeaways to the user and discuss what to emphasize, what's surprising, and what contradicts existing knowledge. This is how the human stays in the loop as curator. ONLY skip this step if the user explicitly says "silent ingest" or "skip discussion".
    - MANDATORY SOURCE SUMMARY: Create a `source-summary` page in `wiki/summaries/<source-slug>.md` using the `_SCHEMA.md` source-summary template. This page captures the source's key takeaways, wiki impact, and any contradictions. Every raw_source MUST have exactly one corresponding summary page.
@@ -56,28 +76,29 @@ When the user asks you to interact with the Second Brain, execute one of these s
    - Run threshold check (see `<trigger_conditions>`).
 
 1b. BATCH INGEST (Processing multiple sources at once):
-   - **CONTEXT SCAN:** Same as INGEST step 1 — read `_INDEX.md` first.
+   - **CONTEXT SCAN:** Same as INGEST step 1 — run `catalog index` and `search "<source terms>"` first.
    - List all new files in `raw_sources/` that lack a corresponding `summaries/<source-slug>.md`.
    - Present the list to the user: *"These {N} sources have not been processed yet: [list]. Should I process them all in order, or do you have a priority?"*
    - Process each source sequentially using the INGEST workflow above. Between sources, provide a brief progress update.
    - After ALL sources are processed, run a single lint pass to catch cross-source contradictions and missing cross-references.
 
 2. QUERY & COMPILE (Answering questions):
-   - Read `_INDEX.md` to locate relevant wiki pages, then read those specific pages.
-   - **SESSION CONTEXT CHECK:** If the query references past conversations (e.g., "what did we discuss last week?", "we discussed this before" — or the equivalent in any language), check `_SEARCH_INDEX.md` for `session-summary` type entries. Read matched session summaries to retrieve conversational context.
+   - Run `catalog index` → `search "<terms in English and the documentation language>"` to locate relevant pages, then read those specific pages.
+   - **SESSION CONTEXT CHECK:** If the query references past conversations (e.g., "what did we discuss last week?", "we discussed this before" — or the equivalent in any language), run `catalog summaries --match "<terms>"` (or Tier-1 `chat_history`) and read the matched summaries; for a summary that has `task:`, check `task show --task <key>` before relying on a decision in it.
    - Synthesize the answer using strict citations from the wiki.
    - QUERY WRITE-BACK (USER APPROVAL REQUIRED): If your synthesized answer combines **3+ wiki pages** OR exceeds **~200 words of analysis**, you MUST ASK the user: *"Should I save this analysis as an insight page at `wiki/insights/YYYY-MM-DD-<topic>.md`?"* — If approved: create the insight page using `_SCHEMA.md` insight template, update `_INDEX.md`, update `_SEARCH_INDEX.md` with the new insight row, append `query` entry to `_LOG.md`. **NEVER auto-save without explicit user approval.**
 
 3. LINT (Health Check & Maintenance):
    - Triggered when the user asks to "lint" or "clean" the wiki (or via threshold trigger — see `<trigger_conditions>`).
-   - Scan the `wiki/` directory. Perform ALL of the following:
+   - First run `scripts/sumela-wiki.sh lint` and report its findings.
+   - Then scan the `wiki/` directory for what the tool cannot judge. Perform ALL of the following:
      - **Broken wikilink detection:** every `[[...]]` reference must resolve to an existing file.
-     - **Orphan page detection:** any wiki page (excluding special files) with zero inbound links.
+     - **Orphan page detection:** any wiki page (excluding special files, `_tasks/` and `_team/`) with zero inbound links.
      - **Stale claim detection:** new raw_sources that contradict older wiki claims — surface using `_SCHEMA.md` Section 9 contradiction pattern.
      - **Missing concept pages:** terms that appear frequently across the wiki but have no dedicated page.
      - **Missing cross-references:** pages that logically relate but aren't linked.
      - **Missing source summaries:** every file in `raw_sources/` (excluding `assets/`) MUST have a corresponding `summaries/<source-slug>.md` page. Flag any unmatched sources.
-     - **`_SEARCH_INDEX.md` parity:** every `_INDEX.md` entry MUST have a corresponding row in `_SEARCH_INDEX.md` and vice versa. Flag any mismatches and fix them.
+     - **Index parity:** one `_INDEX.md` line per curated page and one `_SEARCH_INDEX.md` row per curated page; every `artifacts/` folder and `_tasks/`/`_team/` has a Collections line. Flag any mismatches and fix them.
      - **Data gap suggestions:** areas where a web search could fill knowledge holes — ASK the user before running any web search, NEVER auto-search.
    - Report all findings to the user; do not auto-fix without explicit approval.
 
@@ -96,7 +117,7 @@ When the user asks you to interact with the Second Brain, execute one of these s
    - **BOUNDARY with `self-improvement-curator`:** This workflow captures decisions about **the project** (which technology, which pattern, which endpoint design — things another developer without Claude would still follow). Decisions about **how the agent itself should work** (rule changes, skill updates, workflow preferences) are handled by `self-improvement-curator`'s `decision` signal → `_improvement-queue/`, NOT this workflow. Decision tree: *"If a new developer joined the team without Claude, would this decision still apply to them?"* → Yes = this workflow (wiki) / No = `self-improvement-curator` (queue). If both apply, split into two captures.
    - ASK the user: *"Would you like me to save this decision to the wiki?"* — NEVER auto-capture without approval.
    - If approved:
-     - Read `wiki/architecture-decisions.md` to find the latest AD-XX number, then repair whichever of these
+     - Run `scripts/sumela-wiki.sh entry architecture-decisions --next-id` for the next AD number (the maximum across every visible ref, plus 1; never read the register whole), then repair whichever of these
        applies (check ALL THREE — an upgraded install typically matches exactly one):
        - **Page absent** → create it from `docs/second-brain/template/wiki/architecture-decisions.md.template`,
          substituting the project name and today's date for its `{{project_name}}`/`{{date_created}}`
@@ -135,7 +156,7 @@ When the user asks you to interact with the Second Brain, execute one of these s
    - This workflow prevents valuable design rationale from being lost in chat history — a core Karpathy principle: *"Nothing should disappear into chat history."*
 
 6. UN-INGESTED SOURCE PARITY CHECK (Session-start auto-scan):
-   - Triggered silently at every session start, AFTER reading `_INDEX.md`.
+   - Triggered by the digest's notice of raw sources without a summary (shown once per size band, so no notice does not prove there are none).
    - Scan `docs/second-brain/raw_sources/` for all files (excluding `assets/` subdirectory).
    - For each file, check if a corresponding `wiki/summaries/<source-slug>.md` exists.
    - If **all sources have summaries**: stay silent, proceed normally.
@@ -172,7 +193,7 @@ When the user asks you to interact with the Second Brain, execute one of these s
 Persists the session's conversational context as a structured, queryable wiki page + Qdrant `chat_history` record. This is how a future session or teammate answers "what did <developer> do last week, in which domain, and why".
 
 ### When invoked
-- **Task/branch completion** — `finishing-a-development-branch` Step 7 (so EVERY finished task leaves a record, even with no handoff).
+- **Task/branch completion** — `finishing-a-development-branch` Step 4b, or Step 7 when the branch has no task record (so EVERY finished task leaves a record, even with no handoff).
 - **Context-pressure handoff** — `context-handoff` Protocol A Step 4 / Protocol B Step 6 (its `<decision_triage>` runs one step earlier, so each decision's durable home is already assigned when the summary is written). Degradable only per that skill's `<minimum_viable_handoff>` item 6, and the degradation must be declared in the handoff prompt.
 - **Explicit** — user asks to "save the session".
 If a summary for the same task already exists for today, UPDATE/supersede it (do not create a near-duplicate); idempotent re-ingest makes re-running safe.
@@ -181,22 +202,24 @@ If a summary for the same task already exists for today, UPDATE/supersede it (do
 Resolve and write into the `session-summary` frontmatter (format = `_SCHEMA.md` Session Summary Page Template):
 - `developer` ← `git config user.name` (the person who DID the work); `unknown` if unset. `developer_email` ← `git config user.email` (optional).
 - `domains` ← the session's domain context, written in the CANONICAL casing from `RULE_REGISTRY.md` `<domain_scopes>` (e.g. `Card`, not `card`) so `--domain` queries match reliably (the Qdrant filter is exact-match): default to `.sumela/local.md` `domains` resolved to that canonical casing; refine if the work explicitly belonged to a different domain.
-- `spec_artifact` / `plan_artifact` ← paths of the spec/plan this task produced or used, if any (find them via `active-project-context.md` links or the plan you executed). Omit if none.
+- `spec_artifact` / `plan_artifact` ← paths of the spec/plan this task produced or used, if any (find them in the task record (`spec:`/`plan:`) or the plan you executed). Omit if none.
+- `branch` ← `git branch --show-current`; `task` ← the task key from the digest or `task show --json` (omit if none).
 - `session_date` ← today (ISO); `session_topics` ← 2-5 topics.
 
 ### Content (substantive — NOT lip-service)
-Fill every applicable section of the template with real detail: Topics; **Decisions Made with their rationale**; **Work Completed** (concrete changes + commit hash(es) + files); Artifacts (spec/plan links); Open Questions/Blockers; **Task Ground Rules** (constraints in force for the WHOLE task — scope exclusions, off-limits areas, deferrals; carried forward and pruned every session, since a dropped one becomes an agent doing work it was told not to do); **Notes for the Next Session** (hard-won experience — dead ends, tooling quirks, how this user works — the session-to-session experience channel, which is NOT the `/evolve` queue: a pending signal is inert until `/evolve` runs and the next session sees only its count); Related Wiki Pages. **Never write a credential, token, connection string, PIN or customer PII into the summary** — reference a secret by NAME and LOCATION, never by value (`the staging DSN in 1Password`, not the DSN). This file is git-tracked and is embedded into Qdrant `chat_history`, which later sessions surface verbatim, so a pasted value is permanent and searchable. `session-ingest.py` redacts secret-SHAPED values before indexing and reports what it caught, but that is a backstop for accidents, not a licence: the redactor only sees shapes it knows, and the markdown on disk keeps whatever was typed. A pointer-only stub defeats the memory — capture enough that the work is reconstructable. Keep the `## Decisions Made` heading verbatim and IN ENGLISH even in a non-English project — it has two consumers: `session-ingest.py` parses it into the Qdrant `decisions` payload, and `context-handoff` `<decision_triage>` reads it to route each decision to its durable home. A translated heading yields zero decisions on both paths, silently. The prose under it follows the project's documentation language.
+Fill every applicable section of the template with real detail: Topics; **Decisions Made with their rationale** (each with its `D<n>` ID from the task record when it is task-scoped); **Work Completed** (concrete changes + commit hash(es) + files); Artifacts (spec/plan links); Open Questions/Blockers; **Task Ground Rules** (the verbatim output of `task show --task <key> --rules`, under the line `As of <date> — current state: task show <key>`; never edited by hand; lifted rules appear struck, never deleted); **Notes for the Next Session** (hard-won experience — dead ends, tooling quirks, how this user works — the session-to-session experience channel, which is NOT the `/evolve` queue: a pending signal is inert until `/evolve` runs and the next session sees only its count); Related Wiki Pages. **Never write a credential, token, connection string, PIN or customer PII into the summary** — reference a secret by NAME and LOCATION, never by value (`the staging DSN in 1Password`, not the DSN). This file is git-tracked and is embedded into Qdrant `chat_history`, which later sessions surface verbatim, so a pasted value is permanent and searchable. `session-ingest.py` redacts secret-SHAPED values before indexing and reports what it caught, but that is a backstop for accidents, not a licence: the redactor only sees shapes it knows, and the markdown on disk keeps whatever was typed. A pointer-only stub defeats the memory — capture enough that the work is reconstructable. Keep the `## Decisions Made` heading verbatim and IN ENGLISH even in a non-English project — it has two consumers: `session-ingest.py` parses it into the Qdrant `decisions` payload, and `context-handoff` `<decision_triage>` reads it to route each decision to its durable home. A translated heading yields zero decisions on both paths, silently. The prose under it follows the project's documentation language.
 
 ### Steps
 1. Read `_SCHEMA.md` Session Summary Page Template (if not already in context).
 2. Create `docs/second-brain/wiki/session-summaries/YYYY-MM-DD-<topic>.md` (kebab-case dominant topic) from the template; `mkdir -p` the directory if absent.
-3. Update `_SEARCH_INDEX.md` with a row for the new summary (Type `session-summary`); update `_INDEX.md` Session Summaries section on the first summary or a milestone.
+3. No index or search rows for summaries: `catalog summaries` and `search` find them.
 4. Ingest into Qdrant `chat_history`:
    ```bash
    python .sumela/memory-plugins/qdrant-session-memory/scripts/session-ingest.py docs/second-brain/wiki/session-summaries/YYYY-MM-DD-<topic>.md
    ```
    Reads the frontmatter (developer/domains/session_date/spec/plan) into the payload. If Qdrant is down, the markdown remains and the next pull's hook re-ingests — no retry needed. Relay the `SESSION INGEST REPORT` to the user in the configured language.
-5. COMMIT it. The summary lands in your LOCAL Qdrant immediately, but cross-developer recall ("what did X do") needs the markdown COMMITTED so teammates pull it and their post-merge hook ingests it into their own Qdrant. In `finishing-a-development-branch` the code was committed earlier (Step 2), so explicitly commit the new `session-summaries/` file + the `_SEARCH_INDEX`/`_INDEX` updates (a small `docs(memory): session summary` commit is fine). If you already PUSHED in that flow (PR path), push again so the summary reaches the remote/PR. Uncommitted summaries are author-local only.
+4b. Record the session in the task record: `task session --task <key> <summary-path>`, and `task note --task <key> "<note>"` for each line of `## Notes for the Next Session` (idempotent; it keeps the record's notes complete for the experience roll-up).
+5. COMMIT it. The summary lands in your LOCAL Qdrant immediately, but cross-developer recall ("what did X do") needs the markdown COMMITTED so teammates pull it and their post-merge hook ingests it into their own Qdrant. Commit it by pathspec together with the task record — `git add -- <summary> <record> && git commit -m "docs(memory): session summary" -- <summary> <record>` — never together with code. In `finishing-a-development-branch` this happens in the close-out (Step 4b), BEFORE any merge or push, so it lands in the same PR. Uncommitted summaries are author-local only.
 </session_summary_protocol>
 
 <wiki_formatting_and_search>
@@ -225,7 +248,7 @@ There is NO separate "user query" vs "agent reasoning" branch. Same tiers, same 
 | 1b | Qdrant `wiki_pages` | `python .sumela/memory-plugins/qdrant-session-memory/scripts/query-qdrant.py "<query>" --collection wiki_pages` | Curated knowledge — ADRs, entity defs, sprint plans (semantic) |
 | 1c | Qdrant `code_chunks` | `python .sumela/memory-plugins/qdrant-session-memory/scripts/query-qdrant.py "<query>" --collection code_chunks` | Source code semantic search (when Graphify lookup is too narrow) |
 | 2 | Graphify graph (read directly via `query-graph.py`) | `python .sumela/memory-plugins/graphify-code-graph/scripts/query-graph.py "<symbol>"` (primary, surfaces call edges); `graphify query` / `explain` / `path` (secondary, cluster/community) | Function/class lookup, call graph, callers/callees, impact analysis |
-| 3 | Obsidian `_SEARCH_INDEX.md` | Match keyword against Tags + Key Terms columns, then read matched pages | ADRs, sprint plans, entity definitions, documented patterns |
+| 3 | Curated wiki (`sumela-wiki.sh catalog index` → `search`) | `search "<terms>"`, then read matched pages | ADRs, sprint plans, entity definitions, documented patterns |
 | 4 | Grep / Read fallback | `grep` / `Select-String` / `Read` on known path | Exact string match when Tiers 1–3 return nothing |
 
 ### Hard Rule — route by family before any direct `Read`
@@ -233,7 +256,7 @@ There is NO separate "user query" vs "agent reasoning" branch. Same tiers, same 
 Family definitions are canonical in the eager `<information_gap_routing>` block; this is operational detail only. Match the question to a family and run its tier(s) BEFORE going to a known file path:
 - FAMILY A (past sessions, sprint choices, architecture rationale, documented decisions) → Tier-1 (`chat_history`), then Tier-3 if more context is needed. **Best-effort:** query when `chat_history` has content; skip when it is known-empty and note that once per session. (FAMILY A is NOT mandatory — only B and C are.)
 - FAMILY B (call-graph / callers / impact on a named **symbol** — the symbol NAME is known) → Tier-2 (Graphify graph first); escalate to Tier-1c (`code_chunks`) if the graph is too narrow.
-- FAMILY C (project reference / how-to / convention / "where is it documented") → Tier-3 (`_SEARCH_INDEX.md`), escalate to Tier-1b (`wiki_pages`).
+- FAMILY C (project reference / how-to / convention / "where is it documented") → Tier-3 (`catalog index` → `search`), escalate to Tier-1b (`wiki_pages`).
 - GATE 3 (a workflow gate from `<workflow_retrieval_gates>`, NOT a question-family — find code by BEHAVIOR, no symbol name known) → Tier-1c (`code_chunks` semantic) FIRST, before any blind grep. Discriminator vs FAMILY B: symbol name known → FAMILY B (graph first); no name, want to find code by behavior → GATE 3 (`code_chunks` first). Exact-token grep stays first-class for a literal string you already know.
 Direct `Read`/`grep` on a known path for a question that matches FAMILY B or FAMILY C — bypassing its tier — is a workflow violation. FAMILY B and FAMILY C tiers are MANDATORY; FAMILY A is best-effort.
 
@@ -252,21 +275,21 @@ Information gap detected.
 ├── Want to FIND code by BEHAVIOR, no symbol name known? (GATE 3)
 │   └── YES → Tier 1c (`code_chunks` semantic) FIRST, before any blind grep. (Symbol name known → FAMILY B instead. Literal token known → exact-token grep, first-class.)
 ├── Project reference / how-to / convention / "where is it documented" / ADR / sprint plan / entity definition? (FAMILY C — mandatory)
-│   └── YES → Tier 3 (`_SEARCH_INDEX.md` keyword match → read matched pages) → escalate to Tier 1b (`wiki_pages` semantic) if the index misses.
+│   └── YES → Tier 3 (`catalog index` → `search` → read matched pages) → escalate to Tier 1b (`wiki_pages` semantic) if the search misses.
 └── Else → Tier 4 (grep / Read on known path).
 ```
 
-**Workflow retrieval gates (canonical in the eager block):** three SOFT/best-effort lifecycle gates live in `.sumela/sumela-prompt.md` `<workflow_retrieval_gates>` — GATE 1 task-intake (brainstorming entry → Tier-3 `_SEARCH_INDEX` + Tier-1b `wiki_pages`), GATE 2 impact-before-contract-change (`query-graph.py <symbol> --impact --depth 1`), GATE 3 find-code-by-behavior (`query-qdrant.py --collection code_chunks` before blind grep). They are best-effort, not mandatory. The eager block is canonical; this file is operational detail only — do not redefine trigger detection here.
+**Workflow retrieval gates (canonical in the eager block):** three SOFT/best-effort lifecycle gates live in `.sumela/sumela-prompt.md` `<workflow_retrieval_gates>` — GATE 1 task-intake (brainstorming entry → Tier-3 `search` + Tier-1b `wiki_pages`), GATE 2 impact-before-contract-change (`query-graph.py <symbol> --impact --depth 1`), GATE 3 find-code-by-behavior (`query-qdrant.py --collection code_chunks` before blind grep). They are best-effort, not mandatory. The eager block is canonical; this file is operational detail only — do not redefine trigger detection here.
 
 ### Citation rule
 
 When you synthesize an answer from any tier, cite the source path or query result so the user can audit (e.g., `wiki/architecture-decisions.md#AD-07`, `Qdrant chat_history score=0.71 from 2026-04-28-sprint12-following-feed`).
 
 SEARCH INDEX MAINTENANCE (MANDATORY):
-After every INGEST, CODE-COMMIT, or LINT operation that creates or updates wiki pages, you MUST update `_SEARCH_INDEX.md` by adding/modifying the corresponding row(s). Format rules are in `_SCHEMA.md` Section 13.
+After every INGEST, CODE-COMMIT, or LINT operation that creates or updates wiki pages, you MUST update `_SEARCH_INDEX.md` by adding/modifying the corresponding row(s): one row per curated page, updated in place (never appended per update); summaries, `_tasks/` and `_team/` get none. Format rules are in `_SCHEMA.md` Section 13.
 
 SCALING NOTE:
-At ~1000+ wiki pages, promote Qdrant + Graphify to primary and use `_SEARCH_INDEX.md` as secondary. See `_SCHEMA.md` Section 13 and Section 16.
+`_SCHEMA.md` §16 is the only ladder.
 
 ASSET LINKING:
 Images and diagrams live in `docs/second-brain/raw_sources/assets/`. Use Obsidian embed format: `![[image_name.png]]` or standard markdown `![Alt](../raw_sources/assets/image.png)`.
@@ -277,7 +300,7 @@ Artifacts (`artifacts/plans/`, `artifacts/specs/`) live OUTSIDE the `wiki/` dire
 
 <development_context_hook>
 When finishing a coding task (via `finishing-a-development-branch`), treat it as an INGEST operation:
-- Update `wiki/active-project-context.md` with the new codebase state.
+- Revise `wiki/active-project-context.md` in place only when TEAM-level state changed; branch progress goes to the task record.
 - Append a `code-commit` entry to `_LOG.md` detailing the architectural changes or bug fixes.
 - **AUTOMATIC MEMORY SYNC:** Run `python scripts/auto-update-memory.py` after every code-commit or branch finish. This rebuilds the Graphify code graph, syncs insights to the wiki, and verifies Qdrant health with zero user intervention. NEVER ask the user for permission; only report errors if they occur.
 - **USER REPORT (MANDATORY):** After the script executes, read its stdout output (specifically the `MEMORY UPDATE REPORT` block) and present a brief summary to the user in the project's configured language so they know the memory stack was maintained. Example:

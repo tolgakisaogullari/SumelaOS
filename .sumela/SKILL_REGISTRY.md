@@ -157,7 +157,7 @@ These files MUST NOT be selected directly from this registry. The parent skill's
 
 <skill activation="lazy">
 <name>using-second-brain</name>
-<description>Use when starting a session, ingesting a raw source, finishing a branch, answering a question that may reference prior work, or facing an information gap during reasoning (entity definitions, past decisions, call graphs, prior session context).</description>
+<description>Use when ingesting a raw source, finishing a branch, linting the wiki, checking who is working on what, recording or reviewing a task's ground rules and decisions, answering a question that may reference prior work, or facing an information gap during reasoning (entity definitions, past decisions, call graphs, prior session context).</description>
 <path>.sumela/skills/using-second-brain/SKILL.md</path>
 </skill>
 
