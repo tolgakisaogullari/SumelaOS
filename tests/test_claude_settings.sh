@@ -54,6 +54,9 @@ has "it says so, and who decides" "$OUT" "NOTHING IS WRITTEN YET. This is a perm
 has "the exact rule" "$OUT" "          $RULE"
 has "the file" "$OUT" "file:   $F (new)"
 has "the undo" "$OUT" "undo:   bash scripts/sumela-claude-settings.sh --remove-rule $ID"
+has "it holds everywhere in the repository" "$OUT" "in every worktree and on every branch of this repository"
+has "...and an unreviewed branch's script and lib/ run" "$OUT" "On a branch you did not review, that branch's
+          sumela-wiki.sh and its lib/ files run without asking"
 has "what an agent has to do" "$OUT" "Only after their yes to exactly this, run:"
 cs --has-rule $ID; same "--has-rule: no" "0 no" "$RC $OUT"
 cs --has-rule $ID --confirmed-by-user; same "the flag belongs to --add-rule" 2 "$RC"
@@ -72,6 +75,9 @@ echo "t_idempotent"
 S="$(sum "$F")"; cs --add-rule $ID --confirmed-by-user
 same "again: exit 0, the same bytes" "0 $S" "$RC $(sum "$F")"
 cs --remove-rule $ID; same "removed: exit 0" 0 "$RC"
+has "...from this file only" "$OUT" "removed the rule from this file"
+has "...another rule may still allow it" "$OUT" "may still allow the command: /permissions in Claude Code shows them."
+hasnt "...no claim that it asks again" "$OUT" "asks again"
 cs --has-rule $ID; same "...and gone" no "$OUT"
 S="$(sum "$F")"; cs --remove-rule $ID; same "removing again: exit 0, the same bytes" "0 $S" "$RC $(sum "$F")"
 
@@ -134,6 +140,17 @@ printf '{}\n' > "$F"; git -C "$I" add -f .claude/settings.local.json; S="$(sum "
 for a in "--add-rule $ID --confirmed-by-user" "--add-rule $ID" "--remove-rule $ID"; do
   cs $a; same "$a: exit 3, untouched" "3 $S" "$RC $(sum "$F")"; has "...why" "$OUT" "is tracked by git"
 done
+has "removal has its own words" "$OUT" "take the line out with /permissions in Claude Code or by hand"
+hasnt "...not those of an addition" "$OUT" "a rule in it would reach"
+mkdir "$WORK/empty"; git -C "$WORK/empty" init -q
+for v in GIT_LITERAL_PATHSPECS=1 GIT_NOGLOB_PATHSPECS=1 GIT_GLOB_PATHSPECS=1 GIT_ICASE_PATHSPECS=1 GIT_INDEX_FILE="$WORK/none" GIT_DIR="$WORK/empty/.git" \
+         GIT_WORK_TREE="$WORK/empty" GIT_COMMON_DIR="$WORK/empty/.git" GIT_CEILING_DIRECTORIES="$I" GIT_CONFIG_PARAMETERS="'core.worktree=$WORK/empty'"; do
+  OUT="$(cd "$I" && env "$v" bash scripts/sumela-claude-settings.sh --add-rule $ID --confirmed-by-user 2>&1)"; RC=$?
+  has "${v%%=*} does not blind the guard" "$RC $(sum "$F") $OUT" "3 $S claude-settings: $F is tracked by git"
+done
+cp "$I/.git/index" "$WORK/index"; printf 'broken' > "$I/.git/index"
+cs --add-rule $ID --confirmed-by-user; has "git cannot answer: refused" "$RC $(sum "$F") $OUT" "3 $S claude-settings: git cannot say whether"
+cp "$WORK/index" "$I/.git/index"
 git -C "$I" rm -q --cached .claude/settings.local.json
 printf '' > "$I/.gitignore"; cs --add-rule $ID; has "a file git does not ignore: a note" "$OUT" "note: git does not ignore this file here. Never commit it"
 printf '.claude/\n' > "$I/.gitignore"
@@ -165,6 +182,7 @@ I="$W"; cs --add-rule $ID --confirmed-by-user
 same "from a worktree: the main checkout's file" "0 yes no" "$RC $([ -f "$MAIN/.claude/settings.local.json" ] && echo yes || echo no) $([ -e "$W/.claude" ] && echo yes || echo no)"
 cs --add-rule $ID --target "$W"
 has "--target: the worktree's file" "$OUT" "file:   $W/.claude/settings.local.json (new)"
+has "...and where that one holds" "$OUT" "those started in that worktree, whatever branch is checked out there."
 has "...and the command it prints is quoted" "$OUT" "--target '$WORK/w t'\\''1' --confirmed-by-user"
 CMD="$(printf '%s\n' "$OUT" | tail -1)"; ( cd "$W" && eval "$CMD" ) > /dev/null; cs --has-rule $ID --target "$W"; same "...and runs as printed" yes "$OUT"
 cs --add-rule $ID --target "$WORK/other" --confirmed-by-user
@@ -180,6 +198,25 @@ mkdir "$WORK/bin"; printf '#!/bin/sh\nexit 49\n' > "$WORK/bin/python3"; chmod +x
 OUT="$(cd "$I" && PATH="$WORK/bin:$PATH" bash scripts/sumela-claude-settings.sh --add-rule $ID --confirmed-by-user 2>&1)"; RC=$?
 same "exit 3, nothing written" "3 no" "$RC $([ -e "$I/.claude" ] && echo yes || echo no)"
 has "it names /permissions and the rule" "$OUT" "with /permissions in Claude Code: $RULE"
+
+echo "t_parallel_adds_leave_one"
+# A python3 that lets another run add the rule between this run's check and its edit.
+REAL="$(command -v python3)"; mkdir "$WORK/bin2" "$I/.claude"
+cat > "$WORK/bin2/python3" <<SH
+#!/bin/bash
+if [ "\${3:-}" = "\$RACE" ]; then printf '%s' "\$RACED" > "$F"; fi
+exec "$REAL" "\$@"
+SH
+chmod +x "$WORK/bin2/python3"
+race() { OUT="$(cd "$I" && RACE="$1" RACED="$2" PATH="$WORK/bin2:$PATH" bash scripts/sumela-claude-settings.sh "--$1-rule" $ID $3 2>&1)"; RC=$?; }
+printf '{}' > "$F"; T="{\"permissions\":{\"allow\":[\"$RULE\"]}}"
+race add "$T" --confirmed-by-user
+same "added by another run after the check: left as it is" "0 $T" "$RC $(cat "$F")"; has "...said so" "$OUT" "the rule is there already"
+race remove '{"a":1}' ""; same "removed by another run after the check: left as it is" '0 {"a":1}' "$RC $(cat "$F")"
+rm -r "${I:?}/.claude"
+for k in 1 2 3 4 5 6; do ( cd "$I" && bash scripts/sumela-claude-settings.sh --add-rule $ID --confirmed-by-user > "$WORK/par.$k" 2>&1; echo "$?" >> "$WORK/par.rc" ) & done; wait
+same "six at once: all exit 0, one copy, no leftover" "0 1 settings.local.json" "$(sort -u "$WORK/par.rc") $(grep -cF "$RULE" "$F") $(ls -A "$I/.claude")"
+rm -r "${I:?}/.claude"
 
 echo "t_unknown_rule_id_refused"
 for id in other 'Bash(*)' '' Wiki-digest-bash "wiki-digest-bash "; do cs --add-rule "$id" --confirmed-by-user; same "id '$id': usage" 2 "$RC"; done
@@ -213,6 +250,10 @@ if [ -n "$PS" ]; then
   twin "no allow" "$(printf '{\r\n  "permissions": {\r\n    "deny": []\r\n  }\r\n}\r\n')" --add-rule $ID --confirmed-by-user
   twin "an empty object" '{}' --add-rule $ID --confirmed-by-user
   twin "removed" "{\"permissions\":{\"allow\":[\"A\",\"$RULE\"]}}" --remove-rule $ID
+  twin "nothing to remove" '{}' --remove-rule $ID
+  git -C "$I" update-index --add --cacheinfo "100644,$(git -C "$I" hash-object -w --stdin </dev/null),.claude/settings.local.json"
+  twin "tracked, removal" "{\"permissions\":{\"allow\":[\"$RULE\"]}}" --remove-rule $ID
+  git -C "$I" rm -q --cached .claude/settings.local.json
   twin "--has-rule" "{\"permissions\":{\"allow\":[\"$RULE\"]}}" --has-rule $ID
   twin "a key twice" '{"a":1,"a":2}' --add-rule $ID --confirmed-by-user
   twin "a trailing comma" '{"a":[1,]}' --add-rule $ID --confirmed-by-user

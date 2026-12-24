@@ -81,6 +81,8 @@ try {
     Has 'it says who decides' $out 'NOTHING IS WRITTEN YET. This is a permission for Claude Code, and the user decides on it, not the agent.'
     Has 'the exact rule' $out $rule
     Has 'the file' $out '/a/.claude/settings.local.json (new)'
+    Has 'it holds everywhere in the repository' $out 'in every worktree and on every branch of this repository'
+    Has '...and an unreviewed branch''s script and lib/ run' $out 'sumela-wiki.sh and its lib/ files run without asking'
     Has 'the undo' $out "--remove-rule $id"
     CS -HasRule $id
     Same '-HasRule: no' '0 no' "$rc $out"
@@ -101,6 +103,8 @@ try {
     Same '...the same bytes' $t (Read-Text $f)
     CS -RemoveRule $id
     Same 'removed: exit 0' 0 $rc
+    Has '...from this file only' $out 'removed the rule from this file'
+    Has '...another rule may still allow it' $out 'may still allow the command: /permissions in Claude Code shows them.'
     $t = Read-Text $f
     CS -RemoveRule $id
     Same 'removing again: exit 0' 0 $rc
@@ -151,6 +155,17 @@ try {
         Same "${m}: exit 3, untouched" ('3|{}' + $LF) ("$rc|" + (Read-Text $f))
         Has '...why' $out 'is tracked by git'
     }
+    Has 'removal has its own words' $out 'take the line out with /permissions in Claude Code or by hand'
+    foreach ($v in @(@('GIT_LITERAL_PATHSPECS', '1'), @('GIT_NOGLOB_PATHSPECS', '1'), @('GIT_INDEX_FILE', "$work/none"), @('GIT_DIR', "$work/none"), @('GIT_CEILING_DIRECTORIES', $i))) {
+        [Environment]::SetEnvironmentVariable($v[0], $v[1])
+        try { CS -AddRule $id -ConfirmedByUser } finally { [Environment]::SetEnvironmentVariable($v[0], [NullString]::Value) }
+        Same "$($v[0]) does not blind the guard" ('3|True|{}' + $LF) ("$rc|" + $out.Contains('is tracked by git') + '|' + (Read-Text $f))
+    }
+    $index = [IO.File]::ReadAllBytes("$i/.git/index")
+    Write-Utf8 "$i/.git/index" 'broken'
+    CS -AddRule $id -ConfirmedByUser
+    [IO.File]::WriteAllBytes("$i/.git/index", $index)
+    Same 'git cannot answer: refused' ('3|True|{}' + $LF) ("$rc|" + $out.Contains('git cannot say whether') + '|' + (Read-Text $f))
     tgit -C $i rm -q --cached .claude/settings.local.json
 
     Write-Host 't_home_refused'
@@ -161,6 +176,15 @@ try {
     Has 'the home directory' "$rc $out" 'that is the home directory''s .claude'
     Same '...exit 3, untouched' ('3|{}' + $LF) ("$rc|" + (Read-Text $f))
 
+    Write-Host 't_parallel_adds_leave_one'
+    [IO.File]::Delete($f)
+    $ps = @(1..4 | ForEach-Object {
+            $si = New-Object Diagnostics.ProcessStartInfo $hostExe, ('-NoProfile -File "' + $i + '/scripts/sumela-claude-settings.ps1" -AddRule ' + $id + ' -ConfirmedByUser')
+            $si.UseShellExecute = $false; $si.WorkingDirectory = $i; $si.RedirectStandardOutput = $true
+            [Diagnostics.Process]::Start($si) })
+    foreach ($p in $ps) { [void]$p.StandardOutput.ReadToEnd(); $p.WaitForExit() }
+    Same 'four at once: all exit 0, one copy, no leftover' '0,0,0,0 1 1' "$([string]::Join(',', @($ps | ForEach-Object { $_.ExitCode }))) $(@((Read-Text $f) -split [regex]::Escape($rule)).Count - 1) $([IO.Directory]::GetFileSystemEntries("$i/.claude").Length)"
+
     Write-Host 't_target'
     [IO.File]::Delete($f)
     $main = $i
@@ -169,6 +193,8 @@ try {
     $script:i = "$work/wt"
     CS -AddRule $id -ConfirmedByUser
     Same 'from a worktree: the main checkout''s file' '0 True False' "$rc $([IO.File]::Exists($f)) $([IO.Directory]::Exists("$work/wt/.claude"))"
+    CS -AddRule $id -Target "$work/wt"
+    Has '-Target: where that one holds' $out 'those started in that worktree, whatever branch is checked out there.'
     CS -AddRule $id -Target "$work/wt" -ConfirmedByUser
     Same '-Target: the worktree''s file' '0 True' "$rc $([IO.File]::Exists("$work/wt/.claude/settings.local.json"))"
     CS -AddRule $id -Target "$work/other" -ConfirmedByUser
