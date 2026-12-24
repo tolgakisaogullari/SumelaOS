@@ -137,6 +137,7 @@
 # runs, and -C after `task` is a usage error; -- ends the options, for a text that starts with "-").
 # Writes print what they changed on stdout; notices go to stderr.
 #   new "<title>" [--spec P] [--plan P] [--from <key> [--except <ids>]] [--key <key>]
+#       [--without-legacy-rules]
 #       Creates the record in this checkout, untracked. Needs sumela.devKey (exit 3 otherwise:
 #       the line names the fix: team key --detect, then team key --write <key>, lib/wiki-team.sh). The key is today's UTC date and a slug of the title: Latin letters
 #       folded through fold-latin.tsv, ASCII lowercased, ticket-shaped tokens ([A-Z]+-[0-9]+)
@@ -159,7 +160,7 @@
 #       (add --by user when the user said it)." (task decide, question or note for D, Q or N)
 #       [R1-19 review 4][R1-19 review 5]. They are renumbered from 1, each with a backlink "(from <key> <old ID>)" after
 #       its text and before a decision's home; --except drops the IDs named [RT-03][R1-19 review 2].
-#   attach [--worktree P] [--branch B] [--copy <where>]
+#   attach [--worktree P] [--branch B] [--copy <where>] [--without-legacy-rules]
 #       Run BEFORE cd. Under the key's lock: the record (--task, or resolution here) goes to the
 #       worktree P, or the one that has B checked out, or this one. When the target has a copy, it
 #       only gains the target branch's block. Else ONE copy goes there, as it is, never a union
@@ -177,6 +178,16 @@
 #       A base or detached target, a branch checked out nowhere, a path that is no worktree of
 #       this repository, or a link on the target's path is refused; directories are created only
 #       after every check passed.
+#   LEGACY RULES [A-H1t]. On a branch begun before v0.20.1, whose ground rules are in a session summary or a
+#       plan, the first record ends their force. So whatever gives such a branch its first Continue Point
+#       block (new, attach, the first write that attaches by itself; not import-legacy, nor new --from) exits
+#       3 while no record holds those rules, naming task import-legacy --branch <b>, which proposes them and
+#       writes on the user's yes. It passes when a record here has the branch's block; when the record being
+#       attached holds them; when the user declined them (task import-legacy --branch <b> --decline) or new or
+#       attach has --without-legacy-rules (only when the user says that they do not hold for this task); and,
+#       with one notice (task-legacy), when another record holds each of them: they are that task's.
+#       Which rules: lib/wiki-task-legacy.sh's _wtl_branch_rules, those the digest shows; what a merge brought
+#       in, or a summary of another branch, is never one.
 #   rule "<text>" [--by user|agent] [--reinstate]     lift R<n> "<why>"     confirm R<n>
 #   decide "<text>" [--home <home>] [--by user|agent] [--reinstate]
 #   supersede D<n> --by D<m> "<why>"     home D<n> <home>
@@ -2093,6 +2104,7 @@ _wt_prelude() {
   # that writes the block says "attached" [R1-19 review 3]
   if [ "$WT_ATTACH" = true ] && WT_CUR="$WT_BRANCH" _wt_has_block "$(_wt_cur)"; then WT_ATTACH=false; fi
   if [ "$WT_ATTACH" = true ]; then
+    _wt_legacy_gate "task" "$WIKI_TOP" "$WT_BRANCH" "$(_wt_cur)" ""
     _wt_clock
     line="- $WT_NOW $_WT_DOT attached to this branch; next step not recorded yet $_WT_DOT checkpoint: -"
     _wt_step _wt_x_cp "$WT_BRANCH" "$line"
@@ -2573,7 +2585,7 @@ _wt_continue_locked() {
   line="- $WT_NOW $_WT_DOT $text $_WT_DOT checkpoint: $cp"
   # the block is written here; an automatic attach is still reported
   if [ "$WT_ATTACH" = true ]; then
-    WT_CUR="$WT_BRANCH" _wt_has_block "$RT/w.0" || WT_DID_ATTACH=true
+    WT_CUR="$WT_BRANCH" _wt_has_block "$RT/w.0" || { _wt_legacy_gate "task continue" "$WIKI_TOP" "$WT_BRANCH" "$RT/w.0" ""; WT_DID_ATTACH=true; }
     WT_ATTACH=false
   fi
   _wt_prelude yes
@@ -2801,8 +2813,29 @@ _wt_render() {  # <key> <title> <owner> <owner_key> <utc>: the template, filled,
       print o s }'
 }
 
+# _wt_legacy_gate <the command, for the messages> <work tree> <branch> <record file | ""> <again: its text with
+# --without-legacy-rules, or "">: refuses the first record of a branch begun before task records while its
+# ground rules are in no record (header: LEGACY RULES) [A-H1t]
+_wt_legacy_gate() {
+  local out k p q s
+  [ -f "$WIKI_TOOL_DIR/lib/wiki-task-legacy.sh" ] || return 0
+  out="$(_wt_load_module legacy "$1" && _wtl_branch_rules "$2" "$3" "$4")" || internal_error "looking for the ground rules $(wiki_safe "$3") had before task records failed (the message above says why)"
+  [ -n "$out" ] || return 0
+  s="${out%%"$WIKI_TAB"*}"; out="${out#*"$WIKI_TAB"}"; k="${out%%"$WIKI_TAB"*}"; p="${out#*"$WIKI_TAB"}"
+  if [ "$s" = held ]; then
+    wiki_notice task-legacy "the ground rules of $(wiki_safe "$p") are in another task's record already, so this record starts without them. If it is the same task, use that record: task list finds it, task attach --task <key> brings it here"
+    return 0
+  fi
+  case "$3" in
+    -*|*..*|*[!A-Za-z0-9._/@+-]*) q="--$k $(_wt_q "$(wiki_safe "$p")")"; s="" ;;
+    *) q="--branch $3"; s="task import-legacy --branch $3 --decline" ;;
+  esac
+  [ -z "$5" ] || s="$s${s:+, or }$5 --without-legacy-rules"
+  refuse "$1: $(wiki_safe "$3") has ground rules from before task records ($k $(wiki_safe "$p")) that no record holds; a record without them would take them out of force. Import them first: task import-legacy $q shows a proposal, and writes it only when the user confirms it. ${s:+Only when the user says that they do not hold for this task: $s. }Nothing was written."
+}
+
 _wt_cmd_new() {
-  local raw="" title spec="-" plan="-" from="" except="" key="" copy="" i a slug owner rel f n
+  local raw="" title spec="-" plan="-" from="" except="" key="" copy="" nolegacy=false i a slug owner rel f n
   i=0
   while [ $i -lt ${#WT_ARGS[@]} ]; do
     a="${WT_ARGS[$i]}"
@@ -2818,12 +2851,13 @@ _wt_cmd_new() {
           --except) _wt_ids except "$a" "${WT_ARGS[$i]}" ;;
           --key) key="${WT_ARGS[$i]}"; _wt_key_ok "$key" || usage_error "task new: --key takes <YYYY-MM-DD>-<slug> (a-z, 0-9, -)" ;;
         esac ;;
+      --without-legacy-rules) nolegacy=true ;;
       --*) usage_error "task new: an unknown option" ;;
       *) [ -z "$raw" ] || usage_error "task new: one title only (quote it)"; raw="${a#"$WT_MARK"}" ;;
     esac
     i=$((i + 1))
   done
-  [ -n "$raw" ] || usage_error "task: usage: task new \"<title>\" [--spec P] [--plan P] [--from <key> [--except <ids>] [--copy <where>]] [--key <key>]"
+  [ -n "$raw" ] || usage_error "task: usage: task new \"<title>\" [--spec P] [--plan P] [--from <key> [--except <ids>] [--copy <where>]] [--key <key>] [--without-legacy-rules]"
   [ -n "$except" ] && [ -z "$from" ] && usage_error "task new: --except goes with --from"
   [ -n "$copy" ] && [ -z "$from" ] && usage_error "task new: --copy goes with --from"
   [ -n "$WT_TASK" ] && usage_error "task new: --task names an existing record; new takes a title (and --key to choose the key)"
@@ -2841,6 +2875,7 @@ _wt_cmd_new() {
   fi
   rel="$(_wt_rel "$key")"
   _wt_branch_state
+  [ "$WT_TASKBR" != true ] || [ -n "$from" ] || [ "$nolegacy" = true ] || _wt_legacy_gate "task new" "$WIKI_TOP" "$WT_BRANCH" "" "task new \"<title>\""
   f="$WIKI_DIR/_tasks/$key.md"
   WT_KEY="$key"
   _wt_no_links_here "$key"
@@ -2996,7 +3031,7 @@ _wt_is_base_branch() {  # <branch name>: 0 when a checkout of it is a base check
 }
 
 _wt_cmd_attach() {
-  local wtp="" brn="" copy="" i a tdir tbr ttop line want key rel tfile how src="" swt tracked here
+  local wtp="" brn="" copy="" nolegacy=false i a tdir tbr ttop line want key rel tfile how src="" swt tracked here
   i=0
   while [ $i -lt ${#WT_ARGS[@]} ]; do
     a="${WT_ARGS[$i]}"
@@ -3006,7 +3041,8 @@ _wt_cmd_attach() {
         i=$((i + 1)); [ $i -lt ${#WT_ARGS[@]} ] && [ -n "${WT_ARGS[$i]}" ] || usage_error "task attach: $a needs a value"
         _wt_secret "${a#--}" "${WT_ARGS[$i]}"
         case "$a" in --worktree) wtp="${WT_ARGS[$i]}" ;; --branch) brn="${WT_ARGS[$i]}" ;; *) copy="${WT_ARGS[$i]}" ;; esac ;;
-      *) usage_error "task attach: an unknown argument (--worktree <path>, --branch <branch>, --copy <where>, --task <key>)" ;;
+      --without-legacy-rules) nolegacy=true ;;
+      *) usage_error "task attach: an unknown argument (--worktree <path>, --branch <branch>, --copy <where>, --without-legacy-rules, --task <key>)" ;;
     esac
     i=$((i + 1))
   done
@@ -3052,6 +3088,7 @@ _wt_cmd_attach() {
     if WT_CUR="$tbr" _wt_has_block "$RT/w.0"; then
       echo "$key: already attached to $(wiki_safe "$tbr") in $(wiki_safe "$tdir"); nothing written. Setup memory commit, if it is not committed yet:"
     else
+      [ "$nolegacy" = true ] || _wt_legacy_gate "task attach" "$tdir" "$tbr" "$RT/w.0" "task attach --task $key"
       _wt_step _wt_x_cp "$tbr" "$line"
       _wt_check "### $tbr"; _wt_check "$line"
       _wt_finish
@@ -3094,6 +3131,7 @@ _wt_cmd_attach() {
       fi
     fi
     _wt_copy_text_ok attach "$WT_VIEW_LABEL" "$RT/w.0"
+    [ "$nolegacy" = true ] || _wt_legacy_gate "task attach" "$tdir" "$tbr" "$RT/w.0" "task attach --task $key"
     while IFS= read -r a; do [ -n "$a" ] && _wt_check "$a"; done < "$RT/w.0"
     if ! WT_CUR="$tbr" _wt_has_block "$RT/w.0"; then
       _wt_step _wt_x_cp "$tbr" "$line"

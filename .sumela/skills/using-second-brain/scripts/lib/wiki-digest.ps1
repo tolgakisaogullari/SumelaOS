@@ -1091,6 +1091,7 @@ function Get-WdgWork([string]$Variant, [int]$Cap, $Own) {
         }
         else {
             if ($script:WtHowDead.Count -gt 0) { $x = '<key>'; if ($script:WtHowDead.Count -eq 1) { $x = $script:WtHowDead.Key }; & $add ('The record of ' + $co + ' is closed: ' + (Get-WdgEll (ConvertTo-WtSan $script:WtHowDead.Text) 160) + $md + 'task show --task ' + $x + ' reads it') }
+            elseif ($script:WdgLegacy.Kind) { $s = ''; if ($ntot -gt 0) { $s = ': task attach --task <key> brings one of yours here' }; & $add ('No task record for ' + $co + ' in this checkout' + $s) }      # the import is offered below; task new refuses [A-H1t]
             else { $s = ':'; if ($ntot -gt 0) { $s = ': task attach --task <key> brings one of yours here,' }; & $add ('No task record for ' + $co + ' in this checkout' + $s + ' task new "<title>" creates one') }
             $lg = $script:WdgLegacy; $s = ''; if ($lg.Plan) { $s = 'The plan ' + (Get-WdgTail $lg.Plan 120) + ' has a "## Task Ground Rules" too: read it before the first edit' }
             if ($lg.Kind) {

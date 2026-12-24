@@ -150,6 +150,7 @@
 #   that has the section, one whose branch: names this branch before one that names none, never one of
 #   another branch, nor of one that names a task record (task: <a valid key>: its rules were copied from
 #   that record [R1-25]); when no summary has one, a plan's (docs/second-brain/artifacts/plans/, "##" or "###").
+#   With such rules the import is offered, not task new, which refuses there [A-H1t].
 #   Next to a summary's, a plan that has the section too is named. Then the branch's newest summary (when it
 #   is not the one named above) and the newest handoff. Several records that fit: how many, task list (it
 #   names them, whoever owns them) and task show --task. No open task on a base checkout: says so, and names
@@ -1188,9 +1189,11 @@ function none(   how, s, n, f, z, i, m, co, q, imp, kind, rc, k) { how = ENVIRON
   if (how == "both" || how == "many1b") { s = ENVIRON["WDG_L1"] (how == "both" ? ", " ENVIRON["WDG_L2"] : ""); putl("Which task? Several of your records could be the one of " co ": " ell(cl(s), 240) MD "ask the user, then task show --task <key>"); return }
   n = split(ENVIRON["WDG_HN"], f, "\t")
   if (f[1] + 0 > 0) putl("The record of " co " is closed: " ell(cl(f[2]), 160) MD "task show --task " (f[1] == 1 ? f[3] : "<key>") " reads it")
-  else putl("No task record for " co " in this checkout" (ntot ? ": task attach --task <key> brings one of yours here," : ":") " task new \"<title>\" creates one")
-  # the legacy ground rules of this branch (RT-11) [R1-21 review: B4]
+  # the legacy ground rules of this branch (RT-11) [R1-21 review: B4]: with them, the import is the one way offered (task new refuses) [A-H1t]
   n = 0; kind = ""; while ((getline s < ENVIRON["WDG_LEG"]) > 0) { if (kind == "") { kind = s; continue }; if (!n++) { LP = s; continue }; LG[n - 1] = s }
+  if (f[1] + 0 > 0) ;
+  else if (n >= 2) putl("No task record for " co " in this checkout" (ntot ? ": task attach --task <key> brings one of yours here" : ""))
+  else putl("No task record for " co " in this checkout" (ntot ? ": task attach --task <key> brings one of yours here," : ":") " task new \"<title>\" creates one")
   # by the branch, when its name is one that command takes; else by the file
   q = ENVIRON["WDG_CO"]; if (q ~ /^[A-Za-z0-9_@+][A-Za-z0-9._\/@+-]*$/ && length(q) <= 160) q = "--branch " q
   else { q = pasteq(LP); q = "--" (kind == "plan" ? "plan " : "summary ") ((q != "" && length(q) <= 200) ? q : "<that file>") }

@@ -359,6 +359,109 @@ _wtl_read_all() {  # <out framed>: every one of them
       if (need <= 0) need = 0 }' "$RT/l.sel" "$RT/l.raw" > "$out" || internal_error "reading the legacy sources failed"
 }
 
+# --- The gate of the first record ----------------------------------------------------------------
+
+# _wtl_branch_rules <work tree> <its branch> [<record file>]: whether a record that starts on this branch
+# would take ground rules of the v0.19 kind out of force [A-H1t]. Prints nothing (none, the user declined
+# the branch, a record here has the branch's block, or <record file> holds them), else one line:
+#   open<TAB><summary | plan><TAB><path>    in force, and no record holds them all
+#   held<TAB><summary | plan><TAB><path>    another record holds each of them, in force or struck: that
+#                                           record's task, not this one's, unless the user says otherwise
+# The rules are those the digest shows (lib/wiki-digest.sh: _wdg_legacy): of the summaries and plans the
+# branch itself added (first parent, no merge) or holds untracked, the newest summary's list, one whose
+# branch: names this branch first, never another branch's nor a record-era one; else a plan's. A plan's rule
+# beside a summary whose list is none counts when the import would take it; a struck line never does. Two git calls when there is no source.
+_wtl_branch_rules() {
+  local top="$1" br="$2" own="${3:-}" base="$HEAD_BASE" f b n best="" k p
+  _wtl_paths
+  [ -n "$FIRST_BASE" ] && [ -n "$WIKI_TOP_REL" ] || return 0
+  if [ "refs/heads/$br" != "$HEAD_REF" ]; then
+    base="$FIRST_BASE"
+    case "$BASE_REFS" in *" "*|*"$WIKI_NL"*)
+      for b in $BASE_REFS; do
+        n="$(wiki_git rev-list --count "$b..refs/heads/$br" 2>/dev/null)" || continue
+        if [ -z "$best" ] || [ "$n" -lt "$best" ]; then best="$n" base="$b"; fi
+      done ;;
+    esac
+  fi
+  set -- "$WTL_PLANG/"
+  [ -n "$WTL_SUMG" ] && set -- "$@" "$WTL_SUMG/"
+  : > "$RT/lg.in"
+  if wiki_git rev-parse -q --verify "refs/heads/$br^{commit}" > /dev/null; then
+    wiki_git log --first-parent --no-merges --no-renames --diff-filter=A --name-only --format= "$base..refs/heads/$br" -- "$@" > "$RT/lg.in" || internal_error "git log failed (the summaries and plans added on $(_wt_san_str "$br"))"
+  fi
+  _wt_git_in "$top" ls-files -o -- "$@" >> "$RT/lg.in" || internal_error "git ls-files failed in $(_wt_san_str "$top")"
+  [ -s "$RT/lg.in" ] || return 0
+  _wtl_declined | LC_ALL=C grep -qxF -- "$br" && return 0
+  for f in "$top/$WIKI_TOP_REL/_tasks/"*.md; do
+    wiki_regular_file "$f" && WT_CUR="$br" _wt_has_block "$f" && return 0
+  done
+  WIKI_PRE="$WIKI_PREFIX" WIKI_S="${WTL_SUMG:+$WTL_SUMG/}" WIKI_P="$WTL_PLANG/" LC_ALL=C awk '
+    function direct(d) { return d != "" && index($0, d) == 1 && !index(substr($0, length(d) + 1), "/") }
+    !/\.md$/ || s[$0]++ { next }
+    { k = direct(ENVIRON["WIKI_S"]) ? "summary" : direct(ENVIRON["WIKI_P"]) ? "plan" : ""
+      if (k != "") print "0\t-\t" k "\t" substr($0, length(ENVIRON["WIKI_PRE"]) + 1) }' "$RT/lg.in" |
+    LC_ALL=C sort -t "$WIKI_TAB" -k3,3r -k4,4r | while IFS="$WIKI_TAB" read -r n b k p; do
+      ! wiki_regular_file "$top/$WIKI_PREFIX$p" || printf '%s\t%s\t%s\t%s\n' "$n" "$b" "$k" "$p"; done |
+    LC_ALL=C awk -F '\t' '++n[$3] <= 20' > "$RT/l.sel" || internal_error "ordering the summaries and plans failed"
+  [ -s "$RT/l.sel" ] || return 0
+  WTL_ROOT="$top"; _wtl_read "$RT/lg.src"
+  # "<summary | plan><TAB><path>", then the rules, one a line; "?<TAB><path>": the summary's list is none, and a plan has rules
+  WIKI_B="$br" WTL_LGR="$RT/lg.rules" LC_ALL=C awk '
+    function trim(s) { gsub(/[ \t]+/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s); return s }
+    function put() { if (item != "") { x = tolower(item); if (x !~ /^~~/ && x !~ /^[-* ]*(none|n\/a|-)?[ .]*$/) T[++m] = item }; item = "" }
+    function done_(   i) { if (path == "") return
+      put()
+      if (on != 0 && !(kind == "summary" && ((b != "" && b != ENVIRON["WIKI_B"]) || bestb || (b == "" && best != ""))) && !(kind == "plan" && plan != "")) {
+        if (kind == "summary") { best = path; bestb = (b != ""); bm = m; for (i = 1; i <= m; i++) BT[i] = T[i] }
+        else if (m) { plan = path; pm = m; for (i = 1; i <= m; i++) PT[i] = T[i] } }
+      path = "" }
+    /^@\t/ { done_(); split(substr($0, 3), f, "\t"); kind = f[1]; path = f[3]; ln = 0; fm = 0; on = 0; lv = 0; m = 0; b = ""; item = ""; com = 0; next }
+    { s = substr($0, 2); ln++ }
+    ln == 1 && s == "---" { fm = 1; next }
+    fm { if (s == "---") fm = 0; else if (b == "" && s ~ /^branch:/) { b = s; sub(/^branch:[ \t]*/, "", b); sub(/[ \t]+$/, "", b); if (b ~ /^".*"$/ || b ~ /^\047.*\047$/) b = substr(b, 2, length(b) - 2) }; next }
+    com { if ((p = index(s, "-->")) == 0) next; s = substr(s, p + 3); com = 0 }
+    { while ((p = index(s, "<!--")) > 0) { q = index(substr(s, p + 4), "-->"); if (q) s = substr(s, 1, p - 1) substr(s, p + q + 6); else { s = substr(s, 1, p - 1); com = 1; break } } }
+    s ~ /^[ \t]*(```|~~~)/ { fence = !fence; next }
+    !fence && s ~ /^#+ / { match(s, /^#+/); if (on == 1 && RLENGTH <= lv) { put(); on = 2 }; if (!on && s ~ /^###? Task Ground Rules/) { on = 1; lv = RLENGTH }; next }
+    on != 1 { next }
+    s ~ /^[-*] / { put(); item = trim(substr(s, 3)); next }
+    s ~ /^[ \t]*$/ { put(); next }
+    { item = (item != "" && s ~ /^[ \t]/) ? item " " trim(s) : (put() "" trim(s)) }
+    END { done_(); r = ENVIRON["WTL_LGR"]; printf "" > r
+      if (best != "" && bm) { print "summary\t" best; for (i = 1; i <= bm; i++) print BT[i] > r }
+      else if (plan != "") { print (best != "" ? "?" : "plan") "\t" plan; for (i = 1; i <= pm; i++) print PT[i] > r } }' "$RT/lg.src" > "$RT/lg.best" || internal_error "reading the legacy sources failed"
+  IFS="$WIKI_TAB" read -r k p < "$RT/lg.best" || return 0
+  if [ "$k" = "?" ]; then
+    k=plan
+    if ( WTL_BRANCH="$br" WTL_PLAN="$p" WTL_SUMS=""; _wtl_gather ) > /dev/null 2>&1; then
+      LC_ALL=C awk -F '\t' '$1 == "R" && $3 == "in" { print $4 }' "$RT/l.ent" > "$RT/lg.rules"
+      [ -s "$RT/lg.rules" ] || return 0
+    fi
+  fi
+  if [ -n "$own" ] && printf '%s\n' "$own" > "$RT/lg.recs" && _wtl_held; then return 0; fi
+  # any record the reader can see (its struck entries included), and the archives here
+  : > "$RT/lg.recs"
+  ( _wt_visible ) > /dev/null 2>&1 && LC_ALL=C awk -F '\t' '$2 !~ /^blob:/ { print $2 }' "$RT/vis.list" >> "$RT/lg.recs"
+  [ ! -s "$RT/vis.raw" ] || printf '%s\n' "$RT/vis.raw" >> "$RT/lg.recs"
+  if _wtl_held; then b=held; else b=open; fi
+  printf '%s\t%s\t%s\n' "$b" "$k" "$p"
+}
+# _wtl_held: 0 when the records $RT/lg.recs names, and the archives of _wtl_branch_rules' work tree and this
+# one, hold every rule of $RT/lg.rules (its text, whatever its ID, date, author or strike)
+_wtl_held() {
+  local f
+  for f in "$top/$WIKI_TOP_REL/archive/tasks/"*.md "$WIKI_DIR/archive/tasks/"*.md; do wiki_regular_file "$f" && printf '%s\n' "$f"; done > "$RT/lg.arch"
+  cat "$RT/lg.recs" "$RT/lg.arch" | while IFS= read -r f; do LC_ALL=C grep -a '^- \(~~\)\{0,1\}R[0-9]' "$f"; done > "$RT/lg.lines"
+  LC_ALL=C awk '
+    function core(s) { gsub(/[ \t\r]+/, " ", s); sub(/ $/, "", s); return s }
+    FILENAME == ARGV[1] { s = core($0); sub(/^- (~~)?/, "", s); for (i = 0; i < 3; i++) { p = index(s, " \302\267 "); if (!p) next; s = substr(s, p + 4) }
+      if ((p = index(s, "~~")) > 0) s = substr(s, 1, p - 1)
+      sub(/ \(renumbered from R[0-9]+ on [0-9-]+\)$/, "", s); H[s] = 1; sub(/ \(from [0-9a-z-]+ R[0-9]+\)$/, "", s); H[s] = 1; next }
+    { s = core($0); if (s ~ /^~~/) { s = substr(s, 3); if ((p = index(s, "~~")) > 0) s = substr(s, 1, p - 1) }; if (!(s in H)) { miss = 1; exit } }
+    END { exit miss }' "$RT/lg.lines" "$RT/lg.rules"
+}
+
 # --- The proposal --------------------------------------------------------------------------------
 
 # _wtl_gather: from the options, sets WTL_* (target, record, key, title) and $RT/l.ent (the parse)
