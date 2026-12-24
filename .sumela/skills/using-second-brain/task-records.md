@@ -66,7 +66,7 @@ task attach --task <key> --worktree <path>             BEFORE you cd: moves the 
 
 - Create the record at the first agreed rule, even before a branch exists: it waits untracked in this checkout, and the digest finds it.
 - `task new` exits 3 without a developer key: section 11.
-- A branch begun before v0.20.1 can have rules in its plan or summaries: the import comes BEFORE `task new`, and creates the record (section 10). `task new` refuses there, exit 3. Get past it only when the user declined the import or said that those rules no longer hold; its message names the way.
+- A branch begun before v0.20.1 can have rules in its plan or summaries: the import comes BEFORE `task new`, and creates the record (section 10). `task new` refuses there, exit 3. Get past it only when the user declined the import or said that those rules no longer hold; its message names the way. `task attach` refuses there too; its message says how to add the old rules to the record you are bringing.
 - After `attach`, run the setup commit it prints.
 - Register artifacts as they appear: `task set --task <key> --spec <path>`, `--plan <path>`.
 - No attach yet? The first `task` write on a task branch attaches that branch and says so.

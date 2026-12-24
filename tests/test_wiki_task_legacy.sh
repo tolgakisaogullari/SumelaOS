@@ -529,12 +529,14 @@ gc "$PT" s
 # a record made on the base: neither attach nor the write that attaches by itself ends them
 T "$GM" new "Made on main"; GK="$TODAY-made-on-main"
 T "$GM" attach --task "$GK" --worktree "$PT"; refused "attach" "$PT" "summary $S/2026-11-02-p.md"; has "...its option" "$ERR" "or task attach --task $GK --without-legacy-rules"
+has "...and how to add them to this very record" "$ERR" "To add them to $GK itself: task attach --task $GK --without-legacy-rules (with the same --worktree or --branch), then AT ONCE task import-legacy --branch feature/p --key $GK."
 same "...the record stays where it was" 1 "$(recs "$GM")"
 mkdir -p "$PT/$TASKS"; cp "$GM/$TASKS/$GK.md" "$PT/$TASKS/"; B4="$(cat "$PT/$TASKS/$GK.md")"
 T "$PT" rule "x $MDASH y"; refused "the first write" "$PT" "summary $S/2026-11-02-p.md" 1
 T "$PT" continue "next"; refused "task continue" "$PT" "summary $S/2026-11-02-p.md" 1
 same "...the record is as it was" "$B4" "$(cat "$PT/$TASKS/$GK.md")"
 T "$PT" close "$GK" --abandoned; same "closing it starts nothing: exit 0" 0 "$RC"; rm -f "$PT/$TASKS/$GK.md"
+T "$PT" import-legacy --branch feature/p --key "$GK"; has "import into a record that is elsewhere: bring it here first" "$ERR" "bring it here first: task attach --task $GK --without-legacy-rules"
 T "$GM" attach --task "$GK" --worktree "$PT" --without-legacy-rules; same "attach --without-legacy-rules: exit 0" "0 1" "$RC $(recs "$PT")"
 T "$PT" import-legacy --branch feature/p; has "...the import can still put them into that record" "$OUT" "key $GK, existing"
 rm -f "$PT/$TASKS/$GK.md"

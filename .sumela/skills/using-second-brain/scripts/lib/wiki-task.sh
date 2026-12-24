@@ -2814,10 +2814,10 @@ _wt_render() {  # <key> <title> <owner> <owner_key> <utc>: the template, filled,
 }
 
 # _wt_legacy_gate <the command, for the messages> <work tree> <branch> <record file | ""> <again: its text with
-# --without-legacy-rules, or "">: refuses the first record of a branch begun before task records while its
+# --without-legacy-rules, or ""> [<the key attach brings>]: refuses the first record of a branch begun before task records while its
 # ground rules are in no record (header: LEGACY RULES) [A-H1t]
 _wt_legacy_gate() {
-  local out k p q s
+  local out k p q s a
   [ -f "$WIKI_TOOL_DIR/lib/wiki-task-legacy.sh" ] || return 0
   out="$(_wt_load_module legacy "$1" && _wtl_branch_rules "$2" "$3" "$4")" || internal_error "looking for the ground rules $(wiki_safe "$3") had before task records failed (the message above says why)"
   [ -n "$out" ] || return 0
@@ -2830,8 +2830,10 @@ _wt_legacy_gate() {
     -*|*..*|*[!A-Za-z0-9._/@+-]*) q="--$k $(_wt_q "$(wiki_safe "$p")")"; s="" ;;
     *) q="--branch $3"; s="task import-legacy --branch $3 --decline" ;;
   esac
+  # attach: a proposal needs the record there first, so the way into this same record is these two, in this order
+  a=""; [ -z "${6:-}" ] || a="To add them to $6 itself: $5 --without-legacy-rules (with the same --worktree or --branch), then AT ONCE task import-legacy $q --key $6. "
   [ -z "$5" ] || s="$s${s:+, or }$5 --without-legacy-rules"
-  refuse "$1: $(wiki_safe "$3") has ground rules from before task records ($k $(wiki_safe "$p")) that no record holds; a record without them would take them out of force. Import them first: task import-legacy $q shows a proposal, and writes it only when the user confirms it. ${s:+Only when the user says that they do not hold for this task: $s. }Nothing was written."
+  refuse "$1: $(wiki_safe "$3") has ground rules from before task records ($k $(wiki_safe "$p")) that no record holds; a record without them would take them out of force. Import them first: task import-legacy $q shows a proposal, and writes it only when the user confirms it. ${a}${s:+Only when the user says that they do not hold for this task: $s. }Nothing was written."
 }
 
 _wt_cmd_new() {
@@ -3088,7 +3090,7 @@ _wt_cmd_attach() {
     if WT_CUR="$tbr" _wt_has_block "$RT/w.0"; then
       echo "$key: already attached to $(wiki_safe "$tbr") in $(wiki_safe "$tdir"); nothing written. Setup memory commit, if it is not committed yet:"
     else
-      [ "$nolegacy" = true ] || _wt_legacy_gate "task attach" "$tdir" "$tbr" "$RT/w.0" "task attach --task $key"
+      [ "$nolegacy" = true ] || _wt_legacy_gate "task attach" "$tdir" "$tbr" "$RT/w.0" "task attach --task $key" "$key"
       _wt_step _wt_x_cp "$tbr" "$line"
       _wt_check "### $tbr"; _wt_check "$line"
       _wt_finish
@@ -3131,7 +3133,7 @@ _wt_cmd_attach() {
       fi
     fi
     _wt_copy_text_ok attach "$WT_VIEW_LABEL" "$RT/w.0"
-    [ "$nolegacy" = true ] || _wt_legacy_gate "task attach" "$tdir" "$tbr" "$RT/w.0" "task attach --task $key"
+    [ "$nolegacy" = true ] || _wt_legacy_gate "task attach" "$tdir" "$tbr" "$RT/w.0" "task attach --task $key" "$key"
     while IFS= read -r a; do [ -n "$a" ] && _wt_check "$a"; done < "$RT/w.0"
     if ! WT_CUR="$tbr" _wt_has_block "$RT/w.0"; then
       _wt_step _wt_x_cp "$tbr" "$line"

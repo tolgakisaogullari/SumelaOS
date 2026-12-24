@@ -707,7 +707,7 @@ _wtl_target() {
   fi
   if [ -z "$WTL_EXISTS" ] && _wt_taken "$WTL_KEY"; then
     n=2; while [ $n -lt 100 ] && _wt_taken "$WTL_KEY-$n"; do n=$((n + 1)); done
-    refuse "task import-legacy: a record $WTL_KEY exists already elsewhere ($(_wt_san_str "$(printf '%s\n' "$WT_SRC" | head -1)")). If it is this task, import into it where it lives (--branch, or attach it first); if not, take another key: --key $WTL_KEY-$n. Nothing was written."
+    refuse "task import-legacy: a record $WTL_KEY exists already elsewhere (task list shows where). If it is this task, bring it here first: task attach --task $WTL_KEY --without-legacy-rules (with --worktree or --branch), then run this again; if not, take another key: --key $WTL_KEY-$n. Nothing was written."
   fi
 }
 
