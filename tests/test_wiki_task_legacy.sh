@@ -533,7 +533,9 @@ has "...and how to add them to this very record" "$ERR" "To add them to $GK itse
 same "...the record stays where it was" 1 "$(recs "$GM")"
 mkdir -p "$PT/$TASKS"; cp "$GM/$TASKS/$GK.md" "$PT/$TASKS/"; B4="$(cat "$PT/$TASKS/$GK.md")"
 T "$PT" rule "x $MDASH y"; refused "the first write" "$PT" "summary $S/2026-11-02-p.md" 1
-T "$PT" continue "next"; refused "task continue" "$PT" "summary $S/2026-11-02-p.md" 1
+has "...and the way into the record chosen" "$ERR" "To add them to $GK itself: task import-legacy --branch feature/p --key $GK "
+T "$PT" import-legacy --branch feature/p --key "$GK"; same "...which runs: exit 0" 0 "$RC"; has "...and proposes them for that record" "$OUT" "key $GK, existing"
+T "$PT" continue "next"; has "...task continue names it too" "$ERR" "--key $GK "; refused "task continue" "$PT" "summary $S/2026-11-02-p.md" 1
 same "...the record is as it was" "$B4" "$(cat "$PT/$TASKS/$GK.md")"
 T "$PT" close "$GK" --abandoned; same "closing it starts nothing: exit 0" 0 "$RC"; rm -f "$PT/$TASKS/$GK.md"
 T "$PT" import-legacy --branch feature/p --key "$GK"; has "import into a record that is elsewhere: bring it here first" "$ERR" "bring it here first: task attach --task $GK --without-legacy-rules"
