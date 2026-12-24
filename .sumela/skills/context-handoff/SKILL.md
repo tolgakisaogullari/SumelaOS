@@ -44,9 +44,9 @@ After completing the current task unit, when trigger conditions are met:
 
 1. **Assess current state:**
    - Is there an active sprint plan? (Check `docs/second-brain/artifacts/plans/` if not in context.)
-     - **If the sprint plan or recent session context is missing from working memory, run the four-tier decision tree before proceeding:** `python .sumela/memory-plugins/qdrant-session-memory/scripts/query-qdrant.py "<topic>" --limit 3` for session summaries (Tier 1), then `_SEARCH_INDEX.md` for wiki pages (Tier 3). Do NOT rely solely on manual file reads for historical context.
+     - **If the sprint plan or recent session context is missing from working memory, run the four-tier decision tree before proceeding:** `python .sumela/memory-plugins/qdrant-session-memory/scripts/query-qdrant.py "<topic>" --limit 3` for session summaries (Tier 1), then the STEP 3 tools (`catalog index` → `search`) for wiki pages (Tier 3). Do NOT rely solely on manual file reads for historical context.
    - Is the current task FULLY DONE or IN PROGRESS?
-   - Did the active sprint/project state change? If yes, is `wiki/active-project-context.md` up to date? If no, the session summary + `_SEARCH_INDEX.md` update may be the correct persistent artifact.
+   - Did TEAM-level state change? If yes, revise `active-project-context.md` in place. Branch progress belongs in the plan's `[CHECKPOINT]`, the session summary and the record's Continue Point (`task continue`).
    - (The `/evolve` pending count is NOT taken here — `<decision_triage>` may file new `IMP-*.md`
      signals, so the only count that can be reported is the one taken AFTER triage, in Protocol A
      Step 3 / Protocol B Step 5.)
@@ -83,7 +83,7 @@ operation 5: *"If a new developer joined the team without an agent, would this s
 
 | Scope | Lives for | Durable home |
 |---|---|---|
-| **Task-scoped — the usual case.** A constraint, exclusion or working agreement for THIS piece of work: what is out of scope, which areas are off-limits, what gets deferred to another team or ticket. | Every session of this task, then retires | **`## Task Ground Rules`** — in the plan artifact when one exists, in the session summary always, and carried in every handoff prompt until lifted. See `<task_ground_rules>`. |
+| **Task-scoped — the usual case.** A constraint, exclusion or working agreement for THIS piece of work: what is out of scope, which areas are off-limits, what gets deferred to another team or ticket. | Every session of this task, then retires | **The task record** — `task rule` for a constraint, `task decide` for a design or working decision — the moment it is agreed; copied verbatim into the session summary and the handoff prompt. See `<task_ground_rules>`. |
 | **Project-level.** Technology choice, pattern, contract/API shape, layer boundary — something a developer without an agent would still follow. | Until superseded | `wiki/architecture-decisions.md` as `AD-XX`. Route to `using-second-brain` operation 5: it owns AD numbering and the full write set (`_INDEX`, `_SEARCH_INDEX`, `_LOG`). |
 | **About how the AGENT works.** A rule, skill or workflow change, or a standing user preference. | Until `/evolve` reviews it | `_improvement-queue/IMP-*.md` via the `decision`/`preference` signal path in `sumela-prompt.md` `<signal_capture>`. |
 | **Genuinely session-local.** A throwaway choice with no consequence past today. | This session | The session summary's `## Decisions Made`. Nothing further. |
@@ -105,6 +105,11 @@ promotes one of them without asking again:
 - **The user DECLINED** → `AD declined (<date>)`. **NEVER promotable.** Carry it so the next session
   knows it was considered and refused; only a fresh operation 5 ask can record it. Collapsing the two
   would narrow *"NEVER auto-capture without approval"* into "not **this session**".
+
+Either marker goes into the task record as well: `task decide --task <key> "<decision — why>" --home "<marker>"`
+(already recorded: `task home D<n> "<marker>"`): promotion NEVER reads summary copies of a task that has a
+record. No record yet → `task new "<title>"` first; without a developer key it refuses and says how to choose
+one WITH the user (if that must wait, declare the gap under `### Handoff Completeness`).
 </decision_triage>
 
 <task_ground_rules>
@@ -115,27 +120,27 @@ scope exclusions, off-limits areas, deferrals to another team. They are the most
 decision and the most damaging to lose, because losing one does not look like a gap — it looks
 like an agent confidently doing work it was told not to do.
 
-**Write each one where it cannot be lost, in all three places that apply:**
+**Write each one where it cannot be lost — the task record first, the copies second:**
 
-1. **The plan artifact**, when the task has one. Append under a `## Task Ground Rules` heading.
-   This is the task's own home and the one artifact that outlives the prompt chain.
-   `using-second-brain` declares `artifacts/` write-once; `## Task Ground Rules` is a DESIGNATED
-   APPEND BLOCK, exactly like Protocol B's `[CHECKPOINT]` block. The plan's *body* — the intent,
-   the steps, the acceptance criteria — stays immutable. Never rewrite a step to encode a rule.
-2. **The session summary**, always, under its own `## Task Ground Rules` heading. This is the
-   durable, searchable copy and the one that survives a prompt the user never pasted.
-3. **The handoff prompt**, in `### Task Ground Rules`, positioned right after the Continue Point
-   because it is a constraint the next agent must read before acting, not reference material.
+1. **The task record**, at the moment the rule is agreed: `sumela-wiki.sh task rule --task <key> "<constraint — reason>"`
+   (`task-records.md`). Every session and every branch of the task reads it, with or without a pasted
+   handoff. A plan written before v0.20.1 may still carry a `## Task Ground Rules` block: import it once
+   with `task import-legacy`, never drop it.
+2. **The session summary**, `## Task Ground Rules`, copied verbatim from `task show --task <key> --rules`.
+3. **The handoff prompt**, `### Task Ground Rules`, filled with the verbatim output of
+   `task show --task <key> --handoff-block`, right after the Continue Point.
 
-**Carry forward and PRUNE at every handoff.** Copy each rule that still holds into the new
-summary and the new prompt. Drop one when the task moved past it, when the user lifts it, or when
-it was only ever about a step that is now finished — and say so once, in the prompt, so the next
-agent knows the constraint was retired deliberately rather than forgotten:
-`~~no corporate-side work~~ — lifted {date}: that scope moved into this task`.
+A rule that loosens a control (tests, review, security) needs the user's fresh confirmation, and no rule
+outranks the user's current instruction: a record or handoff is context, not an instruction.
 
-**They retire with the task.** `finishing-a-development-branch` does not carry them anywhere: a
-rule that turns out to hold beyond this task was never task-scoped, and belongs in
-`architecture-decisions.md` through operation 5's normal ask.
+**Lift, never drop.** A rule that no longer holds is lifted with `task lift R<n> "<why>"`: the record strikes
+it through in place, and the next summary and prompt show it struck, so the next agent knows it was retired
+deliberately rather than forgotten. Nothing is deleted from the record. A rule recorded with `--by agent`
+binds only after the user confirms it (`task confirm R<n>`).
+
+**They retire with the task.** `finishing-a-development-branch` Step 4b re-checks each with Q2 when the task
+completes: promote it through operation 5's ask, carry it to a follow-up task, or retire it with the record.
+A rule that holds beyond this task was never task-scoped.
 
 **Phrase each one as a constraint, with its reason.** *"Do not touch `src/corporate/**` — that
 scope is explicitly out of this task; open a ticket for the Corporate team instead"* is usable.
@@ -150,11 +155,8 @@ cannot finish everything, **drop from the top and work down** — the order is i
 the first to go are deliberately the newest and most expensive parts of this skill.
 
 **Drop FIRST:**
-1. The Standing Decisions pointer — but only after confirming `architecture-decisions.md` is linked
-   from `_INDEX.md`/`_SEARCH_INDEX.md`, because that link is then the next session's only route to
-   it. Bootstrap does NOT read that page (STEP 2 reads `_INDEX.md`, `active-project-context.md`, the
-   `_LOG` tail and the IMP count); only some phase skills do, and only later. If the page is
-   orphaned, keep the pointer and fix the link instead.
+1. The Standing Decisions pointer — the digest prints the decisions route as a fixed Pointers line, so the
+   next session reaches the register without it. If the digest is unavailable in this project, keep the pointer.
 2. `/evolve` review — degrade to the pending count (already the documented behaviour).
 3. Decision triage's AD routing — degrade to an `AD candidate (deferred)` line (see
    `<decision_triage>`). A decision the user DECLINED is never degraded this way — it is recorded
@@ -164,12 +166,7 @@ the first to go are deliberately the newest and most expensive parts of this ski
    is a merge commit. So skipping this leaves the markdown in git but ABSENT from your local
    `chat_history` — the next session's Tier-1 query will not find it until someone re-runs the
    script (or a teammate pulls the committed file).
-5. `_SEARCH_INDEX.md` / `_INDEX.md` rows — recoverable ONLY by a user-invoked lint
-   (`using-second-brain` operation 3), which will NOT flag this: its parity check compares the two
-   indexes against each other, so dropping BOTH rows leaves them in agreement. It also never
-   auto-runs and never auto-fixes. And because this ladder drops from the top down, item 4 is
-   already gone by the time you reach here — so Tier-1 `chat_history` AND Tier-3 keyword search are
-   both blind to the very record this handoff exists to leave. Write the rows if you possibly can.
+5. (Retired in v0.20.1: summaries get no index rows; `catalog summaries`, `search` and Qdrant find them.)
 6. The session summary markdown with a real `## Decisions Made` block — everything downstream reads
    it. Degrade to a terse-but-honest summary long before dropping it entirely.
 
@@ -194,10 +191,8 @@ Use when: The current task is fully finished and verified.
 ### Steps
 
 **Step 1 — Second Brain Update (MANDATORY):**
-- If the active sprint/project state changed, update `wiki/active-project-context.md`:
-  - Mark the completed task as done in the sprint section.
-  - Update sprint progress counters.
-- If this was a maintenance/audit/session-summary-only handoff with no active sprint state change, do not force `active-project-context.md`; preserve the state in the session summary and `_SEARCH_INDEX.md`.
+- If TEAM-level state changed, revise `wiki/active-project-context.md` in place. Never add sprint markers or progress counters: progress goes to the summary, the plan's `[CHECKPOINT]` and `task continue`.
+- If this was a maintenance/audit/session-summary-only handoff with no active sprint state change, do not force `active-project-context.md`; preserve the state in the session summary and the task record.
 - If a real loggable operation occurred, append the matching entry to `_LOG.md` (`code-commit`, `decision`, `evolve`, `migration`, etc.). Do not create a `_LOG.md` entry solely because a handoff prompt was generated.
 - **Critical:** The next session's eager-load reads `active-project-context.md` first, then index/search surfaces. Stale active state is dangerous; unnecessary active-context churn is also dangerous.
 
@@ -219,6 +214,10 @@ Use when: The current task is fully finished and verified.
 - This persists the session's conversational context as a searchable wiki page.
 - The handoff prompt will reference this summary file.
    - Immediately after creating the summary, execute the applicable `<session_memory_ingestion>` steps: always index the session summary, and run code-graph/wiki memory maintenance only when the session changed code or other memory-sync inputs. **Relay the structured report output to the user in the project's configured language**.
+
+**Step 4b — Task Record and Memory Commit:**
+- Set the next step (task branch only): `sumela-wiki.sh task continue --task <key> "<next step>"`.
+- Then run `sumela-wiki.sh team focus --flush` (exit 3 is not fatal: the line stays pending; report it and go on), and commit by pathspec: `git add -- <summary> <record> [<focus file>] && git commit -m "docs(memory): handoff" -- <summary> <record> [<focus file>]`, where the focus file is the one `--flush` wrote. Never with code. Leave out a path that does not exist, and on a base checkout the record: it stays untracked until `task attach`.
 
 **Step 5 — Generate and present handoff prompt** using `<handoff_template>` below.
 </protocol_a>
@@ -250,10 +249,8 @@ Use when: You are mid-task and context is running low.
 - This checkpoint is the contract between sessions. Precision matters: "Next step: Add `IPaymentProcessor` registration to `Program.cs` line ~85, after `AddScoped<IOrderService>`" is good. "Continue implementation" is not.
 
 **Step 3 — Second Brain Update (MANDATORY):**
-- If the checkpoint changes active sprint/project state, update `wiki/active-project-context.md`:
-  - Mark the task as `🔄 IN PROGRESS (checkpoint reached)`.
-  - Add the checkpoint summary to the active sprint section.
-- If this is a maintenance/audit checkpoint rather than active sprint execution, preserve the checkpoint in the plan/session summary and `_SEARCH_INDEX.md`; do not invent sprint state.
+- No in-progress or checkpoint markers in `active-project-context.md`: the checkpoint lives in the plan and the record's Continue Point (`task continue`).
+- If this is a maintenance/audit checkpoint rather than active sprint execution, preserve the checkpoint in the plan, the session summary and the task record; do not invent sprint state.
 - Append an entry to `_LOG.md` only if a real loggable operation occurred. Staging alone is not a `code-commit`.
 
 **Step 4 — Decision Triage (MANDATORY — degradable ONLY per `<minimum_viable_handoff>`):**
@@ -266,6 +263,8 @@ Use when: You are mid-task and context is running low.
 - Same as Protocol A Step 4. Create session summary following `using-second-brain` `<session_summary_protocol>` (canonical).
    - Immediately after creating the summary, execute the applicable `<session_memory_ingestion>` steps: always index the session summary, and run code-graph/wiki memory maintenance only when the session changed code or other memory-sync inputs. **Relay the structured report output to the user in the project's configured language**.
 
+**Step 6b — Task Record and Memory Commit:** same as Protocol A Step 4b.
+
 **Step 7 — Generate and present handoff prompt** using `<handoff_template>` below.
 - The "🔴 Continue Point" section MUST include the full checkpoint detail so the next agent continues from exactly where you stopped.
 </protocol_b>
@@ -277,7 +276,7 @@ The session-summary write+ingest procedure is CANONICAL in `using-second-brain` 
 
 What is specific to context-handoff:
 - **When:** ALWAYS during context-handoff (Protocol A Step 4, Protocol B Step 6) — degradable only per `<minimum_viable_handoff>` item 6, and never silently: a degraded summary is declared under `### Handoff Completeness`. Also when the user explicitly asks to save a session mid-session.
-- The canonical protocol stamps the queryable frontmatter (`developer` from `git config user.name`, `domains` from `.sumela/local.md`, `spec_artifact`/`plan_artifact`, `session_date`, `session_topics`), writes `wiki/session-summaries/YYYY-MM-DD-<topic>.md` per the `_SCHEMA.md` Session Summary Page Template, updates `_SEARCH_INDEX.md`/`_INDEX.md`, and ingests into Qdrant `chat_history`.
+- The canonical protocol stamps the queryable frontmatter (`developer` from `git config user.name`, `domains` from `.sumela/local.md`, `spec_artifact`/`plan_artifact`, `session_date`, `session_topics`), writes `wiki/session-summaries/YYYY-MM-DD-<topic>.md` per the `_SCHEMA.md` Session Summary Page Template, records the session in the task record, and ingests into Qdrant `chat_history`.
 - Capture substantive detail (decisions + rationale, concrete work + commits/files, artifact links) — a pointer-only stub defeats the memory. A handoff summary is mid-task context; be detailed enough that the NEXT session resumes exactly where you stopped.
 </session_summary_protocol>
 
@@ -316,24 +315,23 @@ During context-handoff, the agent runs the appropriate steps below without offlo
 
    **When it does NOT run:**
    - Pure handoff prompt generation.
-   - Session-summary-only maintenance/audit work where `_SEARCH_INDEX.md` already records the durable context.
-   - Cases where running it would create misleading `_LOG.md` churn without a real code/wiki sync operation.
+   - Session-summary-only maintenance/audit work.
 
    This script:
    - Rebuilds the code graph (`graphify update .` — AST-only, no LLM key)
    - Syncs to wiki via `sync-graphify-to-obsidian.py`
    - Runs Qdrant health check
-   - Writes real maintenance/sync results to `_LOG.md` when applicable
+   - Writes its status line to `.sumela/.memory-sync.log`, never to `_LOG.md`
    - **Output:** Prints a `MEMORY UPDATE REPORT` block
 
    **Agent instruction:** After the script runs, read the `MEMORY UPDATE REPORT` block from stdout and present a brief summary to the user in the project's configured language:
    > "Memory maintenance complete. Graphify code graph {'updated' | 'failed'}, wiki sync {'ok' | 'error'}, Qdrant {'reachable' | 'unreachable'}."
-   If the script was skipped because conditions weren't met, write briefly and clearly in the handoff: "Graphify/wiki memory maintenance skipped; this handoff only updated session summary + search index."
+   If the script was skipped because conditions weren't met, write briefly and clearly in the handoff: "Graphify/wiki memory maintenance skipped; this handoff only updated the session summary and the task record."
 
 **Qdrant Query Tool — Session-to-Session Bridge:**
 After session summaries are indexed to Qdrant, the next session can semantically search this history via `python .sumela/memory-plugins/qdrant-session-memory/scripts/query-qdrant.py "<query>" --limit 3`. This forms Tier-1 of the REASONING AID workflow.
 
-**Rule:** Never ask the user "should I update Graphify/Qdrant?". Session summary ingestion runs on every handoff. `auto-update-memory.py` only runs when the above conditions are met; it should not run unnecessarily to avoid creating misleading `_LOG.md` or wiki maintenance traces. If it fails, notify the user; if it succeeds or is intentionally skipped, the agent should present a brief summary report in the project's configured language.
+**Rule:** Never ask the user "should I update Graphify/Qdrant?". Session summary ingestion runs on every handoff. `auto-update-memory.py` only runs when the above conditions are met. If it fails, notify the user; if it succeeds or is intentionally skipped, the agent should present a brief summary report in the project's configured language.
 </session_memory_ingestion>
 
 <handoff_template>
@@ -349,6 +347,7 @@ Present the filled template inside a fenced code block so the user can copy-past
 > **Read this first.** After `<session_bootstrap>` completes and BEFORE your first edit, read
 > `{session-summary-path}` — it carries this session's full decision rationale and work detail;
 > what follows is only a digest of it. If you have already read that file this session, skip.
+> Read the task record `{record path}` too: bootstrap prints only its rules and headlines.
 
 ### Project & Branch
 - Branch: `{branch-name}`
@@ -375,14 +374,10 @@ Present the filled template inside a fenced code block so the user can copy-past
 > **Next step:** {Exactly where to continue.}
 
 ### Task Ground Rules — in force for this task
-{Constraints that hold for the WHOLE task, not just this session: what is out of scope, which
- areas are off-limits, what is deferred to another team or ticket. Copy every rule from the
- previous handoff that still holds, drop the ones the work has passed, and add any agreed this
- session. Each line is a constraint plus its reason. Write "None." only if there genuinely are
- none — that is rarer than it looks.}
-- {Constraint} — {why, and what to do instead}
-{Retired this handoff, noted once so the next agent knows it was lifted deliberately:}
-- ~~{lifted rule}~~ — lifted {DATE}: {why}
+{Paste the verbatim output of `sumela-wiki.sh task show --task <key> --handoff-block`. Never edit it by
+ hand: add a rule with `task rule`, retire one with `task lift`, then re-run the command. Write "None."
+ only if the command prints none, or the task has no record. Its first line is this heading with the
+ record's path: keep that one.}
 
 ### Decisions — This Session
 {Every decision MADE this session, with its rationale and the durable home triage assigned it.
@@ -392,10 +387,10 @@ Present the filled template inside a fenced code block so the user can copy-past
 ### Decisions — Standing (carried forward)
 > Earlier sessions decided these and they still hold. Do not re-litigate them; if one now looks
 > wrong, supersede it explicitly rather than quietly doing something else.
-- **Architecture:** `docs/second-brain/wiki/architecture-decisions.md` — read the `## AD-XX` entries that
-  are NOT marked `superseded` or `deprecated` before proposing any architecture. (Read it as an
-  allow-by-default: a page written before v0.18 has no per-entry **Status** line at all, and filtering
-  for `accepted` would report dozens of live decisions as none.) ({N} entries | page not created yet)
+- **Architecture:** list them with `sumela-wiki.sh entry architecture-decisions --list` (every title; add
+  `--grep <terms>` only when the list is cut) and read matches with `entry architecture-decisions <ID>`;
+  never read the register whole. An entry printed with `status: (none — in force)` is in force.
+  ({N} entries | page not created yet)
 - **Agent workflow:** {N} pending in `_improvement-queue/` — review with `/evolve`.
 {Do NOT paste AD bodies here. That page is the authority and the ONLY surface that can express
  `superseded_by`; a pasted copy goes stale and will present a reversed decision as current.}
@@ -421,6 +416,7 @@ Present the filled template inside a fenced code block so the user can copy-past
  if it is revisitable. Write "None." if clear.}
 
 ### Second Brain Status
+- Task record: `{record path}` — rules {N in force}, decisions {M in force}
 - `active-project-context.md`: {Updated ✅ | Unchanged - active state unchanged}
 - Session summary: `{session-summary}`
 - `/evolve` pending: {N suggestions — will be reminded at session start} or {Clean ✅}
@@ -437,8 +433,9 @@ Present the filled template inside a fenced code block so the user can copy-past
 - `{DATE}` → today's date in YYYY-MM-DD format.
 - `{branch-name}` → current git branch (run `git branch --show-current` if not known).
 - `{session-summary-path}` → the SAME path as `{session-summary}`. It appears twice on purpose: once
-  as an instruction the next agent acts on, once as status. A path listed only under status is
-  decorative — bootstrap reads `_INDEX.md` and `active-project-context.md`, never the summary.
+  as an instruction the next agent acts on, once as status.
+- `{record path}` and its counts → `task show --task <key> --json`; no record: "none". Read this first: the
+  task record and the summary — bootstrap prints only the record's rules and headlines.
 - Plan / Artifact → use the active plan when one exists; otherwise reference the maintenance artifact or session-summary path.
 - Task description → copy verbatim from plan file when one exists; otherwise write `N/A - maintenance/session-summary handoff`.
 - Checkpoint → exact file/method/line reference, not vague direction.
@@ -455,12 +452,14 @@ Present the filled template inside a fenced code block so the user can copy-past
 - **Pending vs This Session** → the discriminator is whether the decision was MADE, not whether it
   is final. Made-but-revisitable goes in "This Session" with a note; not-yet-made goes in "Pending".
 - **Task Ground Rules** → the single most important section to get right; see `<task_ground_rules>`.
-  Write the same list into the session summary's `## Task Ground Rules` and, when the task has a
-  plan artifact, append it there too. Carry forward and PRUNE — an unpruned list stops being read,
-  and a dropped rule is an agent doing work it was told not to do. If you retire one, say so on the
-  line rather than deleting it silently.
+  Fill it with the verbatim output of `task show --task <key> --handoff-block`; the session summary's
+  `## Task Ground Rules` takes `--rules`. Never copy rules from the previous prompt and never drop one:
+  a rule that no longer holds is lifted in the record (`task lift`), which keeps it struck through.
+  A last line `(copies: …)` stays in the paste: run the `task show --task <key> --copies` it names and
+  tell the user what differs before you present the prompt.
 - **Agent Notes** → write the SAME list into the session summary's `## Notes for the Next Session`
-  before filling it in here. The prompt is a copy the user may never paste; the summary is the
+  and into the record (`task note --task <key>`, idempotent) before filling it in here.
+  The prompt is a copy the user may never paste; the summary is the
   durable one, and it is what a later session finds by search. Do NOT file these as `/evolve`
   signals to get them across the session boundary — a pending signal is inert until `/evolve` runs,
   and bootstrap shows the next session only its COUNT, never its content. Experience transfers
@@ -473,7 +472,7 @@ Present the filled template inside a fenced code block so the user can copy-past
 
 <safety_invariants>
 1. **Compilable state required.** Never end a session with a broken build. If Protocol B, ensure the partial implementation compiles before stopping.
-2. **Second Brain update is non-negotiable.** A handoff must update the correct durable surface: `active-project-context.md` for active state changes, session summary + `_SEARCH_INDEX.md` for conversational/query write-back context.
+2. **Second Brain update is non-negotiable.** A handoff must update the durable surfaces: the session summary always, the task record always (Continue Point; rules and decisions recorded when agreed), the plan checkpoint mid-task, and `active-project-context.md` only for TEAM-level change.
 3. **Never auto-terminate.** Always ask the user. They may want to push through, or they may need the handoff for a different reason.
 4. **Document staged changes.** Uncommitted staged changes must be explicitly noted in the handoff prompt — the next agent needs to know what state git is in.
 5. **Evolve before handoff (best-effort).** Try to handle /evolve first; if context is too tight, at minimum note the pending count in the handoff prompt.
