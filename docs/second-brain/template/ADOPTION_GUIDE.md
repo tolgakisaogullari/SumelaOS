@@ -14,7 +14,7 @@ This template implements Andrej Karpathy's LLM Wiki pattern — a three-layer kn
 - **`artifacts/`** — Immutable. LLM-generated write-once documents (plans, specs).
 - **`wiki/`** — Live. Continuously updated synthesis layer maintained by the agent.
 
-The template includes 4 wiki special files (`_INDEX.md`, `_LOG.md`, `_SCHEMA.md`, `_SEARCH_INDEX.md`), the `_improvement-queue/` directory (one `IMP-*.md` per signal — team-safe, no merge conflicts), two starter pages (`active-project-context.md` for current sprint state, and `architecture-decisions.md` — the standing AD record that `context-handoff` points each new session at), and empty directory scaffolding for sources and artifacts.
+The template includes 4 wiki special files (`_INDEX.md`, `_LOG.md`, `_SCHEMA.md`, `_SEARCH_INDEX.md`), the `_improvement-queue/` directory (one `IMP-*.md` per signal — team-safe, no merge conflicts), two starter pages (`active-project-context.md` for the team's current state, and `architecture-decisions.md` — the standing AD record that `context-handoff` points each new session at), and empty directory scaffolding for sources and artifacts. Two more templates, `task.md.template` and `team-member.md.template`, show the format of the files the wiki tool writes: task records (`wiki/_tasks/`) and focus files (`wiki/_team/`).
 
 Companion components (not included in this template but required for full functionality):
 - `AGENTS.md` — Canonical agent bootstrap file at repo root
@@ -42,7 +42,7 @@ No build tools, databases, Python, or runtime dependencies are required for the 
 | Qdrant + Ollama (`qwen3-embedding:0.6b`) | `qdrant-session-memory` | Tier-1 semantic search over past session summaries |
 | `graphify` CLI + Node.js | `graphify-code-graph` | Tier-2 structural code graph (callers, callees, impact analysis) |
 
-If no plugins are active, the agent degrades gracefully to Tier-3 (`_SEARCH_INDEX.md` keyword search) + Tier-4 (grep fallback). See [Plugin Activation](#11-plugin-activation) for setup instructions.
+If no plugins are active, the agent degrades gracefully to Tier-3 (the wiki tool's `catalog index` and `search`) + Tier-4 (grep fallback). See [Plugin Activation](#11-plugin-activation) for setup instructions.
 
 ---
 
@@ -66,10 +66,7 @@ Write a canonical agent bootstrap file. Include:
 2. **Language protocol** — which language for user interaction vs. code/comments (configurable per project).
 3. **Eager-load directives** — instruct agent to read on session start:
    - `.sumela/SKILL_REGISTRY.md`
-   - `docs/second-brain/wiki/_INDEX.md`
-   - `docs/second-brain/wiki/_SCHEMA.md`
-   - `docs/second-brain/wiki/active-project-context.md`
-   - `docs/second-brain/wiki/_improvement-queue/` (check pending count)
+   - `.sumela/sumela-prompt.md` — its STEP 2 runs one command, `sumela-wiki.sh digest`, which prints the current state, the reader's open task, the team view and the pending `/evolve` count. The wiki's own files are not read at session start.
 4. **Skill resolution protocol** — reference `.sumela/SKILL_REGISTRY.md`.
 5. **Security mandate** — reference `secure-coding-standard` skill.
 6. **Signal capture** — enable `self-improvement-curator` skill.
@@ -103,7 +100,7 @@ Files to create:
 Replace all placeholder values:
 - `[Project Name]` → your project name
 - `YYYY-MM-DD` → today's date
-- Add initial project state under "Active Work"
+- Fill in `## Focus`, `## Next` and `## Risks & Blockers`; keep these headings, the digest reads the page by them
 
 ### A.5. Copy `.sumela/` skill engine
 
@@ -172,7 +169,7 @@ From the code analysis, build an initial understanding of:
 
 Create pages in this order (skip any that don't apply):
 
-1. `active-project-context.md` — current state, recent activity, next steps
+1. `active-project-context.md` — the team's focus, next steps, risks and blockers (at most 3,000 B)
 2. `architecture-and-stack.md` — tech stack, architecture pattern, layer boundaries
 3. `domain-entities.md` — primary entities and relationships
 4. `developer-onboarding.md` — setup instructions, required tools, environment variables
@@ -201,10 +198,10 @@ Create `tech-debt-and-known-issues.md` with prioritized items (High / Medium / L
 
 ### B.5. Finalize and Validate
 
-1. Update `_INDEX.md` with all created pages.
-2. Update `_SEARCH_INDEX.md` with key terms for each page.
+1. Add one line per created page to `_INDEX.md` (at most 200 B).
+2. Add one row per created page to `_SEARCH_INDEX.md`, with its key terms.
 3. Append a `migration` entry to `_LOG.md`: `## [YYYY-MM-DD] migration | Initial second brain adoption from existing codebase`.
-4. Run `scripts/setup.sh` or `setup.ps1` to validate structure.
+4. Run `scripts/setup.sh` or `setup.ps1` to validate structure, then `bash .sumela/skills/using-second-brain/scripts/sumela-wiki.sh lint` and fix what it reports.
 5. Commit all wiki files.
 
 ---
@@ -237,7 +234,7 @@ The agent (or human) reads these files in order on the first session:
 
 1. **`AGENTS.md`** (repo root) — project identity, language protocol, developer commands, architecture conventions.
 2. **`.sumela/SKILL_REGISTRY.md`** — discover all available skills (eager and lazy).
-3. **`docs/second-brain/wiki/active-project-context.md`** — current sprint state, active work, recent decisions.
+3. **The digest** — `bash .sumela/skills/using-second-brain/scripts/sumela-wiki.sh digest` (Windows: `powershell -NoProfile -File .sumela/skills/using-second-brain/scripts/sumela-wiki.ps1 digest`): the current state, who works on what, your open tasks, recent decisions.
 4. **`docs/second-brain/wiki/_improvement-queue/`** — check pending count. If > 0, review with `/evolve`.
 
 ### C.3. What to Expect on First Session
@@ -246,8 +243,7 @@ The agent will automatically:
 
 1. **Run the full bootstrap sequence** (per `sumela-prompt.md`):
    - Read `SKILL_REGISTRY.md` + `RULE_REGISTRY.md`
-   - Read `_INDEX.md` + `active-project-context.md`
-   - Check `_improvement-queue/` pending count
+   - Run `sumela-wiki.sh digest`: the current state, your open task and its ground rules, the team view, the pending `/evolve` count. The first time, your IDE may ask you to allow this command (see [Allowing the digest command](#allowing-the-digest-command))
    - Eager-load 2 skills: `using-superpowers` (dispatcher) + `context-handoff` (context-pressure guardian)
    - Load applicable rules based on phase + stack scope
 2. **Complete bootstrap silently and answer directly** — the agent does NOT print a Context Manifest at session start. The manifest prints only on explicit request (`/context`, "show context") or immediately before a high-stakes action (commit, code-review dispatch, finishing a branch, shipping, `/evolve`); when shown, it lists active skills, loaded rules, detected stack scope, and any rule gaps.
@@ -301,11 +297,30 @@ Each IDE has a different discovery mechanism. Create only the files relevant to 
 
 All pointer files use the identical template from Section 3.3 above. Updates go to `AGENTS.md` only; pointers never drift.
 
+### Allowing the digest command
+
+Every session starts with one read-only command, so an IDE that asks before each shell command asks every time. Allow this one command, never `bash` as a whole:
+
+```text
+bash .sumela/skills/using-second-brain/scripts/sumela-wiki.sh digest
+```
+
+| IDE | Where |
+|---|---|
+| Claude Code | `/permissions`, or `permissions.allow` in `.claude/settings.local.json`: `"Bash(bash .sumela/skills/using-second-brain/scripts/sumela-wiki.sh digest:*)"` |
+| Cursor | Cursor Settings → Agents → Approvals & Execution, the command allowlist; or `terminalAllowlist` in `.cursor/permissions.json`, which replaces the list in the settings instead of adding to it |
+| Cline | No list for single commands in the extension: approve it when asked. "Execute safe commands" (Auto Approve) lets the model decide which commands are safe, so it allows more than this one |
+| Kilo Code | Settings → Auto Approve, or `kilo.jsonc`: the command as a key under `permission.bash`, with the value `"allow"`. The last matching rule wins: put it after `"*"` |
+| Trae | The command auto-run settings of the app, if your version lists single commands; else approve it when asked |
+| OpenCode | `opencode.jsonc`: `{ "action": "shell", "resource": "<the command>", "effect": "allow" }` in `permissions`, after any broader rule (older versions: the command as a key under `permission.bash`) |
+
+These settings belong to the IDEs and change between versions; when one differs, follow the IDE's own documentation.
+
 **`.gitignore` considerations:**
 - `.kilocode/*` should be ignored EXCEPT `!.kilocode/rules.md`
 - `.cursor/` generally tracked (rules are shared)
 - `.trae/` generally tracked (rules are shared)
-- SumelaOS setup (`setup.sh` / `setup.ps1` / `/initSumela`) seeds two managed blocks idempotently — don't hand-maintain them: a **per-developer/runtime** block (`.sumela/local.md`, the sync logs, `graphify-out/`, `qdrant-storage/`) and a **secret baseline** (`.env`, `*.pem`, `*.key`, … with `!.env.example` kept). The append-only `_LOG.md` also gets a `.gitattributes merge=union` rule.
+- SumelaOS setup (`setup.sh` / `setup.ps1` / `/initSumela`) seeds two managed blocks idempotently — don't hand-maintain them: a **per-developer/runtime** block (`.sumela/local.md`, the sync logs, `graphify-out/`, `qdrant-storage/`) and a **secret baseline** (`.env`, `*.pem`, `*.key`, … with `!.env.example` kept). In `.gitattributes`, the append-only `_LOG.md` gets a `merge=union` rule, and the wiki and the framework's scripts get LF line ends.
 
 ---
 
@@ -320,9 +335,8 @@ After copying the template, customize these project-specific values:
 - **Tech stack summary** — frameworks, languages, databases
 
 ### In `active-project-context.md`:
-- Replace `[Project Name]` in the title
-- Fill in current sprint/project state
-- Add relevant reference links
+- Fill in `## Focus`, `## Next` and `## Risks & Blockers` with the team's current state
+- Add the topic pages it needs under `## Pointers`
 
 ### In `.sumela/rules/`:
 - Review each rule file — remove project-specific rules that don't apply
@@ -336,11 +350,11 @@ After copying the template, customize these project-specific values:
 When an agent loads the project for the first time after adoption, it runs the full bootstrap sequence (defined in `sumela-prompt.md`):
 
 1. **Read discovery surfaces** — `SKILL_REGISTRY.md` + `RULE_REGISTRY.md`.
-2. **Second-brain init** — `_INDEX.md` → `active-project-context.md` → last 5 `_LOG.md` entries → pending count in `_improvement-queue/`.
+2. **Second-brain init** — `sumela-wiki.sh digest`: one page of at most 8,000 B. No wiki file is read whole.
 3. **Eager-load 2 skills** — `using-superpowers` (top-level dispatcher) + `context-handoff` (context-pressure guardian). All other skills load lazily on demand.
 4. **Load applicable rules** — universal rules always, phase-conditional rules based on active phase, stack-conditional rules based on detected scope.
 5. **Complete bootstrap silently** — the agent does NOT print a Context Manifest at session start; it answers directly. The manifest prints only on explicit request (`/context`) or before a high-stakes action (commit, code-review, finishing a branch, shipping, `/evolve`), where it shows active skills, loaded rules, stack scope, and rule gaps.
-6. **Check `_improvement-queue/`** — if pending count > 0, the agent notifies you (in the project's interaction language) and offers to review via `/evolve`.
+6. **Relay the digest's notices** — for example, if the `_improvement-queue/` pending count is > 0, the agent notifies you (in the project's interaction language) and offers to review via `/evolve`.
 
 If any expected file is missing, the agent flags the gap and offers to create it.
 
@@ -352,12 +366,21 @@ If any expected file is missing, the agent flags the gap and offers to create it
 
 | Task | Frequency | Trigger |
 |---|---|---|
-| Update `active-project-context.md` | Every sprint/milestone completion | `finishing-a-development-branch` skill |
-| Update `_SEARCH_INDEX.md` | Every ingest, code-commit, lint | Automatic during wiki operations |
+| Revise `active-project-context.md` in place | When the team's focus, next steps or risks change | `finishing-a-development-branch` skill |
+| Update a page's `_SEARCH_INDEX.md` row in place | When the page changes | Automatic during wiki operations |
 | Append to `_LOG.md` | Every significant operation | Automatic |
 | Review `_improvement-queue/` | When pending count > 0 | `/evolve` command |
-| Lint wiki (check parity, orphans) | Monthly or when prompted | Manual or lint trigger in `using-second-brain` |
-| Archive old `_LOG.md` entries | When entry count > 50 | During lint (see `_SCHEMA.md` Section 11) |
+| Lint the wiki (`sumela-wiki.sh lint`) | What a commit adds: on every commit. The whole wiki: monthly or when prompted | Pre-commit hook; `using-second-brain` |
+| Archive old `_LOG.md` entries | Above 512 KiB | A pull request of its own (see `_SCHEMA.md` Section 11) |
+
+### Personal Git Settings
+
+Each developer sets these in their own clone; none is needed.
+
+| Setting | Effect |
+|---|---|
+| `git config sumela.checkoutDigest false` | The post-checkout hook no longer prints your task and its ground rules after a branch switch or `git worktree add` (default: it does) |
+| `git config sumela.pushOnAttach offer` | When a task is attached to a branch, the agent offers to push the branch so teammates see the task before its pull request. It asks first and never pushes on its own (default: no offer) |
 
 ### CI & Pre-Commit Enforcement
 
@@ -534,21 +557,15 @@ the agent's procedure covers each case (step 8 of the release's
 
 - **Never delete pages** — archive them (`wiki/archive/`).
 - **Never overwrite contradictions** — note them explicitly (see `_SCHEMA.md` Section 9).
-- **Keep `_INDEX.md` compact** — ≤100 lines. Move completed sprint details to archive.
+- **Keep `_INDEX.md` a catalog** — one line per page, ≤200 B; ≤8,000 B in all. Specs, plans, session summaries and tasks get no line: `sumela-wiki.sh catalog` lists them.
+- **Never edit a task record or focus file by hand** — `sumela-wiki.sh task` and `team` write them (see `_SCHEMA.md` Section 19).
 - **Update frontmatter `date_updated`** on every page edit.
 
 ---
 
 ## 10. Scale Path — Four-Tier Memory Stack
 
-As your wiki and codebase grow, the search strategy evolves. Each tier activates independently — you can run with just Tier 3 + 4 forever, or promote tiers as you hit each threshold.
-
-| Wiki Size | Recommended Stack | Action |
-|---|---|---|
-| 0–300 pages | Tier 3 (`_SEARCH_INDEX.md`) + Tier 4 (grep) | None needed |
-| 300+ pages OR session memory needed | + Tier 1 (Qdrant) — semantic session search | Set up Ollama + Qdrant + run `.sumela/memory-plugins/qdrant-session-memory/scripts/session-ingest.py` after each session |
-| Code-heavy projects (any size) | + Tier 2 (Graphify) — structural code search | Install `graphify` CLI; run `scripts/auto-update-memory.py` after each commit |
-| 1000+ pages | All four tiers; Qdrant + Graphify primary, `_SEARCH_INDEX.md` secondary | Multi-collection Qdrant (chat_history + wiki_pages + code_chunks) |
+Tier 3 (the wiki tool) and Tier 4 (grep) need nothing installed and work at any size. When to add Tier 1 (Qdrant) or Tier 2 (Graphify) is one table: `_SCHEMA.md` Section 16.
 
 To activate Tier 1 (Qdrant semantic session memory):
 1. Install Qdrant locally (`docker run -p 6333:6333 qdrant/qdrant`) and Ollama with `qwen3-embedding:0.6b`.
@@ -662,7 +679,7 @@ Rules (enforced; invalid entries are skipped with a warning, never fail a pull):
 ### `_SEARCH_INDEX.md` out of sync with `_INDEX.md`
 
 - **Cause:** Pages added to one but not the other.
-- **Fix:** Run a lint operation — the `using-second-brain` skill checks parity between the two files.
+- **Fix:** Run `sumela-wiki.sh lint`: it names each page without an index line and each row that repeats a page. Then add the missing `_SEARCH_INDEX.md` rows; the `using-second-brain` LINT operation compares the two files.
 
 ### `setup.sh` / `setup.ps1` reports missing files
 
@@ -671,8 +688,8 @@ Rules (enforced; invalid entries are skipped with a warning, never fail a pull):
 
 ### Agent creates duplicate wiki pages
 
-- **Cause:** `_INDEX.md` not read before page creation.
-- **Fix:** Ensure `_INDEX.md` is in the agent's eager-load list. The agent should always check existing pages before creating new ones.
+- **Cause:** The agent did not look for an existing page first.
+- **Fix:** Before creating a page, run `sumela-wiki.sh catalog index` and `sumela-wiki.sh search "<terms>"`, and update the page they find. Do not add `_INDEX.md` to the files read at session start.
 
 ### Brownfield adoption: agent guesses incorrectly
 

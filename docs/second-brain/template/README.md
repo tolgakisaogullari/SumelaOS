@@ -4,20 +4,14 @@ A portable, IDE-agnostic second brain starter kit implementing Andrej Karpathy's
 
 ## Quick Start
 
-1. **Copy this template** into your project:
-   ```bash
-   cp -r docs/second-brain/template/ <your-project>/docs/second-brain/
-   ```
+1. **Create the wiki** from this template: run `/initSumela`, or `bash scripts/setup.sh` (Windows: `powershell -File scripts/setup.ps1`). It fills in the project's name and dates and never overwrites a page that already exists.
 
-2. **Edit `wiki/active-project-context.md`:**
-   - Replace `[Project Name]` with your project name
-   - Fill in `date_created` / `date_updated` with today's date
-   - Add your current sprint or initial project state
+2. **Edit `wiki/active-project-context.md`:** the team's focus, next steps and risks. Keep its `##` headings: the session digest reads the page by them.
 
 3. **Verify `wiki/_SCHEMA.md`** — this is the canonical format reference. Do not modify unless you need project-specific schema extensions.
 
 4. **Start your first agent session.** The agent will:
-   - Read `_INDEX.md` → `active-project-context.md` (`_SCHEMA.md` is loaded only when writing to the wiki, not at session start)
+   - Run `sumela-wiki.sh digest`: one bounded page with your open task, the current state and the team view (`_SCHEMA.md` is read only before a wiki write, not at session start)
    - Begin building wiki pages as you work (entity pages, decision records, etc.)
    - Log activity to `_LOG.md`
 
@@ -31,14 +25,16 @@ docs/second-brain/
 │   ├── plans/            <- Sprint/implementation plans.
 │   └── specs/            <- Design specs and brainstorming output.
 └── wiki/                 <- LIVE. Continuously updated synthesis layer.
-    ├── _INDEX.md          <- Human-optimized content catalog.
-    ├── _LOG.md            <- Chronological append-only activity log.
+    ├── _INDEX.md          <- Catalog of wiki pages, one line each (`sumela-wiki.sh catalog index`).
+    ├── _LOG.md            <- Chronological append-only activity log (read with grep).
     ├── _SCHEMA.md         <- Canonical format rules (do not modify lightly).
-    ├── _SEARCH_INDEX.md   <- Agent-optimized search index (tag + key term table).
+    ├── _SEARCH_INDEX.md   <- One row per page, searched with `sumela-wiki.sh search "<terms>"`.
     ├── _improvement-queue/ <- Self-improvement queue (one IMP-*.md per signal; team-safe).
+    ├── _tasks/            <- One task record per task: its ground rules and decisions.
+    ├── _team/             <- One focus file per developer and branch.
     ├── summaries/         <- One summary page per raw_sources/ file.
     ├── session-summaries/ <- Per-session work records (ingested into Qdrant chat_history).
-    ├── active-project-context.md <- Current sprint snapshot (read every session).
+    ├── active-project-context.md <- The team's current state (in every session's digest).
     └── architecture-decisions.md <- Standing AD record; the cumulative decision surface
                                      a handoff points the next session at.
 ```
@@ -55,7 +51,7 @@ See `ADOPTION_GUIDE.md` for complete setup instructions covering greenfield and 
 
 ## Scale Path
 
-A production deployment can use a four-tier stack: Qdrant (semantic session memory) + Graphify (code AST + call graph) + wiki search index (`_SEARCH_INDEX.md`) + grep fallback. See `_SCHEMA.md` Section 13 and Section 16 for routing rules and growth thresholds. For very small projects, `_SEARCH_INDEX.md` + grep alone is sufficient — promote tiers as the wiki and codebase grow.
+The wiki tool (`catalog index`, `search`) and grep need nothing installed and are enough to start. Qdrant (semantic session memory) and Graphify (code call graph) are optional plugins; `_SCHEMA.md` Section 16 says when to add each.
 
 ## Format Reference
 
