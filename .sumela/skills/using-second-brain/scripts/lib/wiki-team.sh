@@ -91,12 +91,15 @@
 #       handoff commit, R1-26's close-out commit unless the task is complete or discarded, when it
 #       runs --clear) run team focus --flush before their memory commit, where exit 3 is not fatal (the line stays pending); the digest (R1-21) names a
 #       pending line among its notices.
-#   focus --clear
+#   focus --clear [--branch <branch>]
 #       On a task branch, under the lock: removes this branch's focus file (R1-26's close-out,
 #       finishing-a-development-branch Step 4b, runs it), and with it the developer's files a
 #       renamed or deleted branch of THIS branch's own work left in this checkout (_wtm_orphans:
 #       only one this branch added since it left its base, never one a base holds), naming each,
 #       and prints the memory commit when git tracks them; nothing there: "nothing to clear".
+#       With --branch it removes this checkout's copy of the developer's own file of that branch, and no
+#       other, for a branch that is finished while the memory commit is made on another one (a docs-only or a
+#       follow-up branch) [A-M2t]. A file whose frontmatter names another developer_key or branch: exit 3.
 #   show [--all] [--mine | --section]
 #       THE TEAM VIEW (below). Read-only (its caches aside). Not in a git work tree, no base, or a
 #       wiki outside the install's work tree: exit 3. --mine needs sumela.devKey (exit 3).
@@ -289,7 +292,7 @@ WTM_SEED="" WTM_PFILE="" WTM_P_KEY="" WTM_P_UPD="" WTM_P_L1="" WTM_P_L2="" WTM_F
 WTM_SECTION_CAP=400     # digest section 6's cap: the budget wiki-output digest-team-section (wiki_team_text reads it)
 WTM_MAXBLOB=262144      # a record or focus file larger than this is left out of the view
 WTM_CACHE_FORMAT=4
-_wtm_usage="team takes: key --detect | key --write <key> [--confirm] | focus \"<text>\" [\"<second line>\"] | focus --flush | focus --clear | show [--all] [--mine | --section]; lib/wiki-team.sh documents them"
+_wtm_usage="team takes: key --detect | key --write <key> [--confirm] | focus \"<text>\" [\"<second line>\"] | focus --flush | focus --clear [--branch <branch>] | show [--all] [--mine | --section]; lib/wiki-team.sh documents them"
 
 # The template, verbatim (docs/second-brain/template/wiki/team-member.md.template holds the same text).
 _wtm_template() {
@@ -890,18 +893,23 @@ ORPH_EOF
 }
 
 _wtm_cmd_focus() {
-  local a l1="" l2="" n=0 mode=text raw1="" raw2="" seen_end=false here hs
+  local a l1="" l2="" n=0 mode=text raw1="" raw2="" seen_end=false here hs cb="" want=false
   for a in "$@"; do
+    if [ "$want" = true ]; then want=false; cb="$a"; [ -n "$a" ] || usage_error "team focus --clear: --branch needs a branch"; continue; fi
     if [ "$seen_end" = false ]; then
       case "$a" in
         --) seen_end=true; continue ;;
         --flush|--clear) [ "$mode" = text ] || usage_error "team focus takes one of a text, --flush and --clear"; mode="${a#--}"; continue ;;
-        -*) usage_error "team focus: an unknown option (focus \"<text>\" [\"<second line>\"], focus --flush, focus --clear; -- before a text that starts with -)" ;;
+        --branch) [ -z "$cb" ] || usage_error "team focus --clear: --branch is given twice"; want=true; continue ;;
+        -*) usage_error "team focus: an unknown option (focus \"<text>\" [\"<second line>\"], focus --flush, focus --clear [--branch <branch>]; -- before a text that starts with -)" ;;
       esac
     fi
     n=$((n + 1))
     case "$n" in 1) raw1="$a" ;; 2) raw2="$a" ;; *) usage_error "team focus: at most two lines" ;; esac
   done
+  [ "$want" = false ] || usage_error "team focus --clear: --branch needs a branch"
+  [ -z "$cb" ] || [ "$mode" = clear ] || usage_error "team focus: --branch goes with --clear"
+  [ -z "$cb" ] || _wt_secret branch "$cb"
   if [ "$mode" != text ]; then
     [ "$n" -eq 0 ] || usage_error "team focus --$mode takes no text"
   else
@@ -920,13 +928,24 @@ _wtm_cmd_focus() {
   if [ "$WT_TASKBR" = true ]; then _wtm_slug "$WT_BRANCH"; fi
   if [ "$mode" = clear ]; then
     [ "$WT_TASKBR" = true ] || refuse "team focus --clear: this is no task branch ($(_wtm_here)); only a task branch has a focus file. Nothing was changed."
+    [ -z "$cb" ] || _wtm_slug "$cb"
     _wtm_lock "team-$WTM_ME" "the focus files of $WTM_ME"
     here="$(_wtm_focus_rel)"
     _wtm_no_links "$WIKI_TOP" "$here"
     if [ -e "$WIKI_TOP/$here" ] && ! wiki_regular_file "$WIKI_TOP/$here"; then
       refuse "team focus --clear: $(_wtm_say 400 "$here") is not a regular file. Nothing was changed."
     fi
-    _wtm_orphans "$here"
+    if [ -n "$cb" ]; then
+      : > "$RT/orphans"
+      if [ -e "$WIKI_TOP/$here" ] && ! strip_cr "$WIKI_TOP/$here" | WTM_K="$WTM_ME" WTM_B="$cb" LC_ALL=C awk '
+           NR == 1 { if ($0 != "---") exit; next }
+           $0 == "---" { exit }
+           /^developer_key:/ && !k++ { v = $0; sub(/^developer_key:[ \t]*/, "", v); sub(/[ \t]+$/, "", v); dk = (v "" == ENVIRON["WTM_K"]) }
+           /^branch:/ && !b++ { v = $0; sub(/^branch:[ \t]*/, "", v); sub(/[ \t]+$/, "", v); br = (v "" == ENVIRON["WTM_B"]) }
+           END { exit !(dk && br) }'; then
+        refuse "team focus --clear: $(_wtm_say 400 "$here") does not name $WTM_ME (developer_key:) and $(_wtm_say 200 "$cb") (branch:), so it is not cleared. Nothing was changed."
+      fi
+    else _wtm_orphans "$here"; fi
     if [ ! -e "$WIKI_TOP/$here" ] && [ ! -s "$RT/orphans" ]; then
       _wt_unlock; echo "team focus --clear: nothing to clear ($(_wtm_say 400 "$here") does not exist)"; return 0
     fi
