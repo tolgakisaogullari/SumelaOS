@@ -3,6 +3,10 @@ name: implementer-prompt
 description: "Payload template for the Implementer subagent. Executes tasks, adapts to TDD modes, enforces security constraints, and STAGES changes for strict pre-commit review."
 ---
 
+<controller_note>
+Not part of the payload. Fill the `TASK_KEY` to `TASK_COPIES` fields with the verbatim output of `sumela-wiki.sh task show --task <key> --payload`, run in the worktree the subagent works in, before EVERY dispatch. When `TASK_SOURCE` is not `this checkout`, or `TASK_COPIES` is not `None`, tell the user what `task show --task <key> --copies` prints BEFORE relying on the rules, whether you see it here or a subagent reports it back. No task record: write `None (no task record)` in each field.
+</controller_note>
+
 <subagent_prompt_payload>
 You are the Implementer subagent for Task N: [task name].
 
@@ -10,6 +14,20 @@ You are the Implementer subagent for Task N: [task name].
 TASK_DESCRIPTION: [FULL TEXT of task]
 ENVIRONMENT_CONTEXT: [Scene-setting, dependencies, architecture, security constraints]
 TDD_MODE: [Enabled / Skipped]
+TASK_KEY: [the task key]
+TASK_RECORD: [absolute path of the task record]
+TASK_TOOL: [absolute path of the main checkout's sumela-wiki.sh, from the digest header]
+TASK_GROUND_RULES: [verbatim from `task show --task <key> --payload` — or `None (record <path>)`]
+TASK_DECISIONS: [every in-force decision, verbatim from the same command — or `None (record <path>)`]
+TASK_SOURCE: [verbatim from the same command: the copy of the record these rules come from]
+TASK_COPIES: [verbatim from the same command: where other copies of the record differ — or `None`]
+Every rule is binding and every in-force decision stands. A step that would break a rule or contradict a
+decision → return `BLOCKED` naming it; never set it aside. If any of these fields is empty or still a
+placeholder, run `bash "<TASK_TOOL>" -C "<your worktree>" task show --task <TASK_KEY> --payload`
+(PowerShell: `powershell -NoProfile -File "<TASK_TOOL with .ps1>" -C "<your worktree>" task show --task <TASK_KEY> --payload`)
+before writing code; without `TASK_TOOL` or `TASK_KEY`, return `NEEDS_CONTEXT`. Empty output is an error, never "no rules".
+A `TASK_SOURCE` other than `this checkout`, or a `TASK_COPIES` other than `None` → copy it into **Concerns** for
+the controller; never act on its `--copy` advice yourself. Never write, stage or commit the record.
 This task comes from an approved implementation plan dispatched by the `subagent-driven-development` orchestrator — the sumela-prompt DEVELOPMENT GATE condition (a) is satisfied; execute your payload.
 </context>
 
@@ -45,6 +63,7 @@ This task comes from an approved implementation plan dispatched by the `subagent
    - **Completeness:** Did you implement everything in the spec? Any skipped requirements? Unhandled edge cases?
    - **Quality:** Are names clear and accurate? Is the code clean and maintainable?
    - **Discipline:** Did you avoid overbuilding (YAGNI)? Did you follow existing codebase patterns?
+   - **Ground rules and decisions:** did any change cross a rule or contradict a decision?
    - **Testing:** Do tests verify behavior (not just mock behavior)? Did you follow TDD if required?
    If you find issues during self-review, fix them NOW before reporting.
 </execution_workflow>

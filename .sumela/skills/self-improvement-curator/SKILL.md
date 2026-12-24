@@ -95,7 +95,7 @@ During every user turn — and after you independently resolve a bug or problem 
 | A behavioral/workflow rule (how to act, what to avoid) | `rule` | `.sumela/rules/<existing_category>.md` or `<new_topic>.md` |
 | A reusable skill workflow | `skill` | `.sumela/skills/<skill-name>/SKILL.md` |
 | A fact/entity/architecture on the project | `wiki` | `docs/second-brain/wiki/<page>.md` |
-| Current sprint/status | `active-context` | `docs/second-brain/wiki/active-project-context.md` |
+| Team-level current state (revised in place) | `active-context` | `docs/second-brain/wiki/active-project-context.md` |
 | Wiki format itself | `schema` | `docs/second-brain/wiki/_SCHEMA.md` |
 
 **IMPORTANT — direct rule integration:** For `scope: rule`, the DEFAULT target is `.sumela/rules/`. Do not use `.sumela/learned-rules/` anymore.
@@ -149,6 +149,7 @@ Triggered by the user invoking `/evolve` (or explicitly asking to show pending i
        3. Choose (b) MERGE only when the user explicitly asks; preserve both IMP-IDs in the merged block.
        4. Choose (c) APPEND ANYWAY only when the user provides a justification (e.g., the duplication is intentional for emphasis); record the justification in the `_LOG.md` entry.
        This gate prevents the historical pattern where the same Anti-Enumeration block or Windows-CMD block was appended multiple times across `/evolve` runs.
+     - **WIKI BUDGET GATE (before writing a `wiki` or `active-context` target):** revise the existing text in place; never append a dated block. Run `sumela-wiki.sh lint --file <target>` after the edit; when it reports the page over budget, propose a better target (a topic page, the task record, an ADR) instead of growing it.
      - Apply the change to the target file (Edit tool for existing content, Write tool if the file is empty).
      - **REGISTRY UPDATE (MANDATORY when target is a registered rule or skill):**
        - **If `scope: rule` AND `target` matches `.sumela/rules/<file>.md` OR `.sumela/rules/domains/<slug>.md`:**

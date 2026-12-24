@@ -11,7 +11,7 @@ NO FIXES WITHOUT ROOT CAUSE INVESTIGATION FIRST. Proposing solutions or guessing
 Execute these 4 phases sequentially:
 
 1. ROOT CAUSE INVESTIGATION:
-   - **SECOND BRAIN CHECK:** Before deep-diving, scan `wiki/tech-debt-and-known-issues.md` for related TD entries — the bug may already be documented as known debt. Also check `wiki/architecture-decisions.md` for constraints that may explain the behavior. This prevents re-discovering problems the wiki already tracks.
+   - **SECOND BRAIN CHECK:** Before deep-diving, list the debt register with `sumela-wiki.sh entry tech-debt-and-known-issues --list --grep "<symptom terms>"` and read each match with `entry tech-debt-and-known-issues <ID>` — the bug may already be documented as known debt. List the decisions with `entry architecture-decisions --list` (every title) and read those that constrain the failing area. Never read a register whole. This prevents re-discovering problems the wiki already tracks.
    - Read full error messages and stack traces.
    - Reproduce the issue consistently in the current state.
    - For multi-layer systems: Add diagnostic logs at component boundaries to isolate the failing layer.

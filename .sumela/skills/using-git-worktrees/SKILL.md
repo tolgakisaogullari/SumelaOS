@@ -14,14 +14,16 @@ Execute these steps strictly in order. DO NOT announce the skill.
 2. GITIGNORE VERIFICATION (SETUP EXCEPTION):
    - If using a local directory (`.worktrees` or `worktrees`), you MUST verify it is ignored: `git check-ignore -q <dir>`.
    - If NOT ignored, add the directory to `.gitignore`, show the exact diff, and ask the user whether to commit or stage this setup change BEFORE creating the worktree.
-   - *CRITICAL EXCEPTION:* This setup commit (e.g., `git commit -m "chore: ignore local worktrees directory"`) is ALLOWED only with explicit user approval and bypasses the strict "no-commit" rule used during feature implementation.
+   - *CRITICAL EXCEPTION:* This setup commit (e.g., `git commit -m "chore: ignore local worktrees directory"`) is ALLOWED only with explicit user approval and bypasses the strict "no-commit" rule used during feature implementation. The `docs(memory)` attach commit of step 3 is the same kind of setup exception; it needs no extra approval.
 
 3. CREATE WORKTREE & BRANCH:
    - Determine a descriptive branch name based on the task intent using standard prefixes (e.g., `feat/add-auth`, `fix/login-crash`, `refactor/api-routes`, `sec/patch-idor`).
    - Collision check: verify `git branch --list <branch_name>` returns no existing branch and `<path>` does not already exist. If either exists, choose a clearer unique name or ask the user.
    - If the plan or user specifies a base branch/ref, create from it: `git worktree add <path> -b <branch_name> <base-ref>`. Otherwise create from current `HEAD`: `git worktree add <path> -b <branch_name>`.
+   - If this session has a task (a key from the digest, a handoff or the user), run `sumela-wiki.sh task attach --task <key> --worktree <path>` NOW, from the checkout you are in: it finds the record wherever it is and moves it into the worktree. Then commit it there by pathspec (the setup exception of step 2 covers it): `git -C <path> add -- <record> && git -C <path> commit -m "docs(memory): attach <key>" -- <record>`.
    - Run: `cd <path>`
    - *CRITICAL CONTEXT WARNING:* Ensure ALL subsequent operations, terminal commands, and subagent dispatches in this session occur strictly within this new `<path>`. In tool-based IDEs, explicitly set every command's working directory to `<path>`; do not rely on a prior `cd` persisting.
+   - Then run `sumela-wiki.sh digest --branch` by the tool's absolute path (the digest header names it) and apply the Task Ground Rules it prints.
    - *MEMORY NOTE:* Creating a worktree does NOT rebuild the memory index or the code graph, by design — both are per-project caches owned by the MAIN checkout, and nothing they derive from has changed (see `.sumela/git-hooks/README.md` → Worktrees). So Tier-1/Tier-2 retrieval still works from inside the worktree, but it describes the main checkout: code you write here is not indexed until it is merged and pulled there. Do not "fix" this by forcing a re-embed — that re-embeds the whole tree for no gain.
 
 4. ENVIRONMENT SETUP:

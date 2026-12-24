@@ -56,7 +56,7 @@ These triggers require an explicit user query:
 - **Trigger:** Query contains "why", "what did we decide", "previously", "last time" (or the equivalent in any language), or references past sprint/decision/ADR.
 - **Command:** `python .sumela/memory-plugins/qdrant-session-memory/scripts/query-qdrant.py "<query>" --limit 3`
 - **Threshold:** Top score ≥ 0.5 → read matching session summary file
-- **Fallback:** If Qdrant unavailable or score < 0.5 → skip, let Tier-3 (_SEARCH_INDEX.md) handle it
+- **Fallback:** If Qdrant unavailable or score < 0.5 → skip, let Tier-3 (`sumela-wiki.sh catalog index` → `search`) handle it; a summary that has `task:` is checked against `task show --task <key>` before a decision in it is relied on
 
 ### By developer / domain / date (session-summary metadata)
 - **Trigger:** "what did developer X do last week", "which sessions touched the Card domain", "what happened between two dates".
