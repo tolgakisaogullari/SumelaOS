@@ -26,6 +26,8 @@
 #   digest --integrity    internal (the PowerShell twin): brings the integrity cache up to date, and
 #                         writes the Health line's words, the losses and "--", a line each, to the file
 #                         $SUMELA_DIGEST_INT_OUT names
+#   digest --legacy       internal (the PowerShell twin): writes this branch's old ground rules that the record
+#                         shown lacks (YOUR WORK: "summary" or "plan", the path, the lines) and "--" to that file
 #
 # TRUST. The agent trusts the page only when its last line is there. Everything is rendered into
 # files first and printed at once, last line included, so a run that fails prints nothing on
@@ -151,6 +153,9 @@
 #   another branch, nor of one that names a task record (task: <a valid key>: its rules were copied from
 #   that record [R1-25]); when no summary has one, a plan's (docs/second-brain/artifacts/plans/, "##" or "###").
 #   With such rules the import is offered, not task new, which refuses there [A-H1t].
+#   The same rules stand under a record that has no block for this branch yet (rule 1b or 2: it may be of
+#   another task), while the first write on it would be refused for them (lib/wiki-task.sh: LEGACY RULES):
+#   not once a record holds them or the user declined them. The record's own rules come first in the cap.
 #   Next to a summary's, a plan that has the section too is named. Then the branch's newest summary (when it
 #   is not the one named above) and the newest handoff. Several records that fit: how many, task list (it
 #   names them, whoever owns them) and task show --task. No open task on a base checkout: says so, and names
@@ -894,6 +899,26 @@ _wdg_legacy() {
     internal_error "reading the session summaries and plans failed"
 }
 
+# _wdg_legacy_unheld <the record's file>: _wdg_legacy's files on a task branch whose record has no block for it,
+# only when the first write on it would be refused for them: the judgement is lib/wiki-task-legacy.sh's
+# _wtl_branch_rules. Else they are empty. No git is asked when no summary or plan here has such a section
+_wdg_legacy_unheld() {
+  local v k p
+  : > "$RT/legacy.txt"; : > "$RT/legacy.plan"
+  [ "$WDG_TASKBR" = true ] && ! WT_CUR="$WT_BRANCH" _wt_has_block "$1" || return 0
+  LC_ALL=C grep -rqsF 'Task Ground Rules' "$WIKI_SUMMARIES_DIR" "$WIKI_ROOT/docs/second-brain/artifacts/plans" 2> /dev/null || return 0
+  _wdg_legacy
+  [ -s "$RT/legacy.txt" ] || [ -s "$RT/legacy.plan" ] || return 0
+  # a judgement that failed leaves the rules shown: unseen, they would be broken
+  v="$(_wt_load_module legacy digest && _wtl_branch_rules "$WIKI_TOP" "$WT_BRANCH" "$1")" 2> /dev/null || return 0
+  case "$v" in "open$WIKI_TAB"*) ;; *) : > "$RT/legacy.txt"; : > "$RT/legacy.plan"; return 0 ;; esac
+  [ -s "$RT/legacy.txt" ] && return 0
+  # the plan's rules added after a summary whose list is none
+  v="${v#*"$WIKI_TAB"}"; k="${v%%"$WIKI_TAB"*}"; p="${v#*"$WIKI_TAB"}"
+  { printf '%s\n%s\n' "$k" "$p"; _wdg_awk '{ print guard(cl("- " $0)) }' < "$RT/lg.rules"; } > "$RT/legacy.txt" || internal_error "reading this branch's old ground rules failed"
+  : > "$RT/legacy.plan"
+}
+
 # _wdg_pick: _wt_resolve_pick, once per run
 _wdg_pick() {
   if [ -z "$WDG_PICKED" ]; then WT_SCAN_FEW=true; if _wt_resolve_pick; then WDG_PICKED=yes; else WDG_PICKED=no; fi; fi
@@ -946,7 +971,7 @@ _wdg_work() {
   if [ -n "$key" ]; then
     WDG_MAIN="$key"
     [ "$where" = H ] || WDG_THERE=", where that copy is"
-    if [ "$label" = current ]; then _wdg_view "$key" "$file"; else _wdg_one "$key" "$where" "$file" "$blob"; fi
+    if [ "$label" = current ]; then _wdg_view "$key" "$file"; _wdg_legacy_unheld "$file"; else _wdg_one "$key" "$where" "$file" "$blob"; fi
     # the Continue Point line: this branch's on a task branch, else the newest; each stamp capped at
     # now, one past now plus a day left out; then the path of the newest "## Sessions" line
     WDG_B="$( [ "$label" = current ] && printf '%s' "$WT_BRANCH")" WDG_N="$WT_NOW" WDG_N1="$WT_NOW1" LC_ALL=C awk '
@@ -1112,9 +1137,15 @@ BEGIN {
   rh = (nr == 0) ? (stray ? "Task Ground Rules: none with an ID" : "Task Ground Rules: none in force") : lb == "current" ? "Task Ground Rules (IN FORCE):" : "Task Ground Rules (they bind when you work on that task):"
   rs = stray ? "+" plural(stray, "line") " without an ID: read the record" : ""
   z = 0; for (i = 1; i <= nr; i++) z += length(R[i]) + 1
+  # the old rules of this branch that no record holds: LFIX, their fixed lines; lw, what they want; lmin, their floor
+  legacy_(); LFIX = 0; lw = 0; lmin = 0
+  if (LGN) { if (!nr && !stray) rh = "Task Ground Rules: none in force in this record"
+    limp = "Offer the user: task import-legacy " LQ " puts them into a record of their own, with --key " key " into this one (it proposes first)"
+    LFIX = length(LHEAD) + 1 + length(limp) + 1 + (LPLAN == "" ? 0 : length(LPLAN) + 1)
+    lw = (LZ > RCAP) ? RCAP : LZ; lmin = length(LMARK) + 123; if (lmin > lw) lmin = lw }
   owed = oo + (nd ? length(dmark(nd)) + 1 : 0)
   if (st != "") nh = "Next (" ((lb == "current" && cb == b) ? "" : ell(cl(cb), 40) SD) substr(st, 1, 16) "Z" (ENVIRON["WDG_ST"] == "1" ? SD "stale: the branch changed after it" : ENVIRON["WDG_ST"] == "?" ? SD "git could not say whether the branch changed after it" : "") "): "
-  REST = length(rh) + 1 + (z > RCAP ? RCAP : z) + (rs == "" ? 0 : length(rs) + 1) + (st == "" ? 0 : length(nh) + 21) + owed
+  REST = length(rh) + 1 + (z > RCAP ? RCAP : z) + (rs == "" ? 0 : length(rs) + 1) + (st == "" ? 0 : length(nh) + 21) + owed + LFIX + lw
   if (lb == "current") { own = F["owner_key"]
     L1 = "Your current task " key ((me != "" && own != me) ? " (owner " (own == "" ? "none" : ell(cl(own), 40)) ", not you: do not continue it unless the user asks)" : "") MD "read " rel " before the first edit"; putl(L1) }
   else { for (f = 1; f < 3; f++) if (USED + length(lbl(1, f)) + length(lbl(2, f)) + 2 + REST <= CAP) break
@@ -1130,13 +1161,15 @@ BEGIN {
   if (lb != "current" && ENVIRON["WDG_PN"] + 0 > 0) putopt("(a copy at least as new is on " lab(cl(ENVIRON["WDG_PL"])) (ENVIRON["WDG_PN"] > 1 ? " and " (ENVIRON["WDG_PN"] - 1) " more" : "") ", pushed, unauthenticated)")
   putopt("Title: " ell(cl(F["title"]), 80) SD ell(cl(F["status"]), 20))
   # the rules: whole lines up to the budget, else a line that says they continue
-  putl(rh); REST -= length(rh) + 1 + (z > RCAP ? RCAP : z)
+  putl(rh); REST -= length(rh) + 1 + (z > RCAP ? RCAP : z) + lw - lmin
   if (nr) { rc = CAP - USED - REST; if (rc > RCAP) rc = RCAP
     if (z <= rc) for (i = 1; i <= nr; i++) putl(R[i])
     else { cut = 1; z = 0; for (i = 1; i <= nr; i++) { m = cmark(nr - i); if (z + length(R[i]) + 1 + length(m) + 1 > rc) break; putl(R[i]); z += length(R[i]) + 1 }
       if (i == 1) { m = cmark(nr - 1) " (" RI[1] " above is cut)"; putl(ell(R[1], rc - length(m) - 2)); i = 2 } else m = cmark(nr - i + 1)
       putl(m) } }
   if (rs != "") { putl(rs); REST -= length(rs) + 1 }
+  if (LGN) { putl(LHEAD); REST -= length(LHEAD) + 1 + lmin; rc = CAP - USED - REST; legput(rc > RCAP ? RCAP : rc)
+    if (LPLAN != "") putl(LPLAN); putl(limp); REST -= LFIX - length(LHEAD) - 1 }
   if (st != "") { REST -= length(nh) + 21; left = CAP - USED - REST - length(nh) - 1; w = (left < 200) ? left : 200; if (w >= 20) putl(nh ell(cl(cn), w)); else cut = 1 }
   # lifted in the last 7 days: the reader may still have them in context
   if (nl) { h = "Lifted in the last 7 days (no longer binding):"; z = length(h) + 1; for (i = 1; i <= nl && i <= 3; i++) { X[i] = stru(X[i], 140); z += length(X[i]) + 1 }
@@ -1177,7 +1210,22 @@ function others(first,   i, a, l, h, r, q) { if (!ntot) return
     if (USED + (i == 1 ? length(h) + 1 : 0) + length(l) + 1 + r > CAP) break
     if (i == 1) putl(h); putl(l) }
   if (i <= ntot && ntot - i + 1 > 0) { cut = 1; if (USED + length(omark(ntot - i + 1)) + 1 <= CAP) putl(omark(ntot - i + 1)) } }
-function none(   how, s, n, f, z, i, m, co, q, imp, kind, rc, k) { how = ENVIRON["WDG_HOW"]; co = ell(cl(ENVIRON["WDG_CO"]), 60); REST = oo
+# legacy_(): the old ground rules of this branch, from the files of _wdg_legacy: LG[1..LGN], their bytes LZ, from the
+# LKIND LP; LHEAD, their heading; LMARK, the line that says they continue; LPLAN, the plan that has some too; LQ,
+# what import-legacy takes: the branch, when its name is one that command takes, else the file
+function legacy_(   s, n, i) {
+  n = 0; LKIND = ""; LP = ""; while ((getline s < ENVIRON["WDG_LEG"]) > 0) { if (LKIND == "") { LKIND = s; continue }; if (!n++) { LP = s; continue }; LG[n - 1] = s }
+  LGN = n ? n - 1 : 0; LZ = 0; for (i = 1; i <= LGN; i++) LZ += length(LG[i]) + 1
+  LQ = ENVIRON["WDG_CO"]; if (LQ ~ /^[A-Za-z0-9_@+][A-Za-z0-9._\/@+-]*$/ && length(LQ) <= 160) LQ = "--branch " LQ
+  else { LQ = pasteq(LP); LQ = "--" (LKIND == "plan" ? "plan " : "summary ") ((LQ != "" && length(LQ) <= 200) ? LQ : "<that file>") }
+  LHEAD = "Task Ground Rules of this branch, from its " (LKIND == "plan" ? "plan " : "newest session summary ") tailcut(LP, 120) " (IN FORCE until a record holds them):"
+  LMARK = "continues" MD "read that " (LKIND == "plan" ? "plan" : "summary") "'"'"'s Task Ground Rules"
+  LPLAN = ""; s = ""; getline s < ENVIRON["WDG_LEGP"]; if (s != "") LPLAN = "The plan " tailcut(s, 120) " has a \"## Task Ground Rules\" too: read it before the first edit" }
+function legput(rc,   i, z) {
+  if (LZ <= rc) { for (i = 1; i <= LGN; i++) putl(LG[i]); return }
+  cut = 1; z = 0; for (i = 1; i <= LGN; i++) { if (z + length(LG[i]) + 1 + length(LMARK) + 1 > rc) break; putl(LG[i]); z += length(LG[i]) + 1 }
+  if (i == 1) putl(ell(LG[1], rc - length(LMARK) - 2)); putl(LMARK) }
+function none(   how, s, n, f, co, imp, rc) { how = ENVIRON["WDG_HOW"]; co = ell(cl(ENVIRON["WDG_CO"]), 60); REST = oo
   if (ENVIRON["WDG_GT"] != "true") { putl("No task records: not a git work tree"); return }
   if (ENVIRON["WDG_TB"] != "true") {
     if (how ~ /^many/) { putl("Several untracked records of yours are in this checkout: ask the user which, then task show --task <key> (task list --mine)"); return }
@@ -1190,26 +1238,19 @@ function none(   how, s, n, f, z, i, m, co, q, imp, kind, rc, k) { how = ENVIRON
   n = split(ENVIRON["WDG_HN"], f, "\t")
   if (f[1] + 0 > 0) putl("The record of " co " is closed: " ell(cl(f[2]), 160) MD "task show --task " (f[1] == 1 ? f[3] : "<key>") " reads it")
   # the legacy ground rules of this branch (RT-11) [R1-21 review: B4]: with them, the import is the one way offered (task new refuses) [A-H1t]
-  n = 0; kind = ""; while ((getline s < ENVIRON["WDG_LEG"]) > 0) { if (kind == "") { kind = s; continue }; if (!n++) { LP = s; continue }; LG[n - 1] = s }
+  legacy_()
   if (f[1] + 0 > 0) ;
-  else if (n >= 2) putl("No task record for " co " in this checkout" (ntot ? ": task attach --task <key> brings one of yours here" : ""))
+  else if (LGN) putl("No task record for " co " in this checkout" (ntot ? ": task attach --task <key> brings one of yours here" : ""))
   else putl("No task record for " co " in this checkout" (ntot ? ": task attach --task <key> brings one of yours here," : ":") " task new \"<title>\" creates one")
-  # by the branch, when its name is one that command takes; else by the file
-  q = ENVIRON["WDG_CO"]; if (q ~ /^[A-Za-z0-9_@+][A-Za-z0-9._\/@+-]*$/ && length(q) <= 160) q = "--branch " q
-  else { q = pasteq(LP); q = "--" (kind == "plan" ? "plan " : "summary ") ((q != "" && length(q) <= 200) ? q : "<that file>") }
-  imp = "Offer the user: task import-legacy " q " puts them into a task record (it proposes first)"
-  s = ""; getline s < ENVIRON["WDG_LEGP"]; if (s != "") s = "The plan " tailcut(s, 120) " has a \"## Task Ground Rules\" too: read it before the first edit"
-  if (n >= 2) {
+  imp = "Offer the user: task import-legacy " LQ " puts them into a task record (it proposes first)"
+  if (LGN) {
     REST += length(imp) + 1
-    putl("Task Ground Rules of this branch, from its " (kind == "plan" ? "plan " : "newest session summary ") tailcut(LP, 120) " (IN FORCE until a record holds them):")
-    z = 0; for (i = 1; i < n; i++) z += length(LG[i]) + 1
-    if (s != "") REST += length(s) + 1
-    if (kind == "summary" && LP == sm) { sm = ""; lines_ = lastline() }          # named already [R1-21 review 2: C4]
-    m = "continues" MD "read that " (kind == "plan" ? "plan" : "summary") "'"'"'s Task Ground Rules"; rc = CAP - USED - REST; if (rc > RCAP) rc = RCAP
-    if (z <= rc) for (i = 1; i < n; i++) putl(LG[i])
-    else { cut = 1; z = 0; for (i = 1; i < n; i++) { if (z + length(LG[i]) + 1 + length(m) + 1 > rc) break; putl(LG[i]); z += length(LG[i]) + 1 }; if (i == 1) putl(ell(LG[1], rc - length(m) - 2)); putl(m) }
-    REST = oo; if (s != "") putl(s); putl(imp) }
-  else if (s != "") putl(s)
+    putl(LHEAD)
+    if (LPLAN != "") REST += length(LPLAN) + 1
+    if (LKIND == "summary" && LP == sm) { sm = ""; lines_ = lastline() }          # named already [R1-21 review 2: C4]
+    rc = CAP - USED - REST; legput(rc > RCAP ? RCAP : rc)
+    REST = oo; if (LPLAN != "") putl(LPLAN); putl(imp) }
+  else if (LPLAN != "") putl(LPLAN)
   putopt(lines_) }
 function flush(   i) { for (i = 1; i <= NO; i++) print OUT[i]; if (cut) print "cut" > CUTF }
 '
@@ -1640,7 +1681,7 @@ wiki_digest_main() {
   WDG_IFREC=false WDG_W01="" MDASH_="$(printf '\342\200\224')"
   for a in "$@"; do
     case "$a" in
-      --branch|--wip|--team|--fallback|--integrity) [ "$mode" = full ] || usage_error "$_wdg_usage"; mode="${a#--}" ;;
+      --branch|--wip|--team|--fallback|--integrity|--legacy) [ "$mode" = full ] || usage_error "$_wdg_usage"; mode="${a#--}" ;;
       --if-record) [ "$WDG_IFREC" = false ] || usage_error "$_wdg_usage"; WDG_IFREC=true ;;
       *) usage_error "digest: unknown argument '$(wiki_safe "$a")' ($_wdg_usage)" ;;
     esac
@@ -1658,6 +1699,12 @@ wiki_digest_main() {
     _wdg_int_start; _wdg_join; _wdg_integrity
     case "$WDG_RECORDS" in *failed*) return 1 ;; esac
     if [ -n "${SUMELA_DIGEST_INT_OUT:-}" ]; then { printf '%s\n' "$WDG_RECORDS"; cat "$RT/int.lines"; echo --; } > "$SUMELA_DIGEST_INT_OUT" || return 1; fi
+    return 0
+  fi
+  if [ "$mode" = legacy ]; then
+    _wdg_join
+    if [ "$WDG_TASKBR" = true ] && _wdg_pick; then _wdg_legacy_unheld "$WT_FILE"; fi
+    [ -z "${SUMELA_DIGEST_INT_OUT:-}" ] || { cat "$RT/legacy.txt"; echo --; } > "$SUMELA_DIGEST_INT_OUT" || return 1
     return 0
   fi
   if [ "$mode" = branch ] && [ "$WDG_IFREC" = true ] && [ "$WDG_TASKBR" = false ]; then

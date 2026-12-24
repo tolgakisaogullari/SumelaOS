@@ -895,6 +895,32 @@ function Get-WdgLegacy {
     }
     return $res
 }
+function Get-WdgLegacyUnheld([string]$File) {
+    # _wdg_legacy_unheld: $null when there is nothing to show. Whether a record holds the rules, and whether the
+    # user declined them, is judged by the bash twin (digest --legacy), asked only when this branch has such a
+    # section; without Git Bash, or when it fails, the rules are shown: unseen, they would be broken
+    if (-not $script:WdgTaskBr) { return $null }
+    $cp = $false; foreach ($s in (Read-WtLines $File)) { if ($s.StartsWith('## ', $script:WikiOrd)) { $cp = ($s -ceq '## Continue Point') } elseif ($cp -and ($s -ceq ('### ' + $script:WtBranch))) { return $null } }
+    $any = $false
+    foreach ($d in @($script:WikiSummariesDir, [IO.Path]::Combine($script:WikiRoot, 'docs/second-brain/artifacts/plans'))) {
+        if ($any -or -not [IO.Directory]::Exists($d)) { continue }
+        foreach ($f in [IO.Directory]::GetFiles($d, '*', [IO.SearchOption]::AllDirectories)) { try { if ([IO.File]::ReadAllText($f).Contains('Task Ground Rules')) { $any = $true; break } } catch { continue } }
+    }
+    if (-not $any) { return $null }
+    $lg = Get-WdgLegacy
+    if ((-not $lg.Kind) -and -not $lg.Plan) { return $null }
+    if (-not (Get-GitBash)) { if ($lg.Kind) { return $lg }; return $null }
+    $f = ([IO.Path]::Combine((Get-WikiRT), 'leg.out')).Replace('\', '/')
+    [Environment]::SetEnvironmentVariable('SUMELA_DIGEST_INT_OUT', $f)
+    try { $rc = Invoke-WikiBash @('digest', '--legacy') } finally { [Environment]::SetEnvironmentVariable('SUMELA_DIGEST_INT_OUT', [NullString]::Value) }
+    $ls = [string[]]@(); if ([IO.File]::Exists($f)) { $ls = Read-WikiLines $f }
+    if (($rc -ne 0) -or ($ls.Length -lt 1) -or ($ls[$ls.Length - 1] -cne '--')) { if ($lg.Kind) { return $lg }; return $null }
+    if ($ls.Length -lt 4) { return $null }
+    if (-not $lg.Kind) { $lg.Plan = '' }
+    $lg.Kind = $ls[0]; $lg.Path = $ls[1]; $lg.Lines = New-Object System.Collections.Generic.List[string]
+    for ($i = 2; $i -lt $ls.Length - 1; $i++) { $lg.Lines.Add($ls[$i]) }
+    return $lg
+}
 function Start-WdgPick {
     # the records a rule can pick, asked with the other inputs: the files, tracked or not, that hold
     # the branch's block heading or the reader's key (the filter bash runs as one grep)
@@ -987,6 +1013,7 @@ function Get-WdgWork([string]$Variant, [int]$Cap, $Own) {
             Get-WtView $key $file $false ''
             if ($script:WtViewN -eq 0) { Exit-WikiInternal ('the record ' + $key + ' cannot be read') }
             $script:WdgView = [string[]]$script:WtViewLines
+            $script:WdgLegacy = Get-WdgLegacyUnheld $file
         } else { Get-WdgOneView $key $where $file $blob }
         # the Continue Point line, and the newest "## Sessions" line's path
         $me = ''; if ($label -ceq 'current') { $me = $script:WtBranch }
@@ -1067,6 +1094,29 @@ function Get-WdgWork([string]$Variant, [int]$Cap, $Own) {
         if ($ntot - $i -gt 0) { $script:WdgWCut = $true; $m = & $omark ($ntot - $i); if ($script:WdgUsed + (Get-WdgLen $m) + 1 -le $Cap) { & $add $m } }
     }
     $oo = 0; if ($ntot -gt 0) { $oo = (Get-WdgLen (& $omark $ntot)) + 1 }
+    # legacy_() and legput() of _WDG_AWK_WORK
+    $lg = $script:WdgLegacy; $lz = 0; $lq = ''; $lhead = ''; $lmark = ''; $lplan = ''
+    if ($null -ne $lg) {
+        if ($lg.Plan) { $lplan = 'The plan ' + (Get-WdgTail $lg.Plan 120) + ' has a "## Task Ground Rules" too: read it before the first edit' }
+        if ($lg.Kind) {
+            # by the branch, when its name is one that command takes; else by the file
+            $lq = [string]$script:WtBranch
+            if (($lq -cmatch '\A[A-Za-z0-9_@+][A-Za-z0-9._/@+-]*\z') -and ($lq.Length -le 160)) { $lq = '--branch ' + $lq }
+            else { $x = '--summary '; if ($lg.Kind -ceq 'plan') { $x = '--plan ' }; $lq = Get-WtPasteQ $lg.Path; if ((-not $lq) -or ((Get-WdgLen $lq) -gt 200)) { $lq = '<that file>' }; $lq = $x + $lq }
+            $x = 'newest session summary '; $y = 'summary'; if ($lg.Kind -ceq 'plan') { $x = 'plan '; $y = 'plan' }
+            $lhead = 'Task Ground Rules of this branch, from its ' + $x + (Get-WdgTail $lg.Path 120) + ' (IN FORCE until a record holds them):'
+            $lmark = 'continues' + $md + 'read that ' + $y + '''s Task Ground Rules'
+            foreach ($x in $lg.Lines) { $lz += (Get-WdgLen $x) + 1 }
+        }
+    }
+    $legput = { param([int]$rc)
+        if ($rc -gt $rcap) { $rc = $rcap }
+        if ($lz -le $rc) { foreach ($x in $lg.Lines) { & $add $x }; return }
+        $ml = Get-WdgLen $lmark; $script:WdgWCut = $true; $z = 0; $i = 0
+        for (; $i -lt $lg.Lines.Count; $i++) { if ($z + (Get-WdgLen $lg.Lines[$i]) + 1 + $ml + 1 -gt $rc) { break }; & $add $lg.Lines[$i]; $z += (Get-WdgLen $lg.Lines[$i]) + 1 }
+        if ($i -eq 0) { & $add (Get-WdgEll $lg.Lines[0] ($rc - $ml - 2)) }
+        & $add $lmark
+    }
     if ((-not $key) -and ($null -ne $script:WdgLegacy) -and ($script:WdgLegacy.Kind -ceq 'summary') -and ($script:WdgLegacy.Path -ceq $sm)) { $sm = '' }   # named already, as the source of the rules
     $last = ''; if ($sm) { $last = 'Last summary: ' + (Get-WdgEll (ConvertTo-WtSan $sm) 120) }
     if ($handoff) { if ($last) { $last += '; newest handoff' } else { $last = 'Newest handoff' }; $last += ' (of any task): ' + (Get-WdgEll (ConvertTo-WtSan $handoff) 90) }
@@ -1093,30 +1143,15 @@ function Get-WdgWork([string]$Variant, [int]$Cap, $Own) {
             if ($script:WtHowDead.Count -gt 0) { $x = '<key>'; if ($script:WtHowDead.Count -eq 1) { $x = $script:WtHowDead.Key }; & $add ('The record of ' + $co + ' is closed: ' + (Get-WdgEll (ConvertTo-WtSan $script:WtHowDead.Text) 160) + $md + 'task show --task ' + $x + ' reads it') }
             elseif ($script:WdgLegacy.Kind) { $s = ''; if ($ntot -gt 0) { $s = ': task attach --task <key> brings one of yours here' }; & $add ('No task record for ' + $co + ' in this checkout' + $s) }      # the import is offered below; task new refuses [A-H1t]
             else { $s = ':'; if ($ntot -gt 0) { $s = ': task attach --task <key> brings one of yours here,' }; & $add ('No task record for ' + $co + ' in this checkout' + $s + ' task new "<title>" creates one') }
-            $lg = $script:WdgLegacy; $s = ''; if ($lg.Plan) { $s = 'The plan ' + (Get-WdgTail $lg.Plan 120) + ' has a "## Task Ground Rules" too: read it before the first edit' }
             if ($lg.Kind) {
-                # by the branch, when its name is one that command takes; else by the file
-                $q = [string]$script:WtBranch
-                if (($q -cmatch '\A[A-Za-z0-9_@+][A-Za-z0-9._/@+-]*\z') -and ($q.Length -le 160)) { $q = '--branch ' + $q }
-                else { $x = '--summary '; if ($lg.Kind -ceq 'plan') { $x = '--plan ' }; $q = Get-WtPasteQ $lg.Path; if ((-not $q) -or ((Get-WdgLen $q) -gt 200)) { $q = '<that file>' }; $q = $x + $q }
-                $imp = 'Offer the user: task import-legacy ' + $q + ' puts them into a task record (it proposes first)'
+                $imp = 'Offer the user: task import-legacy ' + $lq + ' puts them into a task record (it proposes first)'
                 $script:WdgRest += (Get-WdgLen $imp) + 1
-                $x = 'newest session summary '; $y = 'summary'; if ($lg.Kind -ceq 'plan') { $x = 'plan '; $y = 'plan' }
-                & $add ('Task Ground Rules of this branch, from its ' + $x + (Get-WdgTail $lg.Path 120) + ' (IN FORCE until a record holds them):')
-                $z = 0; foreach ($x in $lg.Lines) { $z += (Get-WdgLen $x) + 1 }
-                if ($s) { $script:WdgRest += (Get-WdgLen $s) + 1 }
-                $m = 'continues' + $md + 'read that ' + $y + '''s Task Ground Rules'; $ml = Get-WdgLen $m
-                $rc = $Cap - $script:WdgUsed - $script:WdgRest; if ($rc -gt $rcap) { $rc = $rcap }
-                if ($z -le $rc) { foreach ($x in $lg.Lines) { & $add $x } }
-                else {
-                    $script:WdgWCut = $true; $z = 0; $i = 0
-                    for (; $i -lt $lg.Lines.Count; $i++) { if ($z + (Get-WdgLen $lg.Lines[$i]) + 1 + $ml + 1 -gt $rc) { break }; & $add $lg.Lines[$i]; $z += (Get-WdgLen $lg.Lines[$i]) + 1 }
-                    if ($i -eq 0) { & $add (Get-WdgEll $lg.Lines[0] ($rc - $ml - 2)) }
-                    & $add $m
-                }
-                $script:WdgRest = $oo; if ($s) { & $add $s }
+                & $add $lhead
+                if ($lplan) { $script:WdgRest += (Get-WdgLen $lplan) + 1 }
+                & $legput ($Cap - $script:WdgUsed - $script:WdgRest)
+                $script:WdgRest = $oo; if ($lplan) { & $add $lplan }
                 & $add $imp
-            } elseif ($s) { & $add $s }
+            } elseif ($lplan) { & $add $lplan }
             & $opt $last
         }
         & $oths $true
@@ -1160,6 +1195,14 @@ function Get-WdgWork([string]$Variant, [int]$Cap, $Own) {
     $rs = ''; if ($stray -gt 0) { $rs = '+' + (Get-WdgPlural $stray 'line') + ' without an ID: read the record' }
     $z = 0; foreach ($x in $Ru) { $z += (Get-WdgLen $x) + 1 }
     $zr = [Math]::Min($z, $rcap)
+    # the old rules of this branch that no record holds: their fixed lines, what they want, their floor
+    $lfix = 0; $lw = 0; $lmin = 0; $limp = ''; $hasl = ($null -ne $lg) -and $lg.Kind
+    if ($hasl) {
+        if (($nr -eq 0) -and ($stray -eq 0)) { $rh = 'Task Ground Rules: none in force in this record' }
+        $limp = 'Offer the user: task import-legacy ' + $lq + ' puts them into a record of their own, with --key ' + $key + ' into this one (it proposes first)'
+        $lfix = (Get-WdgLen $lhead) + 1 + (Get-WdgLen $limp) + 1; if ($lplan) { $lfix += (Get-WdgLen $lplan) + 1 }
+        $lw = [Math]::Min($lz, $rcap); $lmin = [Math]::Min((Get-WdgLen $lmark) + 123, $lw)
+    }
     $owed = $oo; if ($nd -gt 0) { $owed += (Get-WdgLen (& $dmark $nd)) + 1 }
     $nh = ''
     if ($stamp) {
@@ -1167,7 +1210,7 @@ function Get-WdgWork([string]$Variant, [int]$Cap, $Own) {
         $nh += $stamp.Substring(0, 16) + 'Z'; if ($stale -ceq '1') { $nh += $sd + 'stale: the branch changed after it' } elseif ($stale -ceq '?') { $nh += $sd + 'git could not say whether the branch changed after it' }
         $nh += '): '
     }
-    $script:WdgRest = $rh.Length + 1 + $zr + $owed; if ($rs) { $script:WdgRest += $rs.Length + 1 }; if ($stamp) { $script:WdgRest += (Get-WdgLen $nh) + 21 }
+    $script:WdgRest = $rh.Length + 1 + $zr + $owed + $lfix + $lw; if ($rs) { $script:WdgRest += $rs.Length + 1 }; if ($stamp) { $script:WdgRest += (Get-WdgLen $nh) + 21 }
     if ($label -ceq 'current') {
         $ow = & $fv 'owner_key'; $x = 'Your current task ' + $key
         if ($meRaw -and ($ow -cne $meRaw)) { if ($ow) { $ow = Get-WdgEll (ConvertTo-WtSan $ow) 40 } else { $ow = 'none' }; $x += ' (owner ' + $ow + ', not you: do not continue it unless the user asks)' }
@@ -1219,7 +1262,7 @@ function Get-WdgWork([string]$Variant, [int]$Cap, $Own) {
     if ($tl) { & $opt ('(copies: ' + $tl + ')') }
     if (($label -cne 'current') -and ($pnoteN -gt 0)) { $x = ''; if ($pnoteN -gt 1) { $x = ' and ' + ($pnoteN - 1) + ' more' }; & $opt ('(a copy at least as new is on ' + (& $lab (ConvertTo-WtSan $pnote)) + $x + ', pushed, unauthenticated)') }
     & $opt ('Title: ' + (Get-WdgEll (ConvertTo-WtSan (& $fv 'title')) 80) + $sd + (Get-WdgEll (ConvertTo-WtSan (& $fv 'status')) 20))
-    & $add $rh; $script:WdgRest -= $rh.Length + 1 + $zr
+    & $add $rh; $script:WdgRest -= $rh.Length + 1 + $zr + $lw - $lmin
     if ($nr -gt 0) {
         $rc = $Cap - $script:WdgUsed - $script:WdgRest; if ($rc -gt $rcap) { $rc = $rcap }
         if ($z -le $rc) { foreach ($x in $Ru) { & $add $x } }
@@ -1231,6 +1274,12 @@ function Get-WdgWork([string]$Variant, [int]$Cap, $Own) {
         }
     }
     if ($rs) { & $add $rs; $script:WdgRest -= $rs.Length + 1 }
+    if ($hasl) {
+        & $add $lhead; $x = (Get-WdgLen $lhead) + 1; $script:WdgRest -= $x + $lmin
+        & $legput ($Cap - $script:WdgUsed - $script:WdgRest)
+        if ($lplan) { & $add $lplan }
+        & $add $limp; $script:WdgRest -= $lfix - $x
+    }
     if ($stamp) {
         $script:WdgRest -= (Get-WdgLen $nh) + 21
         $left = $Cap - $script:WdgUsed - $script:WdgRest - (Get-WdgLen $nh) - 1; $w = 200; if ($left -lt 200) { $w = $left }
@@ -1632,12 +1681,12 @@ function Invoke-WikiDigest([string[]]$Arguments) {
     $mode = 'full'
     foreach ($a in @($Arguments)) {
         if ($null -eq $a) { continue }
-        if (($a -ceq '--branch') -or ($a -ceq '--wip') -or ($a -ceq '--team') -or ($a -ceq '--fallback') -or ($a -ceq '--integrity')) { if ($mode -cne 'full') { Exit-WikiUsage $script:WdgUsage }; $mode = $a.Substring(2) }
+        if (($a -ceq '--branch') -or ($a -ceq '--wip') -or ($a -ceq '--team') -or ($a -ceq '--fallback') -or ($a -ceq '--integrity') -or ($a -ceq '--legacy')) { if ($mode -cne 'full') { Exit-WikiUsage $script:WdgUsage }; $mode = $a.Substring(2) }
         elseif ($a -ceq '--if-record') { if ($script:WdgIfRec) { Exit-WikiUsage $script:WdgUsage }; $script:WdgIfRec = $true }
         else { Exit-WikiUsage ('digest: unknown argument ''' + (ConvertTo-WikiSafe $a) + ''' (' + $script:WdgUsage + ')') }
     }
     if ($script:WdgIfRec -and ($mode -cne 'branch')) { Exit-WikiUsage $script:WdgUsage }
-    if ($mode -ceq 'integrity') { return (Invoke-WikiBash @('digest', '--integrity')) }
+    if (($mode -ceq 'integrity') -or ($mode -ceq 'legacy')) { return (Invoke-WikiBash @('digest', ('--' + $mode))) }
     $script:WdgCwd = (Get-Location -PSProvider FileSystem).ProviderPath
     $script:WdgCore = ($null -ne ([Diagnostics.ProcessStartInfo].GetProperty('ArgumentList')))
     $script:WdgW01 = 0
