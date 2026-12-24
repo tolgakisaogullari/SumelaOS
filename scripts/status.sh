@@ -276,8 +276,19 @@ second_brain() {
     if ! sb_git check-ignore -q -- "$WIKI_PATH/_LOG.md" && [ "$(sb_git check-attr eol -- "$WIKI_PATH/_LOG.md" | sed 's/.*: //')" != lf ]; then
       info "no LF rule for the wiki in .gitattributes — add \"$WIKI_PATH/** text eol=lf\" (migration step 0.20.1-02)"
     fi
-    [ "$(sb_git config --type=bool --get sumela.checkoutDigest)" != false ] ||
-      info "sumela.checkoutDigest is off: no task rules are printed after a branch switch — on again: git config --unset sumela.checkoutDigest"
+    if [ "$(sb_git config --type=bool --get sumela.checkoutDigest)" = false ]; then
+      # The scope that wins, and what undoes it there; a value from an included file has no such command.
+      v="$(sb_git config --show-scope --get sumela.checkoutDigest)"; v="${v%%$'\t'*}"
+      case "$v" in local|worktree|global|system) [ -n "$(sb_git config "--$v" --no-includes --get-all sumela.checkoutDigest)" ] || v="$v-include" ;; esac
+      case "$v" in
+        local|worktree|global) n="on again: git config --$v --unset-all sumela.checkoutDigest" ;;
+        system)    n="on again in this clone: git config --local sumela.checkoutDigest true" ;;
+        *-include) v="${v%-include}"; n="set in a file it includes; this names the file, remove the line there: git config --show-origin --get sumela.checkoutDigest" ;;
+        command)   n="set by GIT_CONFIG_* variables of this environment; unset them there" ;;
+        *)         v="unknown"; n="find it: git config --show-origin --get sumela.checkoutDigest" ;;
+      esac
+      info "sumela.checkoutDigest is off ($v git configuration): no task rules are printed after a branch switch — $n"
+    fi
   fi
   # The AGENTS.md lines of 0.19 that send a reader to whole index files. AGENTS.md is the project's
   # own, so no updater edits it. tests/test_status_rows.sh holds the new lines to AGENTS.md.template.
@@ -371,8 +382,9 @@ if [ -d "$ROOT/.sumela/memory-plugins" ]; then
   up="" down="" other=""
   for p in "$ROOT"/.sumela/memory-plugins/*/; do
     [ -d "$p" ] || continue
-    p="$(basename "$p")"; plugin_set_up "$p"
-    case $? in 0) up="$up $p" ;; 1) down="$down $p" ;; *) other="$other $p" ;; esac
+    p="${p%/}"; p="${p##*/}"; plugin_set_up "$p"; _r=$?
+    p="$(printf '%s' "$p" | LC_ALL=C tr -c 'A-Za-z0-9._-' '?' | LC_ALL=C tr -s '?' | cut -c1-64)"      # printed names only
+    case $_r in 0) up="$up $p" ;; 1) down="$down $p" ;; *) other="$other $p" ;; esac
   done
   [ -z "$up" ]    || info "set up on this machine:$up"
   [ -z "$down" ]  || info "files only, not set up on this machine (optional):$down — to set one up: bash scripts/setup-memory.sh --plugins <name>"

@@ -354,7 +354,18 @@ function Show-SecondBrain {
         if (($LASTEXITCODE -ne 0) -and -not (Invoke-SbGit check-attr eol -- "$wikiPath/_LOG.md").EndsWith(': lf', [StringComparison]::Ordinal)) {
             Info "no LF rule for the wiki in .gitattributes $dash add `"$wikiPath/** text eol=lf`" (migration step 0.20.1-02)"
         }
-        if ((Invoke-SbGit config --type=bool --get sumela.checkoutDigest) -ceq 'false') { Info "sumela.checkoutDigest is off: no task rules are printed after a branch switch $dash on again: git config --unset sumela.checkoutDigest" }
+        if ((Invoke-SbGit config --type=bool --get sumela.checkoutDigest) -ceq 'false') {
+            # The scope that wins, and what undoes it there; a value from an included file has no such command.
+            $v = (Invoke-SbGit config --show-scope --get sumela.checkoutDigest).Split([char]9)[0]
+            $show = 'git config --show-origin --get sumela.checkoutDigest'
+            if (@('local', 'worktree', 'global', 'system') -ccontains $v) {
+                if (-not (Invoke-SbGit config "--$v" --no-includes --get-all sumela.checkoutDigest)) { $n = "set in a file it includes; this names the file, remove the line there: $show" }
+                elseif ($v -ceq 'system') { $n = 'on again in this clone: git config --local sumela.checkoutDigest true' }
+                else { $n = "on again: git config --$v --unset-all sumela.checkoutDigest" }
+            } elseif ($v -ceq 'command') { $n = 'set by GIT_CONFIG_* variables of this environment; unset them there' }
+            else { $v = 'unknown'; $n = "find it: $show" }
+            Info "sumela.checkoutDigest is off ($v git configuration): no task rules are printed after a branch switch $dash $n"
+        }
     }
     # The AGENTS.md lines of 0.19 that send a reader to whole index files (scripts/status.sh says more).
     $agentsFile = "$root/AGENTS.md"
@@ -440,7 +451,9 @@ if (Test-Path -LiteralPath $plugDir) {
     $signals = @{ 'qdrant-session-memory' = '.sumela/_migration/.migrated'; 'graphify-code-graph' = 'graphify-out/graph.json' }
     $up = @(); $down = @(); $other = @()
     foreach ($n in @([IO.Directory]::GetDirectories($plugDir) | ForEach-Object { [IO.Path]::GetFileName($_) } | Sort-Object)) {
-        if (-not $signals.ContainsKey($n)) { $other += $n; continue }
+        $safe = [regex]::Replace($n, '[^A-Za-z0-9._-]+', '?')      # printed names only
+        if ($safe.Length -gt 64) { $safe = $safe.Substring(0, 64) }
+        if (-not $signals.ContainsKey($n)) { $other += $safe; continue }
         $is = $false
         foreach ($h in $homes) { $fi = New-Object IO.FileInfo ($h + '/' + $signals[$n]); if ($fi.Exists -and ($fi.Length -gt 0)) { $is = $true } }
         if ($is) { $up += $n } else { $down += $n }
