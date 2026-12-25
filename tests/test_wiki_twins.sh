@@ -12,7 +12,8 @@
 #                                   (--mine) and task show with each flag, on records the bash twin
 #                                   wrote; team show, --all, --mine and --section (R1-20) with a
 #                                   focus line written and one pending, with and without a dev key;
-#                                   digest with each flag (R1-21);
+#                                   digest with each flag (R1-21); review-tree with each mode
+#                                   (R1-28b: no .ps1 module, the dispatcher runs the bash one);
 #                                   the usage errors and refusals of each. From the main
 #                                   checkout, two linked worktrees, an install with WIKI_PATH and
 #                                   SUMELA_SUMMARIES_DIR set, a directory outside git, and the
@@ -296,6 +297,17 @@ if [ -f "$TOOL_DIR/lib/wiki-digest.sh" ]; then
   twin "$F" digest --bogus
   twin "$F" digest --if-record
 fi
+
+# review-tree (R1-28b) has one implementation: the PowerShell dispatcher runs the bash module, so
+# this compares the way there and back (tests/test_wiki_reviewtree.sh holds the cases).
+for d in "$F" "$WORK/fx/wt-beta" "$WORK/fx/wt-gamma" "$NG"; do
+  for m in --index --worktree --head; do twin "$d" review-tree "$m"; done
+done
+twin "$F" review-tree
+twin "$F" review-tree --bogus
+export WIKI_PATH=docs
+twin "$F" review-tree --index
+unset WIKI_PATH
 
 echo "== t_twins_cover_every_subcommand"
 for spec in $(sed -n 's/^WIKI_SUBCOMMANDS="\(.*\)"$/\1/p' "$TOOL"); do
