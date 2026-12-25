@@ -26,7 +26,7 @@ Execute these steps strictly in order. This is the inline/fallback execution pat
      that is a conflict to raise with the user, NOT a rule to quietly set aside.
      The record, a plan block and a handoff prompt's `### Task Ground Rules` must agree; if they do not,
      ask rather than picking one.
-   - If this task's spec or plan is untracked (`git status --short docs/second-brain/artifacts/`), ask the user NOW and, on their yes, commit it by path before the first code edit: `git add -- <files> && git commit -m "docs: spec and plan of <key>" -- <files>`. After the review that commit makes the review stale.
+   - If this task's spec or plan is untracked (`git status --short docs/second-brain/artifacts/`), ask the user NOW and, on their yes, commit it by path before the first code edit: `git add -- <files> && git commit -m "docs: spec and plan of <key>" -- <files>`. Ask once: a no holds for the session. After the review that commit makes the review stale.
    - Note the **TDD Mode** (Enabled or Skipped) from the header.
    - Note the **Security Constraints**. Read `.sumela/skills/secure-coding-standard/SKILL.md` if not already in context — it applies to ALL implementation code, not only plans with an explicit security surface.
    - **PHASE RULE SYNC:** This skill activates the `implementation` phase. Per `.sumela/RULE_REGISTRY.md` `<phase_to_rule_matrix>`, confirm every universal rule, every implementation-phase rule, and every rule matching the active stack scope(s) and domain(s) is loaded — READ any missing rule file now. If the registry file is missing, tell the user to run setup — do not guess the matrix.
@@ -58,7 +58,7 @@ Execute these steps strictly in order. This is the inline/fallback execution pat
    - After the final task is complete, invoke `requesting-code-review` — in Checkpoint mode after the user approves moving to review; in Flow mode immediately, without waiting for approval (the user opted into exactly this).
    - When preparing the payload for the review subagent, explicitly detail the security mitigations applied in `{DESCRIPTION}`.
    - Ensure `{SECURITY_MANDATE}` instructs the reviewer to enforce `secure-coding-standard`.
-   - Wait for the code reviewer to inspect the uncommitted changes and provide feedback. Apply fixes via `receiving-code-review`, then stage fixes only when the active workflow expects staged output.
+   - Wait for the code reviewer to inspect the uncommitted changes and provide feedback. Apply fixes via `receiving-code-review`, which says what to stage.
 
 5. COMPLETION & FINISHING:
    - ONLY AFTER code review is approved and the user approves branch completion, invoke `finishing-a-development-branch` to handle commit, merge, cleanup, and Second Brain updates.

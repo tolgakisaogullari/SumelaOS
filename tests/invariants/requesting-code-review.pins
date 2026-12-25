@@ -1,0 +1,9 @@
+# unit: .sumela/skills/requesting-code-review/SKILL.md
+# Rows: require|forbid<TAB>literal, count<TAB>n<TAB>literal (tests/test_contract_invariants.py). Rewording a pinned
+# sentence is a reviewed change: edit its row in the same commit.
+
+require	STOP and ask before you read or hash it
+require	`BASE_SHA=$(git merge-base HEAD <base branch>)`
+require	is not a review: say so and STOP
+require	plus the untracked files of an unstaged review
+forbid	BASE_SHA=$(git rev-parse HEAD~1)

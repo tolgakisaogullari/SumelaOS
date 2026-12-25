@@ -29,7 +29,6 @@ Keep the newest 20 per branch; **Step 6c prunes** as it writes, or the retained 
 reviewed_state: tree:<sha>       # `sumela-wiki.sh review-tree --index` — the index
                                  # tree WITHOUT the live wiki's pages. Unstaged work:
                                  # `review-tree --worktree`; commits: `--head`
-                                 # (never mutate the real index)
 branch: <git rev-parse --abbrev-ref HEAD>
 reviewed_at: <ISO8601 UTC>
 tier: Focused | Standard | Deep
@@ -55,16 +54,11 @@ time and every ship would demand a redundant panel. A tree hash survives that tr
 
 The live wiki is excluded so that bookkeeping — task records, focus files, session summaries, the
 log, current state — never makes a review stale; specs and plans under `artifacts/` stay inside the
-hash. Only plain `*.md` pages are left out: a script, link or executable in the wiki still counts.
+hash. Only plain `*.md` pages are left out. Stderr says how many, or why none, and names the checkout
+hashed: compare that with the one under review, here and at the gate.
 
-Run it in the checkout under review, WITH the diff (Step 1), not when you write the report: an
-edit made while the lanes read must show as a mismatch. Its stderr names the checkout it hashed:
-compare that with the one under review, here and at the gate. `--worktree` also holds untracked
-files (not ignored ones), names them on stderr, and `git diff` omits them: give them to the lanes
-in full. **No hash printed (non-zero exit) means STALE**; never fill the field another way.
-
-**Which report:** always the NEWEST for this branch — never scan the retained set for one that
-passes. A later round can LOWER a verdict, and both rounds may share a `reviewed_state`.
+Take it WITH the diff (Step 1), not when you write the report: an edit made while the lanes read
+must show as a mismatch. **No hash printed (non-zero exit) means STALE**; never fill the field another way.
 
 `confidence.low` counts the `(unproven)` findings. They are NOT optional — an unproven finding
 keeps its severity and blocks (`receiving-code-review` → `<severity_model>`); the count just
@@ -82,10 +76,14 @@ round's ledger).
 
 <how_a_gate_checks_it>
 1. The NEWEST report for this branch (`branch:` matches `git rev-parse --abbrev-ref HEAD`) —
-   that one, not any that passes. **None → the review was not formally executed.** "Inline
+   that one, not any that passes: a later round can LOWER a verdict. **None → the review was not formally executed.** "Inline
    execution", "I applied secure coding standards myself" and "tests passed" are not substitutes.
-2. Its `reviewed_state:` matches what is about to be committed or shipped — recompute with the
-   same command (`review-tree --index` pre-commit, `review-tree --head` after) and compare. A
+   On the base after a merge: the newest report of the branch merged last, the one its merge commit
+   names (`git log -1 --merges --first-parent`) or, for a fast-forward or squash, the one this session
+   merged. Not known → ask the user; never any report that happens to match.
+2. Its `reviewed_state:` matches what is about to be committed or shipped — whatever mode the review
+   used, recompute with `review-tree --index` before the commit, `review-tree --head` after it, never
+   `--worktree`, and compare. After a `--worktree` review, first stage exactly the reviewed files. A
    mismatch means the tree moved after the review: the report is STALE. So does no hash.
 3. **STALE → ALWAYS re-run.** No exception. `proceed` does not apply: it was decided about a
    specific reviewed state. A proceed that survived the code moving underneath it would make

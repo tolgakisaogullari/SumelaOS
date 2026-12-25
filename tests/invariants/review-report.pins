@@ -3,10 +3,12 @@
 # sentence is a reviewed change: edit its row in the same commit.
 
 require	never makes a review stale; specs and plans under `artifacts/` stay inside the
-require	a script, link or executable in the wiki still counts
+require	Only plain `*.md` pages are left out.
 require	**No hash printed (non-zero exit) means STALE**
 require	WITH the diff (Step 1), not when you write the report
-require	`review-tree --index` pre-commit, `review-tree --head` after
+require	`review-tree --index` before the commit, `review-tree --head` after it, never
+require	first stage exactly the reviewed files
+require	never any report that happens to match
 require	**STALE → ALWAYS re-run.** No exception.
 require	**`proceed` waives the verdict, never the hash.**
 forbid	`git write-tree`

@@ -38,3 +38,4 @@ require	`team focus --clear --branch <feature-branch>`
 # The spec and plan commit after the review costs a new review.
 require	committing it now means the review has to run again
 require	then run `requesting-code-review` again
+require	Right after it run `review-tree --head` and compare it with the report

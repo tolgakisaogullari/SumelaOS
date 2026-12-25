@@ -52,7 +52,7 @@ Execute feedback processing using these strict steps:
 
    SCENARIO A (Local Subagent Review / Uncommitted Changes):
    - Implement accepted items one by one. If TDD mode was enabled for this task, update/add the corresponding tests and run them.
-   - Stage fixes only when the active workflow or user explicitly expects staged output. Never commit.
+   - Restage every fix to a file that was staged: the next round and the gate read the index. Stage other fixes only when the active workflow or user explicitly expects staged output. Never commit.
    - Reply factually with what changed and which files are staged or unstaged.
 
    SCENARIO B (Remote GitHub PR Review):
