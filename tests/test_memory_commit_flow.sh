@@ -45,7 +45,7 @@ bad()  { echo "  FAIL  $1"; FAIL=$((FAIL + 1)); }
 same() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (expected '$2', got '$3')"; fi; }
 must() { local what="$1"; shift; if "$@" > "$WORK/cmd.log" 2>&1; then ok "$what"; else bad "$what: $(tail -3 "$WORK/cmd.log")"; fi; }
 wiki() { local d="$1"; shift; "$SH" "$TOOL" -C "$d" "$@"; }
-gate() { wiki "$1" review-tree "$2" 2>&1; }
+gate() { wiki "$1" review-tree "$2" 2> "$WORK/gate.err" || cat "$WORK/gate.err"; }
 reviewed() { case "$H" in tree:?*) same "$1" "$H" "$2" ;; *) bad "$1 (the review has no hash: $H)" ;; esac; }
 # memory <dir> <message> <path>...: the skills' pathspec commit
 memory() { local d="$1" m="$2"; shift 2; wf_git "$d" add -- "$@" && WF_TICK=$((WF_TICK + 1)) && wf_git "$d" commit -q -m "docs(memory): $m" -- "$@"; }

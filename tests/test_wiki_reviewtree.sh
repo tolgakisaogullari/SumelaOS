@@ -15,7 +15,7 @@
 #   t_attack_index_and_objects                replace refs, split index, the reserved name
 #   t_attack_environment                      GIT_* variables, core.worktree
 #   t_attack_wiki_path                        WIKI_PATH at, above or in what a review must cover,
-#                                             outside, through links, in another spelling
+#                                             outside or through links (nothing is left out)
 #   t_review_tree_fails_closed                no hash, one line, a non-zero exit
 #   t_ps_review_tree_equals_bash              both twins, tr-TR and en-US (SKIP without pwsh)
 #
@@ -84,7 +84,7 @@ fresh; i0="$(rt "$R" --index)"; w0="$(rt "$R" --worktree)"; h0="$(rt "$R" --head
 equal "a clean checkout: --index equals --head" "$h0" "$i0"; equal "...and --worktree" "$h0" "$w0"
 printf 'more\n' >> "$R/$W/_LOG.md"; mkdir -p "$R/$W/_tasks"; printf '# T\n' > "$R/$W/_tasks/t.md"; del "$W/sub/page.md"
 equal "pages edited, added and removed: --worktree" "$w0" "$(rt "$R" --worktree)"
-same "...and no untracked page is named" "" "$(cat "$WORK/err")"
+same "...and stderr names the checkout and the mode, no untracked page" "sumela-wiki: review-tree: hashed --worktree of $(git -C "$R" rev-parse --show-toplevel)" "$(cat "$WORK/err")"
 git -C "$R" add -A; equal "...staged: --index" "$i0" "$(rt "$R" --index)"
 git -C "$R" commit -qm "docs(memory): x"; equal "...committed: --head" "$h0" "$(rt "$R" --head)"
 if [ "$ON_WINDOWS" = false ]; then
@@ -227,18 +227,39 @@ fresh; mkdir -p "$R/.sumela/skills" "$R/scripts/wiki"
 wp() { export WIKI_PATH="$1"; refused "WIKI_PATH=$1" 3 "$2" "$R" --index; unset WIKI_PATH; }
 wp . "WIKI_PATH"; wp ./ "WIKI_PATH"; wp ../x "WIKI_PATH"; wp "$R" "STALE"; wp .sumela "a review must cover"; wp .sumela/skills "a review must cover"; wp '.sumela\skills' "a review must cover"
 wp scripts "a review must cover"; wp scripts/wiki "a review must cover"; wp docs/second-brain "holds docs/second-brain/artifacts/"; wp docs "a review must cover"; wp docs/second-brain/artifacts/specs "a review must cover"
-wp SCRIPTS "STALE"; mkdir -p "$WORK/outside"; wp "$WORK/outside" "outside it"; mk "$WORK/other"; wp "$WORK/other/$W" "outside it"
+wp SCRIPTS "a review must cover"; wp "$R/.sumela/skills" "a review must cover"; wp "$R/docs" "a review must cover"
 fresh; a="$(rt "$R" --index)"; export WIKI_PATH="$R/$W"; equal "the same directory as an absolute path" "$a" "$(rt "$R" --index)"; unset WIKI_PATH
+# full <what> <why>: the last run left nothing out and said why, in one line after the checkout's
+full() { same "$1: nothing left out, and why" 1 "$(grep -c "^sumela-wiki: review-tree: nothing was left out: .*$2" "$WORK/err")"; }
+mkdir -p "$WORK/outside"; mk "$WORK/other"
+for p in "$WORK/outside" "$WORK/other/$W" "$WORK/absent"; do
+  fresh; h="$(rt "$R" --index)"; export WIKI_PATH="$p"; a="$(rt "$R" --index)"; full "WIKI_PATH=${p#"$WORK"/} outside the repository" "is outside this repository"
+  differ "...never the hash of an exclusion" "$h" "$a"; differ "...nor the plain tree" "tree:$(git -C "$R" write-tree)" "$a"
+  equal "...the modes agree: --head" "$a" "$(rt "$R" --head)"; equal "...--worktree" "$a" "$(rt "$R" --worktree)"
+  printf 'x\n' >> "$R/$W/_LOG.md"; printf 'x\n' > "$R/$W/new.md"; differ "...a page here counts" "$a" "$(rt "$R" --worktree)"
+  has "...and an untracked one is named" "$(cat "$WORK/err")" "1 untracked: $W/new.md"; unset WIKI_PATH
+done
+fresh; printf 'x\n' > "$R/.review-tree-nothing-left-out"; git -C "$R" add -A; refused "the full tree's marker as a file: refused with an exclusion" 3 "a name review-tree reserves" "$R" --index
+export WIKI_PATH="$WORK/outside"; refused "...and without one" 3 "a name review-tree reserves" "$R" --index; unset WIKI_PATH
 if [ "$ON_WINDOWS" = false ]; then
-  fresh; mv "$R/$W" "$R/kb"; ln -s ../../src "$R/$W"; refused "the wiki replaced by a link to code" 3 "a symbolic link" "$R" --index
-  del "$W"; ln -s "$WORK/outside" "$R/$W"; refused "...by a link out of the repository" 3 "outside it" "$R" --index
-  fresh; mv "$R/docs/second-brain" "$R/src/sb"; ln -s ../src/sb "$R/docs/second-brain"; refused "a parent of the wiki is a link" 3 "a symbolic link" "$R" --worktree
-  del docs/second-brain; git -C "$R" add -A; git -C "$R" commit -qm x; b="$(printf '../src' | git -C "$R" hash-object -w --stdin)"
-  git -C "$R" update-index --add --cacheinfo "120000,$b,docs/second-brain"; refused "...only in the index: the link is not dropped silently" 1 "would also change docs/second-brain" "$R" --index
-  fresh; git -C "$R" rm -rq --cached "$W"; b="$(printf x | git -C "$R" hash-object -w --stdin)"; git -C "$R" update-index --add --cacheinfo "120000,$b,$W"
-  refused "the wiki itself a link in the index" 3 "is a file, a link or a submodule" "$R" --index
+  fresh; h="$(rt "$R" --index)"; mv "$R/$W" "$R/kb"; ln -s ../../src "$R/$W"; a="$(rt "$R" --worktree)"; full "the wiki replaced by a link to code" "a symbolic link"
+  differ "...the link itself moves the hash" "$h" "$a"; git -C "$R" add -A; a="$(rt "$R" --index)"
+  printf 'evil\n' >> "$R/src/notes.md"; differ "...Markdown behind the link counts: --worktree" "$a" "$(rt "$R" --worktree)"
+  git -C "$R" add -A; differ "...and --index" "$a" "$(rt "$R" --index)"; git -C "$R" commit -qm x; a="$(rt "$R" --head)"
+  ln -sfn ../../scripts "$R/$W"; b="$(rt "$R" --worktree)"; differ "...retargeted, the hash moves again" "$a" "$b"; full "...also at a protected directory" "a symbolic link"
+  ln -sfn "$WORK/outside" "$R/$W"; differ "...and out of the repository" "$b" "$(rt "$R" --worktree)"; full "...nothing is left out there" "a symbolic link"
+  fresh; mv "$R/docs/second-brain" "$R/src/sb"; ln -s ../src/sb "$R/docs/second-brain"; a="$(rt "$R" --worktree)"; full "a parent of the wiki is a link" "a symbolic link"
+  printf 'x\n' >> "$R/src/sb/wiki/_LOG.md"; differ "...pages behind it count" "$a" "$(rt "$R" --worktree)"
+  for p in docs/second-brain "$W"; do
+    fresh; h="$(rt "$R" --index)"; b="$(printf '../src' | git -C "$R" hash-object -w --stdin)"; git -C "$R" rm -rq --cached "$p"; git -C "$R" update-index --add --cacheinfo "120000,$b,$p"
+    a="$(rt "$R" --index)"; differ "$p a link in the index only: the hash moves" "$h" "$a"; full "...nothing is left out" "in this tree"
+    same "...the link is in the hashed tree" "120000 blob $b" "$(git -C "$R" ls-tree "${a#tree:}" -- "$p" | cut -f1)"
+  done
 else skip "links (Windows)"; fi
-fresh; git init -q "$R/$W"; refused "the wiki is a repository of its own" 3 "outside it" "$R" --index
+fresh; git init -q "$R/$W"; refused "the wiki is a repository of its own" 3 "a repository of its own" "$R" --index
+export WIKI_PATH="$R/$W"; refused "...named by an absolute path" 3 "a repository of its own" "$R" --index; unset WIKI_PATH
+fresh; git -C "$R" rm -rq --cached "$W"; b="$(git -C "$R" rev-parse HEAD)"; git -C "$R" update-index --add --cacheinfo "160000,$b,$W"
+refused "the wiki a submodule in the index only" 3 "a file or a submodule" "$R" --index
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_review_tree_fails_closed"
