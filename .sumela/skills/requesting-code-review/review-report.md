@@ -78,13 +78,13 @@ round's ledger).
 1. The NEWEST report for this branch (`branch:` matches `git rev-parse --abbrev-ref HEAD`) —
    that one, not any that passes: a later round can LOWER a verdict. **None → the review was not formally executed.** "Inline
    execution", "I applied secure coding standards myself" and "tests passed" are not substitutes.
-   On the base after a merge: the newest report of the branch merged last, the one its merge commit
-   names (`git log -1 --merges --first-parent`) or, for a fast-forward or squash, the one this session
-   merged. Not known → ask the user; never any report that happens to match.
+   On the base after a merge: the newest among the reports of the branch merged last and the base's own
+   written since that merge. The merge commit names the branch (`git log -1 --merges --first-parent`);
+   for a fast-forward or squash it is the one this session merged. Not known → ask the user; never any report that happens to match.
 2. Its `reviewed_state:` matches what is about to be committed or shipped — whatever mode the review
    used, recompute with `review-tree --index` before the commit, `review-tree --head` after it, never
    `--worktree`, and compare. After a `--worktree` review, first stage exactly the reviewed files. A
-   mismatch means the tree moved after the review: the report is STALE. So does no hash.
+   mismatch means the tree moved after the review: the report is STALE.
 3. **STALE → ALWAYS re-run.** No exception. `proceed` does not apply: it was decided about a
    specific reviewed state. A proceed that survived the code moving underneath it would make
    `reviewed_state` decorative, and being non-forgeable by drift is why the field exists.

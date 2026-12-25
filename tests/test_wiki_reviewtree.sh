@@ -244,6 +244,9 @@ for p in .claude .github .cursor/rules src/.x; do
   fresh; mkdir -p "$R/$p"; printf 'a\n' > "$R/$p/c.md"; git -C "$R" add -A; export WIKI_PATH="$p"; a="$(rt "$R" --index)"; full "WIKI_PATH=$p" "a dot"
   printf 'evil\n' > "$R/$p/c.md"; git -C "$R" add -A; differ "...a page there counts" "$a" "$(rt "$R" --index)"; unset WIKI_PATH
 done
+fresh; mkdir -p "$R/scripts/tool/.sumela" "$R/scripts/tool/$W"; printf 'v\n' > "$R/scripts/tool/.sumela/VERSION"; printf 'p\n' > "$R/scripts/tool/$W/p.md"; git -C "$R" add -A
+a="$(rt "$R/scripts/tool" --index)"; case "$a" in tree:?*) ok "an install below the top's scripts/ has a hash" ;; *) bad "an install below the top's scripts/ has a hash ($a)" ;; esac
+printf 'q\n' >> "$R/scripts/tool/$W/p.md"; git -C "$R" add -A; equal "...its pages are left out" "$a" "$(rt "$R/scripts/tool" --index)"
 fresh; mkdir -p "$R/pkg/.sumela" "$R/pkg/x/.sumela/kb" "$R/.sumela/kb"; printf 'v\n' > "$R/pkg/.sumela/VERSION"
 for p in "$R/.sumela/kb" "$R/scripts" "$R/docs" x/.sumela/kb "$R/pkg/x/.SUMELA/kb"; do export WIKI_PATH="$p"; refused "an install below the top: WIKI_PATH=${p#"$R"/}" 3 "a review must cover" "$R/pkg" --index; unset WIKI_PATH; done
 fresh; a="$(rt "$R" --index)"; export WIKI_PATH="$R/$W"; equal "the same directory as an absolute path" "$a" "$(rt "$R" --index)"; unset WIKI_PATH

@@ -2,4 +2,4 @@
 # Rows: require|forbid<TAB>literal, count<TAB>n<TAB>literal (tests/test_contract_invariants.py). Rewording a pinned
 # sentence is a reviewed change: edit its row in the same commit.
 
-require	Restage every fix to a file that was staged
+require	If the reviewed work was staged, stage every fix, new files included

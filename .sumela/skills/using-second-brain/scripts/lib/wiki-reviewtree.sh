@@ -43,7 +43,7 @@
 #
 # Refused (exit 3): a wiki directory that is the top of the work tree, or a repository of its own
 # inside it (a submodule too); one that holds, is, or lies in .sumela/, scripts/ or
-# docs/second-brain/artifacts/ of the install or of the top of the work tree; a file or a submodule on its path in the tree; unmerged index
+# docs/second-brain/artifacts/ of the install or, outside the install, of the top of the work tree; a file or a submodule on its path in the tree; unmerged index
 # entries; no commit yet (--head); a tree that already holds the marker; and a GIT_* variable
 # that points git at another repository, index, object store or attribute source, because `git
 # commit` would obey it.
@@ -71,6 +71,8 @@
 #     them: one can carry instructions that no review saw.
 #   - a page that a build or a test executes (a doctest, a literate script) is left out like any
 #     other. A tracked link outside the wiki to such a page puts the whole wiki back in the hash.
+#   - a link into the wiki is not seen inside a submodule, nor, on a disk that ignores them, when its
+#     target differs from a non-Latin wiki path only in case or Unicode form.
 #
 # The index is never written: a copy is. --worktree stores the files it reads, the untracked
 # ones too (a secret among them), as loose objects in the repository; no ref names them, so they are
@@ -107,8 +109,11 @@ _rt_protected() {
   local p a b
   a="$(printf '%s' "/$1/" | tr 'A-Z' 'a-z')"
   case "$a" in */.sumela/*) _rt_stop "the wiki directory $(wiki_safe "$WIKI_REL") (WIKI_PATH) lies in .sumela/, which a review must cover" ;; esac
-  # The install's own directories and, for an install below the top, those of the top.
-  for p in "$WIKI_PREFIX.sumela" "${WIKI_PREFIX}scripts" "${WIKI_PREFIX}docs/second-brain/artifacts" .sumela scripts docs/second-brain/artifacts; do
+  # The install's own directories and, for a wiki outside an install below the top, those of the top
+  # (an install at scripts/tool keeps its wiki below the top's scripts/).
+  set -- "$WIKI_PREFIX.sumela" "${WIKI_PREFIX}scripts" "${WIKI_PREFIX}docs/second-brain/artifacts"
+  case "$a" in "$(printf '%s' "/$WIKI_PREFIX" | tr 'A-Z' 'a-z')"*) ;; *) set -- "$@" .sumela scripts docs/second-brain/artifacts ;; esac
+  for p in "$@"; do
     b="$(printf '%s' "/$p/" | tr 'A-Z' 'a-z')"
     case "$a" in "$b"*) _rt_stop "the wiki directory $(wiki_safe "$WIKI_REL") (WIKI_PATH) lies in $p/, which a review must cover" ;; esac
     case "$b" in "$a"*) _rt_stop "the wiki directory $(wiki_safe "$WIKI_REL") (WIKI_PATH) holds $p/, which a review must cover" ;; esac

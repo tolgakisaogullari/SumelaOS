@@ -72,12 +72,17 @@ verdict: $4
 ---"
 }
 # checks <dir> <mode>: review-report.md's checks 1, 2 and 4: MATCH <round>, STALE, NO REPORT or VERDICT <v>.
-# On the base the branch is the one the newest first-parent merge commit names.
+# On the base: the reports of the branch the newest first-parent merge commit names, and the base's own
+# written since (numbered above MG, the reports there were at the merge).
+MG=0
 checks() {
-  local b f="" r now
+  local b f="" r now own=""
   b="$(git -C "$1" rev-parse --abbrev-ref HEAD)"
-  [ "$b" != main ] || b="$(git -C "$1" log -1 --merges --first-parent --format=%s | sed -n "s/^Merge branch '\\([^']*\\)'.*/\\1/p")"
-  for r in "$M/.sumela/reviews"/*.md; do grep -qxF "branch: $b" "$r" 2> /dev/null && f="$r"; done
+  [ "$b" != main ] || own=main b="$(git -C "$1" log -1 --merges --first-parent --format=%s | sed -n "s/^Merge branch '\\([^']*\\)'.*/\\1/p")"
+  for r in "$M/.sumela/reviews"/*.md; do
+    if grep -qxF "branch: $b" "$r" 2> /dev/null; then f="$r"
+    elif [ -n "$own" ] && grep -qxF "branch: $own" "$r" 2> /dev/null; then now="${r##*T10-}"; [ "$((10#${now%%-*}))" -le "$MG" ] || f="$r"; fi
+  done
   [ -n "$b" ] && [ -n "$f" ] || { echo "NO REPORT"; return; }
   now="$(gate "$1" "$2")"
   case "$now" in tree:?*) ;; *) echo STALE; return ;; esac
@@ -229,8 +234,10 @@ plain moved; wf_write "$T/src/flow.txt" flow; wf_git "$T" add -- src; report "$T
 same "the base before the merge has no report of its own" "NO REPORT" "$(checks "$M" --head)"
 printf '\n- a row\n' >> "$M/$WK/_LOG.md"; memory "$M" "log" "$WK/_LOG.md" || bad "the base's memory commit"
 must "merge into a base that moved by wiki pages" wf_git "$M" merge -q --no-ff --no-edit feat/flow
-same "...the merged branch's report holds" "MATCH 1" "$(checks "$M" --head)"
+MG=$RN; same "...the merged branch's report holds" "MATCH 1" "$(checks "$M" --head)"
+report "$M" --head 2 No; same "...a newer No on the base goes before its Yes" "VERDICT No" "$(checks "$M" --head)"
 printf 'other\n' > "$M/src.txt"; wf_git "$M" add -- src.txt; code "$M" "feat: other"; same "code on the base after it: stale" STALE "$(checks "$M" --head)"
+report "$M" --head 3 Yes; same "...and the new review on the base ends it" "MATCH 3" "$(checks "$M" --head)"
 plain moved2; wf_write "$T/src/flow.txt" flow; wf_git "$T" add -- src; report "$T" --index 1 Yes; code "$T" "feat: flow"
 printf 'other\n' > "$M/src.txt"; wf_git "$M" add -- src.txt; code "$M" "feat: other"
 must "merge into a base that moved by code" wf_git "$M" merge -q --no-ff --no-edit feat/flow; same "...stale" STALE "$(checks "$M" --head)"
