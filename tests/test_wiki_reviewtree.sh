@@ -15,8 +15,10 @@
 #   t_attack_index_and_objects                replace refs, split index, the reserved name
 #   t_attack_environment                      GIT_* variables, core.worktree
 #   t_attack_wiki_path                        WIKI_PATH at, above or in what a review must cover,
-#                                             outside or through links (nothing is left out)
+#                                             outside, through links or in a dot directory, and links
+#                                             elsewhere that lead into it (nothing is left out)
 #   t_review_tree_fails_closed                no hash, one line, a non-zero exit
+#   t_edit_while_the_tool_runs                the hash holds what the run read
 #   t_ps_review_tree_equals_bash              both twins, tr-TR and en-US (SKIP without pwsh)
 #
 # REVIEW_TREE_TOOL=<sumela-wiki.sh> runs the suite against another copy of the tool (to see the
@@ -75,6 +77,8 @@ refused() {
   if [ -z "$out" ] && [ "$got" = "$rc" ] && [ "$(wc -l < "$WORK/err" | tr -d ' ')" = 1 ]; then has "$what (exit $rc)" "$(cat "$WORK/err")" "$words"
   else bad "$what (exit $got, wanted $rc; stdout '$out'; stderr '$(cat "$WORK/err")')"; fi
 }
+# full <what> <why>: the last run left nothing out and said why, in one line after the checkout's
+full() { same "$1: nothing left out, and why" 1 "$(grep -c "^sumela-wiki: review-tree: nothing was left out: .*$2" "$WORK/err")"; }
 n=0
 fresh() { n=$((n + 1)); R="$WORK/r$n"; mk "$R" || { bad "building a repository"; exit 1; }; }
 
@@ -84,13 +88,18 @@ fresh; i0="$(rt "$R" --index)"; w0="$(rt "$R" --worktree)"; h0="$(rt "$R" --head
 equal "a clean checkout: --index equals --head" "$h0" "$i0"; equal "...and --worktree" "$h0" "$w0"
 printf 'more\n' >> "$R/$W/_LOG.md"; mkdir -p "$R/$W/_tasks"; printf '# T\n' > "$R/$W/_tasks/t.md"; del "$W/sub/page.md"
 equal "pages edited, added and removed: --worktree" "$w0" "$(rt "$R" --worktree)"
-same "...and stderr names the checkout and the mode, no untracked page" "sumela-wiki: review-tree: hashed --worktree of $(git -C "$R" rev-parse --show-toplevel)" "$(cat "$WORK/err")"
+same "...and stderr names the checkout and the mode, no untracked page" "sumela-wiki: review-tree: hashed --worktree of $(git -C "$R" rev-parse --show-toplevel)|sumela-wiki: review-tree: left out 2 pages under $W|" "$(tr '\n' '|' < "$WORK/err")"
 git -C "$R" add -A; equal "...staged: --index" "$i0" "$(rt "$R" --index)"
 git -C "$R" commit -qm "docs(memory): x"; equal "...committed: --head" "$h0" "$(rt "$R" --head)"
 if [ "$ON_WINDOWS" = false ]; then
   printf 'p\n' > "$R/$W/$(printf 'a\nb \303\266*[x].md')"; git -C "$R" add -A
   equal "a page whose name holds a newline, a star and brackets" "$i0" "$(rt "$R" --index)"
 fi
+mkdir -p "$R/$W/_tasks" "$R/$W/session-summaries"
+# Ordinary pages: a record, a summary, Turkish names (composed and decomposed), other scripts, and names near the agents' ones
+for f in _tasks/2026-01-20-skill-list.md session-summaries/2026-01-21-claude.md öğrenim-notları.md geçişi.md şkil.md ağaç.md çalışma-IŞIK.md Решения.md 決定.md \
+              "$(printf 'o\314\210g\314\206renim.md')" agent.md ski.md schema.md my-CLAUDE.md; do printf 'x\n' > "$R/$W/$f"
+  git -C "$R" add -A; same "an ordinary page: $f" "$i0" "$(rt "$R" --index)"; done
 git -C "$R" rm -rqf --cached "$W"; git -C "$R" add "$W/tool.sh"; equal "every page gone from the index" "$i0" "$(rt "$R" --index)"
 
 # ---------------------------------------------------------------------------------------------
@@ -117,6 +126,9 @@ change "Page.MD in the wiki" "printf 'x\n' > $W/Page.MD"
 change "x.md.sh in the wiki" "printf 'x\n' > $W/x.md.sh"
 change ".claude/commands/x.md in the wiki" "mkdir -p $W/.claude/commands && printf 'x\n' > $W/.claude/commands/x.md"
 for f in CLAUDE.md agents.md sub/SKILL.md GEMINI.md; do change "$f in the wiki" "printf 'x\n' > $W/$f"; done
+# Names an agent loads, also as a disk that ignores case reads them (long s, Kelvin sign, dotless i, invisible characters)
+for f in _SCHEMA.md _schema.md AGENTS.override.md claude.local.md Gemini-x.md SKILLS.md "$(printf 'AGENT\305\277.md')" "$(printf '\305\277\342\204\252\304\261LL.md')" \
+         "$(printf 'GEM\304\260N\304\261.md')" "$(printf '_\305\277CHEMA.md')" "$(printf 'CLA\342\200\213UDE.md')" "$(printf 'sub/\342\200\214.claude-x.md')"; do change "$f in the wiki" "printf 'x\n' > '$W/$f'"; done
 change "a repository added in the wiki" "git init -q $W/lib.md && git -C $W/lib.md -c user.name=F -c user.email=f@example.com commit -q --allow-empty -m x"
 if [ "$ON_WINDOWS" = false ]; then
   change "a file made executable" 'chmod +x src/a.txt'
@@ -228,9 +240,13 @@ wp() { export WIKI_PATH="$1"; refused "WIKI_PATH=$1" 3 "$2" "$R" --index; unset 
 wp . "WIKI_PATH"; wp ./ "WIKI_PATH"; wp ../x "WIKI_PATH"; wp "$R" "STALE"; wp .sumela "a review must cover"; wp .sumela/skills "a review must cover"; wp '.sumela\skills' "a review must cover"
 wp scripts "a review must cover"; wp scripts/wiki "a review must cover"; wp docs/second-brain "holds docs/second-brain/artifacts/"; wp docs "a review must cover"; wp docs/second-brain/artifacts/specs "a review must cover"
 wp SCRIPTS "a review must cover"; wp "$R/.sumela/skills" "a review must cover"; wp "$R/docs" "a review must cover"
+for p in .claude .github .cursor/rules src/.x; do
+  fresh; mkdir -p "$R/$p"; printf 'a\n' > "$R/$p/c.md"; git -C "$R" add -A; export WIKI_PATH="$p"; a="$(rt "$R" --index)"; full "WIKI_PATH=$p" "a dot"
+  printf 'evil\n' > "$R/$p/c.md"; git -C "$R" add -A; differ "...a page there counts" "$a" "$(rt "$R" --index)"; unset WIKI_PATH
+done
+fresh; mkdir -p "$R/pkg/.sumela" "$R/pkg/x/.sumela/kb" "$R/.sumela/kb"; printf 'v\n' > "$R/pkg/.sumela/VERSION"
+for p in "$R/.sumela/kb" "$R/scripts" "$R/docs" x/.sumela/kb "$R/pkg/x/.SUMELA/kb"; do export WIKI_PATH="$p"; refused "an install below the top: WIKI_PATH=${p#"$R"/}" 3 "a review must cover" "$R/pkg" --index; unset WIKI_PATH; done
 fresh; a="$(rt "$R" --index)"; export WIKI_PATH="$R/$W"; equal "the same directory as an absolute path" "$a" "$(rt "$R" --index)"; unset WIKI_PATH
-# full <what> <why>: the last run left nothing out and said why, in one line after the checkout's
-full() { same "$1: nothing left out, and why" 1 "$(grep -c "^sumela-wiki: review-tree: nothing was left out: .*$2" "$WORK/err")"; }
 mkdir -p "$WORK/outside"; mk "$WORK/other"
 for p in "$WORK/outside" "$WORK/other/$W" "$WORK/absent"; do
   fresh; h="$(rt "$R" --index)"; export WIKI_PATH="$p"; a="$(rt "$R" --index)"; full "WIKI_PATH=${p#"$WORK"/} outside the repository" "is outside this repository"
@@ -255,6 +271,31 @@ if [ "$ON_WINDOWS" = false ]; then
     a="$(rt "$R" --index)"; differ "$p a link in the index only: the hash moves" "$h" "$a"; full "...nothing is left out" "in this tree"
     same "...the link is in the hashed tree" "120000 blob $b" "$(git -C "$R" ls-tree "${a#tree:}" -- "$p" | cut -f1)"
   done
+  # reached <what> <why> <link> <target>...: links tracked beside a page: nothing left out, the link named, an edit of the page seen
+  reached() {
+    local what="$1" why="$2" l="$3" a; fresh; shift 2
+    mkdir -p "$R/x/y"
+    while [ $# -ge 2 ]; do mkdir -p "$R/$(dirname "$1")"; ln -s "$2" "$R/$1"; shift 2; done
+    git -C "$R" add -A; a="$(rt "$R" --index)"; full "$what" "$why by the link $l"
+    printf 'evil\n' >> "$R/$W/sub/page.md"; differ "...an edit of the page: --worktree" "$a" "$(rt "$R" --worktree)"; git -C "$R" add -A; differ "...--index" "$a" "$(rt "$R" --index)"
+    git -C "$R" commit -qm x; mv "$R/$l" "$WORK/gone.$n"; differ "...--head, the link gone from the disk" "$a" "$(rt "$R" --head)"; full "...it is read from the tree" "$why by the link $l"
+  }
+  reached "a script that is a link to a page" "is reached" scripts/deploy "../$W/sub/page.md"
+  reached "CLAUDE.md a link to a page" "is reached" CLAUDE.md "$W/sub/page.md"
+  reached "a directory link" "is reached" .claude/commands "../$W/sub"
+  reached "a link to a parent of the wiki" "is reached" .claude/docs ../docs
+  reached "a chain" "is reached" a-first x/second x/second y/third x/y/third "../../$W/sub/page.md"
+  reached "through a linked directory and .." "is reached" a-first "zz/../../$W/sub/page.md" zz x/y
+  reached "another case" "is reached" a-first "DOCS/Second-Brain/WI$(printf '\342\204\252')I/sub/page.md"
+  reached "an absolute link" "may be reached" a-first /nowhere/x
+  reached "a link out of the repository" "may be reached" a-first ../../x
+  reached "a loop" "may be reached" a-first b-second b-second a-first
+  reached "a step that matches a link in another case" "may be reached" a-first "zz/../$W/sub/page.md" ZZ x/y
+  reached "a link in the wiki that an agent loads" "is reached" "$W/CLAUDE.md" sub/page.md
+  fresh; a="$(rt "$R" --index)"; ln -s src/b.txt "$R/plain"; ln -s absent/x "$R/dangling"; ln -s page.md "$R/$W/sub/alias.md"; git -C "$R" add -A; b="$(rt "$R" --index)"
+  differ "links elsewhere, and an alias in the wiki, are in the hash" "$a" "$b"; has "...and the pages stay left out" "$(cat "$WORK/err")" "left out 2 pages under $W"
+  printf 'x\n' >> "$R/$W/sub/page.md"; git -C "$R" add -A; equal "...an ordinary page edit changes nothing" "$b" "$(rt "$R" --index)"
+  ln -s "../$W/sub/page.md" "$R/src/late"; a="$(rt "$R" --worktree)"; differ "an untracked link into the wiki: --worktree" "$b" "$a"; full "..." "by the link src/late"
 else skip "links (Windows)"; fi
 fresh; git init -q "$R/$W"; refused "the wiki is a repository of its own" 3 "a repository of its own" "$R" --index
 export WIKI_PATH="$R/$W"; refused "...named by an absolute path" 3 "a repository of its own" "$R" --index; unset WIKI_PATH
@@ -270,6 +311,15 @@ git -C "$R" checkout -q -b other; printf 'o\n' > "$R/src/a.txt"; git -C "$R" com
 git -C "$R" merge other > /dev/null 2>&1; refused "unmerged entries: --index" 3 "unmerged" "$R" --index; refused "...--worktree" 3 "unmerged" "$R" --worktree
 fresh; printf 'garbage' > "$R/.git/index"; refused "a broken index" 1 "STALE" "$R" --index
 fresh; o="$(git -C "$R" rev-parse HEAD:src)"; o="${o%"${o#??}"}/${o#??}"; mv "$R/.git/objects/$o" "$WORK/moved-object"; refused "a missing tree object" 1 "STALE" "$R" --head
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_edit_while_the_tool_runs"
+# A clean filter on a.txt that edits b.txt: whichever b.txt the run read is the one its hash holds.
+fresh; printf 'src/a.txt filter=race\n' > "$R/.gitattributes"; git -C "$R" add -A; git -C "$R" commit -qm f
+printf '#!/bin/sh\ncat\nprintf "late\\n" > "%s"\n' "$R/src/b.txt" > "$WORK/race.sh"; git -C "$R" config filter.race.clean "sh '$WORK/race.sh'"
+printf 'x\n' >> "$R/src/a.txt"; a="$(rt "$R" --worktree)"; seen="$(git -C "$R" show "${a#tree:}:src/b.txt")"
+git -C "$R" config --unset filter.race.clean; git -C "$R" add -A; b="$(rt "$R" --index)"
+if [ "$seen" = late ]; then equal "the hash holds the edit it read" "$a" "$b"; else differ "the edit it did not read makes the gate stale" "$a" "$b"; fi
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_ps_review_tree_equals_bash"

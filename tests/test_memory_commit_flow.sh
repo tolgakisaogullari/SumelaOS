@@ -12,6 +12,11 @@
 #   t_flow_option_1 .. _4           merge; push; keep; discard (also with the memory kept on a
 #                                   docs-only branch)
 #   t_flow_without_a_record         a branch without a task record
+#   t_gate_worktree_review          a --worktree review: the reviewed files staged by path, then the gate
+#   t_gate_second_round             fixes restaged, a second report; the newest decides
+#   t_gate_moved_base               the merged branch's report on the base, which moved by wiki pages
+#                                   or by code; a rebase
+#   t_range_of_a_committed_review   the merge-base range holds the code when docs commits are on top
 #   t_flow_late_spec_commit         a spec committed after the review makes it stale (what
 #                                   finishing Step 2's fallback says), and so does later code
 #
@@ -54,6 +59,39 @@ entries() { LC_ALL=C grep -E '^- (~~)?[RD][0-9]+ ' | LC_ALL=C sed -e 's/^- ~~/- 
 kept() { same "$1" "$ENT" "$(git -C "$2" show "$3:$REC" 2>/dev/null | entries)"; }
 status_of() { git -C "$1" show "$2:$REC" 2>/dev/null | sed -n 's/^status: //p' | head -1; }
 clean() { same "$1: nothing uncommitted" "" "$(git -C "$2" status --porcelain)"; same "$1: nothing stashed" "" "$(git -C "$2" stash list)"; }
+
+# report <dir> <mode> <round> <verdict>: Step 6c's file in the main checkout; H is the hash taken with the diff
+RN=0
+report() {
+  H="$(gate "$1" "$2")"; RN=$((RN + 1))
+  wf_write "$M/.sumela/reviews/2026-01-30T10-$(printf '%02d' "$RN")-00Z-x.md" "---
+reviewed_state: $H
+branch: $(git -C "$1" rev-parse --abbrev-ref HEAD)
+round: $3
+verdict: $4
+---"
+}
+# checks <dir> <mode>: review-report.md's checks 1, 2 and 4: MATCH <round>, STALE, NO REPORT or VERDICT <v>.
+# On the base the branch is the one the newest first-parent merge commit names.
+checks() {
+  local b f="" r now
+  b="$(git -C "$1" rev-parse --abbrev-ref HEAD)"
+  [ "$b" != main ] || b="$(git -C "$1" log -1 --merges --first-parent --format=%s | sed -n "s/^Merge branch '\\([^']*\\)'.*/\\1/p")"
+  for r in "$M/.sumela/reviews"/*.md; do grep -qxF "branch: $b" "$r" 2> /dev/null && f="$r"; done
+  [ -n "$b" ] && [ -n "$f" ] || { echo "NO REPORT"; return; }
+  now="$(gate "$1" "$2")"
+  case "$now" in tree:?*) ;; *) echo STALE; return ;; esac
+  grep -qxF "reviewed_state: $now" "$f" || { echo STALE; return; }
+  r="$(sed -n 's/^verdict: //p' "$f")"; [ "$r" = Yes ] || { echo "VERDICT $r"; return; }
+  echo "MATCH $(sed -n 's/^round: //p' "$f")"
+}
+# plain <name>: a fixture without a task, its worktree on feat/flow
+plain() {
+  wf_build "$WORK/$1" > "$WORK/fx.log" 2>&1 || { bad "the fixture: $(tail -3 "$WORK/fx.log")"; exit 1; }
+  M="$WF_MAIN" T="$WORK/$1/wt-flow"; printf '.sumela/reviews/\n' >> "$M/.git/info/exclude"
+  must "$1: git worktree add" wf_git "$M" worktree add -q "$T" -b feat/flow
+}
+code() { WF_TICK=$((WF_TICK + 1)); wf_git "$1" commit -q -m "$2" || bad "commit: $2"; }
 
 # start <name>: a fixture, a task made on main with an untracked spec and plan, its worktree, the
 # setup commits, staged code and the review's hash H
@@ -162,10 +200,57 @@ M="$WF_MAIN" T="$WORK/norec/wt-flow"
 must "git worktree add" wf_git "$M" worktree add -q "$T" -b feat/flow
 wf_write "$T/src/flow.txt" flow; wf_git "$T" add -- src; H="$(gate "$T" --index)"; ship
 close_out "$T" norecord; must "the memory commit" memory "$T" "close-out feat/flow" "${PATHS[@]}"
-reviewed "the gate" "$(gate "$T" --head)"; clean "the worktree" "$T"
+reviewed "the gate" "$(gate "$T" --head)"; clean "the worktree" "$T"; HN="$H"
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_gate_worktree_review"
+plain wtrev; wf_write "$T/src/flow.txt" flow; printf 'x\n' >> "$T/.gitignore"
+report "$T" --worktree 1 Yes
+same "nothing staged: the gate is stale" STALE "$(checks "$T" --index)"
+wf_git "$T" add -- .gitignore; same "...a part of the reviewed files: stale" STALE "$(checks "$T" --index)"
+wf_git "$T" add -- src/flow.txt; same "...exactly the reviewed files: current" "MATCH 1" "$(checks "$T" --index)"
+printf 'evil\n' >> "$T/src/flow.txt"; wf_git "$T" add -- src/flow.txt; printf 'flow\n' > "$T/src/flow.txt"
+reviewed "other content staged behind the reviewed file: --worktree cannot tell" "$(gate "$T" --worktree)"
+same "...--index can" STALE "$(checks "$T" --index)"
+wf_git "$T" add -- src/flow.txt; code "$T" "feat: flow"; same "...and after the commit: --head" "MATCH 1" "$(checks "$T" --head)"
+wf_write "$T/notes.txt" scratch; wf_write "$T/src/two.txt" two; wf_git "$T" add -- src/two.txt; report "$T" --index 2 Yes
+code "$T" "feat: two"; same "a file that is not committed: staged by path and reviewed with --index" "MATCH 2" "$(checks "$T" --head)"
+
+echo "== t_gate_second_round"
+plain rounds; wf_write "$T/src/flow.txt" flow; wf_git "$T" add -- src; report "$T" --index 1 Yes; H1="$H"
+printf 'fix\n' >> "$T/src/flow.txt"; wf_git "$T" add -- src/flow.txt; same "a fix restaged: round 1 is stale" STALE "$(checks "$T" --index)"
+report "$T" --index 2 Yes; same "...round 2 is the newest" "MATCH 2" "$(checks "$T" --index)"
+report "$T" --index 3 "With fixes"; same "...a later round that lowers the verdict decides" "VERDICT With fixes" "$(checks "$T" --index)"
+printf 'flow\n' > "$T/src/flow.txt"; wf_git "$T" add -- src/flow.txt; H="$H1"
+reviewed "the tree goes back to round 1" "$(gate "$T" --index)"; same "...an older report that matches is not used" STALE "$(checks "$T" --index)"
+
+echo "== t_gate_moved_base"
+plain moved; wf_write "$T/src/flow.txt" flow; wf_git "$T" add -- src; report "$T" --index 1 Yes; code "$T" "feat: flow"
+same "the base before the merge has no report of its own" "NO REPORT" "$(checks "$M" --head)"
+printf '\n- a row\n' >> "$M/$WK/_LOG.md"; memory "$M" "log" "$WK/_LOG.md" || bad "the base's memory commit"
+must "merge into a base that moved by wiki pages" wf_git "$M" merge -q --no-ff --no-edit feat/flow
+same "...the merged branch's report holds" "MATCH 1" "$(checks "$M" --head)"
+printf 'other\n' > "$M/src.txt"; wf_git "$M" add -- src.txt; code "$M" "feat: other"; same "code on the base after it: stale" STALE "$(checks "$M" --head)"
+plain moved2; wf_write "$T/src/flow.txt" flow; wf_git "$T" add -- src; report "$T" --index 1 Yes; code "$T" "feat: flow"
+printf 'other\n' > "$M/src.txt"; wf_git "$M" add -- src.txt; code "$M" "feat: other"
+must "merge into a base that moved by code" wf_git "$M" merge -q --no-ff --no-edit feat/flow; same "...stale" STALE "$(checks "$M" --head)"
+must "rebase onto it" wf_git "$T" rebase -q main~1; same "...stale too" STALE "$(checks "$T" --head)"
+
+echo "== t_range_of_a_committed_review"
+plain range; wf_write "$T/src/flow.txt" flow; wf_git "$T" add -- src; code "$T" "feat: flow"; close_out "$T" range; memory "$T" "close-out" "${PATHS[@]}" || bad "the memory commit"
+same "HEAD~1..HEAD holds no code" "" "$(git -C "$T" diff --name-only HEAD~1 HEAD -- . ":!$WK")"
+same "the merge-base range holds it" src/flow.txt "$(git -C "$T" diff --name-only "$(git -C "$T" merge-base HEAD main)" HEAD -- . ":!$WK")"
+same "...and its numstat, for changed_lines" "1 0 src/flow.txt" "$(git -C "$T" diff --numstat "$(git -C "$T" merge-base HEAD main)" HEAD -- src | tr '\t' ' ')"
+report "$T" --head 1 Yes; same "...a review of commits: --head" "MATCH 1" "$(checks "$T" --head)"
+# A hook that rewrites files on commit: the comparison right after the commit finds it.
+printf 'more\n' >> "$T/src/flow.txt"; wf_git "$T" add -- src; report "$T" --index 2 Yes
+mkdir -p "$WORK/hooks"; printf '#!/bin/sh\nprintf "hook\\n" >> src/flow.txt; git add src/flow.txt\n' > "$WORK/hooks/pre-commit"; chmod +x "$WORK/hooks/pre-commit"
+same "the gate before the commit" "MATCH 2" "$(checks "$T" --index)"; must "a commit whose hook rewrites a file" wf_git "$T" -c core.hooksPath="$WORK/hooks" commit -q -m "feat: more"
+same "...--head right after it: stale" STALE "$(checks "$T" --head)"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_flow_late_spec_commit"
+T="$WORK/norec/wt-flow"; H="$HN"
 wf_write "$T/$ART/specs/2026-01-23-late.md" '# Late'
 reviewed "an untracked spec leaves --head as it is" "$(gate "$T" --head)"
 wf_git "$T" add -- "$ART" && wf_git "$T" commit -q -m "docs: spec" -- "$ART" || bad "the late commit"
