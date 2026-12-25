@@ -26,6 +26,7 @@ Execute these steps strictly in order. This is the inline/fallback execution pat
      that is a conflict to raise with the user, NOT a rule to quietly set aside.
      The record, a plan block and a handoff prompt's `### Task Ground Rules` must agree; if they do not,
      ask rather than picking one.
+   - If this task's spec or plan is untracked (`git status --short docs/second-brain/artifacts/`), ask the user NOW and, on their yes, commit it by path before the first code edit: `git add -- <files> && git commit -m "docs: spec and plan of <key>" -- <files>`. After the review that commit makes the review stale.
    - Note the **TDD Mode** (Enabled or Skipped) from the header.
    - Note the **Security Constraints**. Read `.sumela/skills/secure-coding-standard/SKILL.md` if not already in context — it applies to ALL implementation code, not only plans with an explicit security surface.
    - **PHASE RULE SYNC:** This skill activates the `implementation` phase. Per `.sumela/RULE_REGISTRY.md` `<phase_to_rule_matrix>`, confirm every universal rule, every implementation-phase rule, and every rule matching the active stack scope(s) and domain(s) is loaded — READ any missing rule file now. If the registry file is missing, tell the user to run setup — do not guess the matrix.
@@ -64,7 +65,7 @@ Execute these steps strictly in order. This is the inline/fallback execution pat
 </workflow>
 
 <execution_constraints>
-- ZERO PREMATURE COMMITS: You are strictly forbidden from running `git commit` during execution. The code reviewer MUST see the uncommitted changes (the `docs(memory)` pathspec commit of Step 3 is the only exception).
+- ZERO PREMATURE COMMITS: You are strictly forbidden from running `git commit` during execution. The code reviewer MUST see the uncommitted changes (the only exceptions hold no code: Step 2's spec and plan commit and Step 3's `docs(memory)` pathspec commit).
 - SECURITY FIRST: Never trust user input. Prioritize secure coding standards over speed or feature completeness.
 - NO GUESSING: If blocked by a failing test, missing dependency, unclear instruction, or stale plan state, STOP IMMEDIATELY and ask the user.
 - REVISIT REVIEW WHEN NEEDED: Return to plan review if the user updates the plan, critical context changes, or the implementation approach needs rethinking.

@@ -26,8 +26,9 @@ Keep the newest 20 per branch; **Step 6c prunes** as it writes, or the retained 
 <frontmatter>
 ```
 ---
-reviewed_state: tree:<sha>       # `git write-tree` — CONTENT, not a diff stream.
-                                 # Unstaged work: the tree of `git stash create`
+reviewed_state: tree:<sha>       # `sumela-wiki.sh review-tree --index` — the index
+                                 # tree WITHOUT the live wiki's pages. Unstaged work:
+                                 # `review-tree --worktree`; commits: `--head`
                                  # (never mutate the real index)
 branch: <git rev-parse --abbrev-ref HEAD>
 reviewed_at: <ISO8601 UTC>
@@ -37,6 +38,9 @@ slices: <N>
 round: <N>
 verdict: Yes | No | With fixes
 user_decision: none | proceed     # set by requesting-code-review Step 8
+changed_lines: <n>                # added plus removed lines of the reviewed change
+                                 # against its merge-base (`git diff --numstat`)
+rule_refs: <comma-separated .sumela/rules/ paths the findings cite> | none
 findings: critical=<n> important=<n> minor=<n> unproven=<n> rejected=<n>
 confidence: high=<n> low=<n>      # low = the findings labelled (unproven)
 outcomes: <id>=<fixed|skipped|no_change_needed> ...   # filled by receiving-code-review
@@ -47,7 +51,16 @@ outcomes: <id>=<fixed|skipped|no_change_needed> ...   # filled by receiving-code
 matches itself forever, so a gate on it always passes; a *diff* hash fails the other way —
 `git diff --staged` is empty after the commit, so a pre-commit report could never match at ship
 time and every ship would demand a redundant panel. A tree hash survives that transition:
-`git write-tree` from the index equals `HEAD^{tree}` of the commit it becomes.
+`review-tree --index` equals `review-tree --head` of the commit it becomes.
+
+The live wiki is excluded so that bookkeeping — task records, focus files, session summaries, the
+log, current state — never makes a review stale; specs and plans under `artifacts/` stay inside the
+hash. Only plain `*.md` pages are left out: a script, link or executable in the wiki still counts.
+
+Run it in the checkout under review, WITH the diff (Step 1), not when you write the report: an
+edit made while the lanes read must show as a mismatch. `--worktree` also holds untracked files
+(not ignored ones), names them on stderr, and `git diff` omits them: give them to the lanes in
+full. **No hash printed (non-zero exit) means STALE**; never fill the field another way.
 
 **Which report:** always the NEWEST for this branch — never scan the retained set for one that
 passes. A later round can LOWER a verdict, and both rounds may share a `reviewed_state`.
@@ -70,9 +83,9 @@ round's ledger).
 1. The NEWEST report for this branch (`branch:` matches `git rev-parse --abbrev-ref HEAD`) —
    that one, not any that passes. **None → the review was not formally executed.** "Inline
    execution", "I applied secure coding standards myself" and "tests passed" are not substitutes.
-2. Its `reviewed_state:` matches what is about to be committed or shipped — recompute the tree
-   hash (`git write-tree` pre-commit, `git rev-parse HEAD^{tree}` after) and compare. A mismatch
-   means the tree moved after the review: the report is STALE.
+2. Its `reviewed_state:` matches what is about to be committed or shipped — recompute with the
+   same command (`review-tree --index` pre-commit, `review-tree --head` after) and compare. A
+   mismatch means the tree moved after the review: the report is STALE. So does no hash.
 3. **STALE → ALWAYS re-run.** No exception. `proceed` does not apply: it was decided about a
    specific reviewed state. A proceed that survived the code moving underneath it would make
    `reviewed_state` decorative, and being non-forgeable by drift is why the field exists.

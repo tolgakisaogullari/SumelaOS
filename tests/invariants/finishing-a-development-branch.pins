@@ -34,3 +34,7 @@ require	run only `task session`, never `task note`
 require	on their yes commit it by path BEFORE the code, never with it
 require	MEMORY SYNC: run `python scripts/auto-update-memory.py` NOW
 require	`team focus --clear --branch <feature-branch>`
+
+# The spec and plan commit after the review costs a new review.
+require	committing it now means the review has to run again
+require	then run `requesting-code-review` again

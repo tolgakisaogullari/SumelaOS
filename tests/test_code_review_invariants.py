@@ -269,10 +269,20 @@ check(
 spec_body = read(report_spec) if report_spec.is_file() else ""
 check(
     "artifact keyed by a TREE hash, not a diff stream or a self-matching literal",
-    "reviewed_state" in spec_body and "write-tree" in spec_body,
+    all(s in spec_body for s in ("reviewed_state: tree:<sha>", "review-tree --index", "review-tree --head")),
     "a literal 'worktree' marker matches itself forever (gate always passes); a DIFF "
     "hash fails the other way — `git diff --staged` is empty after the commit, so a "
     "pre-commit report could never match at ship time. A tree hash survives both.",
+)
+check(
+    "wiki bookkeeping never makes a review stale; no hash does",
+    "never makes a review stale" in spec_body and "means STALE" in spec_body,
+    "the live wiki's pages are outside the hash (DEC-5), and a review-tree failure is a stale review",
+)
+check(
+    "report carries changed_lines and rule_refs",
+    "changed_lines:" in spec_body and "rule_refs:" in spec_body,
+    "scripts/sumela-token-report.py reads both (Q11, Q13)",
 )
 check(
     "gate takes the NEWEST report, not any that passes",

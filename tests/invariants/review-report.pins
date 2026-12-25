@@ -1,0 +1,13 @@
+# unit: .sumela/skills/requesting-code-review/review-report.md
+# Rows: require|forbid<TAB>literal, count<TAB>n<TAB>literal (tests/test_contract_invariants.py). Rewording a pinned
+# sentence is a reviewed change: edit its row in the same commit.
+
+require	never makes a review stale; specs and plans under `artifacts/` stay inside the
+require	a script, link or executable in the wiki still counts
+require	**No hash printed (non-zero exit) means STALE**
+require	WITH the diff (Step 1), not when you write the report
+require	`review-tree --index` pre-commit, `review-tree --head` after
+require	**STALE → ALWAYS re-run.** No exception.
+require	**`proceed` waives the verdict, never the hash.**
+forbid	`git write-tree`
+forbid	git rev-parse HEAD^{tree}

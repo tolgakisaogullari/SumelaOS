@@ -8,7 +8,8 @@ require	conflict to raise with the user, NOT a rule to quietly set aside
 require	before EACH task
 require	CRITICAL: DO NOT use `git commit` during this phase.
 require	Never stage those files with code
-require	(the `docs(memory)` pathspec commit of Step 3 is the only exception)
+require	(the only exceptions hold no code: Step 2's spec and plan commit and Step 3's `docs(memory)` pathspec commit)
+require	commit it by path before the first code edit
 
 # Fix round of the wave's review.
 require	import them first: `task-records.md` section 10
