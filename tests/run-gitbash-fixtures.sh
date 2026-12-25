@@ -9,7 +9,7 @@
 # [RU-M2]. tests/smoke.sh runs the same suites on Linux and macOS; tests/test_fixture_runners.sh
 # tests this file.
 #
-# Suites, each that exists: tests/test_wiki_*.sh, tests/test_update_merge.sh,
+# Suites, each that exists: tests/test_wiki_*.sh, tests/test_memory_commit_flow.sh, tests/test_update_merge.sh,
 # tests/test_migrate_runner.sh, tests/test_migration_notes.sh, tests/test_registry_parity.sh,
 # tests/test_status_rows.sh, tests/test_old_updater_handoff.sh, tests/test_setup_gitattributes.sh,
 # tests/test_hook_task_block.sh (the SUITES list below). Each runs under this bash, with the repository root as working
@@ -58,7 +58,7 @@ set -uo pipefail
 
 # The suites, in the order they run: file names in tests/, or a pattern of them. One line, as
 # tests/test_fixture_runners.sh reads it from here.
-SUITES=('test_wiki_*.sh' test_update_merge.sh test_migrate_runner.sh test_migration_notes.sh test_registry_parity.sh test_status_rows.sh test_old_updater_handoff.sh test_setup_gitattributes.sh test_hook_task_block.sh)
+SUITES=('test_wiki_*.sh' test_memory_commit_flow.sh test_update_merge.sh test_migrate_runner.sh test_migration_notes.sh test_registry_parity.sh test_status_rows.sh test_old_updater_handoff.sh test_setup_gitattributes.sh test_hook_task_block.sh)
 
 TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$TESTS_DIR/.." && pwd)"
