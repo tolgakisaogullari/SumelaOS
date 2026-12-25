@@ -118,7 +118,7 @@ Tasks run in this order; §7 groups them into parallel waves with disjoint files
 | R1-26 | `finishing-a-development-branch`: close-out before integration | high:public-contract | `finishing-a-development-branch/SKILL.md` | pins, floor |
 | R1-27 | Small unforked skills, implementer prompt, qdrant text | high:public-contract | curator, debugging, worktrees, executing-plans, `implementer-prompt.md`, qdrant `SKILL.md` | pins, floor |
 | R1-28 | Templates, `_SCHEMA.md`, `AGENTS.md.template`, setup eol rule, docs | normal | `docs/second-brain/template/**`, `AGENTS.md.template`, ops template, `validate-structure.sh`, `scripts/setup.{sh,ps1}`, `init-sumela/SKILL.md` | decision parity (extended), `tests/test_setup_gitattributes.sh`, smoke keep-guards |
-| R1-28b | Review gate excludes the live wiki; `changed_lines`, `rule_refs` (DEC-5) | high:authz | `requesting-code-review/review-report.md`, `lib/wiki-reviewtree.{sh,ps1}`, `tests/test_skill_structure.py` (volume pin) | `tests/test_memory_commit_flow.sh`, `test_code_review_invariants.py` |
+| R1-28b | Review gate excludes the live wiki; `changed_lines`, `rule_refs` (DEC-5) | high:authz | `requesting-code-review/review-report.md`, `lib/wiki-reviewtree.sh`, `tests/test_skill_structure.py` (volume pin) | `tests/test_memory_commit_flow.sh`, `test_code_review_invariants.py` |
 | R1-29 | `status`: "Second brain" section | normal | `scripts/status.{sh,ps1}` | `tests/test_status_rows.{sh,ps1}` (extended) |
 | R1-30 | Settings helper: the digest allow rule | high:authz | `scripts/sumela-claude-settings.{sh,ps1}` | `tests/test_claude_settings.{sh,ps1}` |
 | R1-32 | v0.20.1 release surface, migration notes, RC tag | normal | VERSION, CHANGELOG, README, CONTRIBUTING, ADOPTION_GUIDE, `0.20.1.md`, merge pins | full suite |
@@ -2196,29 +2196,20 @@ fi
 - **Acceptance:** green; the rendered `active-project-context.md` is ≤3,000 B and `_INDEX.md` ≤8,000 B.
 - **Risk:** normal. **Depends:** R1-19, R1-20. **Wave:** 4.
 
-### R1-28b · Review gate excludes the live wiki; `changed_lines`, `rule_refs` (DEC-5) [RQ-01][RT-19][RQ-14]
+### R1-28b · Review gate leaves the live wiki's pages out (DEC-5) [RQ-01][RT-19][RQ-14]
 
-- **Goal.** Recording a decision when it is made must never cost a full review. Today `reviewed_state` hashes the whole tree (`review-report.md:29`), "STALE → ALWAYS re-run" (`:76`), and finishing already commits the session summary after the code commit (`using-second-brain/SKILL.md:199`), so the ship gate goes stale on bookkeeping alone. **It must ship in the same release as wave 4's texts:** their `docs(memory)` commits make today's review report stale.
-- **Precondition:** DEC-5, answered (a) on 2026-10-14 (§9). The task is written for (a). Under (b) the excluded paths narrow to `_tasks/`, `_team/` and `session-summaries/`. Under (c) the gate is not changed, only the two frontmatter fields land, and R1-26's close-out moves before the final review.
-- **Modify:**
-  - `.sumela/skills/requesting-code-review/review-report.md` (unforked, canonical):
-    - the `reviewed_state` comment: "`sumela-wiki.sh review-tree --index` — the index tree WITHOUT the live wiki directory (`docs/second-brain/wiki/` or `WIKI_PATH`). Unstaged work: `review-tree --worktree` (the tree of `git stash create`, same exclusion; never mutate the real index)";
-    - `<how_a_gate_checks_it>` item 2: "recompute with the same command (`review-tree --index` pre-commit, `review-tree --head` after) and compare";
-    - one sentence in `<frontmatter>`'s explanation: "The live wiki is excluded so that bookkeeping — task records, focus files, session summaries, the log, current state — never makes a review stale; specs and plans under `artifacts/` stay inside the hash.";
-    - two new fields: `changed_lines: <n>` (added plus removed lines of the reviewed change against its merge-base, from `git diff --numstat`) and `rule_refs: <comma-separated .sumela/rules/ paths the findings cite> | none` [RQ-14].
-  - **The commit of the spec and plan** (R1-26, finishing Step 2: on the user's yes, after the review) adds `artifacts/` files the reviewed tree did not hold, so the shipping gate would ask for a full re-review. Settle it here: commit them before the final review, or let the gate accept a commit that holds nothing else.
-  - `tests/test_skill_structure.py`: the `requesting-code-review` VOLUME pin is raised by the measured size of this edit, with the CHANGELOG reason "review gate excludes the live wiki (DEC-5)" (ask-first: approved through DEC-5).
-  - `tests/test_code_review_invariants.py`: pins for `review-tree --index`, `review-tree --head`, "never makes a review stale", `changed_lines:` and `rule_refs:`; `reviewed_state:` still appears only in `review-report.md`.
-- **Create:**
-  - `lib/wiki-reviewtree.sh` and `.ps1`: `review-tree --index|--worktree|--head` prints `tree:<sha>`. It copies the index (or reads the source tree) into a temporary `GIT_INDEX_FILE`, runs `git rm -r --cached -q --ignore-unmatch -- <wiki path>`, then `git write-tree`. It never touches the real index.
-  - `tests/test_memory_commit_flow.sh` [RQ-01][RT-02][RT-19]: replays the skills' git sequence in a fixture with a task worktree:
-    - stage code; write a report with `review-tree --index`; `task decide` (working tree) → still equal; a `docs(memory)` pathspec commit → still equal, and the staged code is still staged; the code commit → `review-tree --head` equals the reviewed tree;
-    - finishing with each option, close-out before integration: Option 1 (local merge, worktree removed without `--force`), Option 2 (push to a bare remote: the close-out commit is an ancestor of the pushed tip), Option 3 (record `paused`, nothing else), Option 4 (record `abandoned`, closed before `branch -D`; also with its memory kept on the docs-only branch);
-    - the close-out's wiki pages in the same memory commit, and a branch without a task record;
-    - zero lost R or D lines in every case; no stash created; no review made stale by bookkeeping.
-- **Tests:** the two suites above; `t_review_tree_ignores_wiki_only_changes`; `t_review_tree_detects_code_changes`; `t_review_tree_never_mutates_index`; `t_ps_review_tree_equals_bash`.
-- **Acceptance:** PASS; `test_code_review_invariants.py` and `test_skill_structure.py` green with the raised pin.
-- **Risk:** high:authz (a review gate's semantics). **Depends:** R1-19b, R1-25 (`tests/test_skill_structure.py` changes there first), R1-26 (the fixture replays its order). **Wave:** 5.
+- **Goal.** Recording a decision when it is made never costs a full review; every change of code does. It ships in the same release as wave 4's texts: without it their `docs(memory)` commits make a review report stale.
+- **Shipped:** `lib/wiki-reviewtree.sh` (its header is the contract of record; the PowerShell dispatcher runs it through Git Bash: one implementation of an authorization hash), `requesting-code-review/{SKILL,review-report}.md`, one or two lines each in `receiving-code-review`, `executing-plans` and `finishing-a-development-branch`.
+- **Contract:**
+  - `review-tree --index|--worktree|--head` prints `tree:<id>`. `--worktree` includes untracked files that are not ignored. Any failure prints no hash, and no hash means STALE.
+  - Left out: only plain `*.md` pages (mode 100644) under the wiki path. `_SCHEMA.md` and pages named like a file agents load (`AGENTS*`, `CLAUDE*`, `GEMINI*`, `SKILL*`) stay in, as do scripts, links and executables.
+  - Nothing is left out, and stderr says why, when the wiki is outside the repository or behind a link, when its path has a dot component, or when a tracked link leads into it or cannot be resolved.
+  - Refused (exit 3): a wiki path at the repository root or above, at or inside `.sumela/`, `scripts/` or `docs/second-brain/artifacts/`; `GIT_*` redirects; a wiki that is a repository of its own.
+  - At a gate: `--index` before the commit, `--head` after it, never `--worktree`. finishing runs `--head` right after the code commit. On the base after a merge, the newest among the merged branch's reports and the base's own since then counts.
+  - The spec and plan are committed before the review, on the user's yes, asked once. `changed_lines:` and `rule_refs:` are report fields.
+- **Known limits:** task records can carry instructions; pages that a build or test executes; `SUMELA_SUMMARIES_DIR` outside the wiki stays in the hash; the same wrong `WIKI_PATH` at review and gate leaves that directory's plain pages out (stderr names it).
+- **Tests:** `tests/test_wiki_reviewtree.sh` (attack cases), `tests/test_memory_commit_flow.sh` (the skills' git sequence against the checks), the twins cases.
+- **Risk:** high:authz. **Depends:** R1-19b, R1-25, R1-26. **Wave:** 5.
 ### R1-29 · `status`: "Second brain" section
 
 - **Modify:** `scripts/status.sh` and `.ps1`. **Extend:** `tests/test_status_rows.{sh,ps1}`. The header of `scripts/status.sh` is the contract of record.
@@ -2896,7 +2887,7 @@ DEC-1, DEC-2 and DEC-5 were answered on 2026-10-14; each of those items says how
 
 1. **DEC-1: Day-0 baseline, time-critical (2026-10-20).** The research scripts that produced the evidence live only in a temporary scratchpad. Two things depend on them: the v0.20.0 differential acceptance (±2%), and a Day-0 baseline from the remaining pre-v0.19 transcripts. The question: should they be copied to the private research directory and run once now, writing scrubbed totals only? It does not block the start: R1-01 to R1-08 do not depend on it. **Answered 2026-10-14: save the Day-0 baseline now.** The baseline was saved privately. The research scripts were not preserved, so the ±2% differential could not run; the maintainer retired it at R1-15 (2026-12-17), see R1-09's acceptance.
 2. **DEC-2: confirm option (ii′)** [RT-04]: per-developer state in single-writer files — the developer's task records carry per-task state, one focus file per developer, and the team view is derived at read time. The first draft's (ii), one file per developer with a block per task, conflicts whenever one developer starts two tasks in parallel (tested) and stores data the records already hold. Needed before R1-20. **Answered 2026-10-14: option (ii′) confirmed.** **Refined by the maintainer on 2026-12-21, after the R1-20 review: one focus file per developer and branch, `_team/<dev-key>/<branch-slug>.md`, not one per developer.** A single per-developer file conflicts when one developer sets a focus on two branches that both merge; per branch, no two branches write one file, and each file still has one writer (the developer, on that branch). The view takes the newest focus per developer across their files. `team focus --clear` (at close-out) removes the branch's file.
-3. **DEC-5: the review gate excludes the live wiki** (spec §8; ask-first, because it changes a review gate's semantics and raises the `requesting-code-review` volume pin by about 600 chars). Recommended (a). Needed before R1-28b; under (c), R1-26's close-out moves before the final review. **Answered 2026-10-14: option (a) confirmed**, the review gate excludes the live wiki.
+3. **DEC-5: the review gate excludes the live wiki** (spec §8; ask-first, because it changes a review gate's semantics and raises the `requesting-code-review` volume pin by 1871 chars). Recommended (a). Needed before R1-28b; under (c), R1-26's close-out moves before the final review. **Answered 2026-10-14: option (a) confirmed**, the review gate excludes the live wiki.
 4. **The flagship's compaction:** one named owner, a quiet-window date, and team agreement to "reset and re-run, never hand-merge". Needed before v0.20.2's S2.
 5. **Registry parity in consumers:** WARN plus the fixer, with `upgrade-04` gating parity 0 (proposed). The alternative is FAIL, which would block every commit while existing drift remains.
 6. **The `using-second-brain` description in two steps** (v0.20.1, then "compacting" in v0.20.2; proposed) or once in v0.20.1 as the spec first said.
