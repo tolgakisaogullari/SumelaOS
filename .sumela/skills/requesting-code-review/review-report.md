@@ -58,9 +58,10 @@ log, current state — never makes a review stale; specs and plans under `artifa
 hash. Only plain `*.md` pages are left out: a script, link or executable in the wiki still counts.
 
 Run it in the checkout under review, WITH the diff (Step 1), not when you write the report: an
-edit made while the lanes read must show as a mismatch. `--worktree` also holds untracked files
-(not ignored ones), names them on stderr, and `git diff` omits them: give them to the lanes in
-full. **No hash printed (non-zero exit) means STALE**; never fill the field another way.
+edit made while the lanes read must show as a mismatch. Its stderr names the checkout it hashed:
+compare that with the one under review, here and at the gate. `--worktree` also holds untracked
+files (not ignored ones), names them on stderr, and `git diff` omits them: give them to the lanes
+in full. **No hash printed (non-zero exit) means STALE**; never fill the field another way.
 
 **Which report:** always the NEWEST for this branch — never scan the retained set for one that
 passes. A later round can LOWER a verdict, and both rounds may share a `reviewed_state`.

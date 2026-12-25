@@ -74,7 +74,7 @@ VOLUME = {
     # Measured, not guessed. Lower each as the skill genuinely shrinks.
     "context-handoff": 34617,
     "init-sumela": 38479,   # +39 in v0.20.1: the wiki LF line of .gitattributes
-    "requesting-code-review": 65512,   # +1202 in v0.20.1: review gate excludes the live wiki (DEC-5)
+    "requesting-code-review": 65614,   # +1304 in v0.20.1: review gate excludes the live wiki (DEC-5)
 }
 
 

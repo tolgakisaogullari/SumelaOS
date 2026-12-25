@@ -11,3 +11,4 @@ require	**STALE → ALWAYS re-run.** No exception.
 require	**`proceed` waives the verdict, never the hash.**
 forbid	`git write-tree`
 forbid	git rev-parse HEAD^{tree}
+require	compare that with the one under review, here and at the gate
