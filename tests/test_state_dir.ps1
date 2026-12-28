@@ -155,7 +155,7 @@ try {
     Same 'no .sumela/ above the location: $null' '' ([string]$none)
     $nogit = Join-Path $work 'nogit'; [void][IO.Directory]::CreateDirectory((Join-Path $nogit '.sumela'))
     Same 'an install outside any git work tree: $null' '' ([string](Get-SumelaStateDir -Root $nogit 3>$null))
-    Has '...and a warning names git''s reason' (Get-Warnings { Get-SumelaStateDir -Root $nogit }) 'git cannot read the repository at'
+    Has '...and a warning names git''s reason' (Get-Warnings { Get-SumelaStateDir -Root $nogit }) ('sumela state directory: git cannot read the repository at ' + $nogit + ': fatal: ')
     Same 'no install root is not warned about (callers probe)' '' (Get-Warnings { Push-Location -LiteralPath $plain; try { Get-SumelaStateDir } finally { Pop-Location } })
 
     Write-Host '== a repository git refuses (dubious ownership) is named, never silent'
@@ -176,6 +176,7 @@ try {
             $warn = Get-Warnings { Get-SumelaStateDir -Root $main }
             Has '...and a warning says git cannot read the repository' $warn 'git cannot read the repository at'
             if ($warn.Contains('gave no reason')) { Bad "...with git's reason ($warn)" } else { Ok "...with git's reason" }
+            Has '...its whole message, the command that fixes it included' $warn 'safe.directory'
             try { Write-SumelaStateFile -Root $main -Name 'x.txt' -Content 'x' 3>$null; Bad 'Write-SumelaStateFile refuses to write' }
             catch { Ok 'Write-SumelaStateFile refuses to write' }
         }

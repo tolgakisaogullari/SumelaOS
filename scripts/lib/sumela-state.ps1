@@ -72,10 +72,15 @@ function Invoke-SumelaStateGit {
 }
 
 function Get-SumelaStateGitReason {
-    # git's first non-blank stderr line, for a one-line warning.
+    # git's whole message on one line, as sumela_state_dir prints it.
     param($Result)
-    foreach ($l in @($Result.Err)) { if ($l -cmatch '\S') { return [string]$l } }
-    return "git exited with code $($Result.ExitCode) and gave no reason"
+    $o = ''
+    foreach ($l in @($Result.Err)) {
+        $x = ([string]$l -creplace '[ \t\r\n]+', ' ').Trim(' ')
+        if ($x.Length -gt 0) { if ($o.Length -gt 0) { $o += ' ' }; $o += $x }
+    }
+    if ($o.Length -gt 0) { return $o }
+    return 'git gave no reason'
 }
 
 function Get-SumelaInstallRoot {
@@ -124,22 +129,22 @@ function Get-SumelaStateDir {
     if (-not $installRoot) { return $null }
     $r = Invoke-SumelaStateGit -Dir $installRoot -GitArgs @('rev-parse', '--path-format=absolute', '--git-common-dir')
     if ($r.ExitCode -ne 0) {
-        Write-Warning ("Get-SumelaStateDir: git cannot read the repository at ${installRoot}: " + (Get-SumelaStateGitReason $r))
+        Write-Warning ("sumela state directory: git cannot read the repository at ${installRoot}: " + (Get-SumelaStateGitReason $r))
         return $null
     }
     # git < 2.31 echoes "--path-format=absolute" back instead of failing: one absolute path or nothing.
     if (@($r.Lines).Count -ne 1) {
-        Write-Warning 'Get-SumelaStateDir: git printed more than one line for --git-common-dir (git 2.31 or later is required)'
+        Write-Warning 'sumela state directory: git printed more than one line for --git-common-dir (git 2.31 or later is required)'
         return $null
     }
     $common = [string]$r.Lines[0]
     if ($common -cnotmatch '^(/|[A-Za-z]:/)') {
-        Write-Warning "Get-SumelaStateDir: git printed no absolute path for --git-common-dir ('$common'; git 2.31 or later is required)"
+        Write-Warning "sumela state directory: git printed no absolute path for --git-common-dir ('$common'; git 2.31 or later is required)"
         return $null
     }
     $p = Invoke-SumelaStateGit -Dir $installRoot -GitArgs @('rev-parse', '--show-prefix')   # from the INSTALL root [RU-M6]
     if ($p.ExitCode -ne 0) {
-        Write-Warning ("Get-SumelaStateDir: git cannot read the repository at ${installRoot}: " + (Get-SumelaStateGitReason $p))
+        Write-Warning ("sumela state directory: git cannot read the repository at ${installRoot}: " + (Get-SumelaStateGitReason $p))
         return $null
     }
     $prefix = ''
@@ -152,13 +157,13 @@ function Get-SumelaStateDir {
     $key = ([BitConverter]::ToString($hash).Replace('-', '')).ToLowerInvariant().Substring(0, 16)
 
     if (Test-SumelaStateOnWindows) {
-        if (-not $env:LOCALAPPDATA) { Write-Warning 'Get-SumelaStateDir: LOCALAPPDATA is not set'; return $null }
+        if (-not $env:LOCALAPPDATA) { Write-Warning 'sumela state directory: LOCALAPPDATA is not set'; return $null }
         $dir = Join-Path (Join-Path $env:LOCALAPPDATA 'sumela') $key
     } else {
         $base = [string]$env:XDG_STATE_HOME
         if (-not $base.StartsWith('/', [StringComparison]::Ordinal)) { $base = '' }   # the XDG spec: relative is invalid
         if (-not $base) {
-            if (-not $env:HOME) { Write-Warning 'Get-SumelaStateDir: neither XDG_STATE_HOME nor HOME is set'; return $null }
+            if (-not $env:HOME) { Write-Warning 'sumela state directory: neither XDG_STATE_HOME nor HOME is set'; return $null }
             $base = $env:HOME + '/.local/state'
         }
         $dir = $base + '/sumela/' + $key            # plain concatenation: the same string bash prints
@@ -171,7 +176,7 @@ function Get-SumelaStateDir {
             [void][IO.Directory]::CreateDirectory($dir)
         }
         Set-SumelaUnixMode -Path $dir -Mode 448
-        if (-not [IO.Directory]::Exists($dir)) { throw "Get-SumelaStateDir: cannot create $dir" }
+        if (-not [IO.Directory]::Exists($dir)) { throw "sumela state directory: cannot create $dir" }
     }
     return $dir
 }

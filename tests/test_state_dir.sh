@@ -122,6 +122,9 @@ else
   left=""; for f in "$d"/.*sumela-tmp* "$d"/*sumela-tmp*; do [ -e "$f" ] && left="$f"; done
   if [ -n "$left" ]; then bad "no temporary file is left behind ($left)"; else ok "no temporary file is left behind"; fi
 fi
+d="$(cd "$MAIN" && sumela_state_dir --create)"; mkdir "$d/adir"
+(cd "$MAIN" && printf 'x' | sumela_state_write adir 2>/dev/null); same "a directory in the file's place: exit 1, nothing moved into it, no temporary file" "1||" "$?|$(ls -A "$d/adir")|$(ls -A "$d" | grep sumela-tmp)"
+rmdir "$d/adir"
 for n in ../x a/b . .. '' 'a b'; do
   (cd "$MAIN" && printf 'x' | sumela_state_write "$n" 2>/dev/null); rc=$?
   same "an invalid name is refused (exit 2): '$n'" 2 "$rc"
@@ -183,8 +186,12 @@ same "…and nothing printed" "" "$out"
 mkdir -p "$WORK/nogit/.sumela"
 (cd "$WORK/nogit" && sumela_state_dir >/dev/null 2>&1); same "an install outside any git work tree: exit 1" 1 "$?"
 err="$(cd "$WORK/nogit" && sumela_state_dir 2>&1 >/dev/null)"
-has "…and stderr says git cannot read the repository" "$err" "sumela_state_dir: git cannot read the repository at $WORK/nogit"
-same "…after git's own message (two lines or more)" yes "$([ "$(printf '%s\n' "$err" | wc -l | tr -d ' ')" -ge 2 ] && echo yes)"
+has "…and stderr says git cannot read the repository, then git's own words, on one line" "$err" "sumela state directory: git cannot read the repository at $WORK/nogit: fatal: "
+same "…one line" 1 "$(printf '%s\n' "$err" | wc -l | tr -d ' ')"
+if command -v pwsh > /dev/null 2>&1; then
+  ps_err="$(SL="${LIB%.sh}.ps1" SR="$WORK/nogit" pwsh -NoProfile -Command '. $env:SL; [void](Get-SumelaStateDir -Root $env:SR -WarningVariable w -WarningAction SilentlyContinue); [Console]::Out.Write([string]$w[0])' 2>&1)"
+  same "…in the words of the PowerShell twin" "$ps_err" "$err"
+else skip "the PowerShell twin's words (no pwsh)"; fi
 same "no install root is not reported: callers probe for one" "" "$(cd "$WORK/plain/sub" && sumela_state_dir 2>&1 >/dev/null)"
 (cd "$MAIN" && sumela_state_dir --bogus >/dev/null 2>&1); same "an unknown argument: exit 2" 2 "$?"
 
@@ -198,8 +205,8 @@ else
   out="$(cd "$MAIN" && refuse sumela_state_dir 2> "$WORK/refuse.err")"; rc=$?
   same "a repository git refuses: exit 1, nothing printed" "1:" "$rc:$out"
   err="$(cat "$WORK/refuse.err")"
-  has "…stderr says git cannot read the repository" "$err" "sumela_state_dir: git cannot read the repository at $MAIN"
-  same "…after git's own message (two lines or more)" yes "$([ "$(printf '%s\n' "$err" | wc -l | tr -d ' ')" -ge 2 ] && echo yes)"
+  has "…stderr says git cannot read the repository" "$err" "sumela state directory: git cannot read the repository at $MAIN: fatal: "
+  has "…with git's whole message, the command that fixes it included" "$err" "safe.directory"
   (cd "$MAIN" && printf x | refuse sumela_state_write r.txt 2> "$WORK/refuse.err"); rc=$?
   same "sumela_state_write: exit 1" 1 "$rc"
   has "…naming the reason" "$(cat "$WORK/refuse.err")" "git cannot read the repository"
