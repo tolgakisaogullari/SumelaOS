@@ -405,6 +405,15 @@ T "$FM" import-legacy --decline; same "--decline alone: exit 2" 2 "$RC"
 summ "$WORK/fs/W" "$TODAY-loose.md" "$TODAY" "A loose rule $MDASH why"; T "$FM" import-legacy --scan
 has "an untracked one in another worktree is listed" "$OUT" "worktree summary $S/$TODAY-loose.md"; T "$FM" import-legacy --summary "$S/$TODAY-loose.md" --decline; same "...declined by its path: exit 0" 0 "$RC"
 T "$FM" import-legacy --scan; same "...(none) again" "(none)" "$OUT"
+# two in a task's worktree: the command the scan prints declines that one, not the branch
+git -C "$FM" worktree add -q -b feat/pair "$WORK/fs/P" main; FP="$WORK/fs/P"; rm -f "$WORK/fs/W/$S/$TODAY-loose.md"
+summ "$FP" "$TODAY-p1.md" "$TODAY" "Pair one $MDASH why"; summ "$FP" "$TODAY-p2.md" "$TODAY" "Pair two $MDASH why"
+declinecmd() { printf '%s\n' "$OUT" | sed -n "/$1/s/.* $DOT task \\(import-legacy .*\\) (declined: the same with --decline)\$/\\1/p"; }
+T "$FM" import-legacy --scan; c="$(declinecmd "$TODAY-p1")"; has "the scan names the branch and the path" "$c" "--branch feat/pair --summary $S/$TODAY-p1.md"
+eval "T \"\$FM\" $c --decline"; same "declined by the printed command: exit 0" 0 "$RC"; hasnt "...only the summary is recorded" "$OUT" "feat/pair is recorded"
+T "$FM" import-legacy --scan; has "...the other summary is still listed" "$OUT" "$TODAY-p2.md"; hasnt "...the declined one is not" "$OUT" "$TODAY-p1.md"
+T "$FP" new "Pair"; same "...and task new still asks about its rules" 3 "$RC"; has "...by the other summary" "$ERR" "$TODAY-p2.md"
+T "$FM" import-legacy --scan; eval "T \"\$FM\" $(declinecmd "$TODAY-p2") --decline"; T "$FP" new "Pair"; same "both declined: task new goes on" 0 "$RC"
 
 # ---------------------------------------------------------------------------------------------
 # R1-19b review fix round 1 (D9, D11): each reviewer repro as a case

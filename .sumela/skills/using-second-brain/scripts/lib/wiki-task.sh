@@ -1814,6 +1814,14 @@ EOF
 # jumps, and a holder gets a moment to write its owner file. By the clock, not by the passes: one takes
 # 0.1 s here and 0.3 s in Git Bash, where 5 s became 13
 _wt_lock_since() { [ $((SECONDS - $1)) -gt "$2" ] && [ "${3:-5}" -ge 5 ]; }
+# _wt_lock_clock: $SECONDS follows the wall clock. Set back, it falls below the waits' start values (the
+# caller's t0, t1 and e0), and no limit would end the wait until it caught up: those start again
+_wt_lock_clock() {
+  [ "$SECONDS" -ge "$t0" ] || t0=$SECONDS
+  [ "$SECONDS" -ge "$t1" ] || t1=$SECONDS
+  [ "$SECONDS" -ge "$e0" ] || e0=$SECONDS
+  [ "$SECONDS" -ge "$WT_BREAK_T0" ] || WT_BREAK_T0=$SECONDS
+}
 # _wt_lock_break <lock dir> <owner line as judged>: under <lock>.break, removes the lock if it is
 # still that one: 0 when it did. 1 when it did not: the lock changed, or another run holds the
 # .break. A .break whose holder is stale (as a lock is judged) is removed, and so is one that has
@@ -1854,7 +1862,11 @@ _wt_lock_absent() {
   fi
   [ -d "$WT_LOCKS" ] && [ -w "$WT_LOCKS" ] || internal_error "cannot create the lock $(wiki_safe "$1"): its directory is gone or read-only. Nothing was written"
   races=$((races + 1)); [ "$races" -gt 5 ] || return 0
-  ! _wt_lock_since "$t0" 5 || internal_error "cannot create the lock $(wiki_safe "$1") (waited 5 s: $(mkdir -- "$1" 2>&1)). Nothing was written"
+  if _wt_lock_since "$t0" 5; then
+    local why
+    if why="$(mkdir -- "$1" 2>&1)"; then rmdir -- "$1" 2>/dev/null; t0=$SECONDS; races=0; return 0; fi    # free again: the caller takes it
+    internal_error "cannot create the lock $(wiki_safe "$1") (waited 5 s: $(wiki_safe "$why")). Nothing was written"
+  fi
   sleep 0.1 2>/dev/null || sleep 1
 }
 _wt_lock() {  # <key> [<subject>]: the key's lock (header); exit 3 when one holder keeps it for 5 s, or
@@ -1868,6 +1880,7 @@ _wt_lock() {  # <key> [<subject>]: the key's lock (header); exit 3 when one hold
   nonce="$$-$RANDOM$RANDOM-$(date +%s)"
   WT_BREAK_EMPTY=0 WT_BREAK_T0=0
   while :; do
+    _wt_lock_clock
     if mkdir -- "$lock" 2>/dev/null; then
       printf '%s %s %s %s\n' "$$" "$WT_HOST" "$nonce" "$WT_BOOT" > "$lock/owner" || { rm -rf -- "$lock"; internal_error "cannot write $(wiki_safe "$lock")/owner"; }
       WT_LOCK="$lock" WT_LOCK_ME="$$ $WT_HOST $nonce $WT_BOOT"
@@ -2089,6 +2102,12 @@ _wt_next_id() {  # sets WT_NEXT
 # path (3), a NUL byte (1, naming the line), a repeated frontmatter key (3) and a record git left
 # conflicted (conflict markers, or unmerged index entries: 3, naming task merge --resolve), but
 # when WTM_CONFLICTED is set (task merge --resolve replaces it whole, from the stages) [R1-19b D6].
+# _wt_staged_whole <path from the top>: the index holds the path merged and without a conflict marker
+_wt_staged_whole() {
+  [ -n "$WIKI_TOP_REL" ] && [ -z "$(wiki_git ls-files -u -- "$WIKI_TOP/$1" 2>/dev/null)" ] &&
+    wiki_git cat-file blob ":0:$1" > "$RT/w.stg" 2>/dev/null &&
+    ! LC_ALL=C grep -qE '^(<<<<<<<|>>>>>>>)( |$)' "$RT/w.stg"
+}
 _wt_begin_write() {
   local n
   wiki_rt
@@ -2112,6 +2131,8 @@ _wt_begin_write() {
   if [ -n "$n" ]; then n="conflict markers, line $n"
   elif [ -n "$WIKI_TOP_REL" ] && [ -n "$(wiki_git ls-files -u -- "$WT_FILE" 2>/dev/null)" ]; then n="unmerged in git's index"
   fi
+  [ -z "$n" ] || ! _wt_staged_whole "$(_wt_rel "$WT_KEY")" ||
+    refuse "task: $(wiki_safe "$(_wt_rel "$WT_KEY")") still holds the text from before a merge ($n), and git's index holds the record without the conflict: a task merge --resolve was cut short. Do not git add the file. Look at git diff if you edited it, then put the staged text there: git -C $(_wt_q "$WIKI_TOP") checkout -- $(_wt_q "$(_wt_rel "$WT_KEY")"). Nothing was written."
   [ -z "$n" ] || refuse "task: $(wiki_safe "$(_wt_rel "$WT_KEY")") is in conflict ($n); a write now would keep the conflict. Resolve it first: task merge --resolve --task $WT_KEY (or finish the file by hand and git add it). Nothing was written."
 }
 _wt_step() {  # <transform> <args>...: $RT/w.<n> -> $RT/w.<n+1>

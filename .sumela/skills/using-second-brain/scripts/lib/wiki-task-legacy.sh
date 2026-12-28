@@ -368,7 +368,7 @@ _wtl_read_all() {  # <out framed>: every one of them
 
 # _wtl_branch_rules <work tree> <its branch> [<record file>]: whether a record that starts on this branch
 # would take ground rules of the v0.19 kind out of force [A-H1t]. Prints nothing (none, the user declined
-# the branch, a record here has the branch's block, or <record file> holds them), else one line:
+# the branch or each summary by its path, a record here has the branch's block, or <record file> holds them), else one line:
 #   open<TAB><summary | plan><TAB><path>    in force, and no record holds them all
 #   held<TAB><summary | plan><TAB><path>    another record holds each of them, in force or struck: that
 #                                           record's task, not this one's, unless the user says otherwise
@@ -397,15 +397,17 @@ _wtl_branch_rules() {
   fi
   _wt_git_in "$top" ls-files -o -- "$@" >> "$RT/lg.in" || internal_error "git ls-files failed in $(_wt_san_str "$top")"
   [ -s "$RT/lg.in" ] || return 0
-  _wtl_declined | LC_ALL=C grep -qxF -- "$br" && return 0
+  _wtl_declined > "$RT/lg.dec"
+  LC_ALL=C grep -qxF -- "$br" "$RT/lg.dec" && return 0
   for f in "$top/$WIKI_TOP_REL/_tasks/"*.md; do
     wiki_regular_file "$f" && WT_CUR="$br" _wt_has_block "$f" && return 0
   done
   WIKI_PRE="$WIKI_PREFIX" WIKI_S="${WTL_SUMG:+$WTL_SUMG/}" WIKI_P="$WTL_PLANG/" LC_ALL=C awk -v BINMODE=3 '
     function direct(d) { return d != "" && index($0, d) == 1 && !index(substr($0, length(d) + 1), "/") }
+    FILENAME == ARGV[1] { if (sub(/^summary:/, "")) no[$0] = 1; next }
     !/\.md$/ || s[$0]++ { next }
-    { k = direct(ENVIRON["WIKI_S"]) ? "summary" : direct(ENVIRON["WIKI_P"]) ? "plan" : ""
-      if (k != "") print "0\t-\t" k "\t" substr($0, length(ENVIRON["WIKI_PRE"]) + 1) }' "$RT/lg.in" |
+    { k = direct(ENVIRON["WIKI_S"]) ? "summary" : direct(ENVIRON["WIKI_P"]) ? "plan" : ""; p = substr($0, length(ENVIRON["WIKI_PRE"]) + 1)
+      if (k != "" && !(k == "summary" && (p in no))) print "0\t-\t" k "\t" p }' "$RT/lg.dec" "$RT/lg.in" |
     LC_ALL=C sort -t "$WIKI_TAB" -k3,3r -k4,4r | while IFS="$WIKI_TAB" read -r n b k p; do
       ! wiki_regular_file "$top/$WIKI_PREFIX$p" || printf '%s\t%s\t%s\t%s\n' "$n" "$b" "$k" "$p"; done |
     LC_ALL=C awk -v BINMODE=3 -F '\t' '++n[$3] <= 20' > "$RT/l.sel" || internal_error "ordering the summaries and plans failed"
@@ -806,8 +808,8 @@ _wtl_proposal() {
   echo "  $(_wtl_cmdline) --apply $WTL_SET$( [ "$WTL_TEMP" = true ] && echo " --commit")"
   [ "$WTL_TEMP" = true ] && echo "  ($(_wt_san_str "$WTL_BRANCH") has no worktree: the record goes through a temporary worktree, so --apply needs --commit, the docs(memory) commit, which is the user's consent too)" ||
     { [ -z "$WTL_BRANCH" ] || echo "  (add --commit to make the docs(memory) commit as well, when the user agrees)"; }
-  if [ -n "$WTL_BRANCH" ]; then echo "  If the user declines: task import-legacy --branch $(_wt_q "$WTL_BRANCH") --decline"
-  elif [ -n "$WTL_SUMS" ] && [ -z "$WTL_PLAN" ]; then echo "  If the user declines: task import-legacy$(cat "$RT/l.sumopt") --decline"; fi
+  if [ -n "$WTL_SUMS" ] && [ -z "$WTL_PLAN" ] && [ -s "$RT/l.sumopt" ]; then echo "  If the user declines: task import-legacy$(cat "$RT/l.sumopt") --decline"
+  elif [ -n "$WTL_BRANCH" ]; then echo "  If the user declines: task import-legacy --branch $(_wt_q "$WTL_BRANCH") --decline"; fi
 }
 
 _wtl_decisions() {
@@ -1026,11 +1028,12 @@ _wtl_decline() {
   done <<EOF
 $WTL_SUMS
 EOF
-  { [ -z "$WTL_BRANCH" ] || printf '%s\t%s\n' "$WT_NOW" "$WTL_BRANCH"
+  # with a summary, --branch only says where it lies (the scan prints both): the branch's other sources stay open
+  { [ -z "$WTL_BRANCH" ] || [ -n "$WTL_SUMS" ] || printf '%s\t%s\n' "$WT_NOW" "$WTL_BRANCH"
     printf '%s' "$WTL_SUMS" | while IFS= read -r p; do printf '%s\tsummary:%s\n' "$WT_NOW" "$p"; done
   } | sumela_state_write --root "$WIKI_ROOT" --append task-legacy-declined ||
     internal_error "recording what the user declined failed"
-  { [ -z "$WTL_BRANCH" ] || printf '%s\n' "$WTL_BRANCH"; printf '%s' "$WTL_SUMS"; } | while IFS= read -r p; do
+  { [ -z "$WTL_BRANCH" ] || [ -n "$WTL_SUMS" ] || printf '%s\n' "$WTL_BRANCH"; printf '%s' "$WTL_SUMS"; } | while IFS= read -r p; do
     echo "task import-legacy: $(_wt_san_str "$p") is recorded as declined; --scan and task list --legacy-pending leave it out. Nothing else was written."
   done
 }

@@ -753,6 +753,12 @@ has "...naming the lock" "$ERR" "is locked by another task write"
 same "...nothing written" "$(cat "$WORK/lock.before")" "$(cat "$FF")"
 [ $((t1 - t0)) -ge 4500 ] && ok "...it waited about 5 s ($((t1 - t0)) ms)" || bad "...it waited about 5 s ($((t1 - t0)) ms)"
 same "...and the lock is still the holder's" "$$ $(uname -n) nonce-a" "$(cat "$LK/owner")"
+# the clock set back while the lock is held: the wait starts again, and still ends
+clockback() { sleep() { n=$((${n:-0} + 1)); [ "$n" != 3 ] || SECONDS=$((SECONDS - 600)); [ "$n" -lt 150 ] || exit 99; command sleep "$1"; }; _wt_lock "$FK"; }
+lib "$PM" clockback 2> "$WORK/clock.err"; same "the clock set back 10 minutes: the wait still ends, exit 3" 3 "$?"
+# mkdir that works again only when the wait has ended: no lock without an owner is left
+lastmkdir() { _wt_lock_dir; t0=$((SECONDS - 10)) races=9; _wt_lock_absent "$WT_LOCKS/free-again.lock"; [ ! -e "$WT_LOCKS/free-again.lock" ]; }
+lib "$PM" lastmkdir 2> /dev/null; same "a lock that can be made after all: the wait goes on, none is left behind" 0 "$?"
 # a pid kill -0 may not signal (pid 1) is alive. Git Bash numbers its own processes only and has no
 # pid 1: there the tool rightly takes that holder for gone, so there is nothing to check
 if ps -p 1 > /dev/null 2>&1; then

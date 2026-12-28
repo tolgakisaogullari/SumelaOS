@@ -673,6 +673,7 @@ _wtm_lock() {
   nonce="$$-$RANDOM$RANDOM-$(date +%s)"
   WT_BREAK_EMPTY=0 WT_BREAK_T0=0
   while :; do
+    _wt_lock_clock
     if mkdir -- "$lock" 2>/dev/null; then
       printf '%s %s %s %s\n' "$$" "$WT_HOST" "$nonce" "$WT_BOOT" > "$lock/owner" || { rm -rf -- "$lock"; internal_error "cannot write $(_wtm_say 400 "$lock")/owner"; }
       WT_LOCK="$lock" WT_LOCK_ME="$$ $WT_HOST $nonce $WT_BOOT"

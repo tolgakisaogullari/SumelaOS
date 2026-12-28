@@ -391,6 +391,14 @@ same "the first index write is the one that counts" "1" "$(cat "$WORK/cut1/at")"
 mkcut "$WORK/lock" || { echo "FAIL: building a fixture"; exit 1; }
 : > "$MD/.git/index.lock"; T "$MD" merge --resolve; same "a real index.lock: exit 1, all four still in conflict" "1|4" "$RC|$(unmerged)"
 rm -f "$MD/.git/index.lock"; T "$MD" merge --resolve; same "...gone: exit 0" 0 "$RC"; git -C "$MD" commit -qm m; same "...every rule in the commit" "" "$(rules HEAD)"
+# killed after the index, before a file (no trap ran): the entry is merged, its file still holds the conflict
+mkcut "$WORK/kill" || { echo "FAIL: building a fixture"; exit 1; }
+KF="$(recf "$MD" 2026-01-01-b)"; cp "$KF" "$WORK/kill.was"; T "$MD" merge --resolve; cp "$KF" "$WORK/kill.now"; cp "$WORK/kill.was" "$KF"
+T "$MD" merge --resolve; same "killed after the index: --resolve says so, exit 3" 3 "$RC"; has "...not to add the file" "$ERR" "do not git add them"; hasnt "...only that file is named" "$ERR" "2026-01-01-a.md"
+KC="$(printf '%s\n' "$ERR" | sed -n 's/^ *\(git -C .* checkout -- .*\)$/\1/p')"
+T "$MD" rule --task 2026-01-01-b "a new rule"; same "...a write refuses, exit 3" 3 "$RC"; has "...with the same command" "$ERR" "${KC:-no command}"
+T "$MD" merge --resolve --task 2026-01-01-a; same "...another task's record is not held back" 0 "$RC"
+bash -c "$KC" > /dev/null 2>&1; if cmp -s "$KF" "$WORK/kill.now"; then ok "...the command puts the merged text there"; else bad "...the command puts the merged text there"; fi
 # a file that cannot be written after the index: mv fails for the record b and for theirs of z
 mkdir -p "$WORK/mvfail"; printf '#!/bin/sh\nfor a; do :; done\ncase "$a" in *-b.md|*-z-*.md) exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v mv)" > "$WORK/mvfail/mv"; chmod +x "$WORK/mvfail/mv"
 mkcut "$WORK/wr" || { echo "FAIL: building a fixture"; exit 1; }

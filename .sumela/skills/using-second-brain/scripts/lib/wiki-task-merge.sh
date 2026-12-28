@@ -1409,6 +1409,14 @@ _wtm_cmd_resolve() {
     END { for (i = 1; i <= np; i++) { p = ord[i]; print KIND[p] "\t" KEY[p] "\t" p "\t" (B[p, 1] == "" ? "-" : B[p, 1]) "\t" (B[p, 2] == "" ? "-" : B[p, 2]) "\t" (B[p, 3] == "" ? "-" : B[p, 3]) } }' "$RT/r.u" > "$RT/r.list" ||
     internal_error "reading the conflicts failed"
   if [ ! -s "$RT/r.list" ]; then
+    # a run killed between the index and the files: the entries are merged, the files are not written
+    x=""
+    for f4 in "$WIKI_TOP/$WIKI_TOP_REL/_tasks/$key"*.md "$WIKI_TOP/$(_wtm_arch_top)/$key"*.md; do
+      wiki_regular_file "$f4" && LC_ALL=C grep -qE '^(<<<<<<<|>>>>>>>)' "$f4" && strip_cr "$f4" | LC_ALL=C grep -E '^(<<<<<<<|>>>>>>>)( |$)' > /dev/null || continue
+      p="${f4#"$WIKI_TOP/"}"; _wt_staged_whole "$p" || continue
+      x="$x$WIKI_NL  git -C $(_wt_q "$WIKI_TOP") checkout -- $(_wt_q "$p")"
+    done
+    [ -z "$x" ] || refuse "task merge --resolve: an earlier run was cut short after it staged the merged text. The files below still hold the text from before: do not git add them. Each command puts the staged text there (look at git diff first if you edited one):$x"
     echo "task merge --resolve: no task record${key:+ of $key} is in conflict here; nothing to resolve"
     return 0
   fi
