@@ -112,7 +112,7 @@ our own list
 cp "$REPO_ROOT/scripts/lib/sumela-eol.sh" "$REPO_ROOT/scripts/lib/sumela-gitattributes.list" "$D/scripts/lib/"
 r lf-pins --plan; same "lf-pins --plan: exit 0" 0 "$RC"; has "...names a missing line" "$OUT" "missing from .gitattributes: scripts/lib/sumela-context-budgets.tsv text eol=lf"
 r lf-pins --check; same "--check: exit 1" 1 "$RC"
-grep -v 'tsv' "$D/scripts/lib/sumela-gitattributes.list" | tr -d '' | sed 's/$/'"$(printf '')"'/' >> "$D/.gitattributes"; g -C "$D" commit -qam pins; G1="$(sum "$D/.gitattributes")"
+grep -v 'tsv' "$D/scripts/lib/sumela-gitattributes.list" | tr -d '\r' | sed 's/$/'"$(printf '\r')"'/' >> "$D/.gitattributes"; g -C "$D" commit -qam pins; G1="$(sum "$D/.gitattributes")"
 r lf-pins --check; same "a v0.20.0 block: two lines to add" "lf-pins pending=2 edited=0" "$OUT"
 r lf-pins --apply; same "--apply: exit 0" 0 "$RC"; has "...ok" "$OUT" "lf-pins ok"; r lf-pins --check; same "...--check agrees" "0 lf-pins ok" "$RC $OUT"
 r lf-pins --revert; same "--revert: HEAD's bytes" "$G1" "$(sum "$D/.gitattributes")"; r lf-pins --revert; has "...a second one: nothing" "$OUT" "nothing to put back"

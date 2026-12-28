@@ -613,6 +613,16 @@ EOF
   has   "...with the usage line" "$WORK/ps-u5.log" "usage: run-ps-fixtures.ps1 [-Culture <name>] [-Only <name>[,<name>...] | -Except <name>[,<name>...]]"
 fi
 
+# --- tests/ci-failure-notes.sh: the failure lines of the logs, as notes on the run's page ---
+N="$WORK/notes logs"; mkdir -p "$N/lane"
+printf '  PASS  one\n  FAIL  50%% of it\r\n    FAIL: two\n' > "$N/lane/a.log"; printf '  PASS  all\n' > "$N/lane/b.log"
+i=0; while [ $i -lt 35 ]; do i=$((i + 1)); echo "not ok $i"; done > "$N/c.log"
+log="$WORK/notes.log"; run "$log" bash "$SCRIPT_DIR/ci-failure-notes.sh" "$N/lane" "$N/c.log" "$N/none.log"
+rc_is "the failure notes exit 0" 0
+has "...one note per log with failures, % escaped and no CR" "$log" "::error::a.log: 2 failure lines%0AFAIL  50%25 of it%0AFAIL: two"
+has "...a long list is cut at 30" "$log" "::error::c.log: 35 failure lines, the first 30%0Anot ok 1%0A"
+if [ "$(LC_ALL=C grep -c '^::error::' "$log")" = 2 ] && ! LC_ALL=C grep -q 'not ok 31' "$log"; then ok "...and nothing else"; else bad "...and nothing else ($(LC_ALL=C grep -c . "$log") lines)"; fi
+
 echo
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] || exit 1

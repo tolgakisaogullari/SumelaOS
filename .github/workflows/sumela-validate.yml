@@ -9,9 +9,9 @@ name: SumelaOS Validate
 #
 # The `windows` job parses every tracked *.ps1 under Windows PowerShell 5.1. It runs the
 # PowerShell suites (tests/test_*.ps1) under Windows PowerShell 5.1 and pwsh 7, and the bash
-# suites that touch tracked text under Git Bash with core.autocrlf=true, split across six
+# suites that touch tracked text under Git Bash with core.autocrlf=true, split across seven
 # lanes. Then it sets the user culture to tr-TR and runs the PowerShell suites and the Git Bash
-# suites (again in six lanes) once more, so every process they start runs under tr-TR too.
+# suites (again in seven lanes) once more, so every process they start runs under tr-TR too.
 # The runners are tests/run-ps-fixtures.ps1 and tests/run-gitbash-fixtures.sh, both tested by
 # tests/test_fixture_runners.sh. Each prints "0 suites" and passes when none of its suites
 # exists (the Git Bash runner's --only refuses a suite that does not exist, with exit 2). For a
@@ -41,7 +41,12 @@ jobs:
         run: bash scripts/validate-structure.sh --check-placeholders
 
       - name: Setup smoke test (end-to-end — runs setup against a throwaway copy)
-        run: bash tests/smoke.sh
+        shell: bash                       # with pipefail: smoke.sh's exit code counts, not tee's
+        run: bash tests/smoke.sh 2>&1 | tee "$RUNNER_TEMP/smoke.log"
+
+      - name: Name the failed checks on the run's page
+        if: ${{ failure() }}
+        run: bash tests/ci-failure-notes.sh "$RUNNER_TEMP/smoke.log"
 
       - name: IDE mirror drift check (no-op unless .sumela/mirrors.conf lists mirrors)
         run: bash scripts/sync-mirrors.sh --check
@@ -77,8 +82,8 @@ jobs:
 
   # One Windows job per lane, in parallel: run in sequence, the suites outgrew one job's time
   # limit. Each host and culture has two PowerShell lanes: <name>-wiki runs the wiki tool's suites
-  # named here, <name> every other one (-Except). Each culture has six Git Bash lanes: a runs
-  # test_migrate_runner.sh, b test_update_merge.sh, d to f the wiki tool's suites named here, and c
+  # named here, <name> every other one (-Except). Each culture has seven Git Bash lanes: a runs
+  # test_migrate_runner.sh, b test_update_merge.sh, d to g the wiki tool's suites named here, and c
   # every other suite in the runner's list (--except). So a suite added later runs in the -Except
   # or --except lane and none is left out; give it a lane of its own when that one gets slow (at
   # v0.20.1 one lane for all of these ran into the limit). tests/test_fixture_runners.sh checks,
@@ -86,7 +91,7 @@ jobs:
   windows:
     name: windows (${{ matrix.lane }})
     runs-on: windows-latest
-    timeout-minutes: 120                  # per lane; a hung suite must not hold the runner for the 6-hour default
+    timeout-minutes: 180                  # per lane; a hung suite must not hold the runner for the 6-hour default
     strategy:
       fail-fast: false                    # one push reports every lane
       matrix:
@@ -102,16 +107,18 @@ jobs:
           - { lane: git-bash-b, gb_args: "--only test_update_merge.sh" }
           - { lane: git-bash-c, gb_args: "--except test_migrate_runner.sh,test_update_merge.sh,test_wiki_bases.sh,test_wiki_common.sh,test_wiki_digest.sh,test_wiki_lint.sh,test_wiki_lookup.sh,test_wiki_reviewtree.sh,test_wiki_task_legacy.sh,test_wiki_task_merge.sh,test_wiki_tasks.sh" }
           - { lane: git-bash-d, gb_args: "--only test_wiki_bases.sh,test_wiki_common.sh,test_wiki_digest.sh" }
-          - { lane: git-bash-e, gb_args: "--only test_wiki_lint.sh,test_wiki_lookup.sh" }
+          - { lane: git-bash-e, gb_args: "--only test_wiki_lint.sh" }
           - { lane: git-bash-f, gb_args: "--only test_wiki_reviewtree.sh,test_wiki_task_legacy.sh,test_wiki_task_merge.sh,test_wiki_tasks.sh" }
+          - { lane: git-bash-g, gb_args: "--only test_wiki_lookup.sh" }
           - { lane: tr-TR, ps_args: "-Except test_wiki_bases.ps1,test_wiki_common.ps1,test_wiki_digest.ps1,test_wiki_lint.ps1,test_wiki_lookup.ps1,test_wiki_tasks.ps1,test_wiki_team.ps1" }
           - { lane: tr-TR-wiki, ps_args: "-Only test_wiki_bases.ps1,test_wiki_common.ps1,test_wiki_digest.ps1,test_wiki_lint.ps1,test_wiki_lookup.ps1,test_wiki_tasks.ps1,test_wiki_team.ps1" }
           - { lane: tr-TR-git-bash-a, gb_args: "--only test_migrate_runner.sh" }
           - { lane: tr-TR-git-bash-b, gb_args: "--only test_update_merge.sh" }
           - { lane: tr-TR-git-bash-c, gb_args: "--except test_migrate_runner.sh,test_update_merge.sh,test_wiki_bases.sh,test_wiki_common.sh,test_wiki_digest.sh,test_wiki_lint.sh,test_wiki_lookup.sh,test_wiki_reviewtree.sh,test_wiki_task_legacy.sh,test_wiki_task_merge.sh,test_wiki_tasks.sh" }
           - { lane: tr-TR-git-bash-d, gb_args: "--only test_wiki_bases.sh,test_wiki_common.sh,test_wiki_digest.sh" }
-          - { lane: tr-TR-git-bash-e, gb_args: "--only test_wiki_lint.sh,test_wiki_lookup.sh" }
+          - { lane: tr-TR-git-bash-e, gb_args: "--only test_wiki_lint.sh" }
           - { lane: tr-TR-git-bash-f, gb_args: "--only test_wiki_reviewtree.sh,test_wiki_task_legacy.sh,test_wiki_task_merge.sh,test_wiki_tasks.sh" }
+          - { lane: tr-TR-git-bash-g, gb_args: "--only test_wiki_lookup.sh" }
     steps:
       - uses: actions/checkout@v4
         id: checkout
@@ -243,6 +250,13 @@ jobs:
           [ "$name" = tr-TR ] || { echo "::error::A pwsh process started from Git Bash runs under '$name', not tr-TR"; exit 1; }
           git config --global core.autocrlf true
           bash tests/run-gitbash-fixtures.sh --require-crlf $GB_ARGS
+
+      - name: Name the failed checks on the run's page
+        if: ${{ failure() && steps.checkout.outcome == 'success' }}
+        shell: bash
+        env:
+          LOGS: "${{ runner.temp }}/fixture-logs"
+        run: bash tests/ci-failure-notes.sh "$(cygpath -u "$LOGS")"
 
       # The steps above print a failing suite's failure lines and tail; this keeps its whole log.
       # always(): a lane cancelled at its time limit still keeps the logs it has (an empty

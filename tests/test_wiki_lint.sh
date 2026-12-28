@@ -978,14 +978,15 @@ EOF
   W="$WORK/awk"; mk "$W"; rec "$W/$TASKS/$KEY.md" "$KEY" dev-one "$(R R1 "keep the API")"; wf_commit "$W" record; base "$W"; git -C "$W" checkout -q -b feature/one; wl_changes "$W"; git -C "$W" add -A; wl_whole "$W" 2> /dev/null; git -C "$W" reset -q; git -C "$W" add -A
   for a in "--staged --all" "--branch --all" ""; do
     # shellcheck disable=SC2086
-    L "$W" $a; ref="$OUT"; n=0
+    L "$W" $a; ref="$RC|$OUT|$HOW|$ERR"; found="$(lines "$OUT")"; n=0
     for alt in gawk mawk busybox original-awk; do
       command -v "$alt" > /dev/null 2>&1 || continue
       mkdir -p "$WORK/alt-$alt"; if [ "$alt" = busybox ]; then printf '#!/bin/sh\nexec busybox awk "$@"\n' > "$WORK/alt-$alt/awk"; else printf '#!/bin/sh\nexec %s "$@"\n' "$alt" > "$WORK/alt-$alt/awk"; fi; chmod +x "$WORK/alt-$alt/awk"
       # shellcheck disable=SC2086
-      same "lint $a under $alt: the same lines" "$ref" "$(PATH="$WORK/alt-$alt:$PATH" "$SH" "$TOOL" -C "$W" lint $a 2>&1)"; n=$((n + 1))
+      oldpath="$PATH"; PATH="$WORK/alt-$alt:$PATH"; L "$W" $a; PATH="$oldpath"
+      same "lint $a under $alt: the same lines" "$ref" "$RC|$OUT|$HOW|$ERR"; n=$((n + 1))
     done
-    echo "  note  lint $a: $(lines "$ref") lines; other awks on this machine: $n"
+    echo "  note  lint $a: $found lines; other awks on this machine: $n"
   done
 fi
 
