@@ -1028,21 +1028,31 @@ tree_keys() {
   git -C "$1" ls-tree -r --full-tree -z "$2" 2>/dev/null | tr '\000' '\n' |
     LC_ALL=C awk '{ i = index($0, "\t"); if (!i) next; m = substr($0, 1, i - 1); split(m, f, " "); print f[1] " " f[3] "\t" substr($0, i + 1) }' > "$3"
 }
+# The live _SCHEMA.md, over which an older updater copies its template (these paths are fixed there,
+# whatever WIKI_PATH says, as in update.sh)
+SCHEMA_LIVE="docs/second-brain/wiki/_SCHEMA.md"
+SCHEMA_SRC="docs/second-brain/template/wiki/_SCHEMA.md"
 # rel_keys <dir> <commit> <out>: "<object><TAB><path>" per file under the framework directories of
-# <commit>'s tree, relative to <dir> (exit 1 when git cannot list it)
+# <commit>'s tree, and the live _SCHEMA.md, relative to <dir> (exit 1 when git cannot list it)
 rel_keys() {
-  cgit -C "$1" ls-tree -r -z "$2" -- .sumela scripts docs/second-brain/template > "$3.z" 2>/dev/null || return 1
+  cgit -C "$1" ls-tree -r -z "$2" -- .sumela scripts docs/second-brain/template "$SCHEMA_LIVE" > "$3.z" 2>/dev/null || return 1
   tr '\000' '\n' < "$3.z" | LC_ALL=C awk '{ i = index($0, "\t"); if (!i) next; split(substr($0, 1, i - 1), f, " "); print f[3] "\t" substr($0, i + 1) }' > "$3"
 }
 # text_id <dir> <object>: the id of that blob's bytes without CRs ("-" stays "-")
 text_id() { if [ "$2" = - ]; then printf -- -; else git -C "$1" cat-file blob "$2" 2>/dev/null | tr -d '\r' | git hash-object --stdin; fi; }
+# was_template <clone> <id>: some release up to the clone's HEAD shipped that _SCHEMA.md template
+was_template() {
+  cgit -C "$1" log -m --no-renames --format= --raw --no-abbrev HEAD -- "$SCHEMA_SRC" 2>/dev/null |
+    LC_ALL=C awk -v id="$2" '/^:/ && ($3 == id || $4 == id) { f = 1 } END { exit !f }'
+}
 # stamp_copies <root> <commit> <from> <to>: how <commit>, which raised VERSION from <from> to <to>
 # without this procedure, treated each framework file it changed against its first parent (CRs
 # aside, VERSION and the ledgers left out), judged by the release clone's v<from> and v<to>: rows
 # "<kind><TAB><held><TAB><path>", <path> relative to the install, <held> 1 while HEAD still has the
 # commit's copy. Kinds: F, a fork overwritten: the release's v<to> copy went over a file that was
 # neither release's; R, a release update: v<from>'s copy became v<to>'s (or was it already);
-# ?, anything else (merged, or changed by hand). A v0.20 updater's pass has no F but where the
+# The live _SCHEMA.md is judged by the releases' template; one that is an earlier release's template is
+# no fork. ?, anything else (merged, or changed by hand). A v0.20 updater's pass has no F but where the
 # user took upstream's copy. Exit 1 when the clone, one of the releases or a tree cannot be read.
 stamp_copies() {
   local root="$1" c="$2" from="$3" to="$4" clone pc r1 d="$WORK/copies" x p s h b0 b1 tp held
@@ -1053,8 +1063,8 @@ stamp_copies() {
   mkdir -p "$d" || return 1
   rel_keys "$root" "${pc%$'\r'}" "$d/p" && rel_keys "$root" "$c" "$d/s" && rel_keys "$root" HEAD "$d/h" &&
     rel_keys "$clone" "refs/tags/v$from" "$d/b0" && rel_keys "$clone" "$r1" "$d/b1" || return 1
-  LC_ALL=C awk -F'\t' '
-    function k(i, x) { return ((i, x) in o) ? o[i, x] : "-" }
+  LC_ALL=C awk -F'\t' -v live="$SCHEMA_LIVE" -v tpl="$SCHEMA_SRC" '
+    function k(i, x) { if (i > 3 && x == live) x = tpl; return ((i, x) in o) ? o[i, x] : "-" }
     FNR == 1 { while (FILENAME != ARGV[++n]) ; }
     { x = $0; sub(/^[^\t]*\t/, "", x); o[n, x] = $1; if (n == 1) ord[++m] = x }
     END { for (i = 1; i <= m; i++) { x = ord[i]
@@ -1066,7 +1076,8 @@ stamp_copies() {
     if [ "$s" != "$b1" ] && { [ "$b1" = - ] || [ "$(text_id "$root" "$s")" != "$(text_id "$clone" "$b1")" ]; }; then printf '?\t%s\t%s\n' "$held" "$x"; continue; fi
     if [ "$p" = "$b0" ]; then printf 'R\t%s\t%s\n' "$held" "$x"; continue; fi
     tp="$(text_id "$root" "$p")"
-    if [ "$tp" = "$(text_id "$clone" "$b0")" ] || [ "$tp" = "$(text_id "$clone" "$b1")" ]; then printf 'R\t%s\t%s\n' "$held" "$x"
+    if [ "$tp" = "$(text_id "$clone" "$b0")" ] || [ "$tp" = "$(text_id "$clone" "$b1")" ] ||
+       { [ "$x" = "$SCHEMA_LIVE" ] && was_template "$clone" "$tp"; }; then printf 'R\t%s\t%s\n' "$held" "$x"
     else printf 'F\t%s\t%s\n' "$held" "$x"; fi
   done < "$d/rows"
 }

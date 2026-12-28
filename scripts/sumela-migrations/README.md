@@ -210,7 +210,8 @@ project's checkout (the runner finds the main checkout and the upgrade worktree 
      user's yes, delete the remote branch only while it is still that commit
      (`git push --force-with-lease=refs/heads/<branch>:<commit> origin :refs/heads/<branch>`,
      as upgrade-01's `agent:` line says). `upgrade-03`'s is `--undo-plan`. `upgrade-07`'s undoes
-     the upgrade commit and what was committed on it since, keeping the changes staged; it
+     the upgrade commit and what was committed on it since, keeping the changes staged, and
+     lists those later commits (show them to the user before it, as its `agent:` line says); it
      refuses when a merge sits on it (undoing that would drop what the merge brought in);
    - after the merge: `git revert -m 1 <merge>` undoes every repo step, their ledger entries
      included. Once the main checkout has the merge (its committed VERSION reached the target

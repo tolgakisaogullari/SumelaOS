@@ -1258,10 +1258,14 @@ function Test-MergedInto([string]$top, [string]$o, [string]$b, [string]$t, [stri
     if ((Invoke-Git -Dir '' -GitArgs @('merge-file', '-q', $files[0], $files[1], $files[2])).ExitCode -ne 0) { return $false }
     return (Eq (Get-GitLine -Dir $top -GitArgs @('hash-object', '--no-filters', '--', $files[0])) $s.Substring(7))
 }
+# The live _SCHEMA.md, over which an older updater copies its template (these paths are fixed there,
+# whatever WIKI_PATH says, as in update.sh)
+$script:schemaLive = 'docs/second-brain/wiki/_SCHEMA.md'
+$script:schemaSrc = 'docs/second-brain/template/wiki/_SCHEMA.md'
 function Read-RelMap([string]$dir, [string]$commit, $map) {
     # Fills <map> with path -> object for each file under the framework directories of <commit>'s
     # tree, relative to <dir>; $false when git cannot list it (rel_keys in the bash runner)
-    $lt = Invoke-CGit -Dir $dir -GitArgs @('ls-tree', '-r', '-z', $commit, '--', '.sumela', 'scripts', 'docs/second-brain/template')
+    $lt = Invoke-CGit -Dir $dir -GitArgs @('ls-tree', '-r', '-z', $commit, '--', '.sumela', 'scripts', 'docs/second-brain/template', $script:schemaLive)
     if ($lt.ExitCode -ne 0) { return $false }
     foreach ($e in (Split-Nul $lt)) {
         $i = $e.IndexOf([char]9)
@@ -1278,12 +1282,29 @@ function Get-BlobText([string]$dir, [string]$obj) {
     if (-not (Save-GitBlob $dir $obj $f)) { return '-' }
     return 'b' + [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($f)).Replace("`r", '')
 }
+function Test-WasTemplate([string]$clone, [string]$text) {
+    # Some release up to the clone's HEAD shipped that _SCHEMA.md template (was_template)
+    $log = Invoke-CGit -Dir $clone -GitArgs @('log', '-m', '--no-renames', '--format=', '--raw', '--no-abbrev', 'HEAD', '--', $script:schemaSrc)
+    if ($log.ExitCode -ne 0) { return $false }
+    $seen = New-Dict
+    foreach ($l in @($log.Lines)) {
+        $w = ([string]$l).Split([char[]]@(' ', "`t"))
+        if (($w.Length -lt 5) -or -not $w[0].StartsWith(':', $ord)) { continue }
+        foreach ($o in @($w[2], $w[3])) {
+            if (($o -cmatch '^0+\z') -or $seen.ContainsKey($o)) { continue }
+            $seen[$o] = $true
+            if (Eq $text (Get-BlobText $clone $o)) { return $true }
+        }
+    }
+    return $false
+}
 function Get-StampCopies([string]$root, [string]$c, [string]$from, [string]$to) {
     # How <c>, which raised VERSION from <from> to <to> without this procedure, treated each
     # framework file it changed against its first parent (CRs aside, VERSION and the ledgers left
     # out), judged by the release clone's v<from> and v<to>: { Kind; Held; Path }, Path relative to
     # the install, Held while HEAD still has the commit's copy. Kinds: F, a fork overwritten; R, a
-    # release update; ?, anything else. $null when the clone, one of the releases or a tree cannot
+    # release update; ?, anything else. The live _SCHEMA.md is judged by the releases' template; one
+    # that is an earlier release's template is no fork. $null when the clone, one of the releases or a tree cannot
     # be read (stamp_copies in the bash runner).
     $clone = [string](Get-StateValue 'clone')
     if ((-not $clone) -or -not [IO.Directory]::Exists($clone)) { return $null }
@@ -1299,7 +1320,8 @@ function Get-StampCopies([string]$root, [string]$c, [string]$from, [string]$to) 
     $sorted = $paths.ToArray(); [Array]::Sort($sorted, [StringComparer]::Ordinal)
     foreach ($x in $sorted) {
         if ((Eq $x '.sumela/VERSION') -or $x.StartsWith('.sumela/migrations-applied/', $ord)) { continue }
-        $p = Get-TreeKey $kp $x; $s = Get-TreeKey $ks $x; $b0 = Get-TreeKey $k0 $x; $b1 = Get-TreeKey $k1 $x
+        $p = Get-TreeKey $kp $x; $s = Get-TreeKey $ks $x; $rx = $x; if (Eq $x $script:schemaLive) { $rx = $script:schemaSrc }
+        $b0 = Get-TreeKey $k0 $rx; $b1 = Get-TreeKey $k1 $rx
         if ((-not $s) -or (Eq $s $p)) { continue }
         $held = Eq (Get-TreeKey $kh $x) $s
         $kind = 'F'
@@ -1307,7 +1329,8 @@ function Get-StampCopies([string]$root, [string]$c, [string]$from, [string]$to) 
         elseif (Eq $p $b0) { $kind = 'R' }
         else {
             $tp = Get-BlobText $root $p
-            if ((Eq $tp (Get-BlobText $clone $b0)) -or (Eq $tp (Get-BlobText $clone $b1))) { $kind = 'R' }
+            if ((Eq $tp (Get-BlobText $clone $b0)) -or (Eq $tp (Get-BlobText $clone $b1)) -or
+                ((Eq $x $script:schemaLive) -and (Test-WasTemplate $clone $tp))) { $kind = 'R' }
         }
         $out.Add([pscustomobject]@{ Kind = $kind; Held = $held; Path = $x })
     }

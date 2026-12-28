@@ -315,7 +315,7 @@ ledger: none
 run: -
 verify: git -C "{ROOT}" log --first-parent --format=%s "$(git -C "{ROOT}" log -1 --first-parent --format=%H -- ".sumela/migrations-applied/upgrade-06@{TARGET}")^..HEAD"
 expect: match:upgrade to v{TARGET}
-rollback: s="$(git -C "{ROOT}" log -1 --first-parent --format=%H -- ".sumela/migrations-applied/upgrade-06@{TARGET}")" && c="$(git -C "{ROOT}" log --first-parent --format="%H %s" "$s^..HEAD" | grep -F "upgrade to v{TARGET}" | tail -n 1 | cut -d " " -f 1)" && if [ -z "$c" ]; then echo "no commit since upgrade-06 names the upgrade to v{TARGET}: nothing to undo" >&2; exit 1; elif [ -n "$(git -C "{ROOT}" rev-list --first-parent --merges "$c^..HEAD")" ]; then echo "a merge sits on the upgrade commit: undoing that commit would drop what the merge brought in. Discard the merge first if the user agrees, or fix forward" >&2; exit 1; else git -C "{ROOT}" reset --soft "$c^"; fi
+rollback: s="$(git -C "{ROOT}" log -1 --first-parent --format=%H -- ".sumela/migrations-applied/upgrade-06@{TARGET}")" && c="$(git -C "{ROOT}" log --first-parent --format="%H %s" "$s^..HEAD" | grep -F "upgrade to v{TARGET}" | tail -n 1 | cut -d " " -f 1)" && if [ -z "$c" ]; then echo "no commit since upgrade-06 names the upgrade to v{TARGET}: nothing to undo" >&2; exit 1; elif [ -n "$(git -C "{ROOT}" rev-list --first-parent --merges "$c^..HEAD")" ]; then echo "a merge sits on the upgrade commit: undoing that commit would drop what the merge brought in. Discard the merge first if the user agrees, or fix forward" >&2; exit 1; else m="$(git -C "{ROOT}" log --first-parent --format="  %h %s" "$c..HEAD")"; h="$(git -C "{ROOT}" rev-parse HEAD)"; git -C "{ROOT}" reset --soft "$c^" && if [ -n "$m" ]; then echo "Besides the upgrade commit this took these later commits off the branch; their content stays staged, and $h still holds them:"; printf "%s\n" "$m"; fi; fi
 agent: commit with a subject containing upgrade to v{TARGET}
 ```
 '@
@@ -3018,13 +3018,17 @@ exit 1
 
     # A release history of three versions: scripts/fork.sh and scripts/plain.sh change in each (see
     # the bash suite). The project forks fork.sh at v0.19.0.
+    $schL = 'docs/second-brain/wiki/_SCHEMA.md'; $schT = 'docs/second-brain/template/wiki/_SCHEMA.md'
     function Write-Rel3([string]$dir, [string]$v) {
         Write-Text "$dir/.sumela/VERSION" "$v`n"; Write-Text "$dir/scripts/fork.sh" "fork.sh of $v`n"; Write-Text "$dir/scripts/plain.sh" "plain.sh of $v`n"
+        # as an older updater leaves it: the template, and its copy over a live _SCHEMA.md
+        Write-Text "$dir/$schT" "template of $v`n"; if ([IO.File]::Exists("$dir/$schL")) { Write-Text "$dir/$schL" "template of $v`n" }
     }
+    function Set-Live3([string]$dir, [string]$text) { Write-Text "$dir/$schL" "$text`n"; Save-All $dir 'the live _SCHEMA.md' }
     function Save-All([string]$dir, [string]$msg) { tgit -C $dir add -A; tgit -C $dir commit -qm $msg }
     $u3 = "$work/rel3"; [void][IO.Directory]::CreateDirectory($u3); tgit init -q $u3
     Write-Tools $u3; Write-Text "$u3/.gitattributes" "*.sh text eol=lf`n*.ps1 text eol=lf`n"
-    foreach ($v in @('0.19.0', '0.20.0', '0.20.1')) {
+    foreach ($v in @('0.18.0', '0.19.0', '0.20.0', '0.20.1')) {
         Write-Rel3 $u3 $v
         if ($v -ceq '0.20.1') {
             Write-Generic "$u3/scripts/sumela-migrations"
@@ -3079,13 +3083,29 @@ exit 1
     Has '(sb4) a pass that kept the fork: v0.20.0''s repo steps are planned' (Get-State "$work/sb4") 'from=0.19.0'
     Lacks '(sb4) ...and nothing warns' $script:out 'ATTENTION'
 
+    Write-Host '== t_stamp_below_the_target_over_the_live_schema'
+    foreach ($v in @('only', 'both', 'same', 'older')) {
+        $p = "$work/sc-$v"; New-Project3 $p
+        $text = 'the project''s schema'; if ($v -ceq 'same') { $text = 'template of 0.19.0' } elseif ($v -ceq 'older') { $text = 'template of 0.18.0' }
+        Set-Live3 $p $text
+        if ($v -cne 'both') { Write-Text "$p/scripts/fork.sh" "fork.sh of 0.19.0`n"; Save-All $p 'no other fork' }
+        $forked = gitout -C $p rev-parse HEAD; Write-Rel3 $p '0.20.0'; Save-All $p 'an older updater: 0.20.0'
+        Invoke-Mig $p @('plan', '-Source', $u3Src, '-Scope', 'repo'); RcIs "($v) plan exits 0" 0
+        if ($v -ceq 'only') {
+            Has '(only) the overwritten live _SCHEMA.md is named' $script:out "the project had changed: $schL. Those"
+            Add-Worktree3 $p; Has '(only) ...with the command that brings it back' $script:out "-RecoverForks -From $forked"
+        } elseif ($v -ceq 'both') { Has '(both) it is named beside the other fork' $script:out "the project had changed: $schL, scripts/fork.sh. Those" }
+        else { Lacks "($v) a live file that is a release's template: no warning" $script:out 'ATTENTION' }
+    }
+
     Write-Host '== t_stamp_on_the_base_merged_without_a_pull'
-    foreach ($v in @('lost', 'clean')) {
+    foreach ($v in @('lost', 'schema', 'clean')) {
         $p = "$work/mg-$v"; New-Project3 $p
+        if ($v -ceq 'schema') { Write-Text "$p/scripts/fork.sh" "fork.sh of 0.19.0`n"; Set-Live3 $p 'the project''s schema' }
         Invoke-Mig $p @('plan', '-Source', $u3Src, '-Scope', 'repo'); $script:stepLog = ''
         Invoke-Steps $p "$p-upgrade" '0.20.1' ((Get-PendingIds).Split(' ')); Same "($v) (setup) every step went through" '' $script:stepLog
         $before = gitout -C $p rev-parse HEAD
-        if ($v -ceq 'lost') { Write-Rel3 $p '0.20.1' } else { Write-Text "$p/.sumela/VERSION" "0.20.1`n" }
+        if ($v -cne 'clean') { Write-Rel3 $p '0.20.1' } else { Write-Text "$p/.sumela/VERSION" "0.20.1`n" }
         Save-All $p 'an older updater: 0.20.1'
         tgit -C $p merge -q --no-edit sumela/upgrade-0.20.1
         Invoke-Mig $p @('plan', '-Scope', 'repo')
@@ -3093,7 +3113,8 @@ exit 1
         if ($v -ceq 'lost') {
             Has '(lost) ...after naming the fork the merge lost' $script:out 'the project had changed: scripts/fork.sh. Those'
             Has '(lost) ...with the recovery command' $script:out "-RecoverForks -From $before"
-        } else { Lacks '(clean) ...with no warning where no fork was lost' $script:out 'ATTENTION' }
+        } elseif ($v -ceq 'schema') { Has '(schema) ...after naming the live _SCHEMA.md the merge lost' $script:out "the project had changed: $schL. Those" }
+        else { Lacks '(clean) ...with no warning where no fork was lost' $script:out 'ATTENTION' }
     }
 
     function Add-StampedOrigin([string]$p) {
@@ -3120,7 +3141,7 @@ exit 1
     Same '...VERSION is the target''s' '0.20.1' (Read-Text "$wt/.sumela/VERSION").Trim()
 
     Write-Host '== t_stamp_without_a_reflog_names_only_forks'
-    $p = "$work/nr"; New-Project3 $p; tgit -C $p config core.logAllRefUpdates false
+    $p = "$work/nr"; New-Project3 $p; Set-Live3 $p 'template of 0.19.0'; tgit -C $p config core.logAllRefUpdates false
     tgit init -q --bare "$p-origin.git"; tgit -C $p remote add origin "$p-origin.git"; tgit -C $p push -q origin main
     Invoke-Mig $p @('plan', '-Source', $u3Src, '-Scope', 'repo'); $script:stepLog = ''
     Invoke-Steps $p "$p-upgrade" '0.20.1' ((Get-PendingIds).Split(' ')); Same '(setup) every step went through' '' $script:stepLog
@@ -3159,6 +3180,8 @@ exit 1
         if ($v -ceq 'above') {
             RcIs 'a commit above the upgrade commit: the rollback runs' 0
             Same '...back to the upgrade commit''s parent' $r7 (gitout -C $wt rev-parse HEAD)
+            Has '...it names the commit it took off with it' $script:out (gitout -C $wt log -1 '--format=%h %s' $tip)
+            Has '...and the tip that still holds it' $script:out "$tip still holds them"
             Has '...with the later change kept, staged' (gitout -C $wt diff --cached --name-only) 'later.txt'
         } else {
             RcIs 'a merge above the upgrade commit: the rollback refuses' 1

@@ -179,6 +179,8 @@
 #        the candidate's commit (its committed ledger), unless it was brought to the release since
 #   t94  the runner's command for a stamp below the release: --recover-forks --from <its parent>, from
 #        the newer release's clone, brings the fork back, and the next plan merges it
+#   t95  --recover-forks brings back a live _SCHEMA.md an older updater's template overwrote, by the
+#        same plan, apply and --resolve; one that was a release's own template is no fork
 # The pty cases need python3 and a Unix pty: skipped otherwise. t28b's shallow part and t32 are
 # skipped on Windows (file:// to an MSYS path), and so is t37's run without Python (a PATH of links).
 #
@@ -3704,6 +3706,34 @@ t94_recover_forks_of_a_stamp_below_the_release() {
   same "t94: ... and merges the fork" merge "$(plan_action "$c" "$A")"
 }
 
+# --- t95 ---------------------------------------------------------------------------------
+t95_recover_forks_takes_the_live_schema() {
+  local d="$WORK/t95" rc v c from; local up="$d/up" L=docs/second-brain/wiki/_SCHEMA.md T=docs/second-brain/template/wiki/_SCHEMA.md
+  fx_upstream "$up"; fx_release "$up" 0.18.0; fx_set_line "$up/$T" 20 "schema 0.19.0"; fx_release "$up" 0.19.0
+  fx_set_line "$up/$T" 25 "schema 0.20.0"; fx_release "$up" 0.20.0; fx_set_line "$up/$A" 15 "alpha 0.20.1"; fx_release "$up" 0.20.1
+  for v in merge conflict older; do
+    c="$d/$v"; fx_consumer "$c" "$up" v0.19.0; mkdir -p "$c/${L%/*}"; cp "$c/$T" "$c/$L"
+    case "$v" in merge) fx_set_line "$c/$L" 5 "schema local five" ;; conflict) fx_set_line "$c/$L" 25 "schema local" ;; older) git -C "$up" show "v0.18.0:$T" > "$c/$L" ;; esac
+    fx_commit "$c" "the live schema"; from="$(git -C "$c" rev-parse HEAD)"
+    git -C "$up" show "v0.20.0:$T" > "$c/$T"; cp "$c/$T" "$c/$L"; echo 0.20.0 > "$c/.sumela/VERSION"; fx_commit "$c" "an older updater: 0.20.0"
+    fx_update "$c" "$up" "$d/$v.l1" --recover-forks --from "$from"; rc=$?
+    case "$v" in
+      merge)
+        expect_rc "t95: a forked live schema plans (exit 0)" 0 "$rc" "$d/$v.l1"; same "t95: ... as a merge" merge "$(plan_action "$c" "$L")"
+        same "t95: ... nothing is written before the apply" "" "$(git -C "$c" status --porcelain)"
+        fx_update "$c" "$up" "$d/$v.l2" --apply-plan; rc=$?; expect_rc "t95: --apply-plan exits 0" 0 "$rc" "$d/$v.l2"
+        has_line "t95: the project's line is back" "$c/$L" "schema local five"; has_line "t95: ... beside the release's" "$c/$L" "schema 0.20.0"
+        same "t95: ... and no other file changed" " M $L" "$(git -C "$c" status --porcelain)" ;;
+      conflict)
+        expect_rc "t95: a conflict waits (exit 3)" 3 "$rc" "$d/$v.l1"; fx_update "$c" "$up" "$d/$v.l2" --apply-plan
+        has_line "t95: ... the committed file stays" "$c/$L" "schema 0.20.0"
+        fx_update "$c" "$up" "$d/$v.l3" --resolve "$L" --take local; rc=$?; expect_rc "t95: --resolve local settles it" 0 "$rc" "$d/$v.l3"
+        has_line "t95: ... with the project's copy" "$c/$L" "schema local" ;;
+      older) expect_rc "t95: a live file that was an earlier template: exit 0" 0 "$rc" "$d/$v.l1"; log_has "t95: ... nothing to recover" "$d/$v.l1" "Nothing to recover" ;;
+    esac
+  done
+}
+
 # --- t93 ---------------------------------------------------------------------------------
 t93_candidate_labels_its_markers_and_stays_the_base() {
   local d="$WORK/t93" rc sha rel; local up="$d/up" src="$d/src" c="$d/c" m="$d/merged" clean="$d/clean"
@@ -3779,7 +3809,8 @@ t85_shallow_source_never_installs_a_candidate t86_partial_apply_names_resolve_fi
 t87_verify_applied_names_and_checks_decided_rows t88_help_lists_the_options
 t89_decisions_of_an_earlier_build_never_fail_verify t90_memory_line_only_where_the_plugin_ran
 t91_ignored_file_is_not_called_deleted t92_plan_in_the_main_checkout_names_the_procedure
-t93_candidate_labels_its_markers_and_stays_the_base t94_recover_forks_of_a_stamp_below_the_release"
+t93_candidate_labels_its_markers_and_stays_the_base t94_recover_forks_of_a_stamp_below_the_release
+t95_recover_forks_takes_the_live_schema"
 
 echo "scripts/update.sh three-way merge (R1-04), agent mode, undo and rollback (R1-05)"
 for t in $CASES; do

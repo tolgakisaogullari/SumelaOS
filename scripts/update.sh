@@ -100,7 +100,8 @@
 #                          as it was; a file you changed after the run goes to .sumela/.upgrade/undone/
 #   --recover-forks [--from <commit>]
 #                          forks an older updater overwrote and committed: a plan that merges them
-#                          back from the parent of the commit that changed VERSION (or <commit>)
+#                          back from the parent of the commit that changed VERSION (or <commit>);
+#                          the live _SCHEMA.md too, over which it copied the template
 # .sumela/.upgrade/ ignores itself (its .gitignore holds "*"). plan.tsv: "# <key> <value>" lines,
 # one row per file "action<TAB>path<TAB>local_blob<TAB>theirs_blob<TAB>added<TAB>removed" in apply
 # order (added/removed: the lines the row changes in your file; for a row that waits, against
@@ -2364,6 +2365,12 @@ resolve_recovered() {  # <rel>: a row of a --recover-forks plan (VERSION and the
 # OURS was on, THEIRS each file as it is now. The paths: those the older updater's (pre-0.20) record
 # lists, else every CORE path that changed since OURS. Its plan restores (keep) or merges the forks;
 # VERSION and the record stay.
+was_template() {  # <file>: some release up to the source's shipped exactly this _SCHEMA.md template (CRs aside)
+  local id
+  id="$(tr -d '\r' < "$1" | git hash-object --no-filters --stdin)" || return 1
+  git -C "$SRC" log -m --no-renames --format= --raw --no-abbrev "$SRC_REF" -- "$SCHEMA_SRC" |
+    id="$id" LC_ALL=C awk 'BEGIN { id = ENVIRON["id"] } /^:/ && ($3 == id || $4 == id) { f = 1 } END { exit !f }'
+}
 recover_forks() {
   local ours bump pv from p O B T a note rc have_b=false d="$WORK/rm" okp=true ns c
   [ "$IN_GIT" = true ] || { err "--recover-forks needs the install inside a git repository"; exit 1; }
@@ -2381,7 +2388,7 @@ recover_forks() {
     sumela_record_files "$REC" > "$WORK/rf.paths"; from="the paths the older updater's record lists"
   else
     # shellcheck disable=SC2086
-    git -C "$ROOT" -c core.quotepath=off diff --no-renames --name-only --relative "$ours" HEAD -- $CORE_PATHS > "$WORK/rf.paths" ||
+    git -C "$ROOT" -c core.quotepath=off diff --no-renames --name-only --relative "$ours" HEAD -- $CORE_PATHS "$SCHEMA_LIVE" > "$WORK/rf.paths" ||
       { err "git cannot compare ${ours:0:12} with HEAD"; exit 1; }
     from="the CORE paths changed since ${ours:0:12}"
   fi
@@ -2394,7 +2401,7 @@ recover_forks() {
     [ ! -s "$WORK/rf.out" ] || info "Left out, as you took upstream's copy on purpose (theirs_over_fork): $(tr '\n' ' ' < "$WORK/rf.out")"
   fi
   # shellcheck disable=SC2086
-  materialize_index "$ROOT" "$ours:$PREFIX" "$WORK/rours" $CORE_PATHS || { err "cannot read ${ours:0:12}'s copy of the install in full"; exit 1; }
+  materialize_index "$ROOT" "$ours:$PREFIX" "$WORK/rours" $CORE_PATHS "$SCHEMA_LIVE" || { err "cannot read ${ours:0:12}'s copy of the install in full"; exit 1; }
   have_rev "refs/tags/v$pv" || fetch_into_src "tag v$pv" "refs/tags/v$pv:refs/tags/v$pv" || true
   # shellcheck disable=SC2086
   if have_rev "refs/tags/v$pv" && materialize "$SRC" "refs/tags/v$pv" "$WORK/rbase" $CORE_PATHS && [ "$(read_ver "$WORK/rbase")" = "$pv" ]; then
@@ -2404,13 +2411,16 @@ recover_forks() {
   fi
   : > "$WORK/rows"; mkdir -p "$d"
   while IFS= read -r p <&3; do
-    [ -n "$p" ] && is_core_path "$p" || continue
+    [ -n "$p" ] && { is_core_path "$p" || [ "$p" = "$SCHEMA_LIVE" ]; } || continue
     O="$WORK/rours/$p" B="$WORK/rbase/$p" T="$ROOT/$p" note=""
+    # The live _SCHEMA.md: an older updater copies its template over it, so the template is its base.
+    [ "$p" != "$SCHEMA_LIVE" ] || B="$WORK/rbase/$SCHEMA_SRC"
     [ -f "$O" ] && [ -f "$T" ] && [ ! -L "$T" ] || continue     # added by that updater, or gone since
     if same_text "$O" "$T"; then a=same
     elif [ "$have_b" != true ]; then a=review; note="no base v$pv"
     elif [ ! -f "$B" ]; then a=review; note="v$pv did not ship it"
     elif same_text "$O" "$B"; then a=apply                       # never forked: it stays as it is
+    elif [ "$p" = "$SCHEMA_LIVE" ] && was_template "$O"; then a=apply   # an earlier release's template: no fork either
     elif same_text "$T" "$B"; then a=keep                        # the fork comes back
     elif is_binary "$O" || is_binary "$T"; then a=review; note="binary file"
     else
@@ -2497,7 +2507,7 @@ plan_rows_ok() {
     case "$a" in '#'*|'') continue ;; esac
     if [ "$a" = gitignore ]; then in_set "$gi_set" "$p" || bad="$a $p"
     elif [ "$PLAN_KIND" = recover ]; then
-      case "$a" in same|apply|keep|merge|conflict|review) is_core_path "$p" || bad="$a $p" ;; floor) is_updater "$p" || bad="$a $p" ;; *) bad="$a $p" ;; esac
+      case "$a" in same|apply|keep|merge|conflict|review) is_core_path "$p" || [ "$p" = "$SCHEMA_LIVE" ] || bad="$a $p" ;; floor) is_updater "$p" || bad="$a $p" ;; *) bad="$a $p" ;; esac
     elif [ "$p" != "$SCHEMA_LIVE" ] && ! is_core_path "$p"; then bad="$a $p"
     else
       tf="$p"; [ "$p" != "$SCHEMA_LIVE" ] || tf="$SCHEMA_SRC"

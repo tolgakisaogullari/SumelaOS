@@ -83,7 +83,8 @@
 #     overwrote with their recovery command, a project set up there, upgraded there or whose fork
 #     was kept gets no warning; plan in the main checkout names a fork the merge lost to a stamp on
 #     the base; a stamp rebased under an unledgered VERSION commit gets no revert; a rebase without
-#     a reflog names only forks; a merged canary is named by its ledger.
+#     a reflog names only forks; a merged canary is named by its ledger; the live _SCHEMA.md counts
+#     as one of those files, a release's own template in it never.
 #
 # Every fixture lives under one temporary directory; the state directory is redirected there.
 # A fixture step that fails stops the suite at once, naming it (fx), instead of a cascade.
@@ -307,7 +308,7 @@ ledger: none
 run: -
 verify: git -C "{ROOT}" log --first-parent --format=%s "$(git -C "{ROOT}" log -1 --first-parent --format=%H -- ".sumela/migrations-applied/upgrade-06@{TARGET}")^..HEAD"
 expect: match:upgrade to v{TARGET}
-rollback: s="$(git -C "{ROOT}" log -1 --first-parent --format=%H -- ".sumela/migrations-applied/upgrade-06@{TARGET}")" && c="$(git -C "{ROOT}" log --first-parent --format="%H %s" "$s^..HEAD" | grep -F "upgrade to v{TARGET}" | tail -n 1 | cut -d " " -f 1)" && if [ -z "$c" ]; then echo "no commit since upgrade-06 names the upgrade to v{TARGET}: nothing to undo" >&2; exit 1; elif [ -n "$(git -C "{ROOT}" rev-list --first-parent --merges "$c^..HEAD")" ]; then echo "a merge sits on the upgrade commit: undoing that commit would drop what the merge brought in. Discard the merge first if the user agrees, or fix forward" >&2; exit 1; else git -C "{ROOT}" reset --soft "$c^"; fi
+rollback: s="$(git -C "{ROOT}" log -1 --first-parent --format=%H -- ".sumela/migrations-applied/upgrade-06@{TARGET}")" && c="$(git -C "{ROOT}" log --first-parent --format="%H %s" "$s^..HEAD" | grep -F "upgrade to v{TARGET}" | tail -n 1 | cut -d " " -f 1)" && if [ -z "$c" ]; then echo "no commit since upgrade-06 names the upgrade to v{TARGET}: nothing to undo" >&2; exit 1; elif [ -n "$(git -C "{ROOT}" rev-list --first-parent --merges "$c^..HEAD")" ]; then echo "a merge sits on the upgrade commit: undoing that commit would drop what the merge brought in. Discard the merge first if the user agrees, or fix forward" >&2; exit 1; else m="$(git -C "{ROOT}" log --first-parent --format="  %h %s" "$c..HEAD")"; h="$(git -C "{ROOT}" rev-parse HEAD)"; git -C "{ROOT}" reset --soft "$c^" && if [ -n "$m" ]; then echo "Besides the upgrade commit this took these later commits off the branch; their content stays staged, and $h still holds them:"; printf "%s\n" "$m"; fi; fi
 agent: commit with a subject containing upgrade to v{TARGET}
 ```
 EOF
@@ -3128,9 +3129,11 @@ pfm "$PFW" show 0.20.0-01; has "...and pending" "$OUT" "status: pending"
 # A release history of three versions: scripts/fork.sh and scripts/plain.sh change in each, so a
 # stamp's treatment of a file (a fork overwritten, or a plain release update) can be told by the
 # clone's tags. The project forks fork.sh at v0.19.0.
-U3="$WORK/rel3"; fx mkdir -p "$U3/.sumela" "$U3/scripts/sumela-migrations"; fx g init -q "$(np "$U3")"
+SCHL=docs/second-brain/wiki/_SCHEMA.md SCHT=docs/second-brain/template/wiki/_SCHEMA.md
+U3="$WORK/rel3"; fx mkdir -p "$U3/.sumela" "$U3/scripts/sumela-migrations" "$U3/${SCHT%/*}"; fx g init -q "$(np "$U3")"
 write_tools "$U3"; printf '*.sh text eol=lf\n*.ps1 text eol=lf\n' > "$U3/.gitattributes"
-for v in 0.19.0 0.20.0 0.20.1; do
+for v in 0.18.0 0.19.0 0.20.0 0.20.1; do
+  printf 'template of %s\n' "$v" > "$U3/$SCHT"
   printf '%s\n' "$v" > "$U3/.sumela/VERSION"; printf 'fork.sh of %s\n' "$v" > "$U3/scripts/fork.sh"; printf 'plain.sh of %s\n' "$v" > "$U3/scripts/plain.sh"
   if [ "$v" = 0.20.1 ]; then
     write_generic "$U3/scripts/sumela-migrations"; step_block 0.20.0-01 repo post-update > "$U3/scripts/sumela-migrations/0.20.0.md"
@@ -3139,7 +3142,8 @@ for v in 0.19.0 0.20.0 0.20.1; do
   fx g -C "$(np "$U3")" add -A; fx g -C "$(np "$U3")" commit -qm "release $v"; fx g -C "$(np "$U3")" tag -a -m "release $v" "v$v"
 done
 U3_SRC="$(src_of "$U3")" || exit 1
-rel3_files() { printf '%s\n' "$2" > "$1/.sumela/VERSION"; printf 'fork.sh of %s\n' "$2" > "$1/scripts/fork.sh"; printf 'plain.sh of %s\n' "$2" > "$1/scripts/plain.sh"; }   # <checkout> <version>
+rel3_files() { printf '%s\n' "$2" > "$1/.sumela/VERSION"; printf 'fork.sh of %s\n' "$2" > "$1/scripts/fork.sh"; printf 'plain.sh of %s\n' "$2" > "$1/scripts/plain.sh"; mkdir -p "$1/docs/second-brain/template/wiki"; printf 'template of %s\n' "$2" > "$1/$SCHT"; [ ! -f "$1/$SCHL" ] || cp "$1/$SCHT" "$1/$SCHL"; }   # <checkout> <version>: as an older updater leaves it, the live _SCHEMA.md included
+live3() { fx mkdir -p "$1/${SCHL%/*}"; printf '%s\n' "$2" > "$1/$SCHL"; ci "$1" "the live _SCHEMA.md"; }   # <project> <text>
 ci() { fx g -C "$(np "$1")" add -A; fx g -C "$(np "$1")" commit -qm "$2"; }   # <checkout> <message>
 mk3() {  # <dir>: a project at v0.19.0 whose fork.sh is its own
   UP="$U3" mk_project "$1" 0.19.0; fx mkdir -p "$1/scripts"; rel3_files "$1" 0.19.0; printf 'the project fork\n' > "$1/scripts/fork.sh"; ci "$1" "SumelaOS 0.19.0 with a fork"
@@ -3183,17 +3187,36 @@ m "$WORK/sb4" plan --source "$U3_SRC" --scope repo
 has "(sb4) a pass that kept the fork: v0.20.0's repo steps are planned" "$(state_of "$WORK/sb4")" "from=0.19.0"
 lacks "(sb4) ...and nothing warns" "$OUT" "ATTENTION"
 
+echo "== t_stamp_below_the_target_over_the_live_schema"
+# An older updater copies its template over the live _SCHEMA.md too: a changed one is named like any
+# other fork; one that is the template of its release, or of an earlier one, is not.
+for v in only both same older; do
+  mk3 "$WORK/sc-$v"; P="$WORK/sc-$v"
+  case "$v" in same) live3 "$P" "template of 0.19.0" ;; older) live3 "$P" "template of 0.18.0" ;; *) live3 "$P" "the project's schema" ;; esac
+  [ "$v" = both ] || { printf 'fork.sh of 0.19.0\n' > "$P/scripts/fork.sh"; ci "$P" "no other fork"; }
+  FORKED="$(git -C "$(np "$P")" rev-parse HEAD)"; rel3_files "$P" 0.20.0; ci "$P" "an older updater: 0.20.0"
+  m "$P" plan --source "$U3_SRC" --scope repo; rc_is "($v) plan exits 0" 0
+  case "$v" in
+    only) has "(only) the overwritten live _SCHEMA.md is named" "$OUT" "the project had changed: $SCHL. Those"
+          do_worktree "$P" "$P-upgrade" 0.20.1; has "(only) ...with the command that brings it back" "$OUT" "--recover-forks --from $FORKED" ;;
+    both) has "(both) it is named beside the other fork" "$OUT" "the project had changed: $SCHL, scripts/fork.sh. Those" ;;
+    *) lacks "($v) a live file that is a release's template: no warning" "$OUT" "ATTENTION" ;;
+  esac
+done
+
 echo "== t_stamp_on_the_base_merged_without_a_pull"
 # The upgrade's commit is made; a teammate's older updater then commits on the base, and the pull
 # request is merged there without the worktree seeing it: git takes the stamp's copy of the fork the
 # upgrade kept. plan in the main checkout names it before it completes the upgrade.
-for v in lost clean; do
-  mk3 "$WORK/mg-$v"; P="$WORK/mg-$v"; WT="$P-upgrade"; TGT=0.20.1; STEP_LOG=""
+for v in lost schema clean; do
+  mk3 "$WORK/mg-$v"; P="$WORK/mg-$v"
+  [ "$v" != schema ] || { printf 'fork.sh of 0.19.0\n' > "$P/scripts/fork.sh"; live3 "$P" "the project's schema"; }
+  WT="$P-upgrade"; TGT=0.20.1; STEP_LOG=""
   m "$P" plan --source "$U3_SRC" --scope repo; ORDER="$(pending_ids)"
   # shellcheck disable=SC2086
   step_through "$P" $ORDER; same "($v) (setup) every step went through" "" "$STEP_LOG"
   BEFORE="$(git -C "$(np "$P")" rev-parse HEAD)"
-  if [ "$v" = lost ]; then rel3_files "$P" 0.20.1; else printf '0.20.1\n' > "$P/.sumela/VERSION"; fi
+  if [ "$v" != clean ]; then rel3_files "$P" 0.20.1; else printf '0.20.1\n' > "$P/.sumela/VERSION"; fi
   ci "$P" "an older updater: 0.20.1"
   fx g -C "$(np "$P")" merge -q --no-edit sumela/upgrade-0.20.1
   m "$P" plan --scope repo
@@ -3201,6 +3224,7 @@ for v in lost clean; do
   if [ "$v" = lost ]; then
     has "(lost) ...after naming the fork the merge lost" "$OUT" "the project had changed: scripts/fork.sh. Those"
     has "(lost) ...with the recovery command" "$OUT" "--recover-forks --from $BEFORE"
+  elif [ "$v" = schema ]; then has "(schema) ...after naming the live _SCHEMA.md the merge lost" "$OUT" "the project had changed: $SCHL. Those"
   else lacks "(clean) ...with no warning where no fork was lost" "$OUT" "ATTENTION"; fi
 done
 
@@ -3228,7 +3252,7 @@ m "$P" run upgrade-04; rc_is "...and upgrade-04 runs" 0
 same "...VERSION is the target's" 0.20.1 "$(tr -d '\r\n' < "$WT/.sumela/VERSION")"
 
 echo "== t_stamp_without_a_reflog_names_only_forks"
-mk3 "$WORK/nr"; P="$WORK/nr"; WT="$P-upgrade"; MATE="$P-mate"; TGT=0.20.1; STEP_LOG=""
+mk3 "$WORK/nr"; live3 "$WORK/nr" "template of 0.19.0"; P="$WORK/nr"; WT="$P-upgrade"; MATE="$P-mate"; TGT=0.20.1; STEP_LOG=""
 fx g -C "$(np "$P")" config core.logAllRefUpdates false
 fx g init -q --bare "$(np "$P-origin.git")"; fx g -C "$(np "$P")" remote add origin "$(np "$P-origin.git")"; fx g -C "$(np "$P")" push -q origin main
 m "$P" plan --source "$U3_SRC" --scope repo; ORDER="$(pending_ids)"
@@ -3273,6 +3297,8 @@ for v in above merge; do
   if [ "$v" = above ]; then
     rc_is "a commit above the upgrade commit: the rollback runs" 0
     same "...back to the upgrade commit's parent" "$R7" "$(git -C "$(np "$WT")" rev-parse HEAD)"
+    has "...it names the commit it took off with it" "$OUT" "$(git -C "$(np "$WT")" log -1 --format='%h %s' "$TIP")"
+    has "...and the tip that still holds it" "$OUT" "$TIP still holds them"
     has "...with the later change kept, staged" "$(git -C "$(np "$WT")" diff --cached --name-only)" "later.txt"
   else
     rc_is "a merge above the upgrade commit: the rollback refuses" 1
