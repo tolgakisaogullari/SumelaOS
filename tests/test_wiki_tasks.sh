@@ -95,6 +95,9 @@ if [ "$ON_WINDOWS" = true ]; then
   mkdir -p "$WORK/localappdata"; LOCALAPPDATA="$(cygpath -w "$WORK/localappdata")"; export LOCALAPPDATA
 fi
 SH="${BASH:-bash}"
+# the time limits: as written on a developer's machine, twice that on a shared CI runner, four times on
+# Windows, where Git Bash takes 20 to 40 ms to start a process (R1-32 measured it there)
+TF=1; [ -z "${CI:-}" ] || TF=2; [ "$ON_WINDOWS" != true ] || TF=4
 gp() { if [ "$ON_WINDOWS" = true ]; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
 DOT="$(printf '\302\267')"; MDASH="$(printf '\342\200\224')"; ARROW="$(printf '\342\206\222')"
 TODAY="$(date -u +%Y-%m-%d)"
@@ -239,7 +242,7 @@ echo "== t_payload_never_empty"
 T "$M0" show --task "$K" --payload
 same "no rules or decisions: every field filled" "TASK_KEY: $K
 TASK_RECORD: $(gp "$M0")/$TASKS/$K.md
-TASK_TOOL: $TOOL_DIR/sumela-wiki.sh
+TASK_TOOL: $(gp "$TOOL_DIR")/sumela-wiki.sh
 TASK_GROUND_RULES: None (record $(gp "$M0")/$TASKS/$K.md)
 TASK_DECISIONS: None (record $(gp "$M0")/$TASKS/$K.md)
 TASK_SOURCE: this checkout
@@ -2203,8 +2206,8 @@ elif wsf_build "$WORK/sc" > "$WORK/sc.log" 2>&1; then
   for k in 1 2 3; do t0="$(ms)"; T "$SW" rule --task "$SKEY" "a timed rule on the scale fixture, run $k"; t1="$(ms)"
     rcs="$rcs$RC"; runs="$runs${runs:+, }$((t1 - t0))"; { [ -z "$best" ] || [ $((t1 - t0)) -lt "$best" ]; } && best=$((t1 - t0)); done
   same "...exit 0, each run" 000 "$rcs"
-  if [ "$best" -le 1000 ]; then ok "task rule under 1 s on the scale fixture, best of 3 ($best ms; $runs)"
-  else bad "task rule under 1 s on the scale fixture, best of 3 ($best ms; $runs)"; fi
+  if [ "$best" -le $((1000 * TF)) ]; then ok "task rule under $TF s on the scale fixture, best of 3 ($best ms; $runs)"
+  else bad "task rule under $TF s on the scale fixture, best of 3 ($best ms; $runs)"; fi
   t0="$(ms)"; T "$SW" show --task "$SKEY" --payload; t1="$(ms)"
   same "show --payload on the scale fixture: exit 0" 0 "$RC"
   echo "  time  show --payload: $((t1 - t0)) ms"

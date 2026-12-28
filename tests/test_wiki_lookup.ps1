@@ -65,6 +65,9 @@ function Le([string]$label, [long]$got, [long]$max) { if ($got -le $max) { Ok "$
 . (Join-Path $PSScriptRoot 'lib/wiki-twin-diff.ps1')
 $utf8 = New-Object System.Text.UTF8Encoding $false
 $onWindows = ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT)
+# the time limits: as written on a developer's machine, twice that on a shared CI runner, two and a half
+# times on Windows (Windows PowerShell 5.1 is the slowest host; R1-32 measured it there)
+$timeFactor = 1.0; if ($env:CI) { $timeFactor = 2.0 }; if ($onWindows) { $timeFactor = 2.5 }
 $LF = [string][char]10
 $MID = ' ' + [char]0x00B7 + ' '
 $EM = [string][char]0x2014
@@ -383,7 +386,7 @@ try {
         $p = Compare-Twins ('entry ' + $id) ((C $BR) + @('entry', 'tech-debt-big', $id)) $null
         Has '...its heading' $p.Out ('## ' + $id + ': Generic issue')
         Has '...its body' $p.Out ('Issue ' + $id.Substring(3) + ': a synthetic paragraph')
-        Le ('...pwsh, the process start (' + $base + ' ms) aside, within 2 s (ms)') ([Math]::Max(0, $p.Ms - $base)) 2000
+        Le ('...pwsh, the process start (' + $base + ' ms) aside, within the limit (ms)') ([Math]::Max(0, $p.Ms - $base)) ([int](2000 * $timeFactor))
     }
     $p = Compare-Twins '--next-id on the register' ((C $BR) + @('entry', 'tech-debt-big', '--next-id')) $null
     Same '...the next ID' ('TD-' + ($nBig + 1).ToString('0000') + $LF) $p.Out
@@ -411,7 +414,7 @@ try {
     foreach ($a in @(@('catalog', 'tasks'), @('catalog', 'summaries'), @('search', 'fold text'), @('search', 'generic decision', '--deep'), @('entry', 'tech-debt-big', '--list', '--grep', 'needlework'), @('entry', 'tech-debt-big', '--next-id'))) {
         $p = Invoke-Ps ((C $SC) + $a) $null
         Same ([string]::Join(' ', $a) + ' on the scale fixture: exit 0') 0 $p.Code
-        Le ('...pwsh, the process start (' + $base + ' ms) aside, within 2 s (ms)') ([Math]::Max(0, $p.Ms - $base)) 2000
+        Le ('...pwsh, the process start (' + $base + ' ms) aside, within the limit (ms)') ([Math]::Max(0, $p.Ms - $base)) ([int](2000 * $timeFactor))
         Write-Host ('  note: pwsh, scale fixture: ' + [string]::Join(' ', $a) + ': ' + $p.Ms + ' ms in all')
     }
 

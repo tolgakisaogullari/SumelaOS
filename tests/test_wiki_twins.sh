@@ -79,11 +79,6 @@ twin() {
   EXERCISED="$EXERCISED$1 "
   "$SH" "$TOOL" -C "$d" "$@" > "$WORK/b.out" 2> "$WORK/b.err"; brc=$?
   "$PWSH" -NoProfile -File "$(gp "$TOOL_PS")" -C "$(gp "$d")" "$@" > "$WORK/p.out" 2> "$WORK/p.err"; prc=$?
-  if [ "$ON_WINDOWS" = true ]; then
-    # Git Bash names absolute paths /c/..., PowerShell C:/...: compare them in one spelling.
-    sed "s|$(gp "$WORK")|$WORK|g" "$WORK/p.out" > "$WORK/p.out2" && mv "$WORK/p.out2" "$WORK/p.out"
-    sed "s|$(gp "$WORK")|$WORK|g" "$WORK/p.err" > "$WORK/p.err2" && mv "$WORK/p.err2" "$WORK/p.err"
-  fi
   if cmp -s "$WORK/b.out" "$WORK/p.out" && cmp -s "$WORK/b.err" "$WORK/p.err" && [ "$brc" = "$prc" ]; then
     ok "$label (exit $brc, $(LC_ALL=C wc -c < "$WORK/b.out" | tr -d ' ') B)"
   else

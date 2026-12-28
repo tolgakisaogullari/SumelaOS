@@ -138,8 +138,17 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/sumela-gitbash-fixtures.XXXXXX")" || {
 trap 'rm -rf "$WORK"' EXIT
 
 # run_suite <script> <log>: runs the script the way every suite runs; returns its exit status.
+# SUMELA_FIXTURE_SUITE_LIMIT=<seconds>: a suite that runs longer is ended (exit 124) and its log shown,
+# so the log says where it hung; without it a lane cut at the job's limit leaves no log at all.
+SUITE_LIMIT="${SUMELA_FIXTURE_SUITE_LIMIT:-}"
+case "$SUITE_LIMIT" in *[!0-9]*) SUITE_LIMIT="" ;; esac
+command -v timeout >/dev/null 2>&1 || SUITE_LIMIT=""
 run_suite() {
-  (cd "$REPO_ROOT" && "$BASH" "$1") </dev/null >"$2" 2>&1
+  local rc
+  (cd "$REPO_ROOT" && exec ${SUITE_LIMIT:+timeout -k 30 "$SUITE_LIMIT"} "$BASH" "$1") </dev/null >"$2" 2>&1
+  rc=$?
+  [ -z "$SUITE_LIMIT" ] || [ "$rc" -ne 124 ] || printf '\n  FAIL  ended after %s s: the suite hung or is too slow; its last lines are above\n' "$SUITE_LIMIT" >>"$2"
+  return "$rc"
 }
 
 # The excerpt of a log, as the header describes; tests/run-ps-fixtures.ps1 prints the same.

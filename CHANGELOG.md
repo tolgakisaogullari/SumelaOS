@@ -114,6 +114,9 @@ check can detect a newer upstream via `git ls-remote --tags`.
   an error, never a shorter answer. Setup and the upgrade pin the framework's two `.tsv` tables to LF
   through one command, `scripts/lib/sumela-eol.sh --add-pins` (`.ps1`: `-AddPins`), and the
   gitignore line for the tool's temporary files is now `*.sumela-tmp.*`.
+  It is slower there: starting a process costs more. On GitHub's Windows machines, in a large test
+  project (1,300 refs, 14 worktrees), the session digest took 5 to 7 s in Git Bash, 2 to 3 s in
+  PowerShell 7 and up to 4 s in Windows PowerShell 5.1; the block after a branch switch took up to 3 s.
 
 - **An agent can now upgrade SumelaOS without overwriting your changes (v0.20.0).** The v0.19
   updater compared only your copy with upstream's and took an unanswered prompt as "apply all".

@@ -118,6 +118,9 @@ if [ "$ON_WINDOWS" = true ]; then
   mkdir -p "$WORK/localappdata"; LOCALAPPDATA="$(cygpath -w "$WORK/localappdata")"; export LOCALAPPDATA
 fi
 SH="${BASH:-bash}"
+# the time limits: as written on a developer's machine, twice that on a shared CI runner, four times on
+# Windows, where Git Bash takes 20 to 40 ms to start a process (R1-32 measured it there)
+TF=1; [ -z "${CI:-}" ] || TF=2; [ "$ON_WINDOWS" != true ] || TF=4
 gp() { if [ "$ON_WINDOWS" = true ]; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
 PWSH="$(command -v pwsh 2>/dev/null || true)"
 
@@ -479,17 +482,17 @@ for id in TD-0001 TD-1500 "TD-$(printf '%04d' "$n_big")"; do
   t0="$(ms)"; runrc -C "$BR" entry tech-debt-big "$id"; t1="$(ms)"
   want="$(LC_ALL=C awk -v id="$id" '$0 ~ "^## " id ":" { on = 1; print; next } on && /^## / { exit } on { print }' "$REG" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')"
   same "entry $id prints the whole entry, verbatim" "$want" "$OUT"
-  le "…within 2 s (ms)" "$((t1 - t0))" 2000
+  le "…within $((2 * TF)) s (ms)" "$((t1 - t0))" $((2000 * TF))
 done
 t0="$(ms)"; runrc -C "$BR" entry tech-debt-big --list --grep needlework; t1="$(ms)"
 has "--grep reaches an entry deep in the register" "$OUT" "TD-1500"
-le "…within 2 s (ms)" "$((t1 - t0))" 2000
+le "…within $((2 * TF)) s (ms)" "$((t1 - t0))" $((2000 * TF))
 t0="$(ms)"; runrc -C "$BR" entry tech-debt-big --list; t1="$(ms)"
-le "--list within 2 s (ms)" "$((t1 - t0))" 2000
+le "--list within $((2 * TF)) s (ms)" "$((t1 - t0))" $((2000 * TF))
 echo "  note: A12, bash: entry --list on the 512 KB register: $((t1 - t0)) ms"
 t0="$(ms)"; runrc -C "$BR" entry tech-debt-big --next-id; t1="$(ms)"
 same "--next-id on the register" "TD-$(printf '%04d' $((n_big + 1)))" "$OUT"
-le "…within 2 s (ms)" "$((t1 - t0))" 2000
+le "…within $((2 * TF)) s (ms)" "$((t1 - t0))" $((2000 * TF))
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_scale_timings"
@@ -499,7 +502,7 @@ for c in "catalog tasks" "catalog summaries" "catalog index" "search fold text" 
   runrc -C "$SC" $c
   t1="$(ms)"
   same "$c on the scale fixture: exit 0" 0 "$RC"
-  le "…within 2 s (ms)" "$((t1 - t0))" 2000
+  le "…within $((2 * TF)) s (ms)" "$((t1 - t0))" $((2000 * TF))
   echo "  note: bash, scale fixture: $c: $((t1 - t0)) ms"
 done
 
@@ -757,7 +760,7 @@ LL="$WORK/long"; mkinstall "$LL"
 LC_ALL=C awk 'BEGIN { printf "# Long line\n\n"; while (n++ < 100000) printf "\320\264\320\260 "; printf "\303\266needle\n" }' > "$LL/docs/second-brain/wiki/long.md"
 t0="$(ms)"; runrc -C "$LL" search oneedle --deep; t1="$(ms)"
 has "a 500 KB non-ASCII line is searched (o-umlaut folded)" "$OUT" "long.md · oneedle · "
-le "…within 2 s, folding linear (ms)" "$((t1 - t0))" 2000
+le "…within $((2 * TF)) s, folding linear (ms)" "$((t1 - t0))" $((2000 * TF))
 
 echo "== t_absolute_page_path [M10]"
 twin "entry <absolute path inside the wiki>" -C "$F" entry "$W/architecture-decisions.md" --list

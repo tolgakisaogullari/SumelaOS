@@ -235,7 +235,7 @@ DM="$WORK/di/main"
     "## Continue Point" "" "### task/b" "- 2026-01-04T10:00:00Z $DOT b next $DOT checkpoint: -" "" "## Sessions" "- 2026-01-04 $DOT task/b $DOT s-b.md" "" "## Close-out"; } > "$WORK/di.b"
 lib "$DM" mmerge "$WORK/di.a" "$WORK/di.b" "$WORK/di.ab" > /dev/null 2>&1
 lib "$DM" mmerge "$WORK/di.b" "$WORK/di.a" "$WORK/di.ba" > /dev/null 2>&1
-same "merge(a, b) == merge(b, a), byte for byte (the renumbering stamp aside)" "$(sed 's/^- [0-9T:Z-]* \(.\) renumbered/- <now> \1 renumbered/' "$WORK/di.ab")" "$(sed 's/^- [0-9T:Z-]* \(.\) renumbered/- <now> \1 renumbered/' "$WORK/di.ba")"
+same "merge(a, b) == merge(b, a), byte for byte (the stamps of the Close-out lines aside)" "$(sed -E 's/^- [0-9T:Z-]* (.*) (renumbered|also struck) /- <now> \1 \2 /' "$WORK/di.ab")" "$(sed -E 's/^- [0-9T:Z-]* (.*) (renumbered|also struck) /- <now> \1 \2 /' "$WORK/di.ba")"
 has "...R1 struck" "$(cat "$WORK/di.ab")" "- ~~R1 $DOT 2026-01-02 $DOT user $DOT shared~~"
 same "...both R2s kept, one renumbered" "R2 R3" "$(inforce R "$(cat "$WORK/di.ab")")"
 same "...both Continue Point blocks" "2" "$(grep -c '^### task/' "$WORK/di.ab")"
@@ -398,7 +398,7 @@ T "$MD" merge --resolve; same "killed after the index: --resolve says so, exit 3
 KC="$(printf '%s\n' "$ERR" | sed -n 's/^ *\(git -C .* checkout -- .*\)$/\1/p')"
 T "$MD" rule --task 2026-01-01-b "a new rule"; same "...a write refuses, exit 3" 3 "$RC"; has "...with the same command" "$ERR" "${KC:-no command}"
 T "$MD" merge --resolve --task 2026-01-01-a; same "...another task's record is not held back" 0 "$RC"
-bash -c "$KC" > /dev/null 2>&1; if cmp -s "$KF" "$WORK/kill.now"; then ok "...the command puts the merged text there"; else bad "...the command puts the merged text there"; fi
+bash -c "$KC" > /dev/null 2>&1; if [ "$(tr -d '\r' < "$KF")" = "$(tr -d '\r' < "$WORK/kill.now")" ]; then ok "...the command puts the merged text there"; else bad "...the command puts the merged text there"; fi
 # a file that cannot be written after the index: mv fails for the record b and for theirs of z
 mkdir -p "$WORK/mvfail"; printf '#!/bin/sh\nfor a; do :; done\ncase "$a" in *-b.md|*-z-*.md) exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v mv)" > "$WORK/mvfail/mv"; chmod +x "$WORK/mvfail/mv"
 mkcut "$WORK/wr" || { echo "FAIL: building a fixture"; exit 1; }

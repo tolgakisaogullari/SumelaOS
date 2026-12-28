@@ -521,7 +521,7 @@ try {
     Same 'a Windows path is spelled as git and Git Bash''s pwd -W spell it' 'D:/a/b c|C:/|//host/share/x' ((ConvertTo-WikiFwd 'D:\a\b c' $true) + '|' + (ConvertTo-WikiFwd 'C:\' $true) + '|' + (ConvertTo-WikiFwd '\\host\share\x' $true))
     Same '...and a backslash elsewhere stays' '/a\b' (ConvertTo-WikiFwd '/a\b' $false)
     # A nested linked worktree without .sumela/ (item 3).
-    $treeId = ((Invoke-Child 'git' @('-C', $B, 'mktree') $work $null).Out).Trim()     # stdin closed: the empty tree
+    $treeId = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'     # the empty tree, which git knows without an object
     $env:GIT_AUTHOR_NAME = 'F'; $env:GIT_AUTHOR_EMAIL = 'f@example.com'; $env:GIT_COMMITTER_NAME = 'F'; $env:GIT_COMMITTER_EMAIL = 'f@example.com'
     $bareC = ((Invoke-Child 'git' @('-C', $B, 'commit-tree', '-m', 'no install', $treeId) $work $null).Out).Trim()
     foreach ($n in @('GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL')) { [Environment]::SetEnvironmentVariable($n, [NullString]::Value) }

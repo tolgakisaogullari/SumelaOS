@@ -189,6 +189,8 @@ quiet -C "$M" checkout -q -b after keep-b
 hooked "$M" merge -q --ff-only fixed
 same "a loss that arrives with its repair is not reported" "0:" "$RC:$(printf '%s\n' "$OUT" | grep '^sumela:')"
 D="$WORK/b/it is \$(touch pwned) \`id\` & co; x"
+# in Git Bash as C:/...: /c/... with a ; is a list of paths to its argument conversion, which leaves it as it is
+if command -v cygpath > /dev/null 2>&1; then D="$(cygpath -m "$D")"; fi
 hook_repo "$D" && two_sides "$D/main" || { echo "FAIL: fixture of odd names"; exit 1; }
 hooked "$D/main" merge -q --no-ff -m "Merge a" -X ours side-a
 cmd="$(printf '%s\n' "$OUT" | sed -n 's/^sumela: .* — run: //p')"

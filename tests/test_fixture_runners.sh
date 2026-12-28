@@ -613,6 +613,16 @@ EOF
   has   "...with the usage line" "$WORK/ps-u5.log" "usage: run-ps-fixtures.ps1 [-Culture <name>] [-Only <name>[,<name>...] | -Except <name>[,<name>...]]"
 fi
 
+# --- SUMELA_FIXTURE_SUITE_LIMIT: a suite that hangs is ended, and its log says so ---
+if command -v timeout >/dev/null 2>&1; then
+  H="$WORK/hang/tests"; mkdir -p "$H"; cp "$SCRIPT_DIR/run-gitbash-fixtures.sh" "$H/"
+  printf 'echo "== t_before"\nsleep 60\n' >"$H/test_wiki_hang.sh"
+  log="$WORK/hang.log"; run "$log" env SUMELA_FIXTURE_SUITE_LIMIT=2 bash "$H/run-gitbash-fixtures.sh"
+  rc_is "a suite that hangs fails the run" 1
+  has "...ended at the limit, said after its last lines" "$log" "FAIL  ended after 2 s"
+  has "...which the log shows" "$log" "== t_before"
+else echo "  SKIP  no timeout command here: the suite limit is not tried"; fi
+
 # --- tests/ci-failure-notes.sh: the failure lines of the logs, as notes on the run's page ---
 N="$WORK/notes logs"; mkdir -p "$N/lane"
 printf '  PASS  one\n  FAIL  50%% of it\r\n    FAIL: two\n' > "$N/lane/a.log"; printf '  PASS  all\n' > "$N/lane/b.log"

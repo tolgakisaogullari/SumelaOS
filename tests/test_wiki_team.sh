@@ -70,6 +70,12 @@ if [ "$ON_WINDOWS" = true ]; then
   mkdir -p "$WORK/localappdata"; LOCALAPPDATA="$(cygpath -w "$WORK/localappdata")"; export LOCALAPPDATA
 fi
 SH="${BASH:-bash}"
+# the time limits: as written on a developer's machine, twice that on a shared CI runner, four times on
+# Windows, where Git Bash takes 20 to 40 ms to start a process (R1-32 measured it there)
+TF=1; [ -z "${CI:-}" ] || TF=2; [ "$ON_WINDOWS" != true ] || TF=4
+gp() { if [ "$ON_WINDOWS" = true ]; then cygpath -m "$1"; else printf '%s' "$1"; fi; }      # as the tool and git spell a path
+LINKS=true; ln -s "$WORK/no-such" "$WORK/probe" 2> /dev/null && [ -L "$WORK/probe" ] || LINKS=false      # Git Bash's ln -s makes a copy
+rm -f "$WORK/probe"
 DOT="$(printf '\302\267')"; MDASH="$(printf '\342\200\224')"
 TODAY="$(date -u +%Y-%m-%d)"
 NOWS="$(date +%s)"
@@ -320,7 +326,7 @@ has "...kept, not written" "$OUT" "focus kept, not written: main is a base"
 same "...no focus file in the base checkout" "" "$(ls "$A0/$TEAM" 2>/dev/null)"
 same "...the line waits in the state directory" "$(printf 'key\tdev-a')" "$(sed -n 1p "$SD/team-focus-pending")"
 has "...with its line" "$(cat "$SD/team-focus-pending")" "on the base checkout"
-same "...readable by its owner only" "-rw-------" "$(ls -l "$SD/team-focus-pending" | cut -c1-10)"
+[ "$ON_WINDOWS" = true ] || same "...readable by its owner only" "-rw-------" "$(ls -l "$SD/team-focus-pending" | cut -c1-10)"
 PSTAMP="$(sed -n 's/^updated	//p' "$SD/team-focus-pending")"
 git -C "$A0" checkout -q --detach
 TM "$A0" focus --flush
@@ -470,13 +476,13 @@ focusf "$PB/$TEAM/dev-a/$(slug ../../../../outside/victim).md" dev-a ../../../..
 focusf "$PB/$TEAM/dev-a/gone-branch-00000000.md" dev-a gone/branch "$(ago 1)" "folds alike, wrong hash"
 focusf "$PB/$TEAM/dev-z/$(slug gone/branch).md" dev-z gone/branch "$(ago 1)" "another key's dir"
 focusf "$PB/$TEAM/dev-a/other-$(slug gone/branch).md" dev-b gone/branch "$(ago 1)" "developer_key dev-b in my dir"
-ln -s ../../../../../outside/victim.md "$PB/$TEAM/dev-a/$(slug gone/link).md"
+[ "$LINKS" != true ] || ln -s ../../../../../outside/victim.md "$PB/$TEAM/dev-a/$(slug gone/link).md"
 git -C "$PB" add -A && git -C "$PB" commit -qm plant && git -C "$PB" push -q origin plant 2> /dev/null
 git -C "$WORK/fp3/a" fetch -q origin && git -C "$WORK/fp3/a" worktree add -q -b task/a1 "$WORK/fp3/a1" origin/plant
 TM "$WORK/fp3/a1" focus --clear
 same "--clear over planted files: exit 0" 0 "$RC"
 same "...the file outside untouched" keep "$(cat "$WORK/fp3/outside/victim.md")"
-same "...the link left as it was" 1 "$([ -L "$WORK/fp3/a1/$TEAM/dev-a/$(slug gone/link).md" ] && echo 1)"
+[ "$LINKS" != true ] || same "...the link left as it was" 1 "$([ -L "$WORK/fp3/a1/$TEAM/dev-a/$(slug gone/link).md" ] && echo 1)"
 same "...a file whose name is not its branch's slug kept" 1 "$([ -f "$WORK/fp3/a1/$TEAM/dev-a/gone-branch-00000000.md" ] && echo 1)"
 same "...another developer_key in my directory kept" 1 "$([ -f "$WORK/fp3/a1/$TEAM/dev-a/other-$(slug gone/branch).md" ] && echo 1)"
 same "...another key's directory untouched" 1 "$([ -f "$WORK/fp3/a1/$TEAM/dev-z/$(slug gone/branch).md" ] && echo 1)"
@@ -519,7 +525,7 @@ mkdev "$WORK/f1" alice2 alice.new@example.com dev
 wt "$WORK/f1/alice2" task/n1 "$WORK/f1/n1"
 TM "$WORK/f1/n1" focus "alice from a new clone"
 same "alice from a new clone: the guide (her files exist on the base, so in this checkout too)" 3 "$RC"
-has "...it names the first file it found" "$ERR" "(on worktree $WORK/f1/alice2/$TEAM/dev/task-al-"
+has "...it names the first file it found" "$ERR" "(on worktree $(gp "$WORK/f1/alice2")/$TEAM/dev/task-al-"
 TM "$WORK/f1/alice2" key --write dev --confirm; TM "$WORK/f1/n1" focus "alice from a new clone"
 same "...--confirm, then it writes" 0 "$RC"
 # nobody can block a write: a malformed file planted under another key is no evidence
@@ -1129,6 +1135,7 @@ if [ "$nl_" -lt "$nb" ]; then ok "...with fewer git spawns ($nl_ against show's 
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_links_refused"
+if [ "$LINKS" != true ]; then skip "ln -s makes a copy here"; else
 mkorigin "$WORK/fl" && mkdev "$WORK/fl" a dev-a@example.com dev-a || bad "building the fixture"
 mkdir -p "$WORK/fl/outside"
 wt "$WORK/fl/a" task/l1 "$WORK/fl/l1"
@@ -1143,6 +1150,7 @@ same "this branch's focus file a symbolic link: exit 3" 3 "$RC"
 same "...nothing written outside" "" "$(ls -A "$WORK/fl/outside")"
 TM "$WORK/fl/l1" focus --clear
 same "--clear of a linked focus file: exit 3, the link stays" "3 1" "$RC $([ -L "$(ffile "$WORK/fl/l1" dev-a task/l1)" ] && echo 1)"
+fi
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_no_address_in_a_trace"
@@ -1354,7 +1362,7 @@ TK "$FB" attach --task 2026-05-02-att2 --worktree "$WORK/fb/att2"
 same "task attach with sumela.pushOnAttach offer: exit 0" 0 "$RC"
 has "...the attach line first" "$OUT" "2026-05-02-att2: attached to task/att2"
 same "...then, last, the offer: it says nothing was pushed, asks the user first, and gives the command" \
-  "pushOnAttach: teammates see 2026-05-02-att2 in the team view only once task/att2 is pushed to origin. Nothing was pushed: nothing has left this machine. Ask the user; on a yes, run:$NL  git -C $WORK/fb/att2 push -u origin task/att2" \
+  "pushOnAttach: teammates see 2026-05-02-att2 in the team view only once task/att2 is pushed to origin. Nothing was pushed: nothing has left this machine. Ask the user; on a yes, run:$NL  git -C $(gp "$WORK/fb/att2") push -u origin task/att2" \
   "$(printf '%s\n' "$OUT" | tail -2)"
 same "...and nothing left the machine (origin has no task/att2)" "" "$(git -C "$FB" ls-remote origin refs/heads/task/att2)"
 # the command is offered only when it runs as it reads (R1-20 integration review)
@@ -1449,7 +1457,7 @@ else
   best=999999; for k in 1 2 3; do t0="$(ms)"; TM "$SC/mine" show; t1="$(ms)"; [ $((t1 - t0)) -lt $best ] && best=$((t1 - t0)); done
   same "team show (cached base): exit 0" 0 "$RC"
   echo "  time  team show, cached base: best of 3 $best ms"
-  if [ "$best" -le 1500 ]; then ok "team show with a cached base within 1.5 s, best of 3 ($best ms)"; else bad "team show with a cached base within 1.5 s, best of 3 ($best ms)"; fi
+  if [ "$best" -le $((1500 * TF)) ]; then ok "team show with a cached base within $((1500 * TF)) ms, best of 3 ($best ms)"; else bad "team show with a cached base within $((1500 * TF)) ms, best of 3 ($best ms)"; fi
   same "...within 4,000 B" 1 "$([ "$(printf '%s\n' "$OUT" | wc -c)" -le 4000 ] && echo 1)"
   t0="$(ms)"; TM "$SC/mine" show --section; t1="$(ms)"
   echo "  time  team show --section (cached base): $((t1 - t0)) ms"
@@ -1473,7 +1481,7 @@ else
       same "team show on wsf_build ($d): exit 0" 0 "$RC"
       gitlog "$WORK/wsf.git" "$SH" "$TOOL" -C "$dd" team show > /dev/null 2>&1
       echo "  time  team show on wsf_build ($d): cold $cold ms, cached best $best ms, $(wc -l < "$WORK/wsf.git" | tr -d ' ') git spawns"
-      if [ "$best" -le 1500 ]; then ok "...cached within 1.5 s, best of 3 ($best ms)"; else bad "...cached within 1.5 s, best of 3 ($best ms)"; fi
+      if [ "$best" -le $((1500 * TF)) ]; then ok "...cached within $((1500 * TF)) ms, best of 3 ($best ms)"; else bad "...cached within $((1500 * TF)) ms, best of 3 ($best ms)"; fi
     done
   else
     bad "building wsf_build: $(tail -3 "$WORK/wsf.log")"

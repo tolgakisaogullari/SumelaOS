@@ -80,6 +80,9 @@ function Has([string]$label, [string]$text, [string]$want) {
 . (Join-Path $PSScriptRoot 'lib/wiki-twin-diff.ps1')
 $utf8 = New-Object System.Text.UTF8Encoding $false
 $onWindows = ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT)
+# the time limits: as written on a developer's machine, twice that on a shared CI runner, two and a half
+# times on Windows (Windows PowerShell 5.1 is the slowest host; R1-32 measured it there)
+$timeFactor = 1.0; if ($env:CI) { $timeFactor = 2.0 }; if ($onWindows) { $timeFactor = 2.5 }
 $LF = [string][char]10
 function Write-Text([string]$path, [string]$text) { [IO.File]::WriteAllText($path, $text, $utf8) }
 function tgit {
@@ -796,8 +799,8 @@ $sw = [Diagnostics.Stopwatch]::StartNew(); $t2 = Get-WikiTeamText 'section' $fal
                 $ss = Invoke-Sh @('-C', $d, 'team', 'show', '--section')
                 Same "...the library entry (in process, the caller's for-each-ref, worktree list and paths) prints what show --section prints ($nm)" $ss.Out $lt
                 Write-Host "  time  team show on wsf_build ($nm): bash CLI cached best $bs ms; pwsh CLI first $pc ms, cached best $pb ms; pwsh library entry in process: first call $lc ms, second $lh ms; $spawns"
-                if (($lc -ge 0) -and ($lc -le 1500)) { Ok "...the library entry's first call in a process (what a digest pays) within 1.5 s, best of 3 processes ($lc ms of $([string]::Join(', ', $lcs.ToArray())); a second call $lh ms)" } else { Bad "...the library entry's first call in a process (what a digest pays) within 1.5 s, best of 3 processes ($lc ms of $([string]::Join(', ', $lcs.ToArray())); a second call $lh ms)" }
-                if ($pb -le 2000) { Ok "...the pwsh CLI, process start included, within the 2 s gate ($pb ms)" } else { Bad "...the pwsh CLI, process start included, within the 2 s gate ($pb ms)" }
+                if (($lc -ge 0) -and ($lc -le (1500 * $timeFactor))) { Ok "...the library entry's first call in a process (what a digest pays) within $(1500 * $timeFactor) ms, best of 3 processes ($lc ms of $([string]::Join(', ', $lcs.ToArray())); a second call $lh ms)" } else { Bad "...the library entry's first call in a process (what a digest pays) within $(1500 * $timeFactor) ms, best of 3 processes ($lc ms of $([string]::Join(', ', $lcs.ToArray())); a second call $lh ms)" }
+                if ($pb -le (2000 * $timeFactor)) { Ok "...the pwsh CLI, process start included, within $(2000 * $timeFactor) ms ($pb ms)" } else { Bad "...the pwsh CLI, process start included, within $(2000 * $timeFactor) ms ($pb ms)" }
             }
         }
     }

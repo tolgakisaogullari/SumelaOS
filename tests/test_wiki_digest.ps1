@@ -53,6 +53,9 @@ function Has([string]$label, [string]$text, [string]$want) {
 . (Join-Path $PSScriptRoot 'lib/wiki-twin-diff.ps1')
 $utf8 = New-Object System.Text.UTF8Encoding $false
 $onWindows = ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT)
+# the time limits: as written on a developer's machine, twice that on a shared CI runner, two and a half
+# times on Windows (Windows PowerShell 5.1 is the slowest host; R1-32 measured it there)
+$timeFactor = 1.0; if ($env:CI) { $timeFactor = 2.0 }; if ($onWindows) { $timeFactor = 2.5 }
 $LF = [string][char]10
 function Write-Text([string]$path, [string]$text) { [IO.File]::WriteAllText($path, $text, $utf8) }
 function tgit {
@@ -442,7 +445,7 @@ wdf_shapes "$W0/fx" || die shapes
             $t0 = [Diagnostics.Stopwatch]::StartNew(); [void](Invoke-Child $hostExe @('-NoProfile', '-Command', '1') $work $null); if ($t0.ElapsedMilliseconds -lt $start) { $start = $t0.ElapsedMilliseconds }
             $t0 = [Diagnostics.Stopwatch]::StartNew(); [void](Invoke-Child $hostExe $a $work $null); if ($t0.ElapsedMilliseconds -lt $best) { $best = $t0.ElapsedMilliseconds }
         }
-        $eff = [int]($lim * [Math]::Max(1.0, $start / 150.0))
+        $eff = [int]($lim * $timeFactor * [Math]::Max(1.0, $start / 150.0))
         if ($start -gt 250) { Skip "${label}: this machine is too busy or too slow to judge $lim ms ($best ms; an empty start $start ms)" }
         elseif ($best -le $eff) { Ok "${label}: within $lim ms at this machine's pace ($eff ms), best of 3 ($best ms; an empty start $start ms)" } else { Bad "${label}: within $lim ms at this machine's pace ($eff ms), best of 3 ($best ms; an empty start $start ms)" }
         $n = 'not counted on Windows'

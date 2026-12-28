@@ -92,6 +92,9 @@ if [ "$ON_WINDOWS" = true ]; then
   mkdir -p "$WORK/localappdata"; LOCALAPPDATA="$(cygpath -w "$WORK/localappdata")"; export LOCALAPPDATA
 fi
 SH="${BASH:-bash}"
+# the time limits: as written on a developer's machine, twice that on a shared CI runner, four times on
+# Windows, where Git Bash takes 20 to 40 ms to start a process (R1-32 measured it there)
+TF=1; [ -z "${CI:-}" ] || TF=2; [ "$ON_WINDOWS" != true ] || TF=4
 ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000' 2>/dev/null || echo $(( $(date +%s) * 1000 )); }
 
 # L <dir> <lint args>...: sets OUT (the findings), HOW (the closing line after them, "" when none), ERR,
@@ -919,7 +922,7 @@ if run t_closing_line_runs_the_tool; then
   same "one closing line, the tool's path from the top" "run the commands above from the top of the work tree; task, team, entry, catalog, search and lint are: bash .sumela/skills/using-second-brain/scripts/sumela-wiki.sh <command>" "$HOW"
   runcmd "$W" "catalog specs"; same "...it runs as it reads" 0 "$RC"; L "$W" --staged; same "the tool of another install: its absolute path" "bash $(if [ "$ON_WINDOWS" = true ]; then cygpath -m "$TOOL"; else printf '%s' "$TOOL"; fi) <command>" "$(printf '%s' "$HOW" | sed 's/^.*lint are: //')"
   L "$W" --staged --summary; same "not with --summary" "lint --staged: 1 finding (W03 1)|" "$OUT|$HOW"; git -C "$W" reset -q --hard; git -C "$W" clean -qfd; L "$W" --staged; same "not on a clean change" "|" "$OUT|$HOW"
-  mkdir -p "$WORK/how two"; cp -R "$W/." "$WORK/how two/"; long 2100 > "$WORK/how two/$WIKI/t.md"; mkdir -p "$WORK/a b"; breaktool "$WORK/a b/bt"; OUT="$("$SH" "$BT" -C "$WORK/how two" lint --changed)"; how; HOWP="$HOW"; same "a path that needs quoting is quoted" "bash '$BT' <command>" "$(printf '%s' "$HOWP" | sed 's/^.*lint are: //')"
+  mkdir -p "$WORK/how two"; cp -R "$W/." "$WORK/how two/"; long 2100 > "$WORK/how two/$WIKI/t.md"; mkdir -p "$WORK/a b"; breaktool "$WORK/a b/bt"; OUT="$("$SH" "$BT" -C "$WORK/how two" lint --changed)"; how; HOWP="$HOW"; same "a path that needs quoting is quoted" "bash '$(if [ "$ON_WINDOWS" = true ]; then cygpath -m "$BT"; else printf '%s' "$BT"; fi)' <command>" "$(printf '%s' "$HOWP" | sed 's/^.*lint are: //')"
   K="$WORK/sp"; mk "$K"; mkdir -p "$K/my docs"; git -C "$K" mv "$WIKI" "my docs/wiki"; rec "$K/my docs/wiki/_tasks/$KEY.md" "$KEY" dev-one "$(R R1 "keep the API")"; wf_commit "$K" mv; git -C "$K" rm -q "my docs/wiki/_tasks/$KEY.md"
   export WIKI_PATH="my docs/wiki"; L "$K" --staged; s="$(cmdof 'fix: ' 'git restore' '; a finished')"; runcmd "$K" "$s"; same "a WIKI_PATH with a space: the fix runs as it reads" 0 "$RC"; L "$K" --staged; same "...and clears it" "" "$OUT"; unset WIKI_PATH
 fi
@@ -997,7 +1000,7 @@ if run t_scale_lint_staged_under_1s; then
   else
     S="$WORK/wsf/wt-01"; git -C "$WSF_MAIN" config sumela.devKey dev-02
     best() {  # best <what> <limit ms> <dir> <lint args>...: the best of 3
-      local w="$1" lim="$2" d="$3" b=999999 k t0 t1; shift 3
+      local w="$1" lim=$(($2 * TF)) d="$3" b=999999 k t0 t1; shift 3
       for k in 1 2 3; do t0="$(ms)"; L "$d" "$@"; t1="$(ms)"; [ $((t1 - t0)) -lt $b ] && b=$((t1 - t0)); done
       echo "  time  $w: best of 3 $b ms"; if [ "$b" -le "$lim" ]; then ok "$w within $lim ms ($b ms)"; else bad "$w within $lim ms ($b ms)"; fi; same "...exit 0, nothing on stderr" "0|" "$RC|$ERR"
     }

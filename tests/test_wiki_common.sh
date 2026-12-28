@@ -58,7 +58,7 @@ mkdir -p "$WORK/tmp"
 export TMPDIR="$WORK/tmp"
 # Before the first git call: the repositories here see the caller's global core.autocrlf and
 # nothing else of the global config (tests/lib/wiki-fixture.sh).
-CALLER_GITCONFIG="${GIT_CONFIG_GLOBAL:-}"
+CALLER_AUTOCRLF="$(git config --global --get core.autocrlf)" || CALLER_AUTOCRLF=""
 wf_hermetic_git "$WORK" || { echo "FAIL: wf_hermetic_git"; exit 1; }
 
 PASS=0 FAIL=0
@@ -379,7 +379,7 @@ mkdir -p "$B/sub/deeper"
 rc="$(cd "$WORK" && bash "$TCT" -C "$B/sub/deeper" resolve-legacy --scan "two words" > "$WORK/d.out" 2> "$WORK/d.err"; echo $?)"
 same "a module's return is the exit code" 7 "$rc"
 same "…it gets the subcommand's arguments as given, the anchor set from -C" \
-  "root=$B|wiki=docs/second-brain/wiki|summaries=docs/second-brain/wiki/session-summaries|state=$B/.sumela/.wiki|sub=resolve-legacy|argc=2|arg=--scan|arg=two words" \
+  "root=$(gp "$B")|wiki=docs/second-brain/wiki|summaries=docs/second-brain/wiki/session-summaries|state=$(gp "$B")/.sumela/.wiki|sub=resolve-legacy|argc=2|arg=--scan|arg=two words" \
   "$(tr '\n' '|' < "$WORK/d.out" | sed 's/|$//')"
 same "…and nothing on stderr" "" "$(cat "$WORK/d.err")"
 printf 'wiki_other() { :; }\n' > "$TC/.sumela/skills/using-second-brain/scripts/lib/wiki-legacy.sh"
@@ -454,7 +454,7 @@ mkdir -p "$B/vendor"; git init -q "$B/vendor/lib"
 out="$(bash "$TOOL" -C "$B/vendor/lib" eol --check 2>&1)"; rc=$?
 same "inside a nested clone (a .git directory) under the install: the install's wiki" "0|crlf=0" "$rc|$out"
 mkdir -p "$B/vendor/sub/src"; printf 'gitdir: ../../.git/modules/sub\n' > "$B/vendor/sub/.git"
-same "inside a submodule (a .git file naming modules/) under the install: the install" "root=$B" "$(bash "$TCT" -C "$B/vendor/sub/src" resolve-legacy 2>&1)"
+same "inside a submodule (a .git file naming modules/) under the install: the install" "root=$(gp "$B")" "$(bash "$TCT" -C "$B/vendor/sub/src" resolve-legacy 2>&1)"
 # Spelling: a case-insensitive disk lets the shell spell a directory one way and git another.
 mkdir -p "$WORK/CaseProbe"
 if [ -d "$WORK/caseprobe" ]; then
@@ -479,7 +479,7 @@ same "WIKI_PATH='C:\\wiki' is absolute" "C:/wiki|C:/wiki" "$(WIKI_PATH='C:\wiki'
 same "SUMELA_SUMMARIES_DIR='notes\\..\\..' is refused (exit 3)" 3 "$(SUMELA_SUMMARIES_DIR='notes\..\..' lib "$B" anchor > /dev/null 2>&1; echo $?)"
 # CDPATH never redirects a relative -C [R1-16 review].
 mkdir -p "$WORK/cdp/sub/.sumela" "$B/sub"
-same "a relative -C with CDPATH set reads ./sub, not a CDPATH entry" "root=$B" \
+same "a relative -C with CDPATH set reads ./sub, not a CDPATH entry" "root=$(gp "$B")" \
   "$(cd "$B" && CDPATH="$WORK/cdp" bash "$TCT" -C sub resolve-legacy 2>&1 | grep '^root=')"
 
 # ---------------------------------------------------------------------------------------------
@@ -675,7 +675,7 @@ wiki_legacy_main() { printf 'root=%s\n' "$WIKI_ROOT"; printf 'arg=[%s]\n' "$@"; 
 MOD
 printf '%s\0' -C "$B" resolve-legacy 'Use "pnpm"' 'C:\build\out' 'two  spaces' 'ş İ ı' '' > "$WORK/argv"
 same "--argv-file: every argument arrives as written (quotes, backslashes, spaces, non-ASCII, an empty one)" \
-  "root=$B|arg=[Use \"pnpm\"]|arg=[C:\\build\\out]|arg=[two  spaces]|arg=[ş İ ı]|arg=[]|" "$(bash "$TCT" --argv-file "$WORK/argv" 2>&1 | tr '\n' '|')"
+  "root=$(gp "$B")|arg=[Use \"pnpm\"]|arg=[C:\\build\\out]|arg=[two  spaces]|arg=[ş İ ı]|arg=[]|" "$(bash "$TCT" --argv-file "$WORK/argv" 2>&1 | tr '\n' '|')"
 same "--argv-file with no file: usage (exit 2)" 2 "$(bash "$TCT" --argv-file "$WORK/none" > /dev/null 2>&1; echo $?)"
 cat > "$TC/.sumela/skills/using-second-brain/scripts/lib/wiki-legacy.sh" <<'MOD'
 wiki_legacy_main() { printf '%s\n' "$UNSET_IN_THIS_MODULE"; return 0; }
@@ -927,9 +927,9 @@ mkdir -p "$HOSTILE/xdg/git"; printf '*.md\n' > "$HOSTILE/xdg/git/ignore"; printf
 same "a global ignore file (XDG) never drops fixture files" yes "$(git -C "$WORK/fx7/main" ls-files --error-unmatch docs/second-brain/wiki/_INDEX.md > /dev/null 2>&1 && echo yes || echo no)"
 same "…and a global attributes file never applies" "unspecified" "$(XDG_CONFIG_HOME="$HOSTILE/xdg" GIT_CONFIG_GLOBAL="$WORK/fx7/gitconfig" git -C "$WORK/fx7/main" check-attr eol -- docs/second-brain/wiki/_INDEX.md | sed 's/.*: eol: //')"
 same "the fixture's global config holds the caller's core.autocrlf and nothing else (and empty attributes and ignore files)" \
-  "core.attributesfile=$WORK/fx6/git-empty core.excludesfile=$WORK/fx6/git-empty core.autocrlf=input" "$(git config --file "$WORK/fx6/gitconfig" --list | tr '\n' ' ' | sed 's/ $//')"
+  "core.attributesfile=$(gp "$WORK")/fx6/git-empty core.excludesfile=$(gp "$WORK")/fx6/git-empty core.autocrlf=input" "$(git config --file "$WORK/fx6/gitconfig" --list | tr '\n' ' ' | sed 's/ $//')"
 same "this suite's own global config holds only core.autocrlf, when the caller has one" \
-  "$(GIT_CONFIG_GLOBAL="$CALLER_GITCONFIG" git config --global --get core.autocrlf 2>/dev/null | sed 's/^/core.autocrlf=/')" "$(git config --file "$WF_GITCONFIG" --list | grep -v '^core.attributesfile=\|^core.excludesfile=' | tr '\n' ' ' | sed 's/ $//')"
+  "${CALLER_AUTOCRLF:+core.autocrlf=$CALLER_AUTOCRLF}" "$(git config --file "$WF_GITCONFIG" --list | grep -v '^core.attributesfile=\|^core.excludesfile=' | tr '\n' ' ' | sed 's/ $//')"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_scale_fixture_shape"

@@ -438,15 +438,15 @@ function New-WikiTmpFile([string]$Path, [byte[]]$Bytes) {
     # it cannot (said why).
     $dir = [IO.Path]::GetDirectoryName($Path)
     if ([string]::IsNullOrEmpty($dir)) { $dir = '.' }
-    if (-not [IO.Directory]::Exists($dir)) { Write-WikiErr ('cannot write ' + (ConvertTo-WikiSafe $Path) + ': no directory ' + (ConvertTo-WikiSafe $dir)); return $null }
+    if (-not [IO.Directory]::Exists($dir)) { Write-WikiErr ('cannot write ' + (ConvertTo-WikiSafe (ConvertTo-WikiFwd $Path)) + ': no directory ' + (ConvertTo-WikiSafe (ConvertTo-WikiFwd $dir))); return $null }
     $modeType = 'System.IO.UnixFileMode' -as [type]
     $oldMode = $null
     if (Test-WikiRegularFile $Path) {
         if ($script:WikiOnWindows) {
-            if (([int][IO.File]::GetAttributes($Path) -band [int][IO.FileAttributes]::ReadOnly) -ne 0) { Write-WikiErr ((ConvertTo-WikiSafe $Path) + ' is read-only; it was not written'); return $null }
+            if (([int][IO.File]::GetAttributes($Path) -band [int][IO.FileAttributes]::ReadOnly) -ne 0) { Write-WikiErr ((ConvertTo-WikiSafe (ConvertTo-WikiFwd $Path)) + ' is read-only; it was not written'); return $null }
         } elseif ($null -ne $modeType) {
             $oldMode = [int][IO.File]::GetUnixFileMode($Path)
-            if (($oldMode -band 128) -eq 0) { Write-WikiErr ((ConvertTo-WikiSafe $Path) + ' is read-only; it was not written'); return $null }
+            if (($oldMode -band 128) -eq 0) { Write-WikiErr ((ConvertTo-WikiSafe (ConvertTo-WikiFwd $Path)) + ' is read-only; it was not written'); return $null }
         }
     }
     $fs = $null; $tmp = $null
@@ -454,7 +454,7 @@ function New-WikiTmpFile([string]$Path, [byte[]]$Bytes) {
         $tmp = [IO.Path]::Combine($dir, '.' + [IO.Path]::GetFileName($Path) + '.sumela-tmp.' + [IO.Path]::GetRandomFileName().Replace('.', '').Substring(0, 6))
         try { $fs = [IO.FileStream]::new($tmp, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None) } catch [IO.IOException] { $fs = $null }
     }
-    if ($null -eq $fs) { Write-WikiErr ('cannot write ' + (ConvertTo-WikiSafe $Path) + ': cannot create a temporary file in ' + (ConvertTo-WikiSafe $dir)); return $null }
+    if ($null -eq $fs) { Write-WikiErr ('cannot write ' + (ConvertTo-WikiSafe (ConvertTo-WikiFwd $Path)) + ': cannot create a temporary file in ' + (ConvertTo-WikiSafe (ConvertTo-WikiFwd $dir))); return $null }
     $script:WikiTmp = $tmp
     try {
         try { $fs.Write($Bytes, 0, $Bytes.Length) } finally { $fs.Dispose() }
@@ -462,7 +462,7 @@ function New-WikiTmpFile([string]$Path, [byte[]]$Bytes) {
         return $tmp
     } catch {
         Remove-WikiTmp
-        Write-WikiErr ('cannot write ' + (ConvertTo-WikiSafe $Path) + ': ' + $_.Exception.Message)
+        Write-WikiErr ('cannot write ' + (ConvertTo-WikiSafe (ConvertTo-WikiFwd $Path)) + ': ' + $_.Exception.Message)
         return $null
     }
 }
@@ -478,7 +478,7 @@ function Move-WikiTmp([string]$Path) {
         if (([int]([IO.DirectoryInfo]::new($Path)).Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) { try { [IO.Directory]::Delete($Path) } catch { } }
         else {
             Remove-WikiTmp
-            Write-WikiErr ('cannot write ' + (ConvertTo-WikiSafe $Path) + ': it is a directory')
+            Write-WikiErr ('cannot write ' + (ConvertTo-WikiSafe (ConvertTo-WikiFwd $Path)) + ': it is a directory')
             return $false
         }
     }
@@ -490,7 +490,7 @@ function Move-WikiTmp([string]$Path) {
         return $true
     } catch {
         Remove-WikiTmp
-        Write-WikiErr ('cannot write ' + (ConvertTo-WikiSafe $Path) + ': the rename failed: ' + $_.Exception.Message)
+        Write-WikiErr ('cannot write ' + (ConvertTo-WikiSafe (ConvertTo-WikiFwd $Path)) + ': the rename failed: ' + $_.Exception.Message)
         return $false
     }
 }
@@ -516,9 +516,9 @@ function Get-WikiMissingLines([string]$Path, [string[]]$Lines) {
 }
 
 function Test-WikiReread([string]$Path, [string[]]$Lines) {
-    if (-not (Test-WikiRegularFile $Path)) { Write-WikiErr ((ConvertTo-WikiSafe $Path) + ' is missing (or not a regular file)'); return $false }
+    if (-not (Test-WikiRegularFile $Path)) { Write-WikiErr ((ConvertTo-WikiSafe (ConvertTo-WikiFwd $Path)) + ' is missing (or not a regular file)'); return $false }
     $missing = Get-WikiMissingLines $Path $Lines
-    foreach ($l in $missing) { Write-WikiErr ((ConvertTo-WikiSafe $Path) + ': a line is missing: ' + (ConvertTo-WikiSafe $l)) }
+    foreach ($l in $missing) { Write-WikiErr ((ConvertTo-WikiSafe (ConvertTo-WikiFwd $Path)) + ': a line is missing: ' + (ConvertTo-WikiSafe $l)) }
     return ($missing.Length -eq 0)
 }
 
@@ -528,12 +528,12 @@ function Write-WikiChecked([string]$Path, [string]$Text, [string[]]$Lines) {
     $missing = Get-WikiMissingLines $tmp $Lines
     if ($missing.Length -gt 0) {
         Remove-WikiTmp
-        foreach ($l in $missing) { Write-WikiErr ((ConvertTo-WikiSafe $Path) + ': the new text is missing a line: ' + (ConvertTo-WikiSafe $l)) }
-        Write-WikiErr ((ConvertTo-WikiSafe $Path) + ' was not written')
+        foreach ($l in $missing) { Write-WikiErr ((ConvertTo-WikiSafe (ConvertTo-WikiFwd $Path)) + ': the new text is missing a line: ' + (ConvertTo-WikiSafe $l)) }
+        Write-WikiErr ((ConvertTo-WikiSafe (ConvertTo-WikiFwd $Path)) + ' was not written')
         return $false
     }
     if (-not (Move-WikiTmp $Path)) { return $false }
-    if (-not (Test-WikiReread $Path $Lines)) { Write-WikiErr ((ConvertTo-WikiSafe $Path) + ' was written, but reading it back misses a line (above)'); return $false }
+    if (-not (Test-WikiReread $Path $Lines)) { Write-WikiErr ((ConvertTo-WikiSafe (ConvertTo-WikiFwd $Path)) + ' was written, but reading it back misses a line (above)'); return $false }
     return $true
 }
 

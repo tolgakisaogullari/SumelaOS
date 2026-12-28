@@ -195,6 +195,7 @@ jobs:
         env:
           SUMELA_FIXTURE_LOG_DIR: "${{ runner.temp }}/fixture-logs/${{ matrix.lane }}"
           GB_ARGS: ${{ matrix.gb_args }}
+          SUMELA_FIXTURE_SUITE_LIMIT: 6600       # seconds a suite; the lane itself ends at timeout-minutes
         run: |
           case "$(uname -s)" in MINGW*|MSYS*) ;; *) echo "::error::This step needs Git Bash; uname -s is $(uname -s)"; exit 1 ;; esac
           # This checkout itself used core.autocrlf=true. bash in WSL, Linux or macOS cannot run a script
@@ -244,6 +245,7 @@ jobs:
         env:
           SUMELA_FIXTURE_LOG_DIR: "${{ runner.temp }}/fixture-logs/${{ matrix.lane }}"
           GB_ARGS: ${{ matrix.gb_args }}
+          SUMELA_FIXTURE_SUITE_LIMIT: 6600       # seconds a suite; the lane itself ends at timeout-minutes
         run: |
           case "$(uname -s)" in MINGW*|MSYS*) ;; *) echo "::error::This step needs Git Bash; uname -s is $(uname -s)"; exit 1 ;; esac
           name="$(pwsh -NoProfile -NonInteractive -Command '[System.Globalization.CultureInfo]::CurrentCulture.Name' | tr -d '\r')" || name="(pwsh failed)"
