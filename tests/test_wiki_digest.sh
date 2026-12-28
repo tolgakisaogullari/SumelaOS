@@ -669,6 +669,18 @@ if [ -f "$REPO_ROOT/scripts/sumela-migrate.sh" ]; then
 fi
 printf '0.20.1-02\tnot-applicable\t2026-10-10T00:00:00Z\n' >> "$SD/migrations.log"; rm -f "$SD/digest-notices"
 DG "$NM"; hasnt "both recorded: no notice" "$OUT" "setup step"
+# a step for Windows only ("#@ platform: windows", a comment to the v0.20.0 runner): counted there alone.
+# OSTYPE is the shell's own word for the platform (msys: Git Bash); from the environment it is kept
+NF="$NM/scripts/sumela-migrations/0.20.1.md"; cp "$NF" "$WORK/notes.keep"; mv "$SD/migrations.log" "$WORK/log.keep"
+for x in lf crlf; do
+  LC_ALL=C awk '{ print } $0 == "id: 0.20.1-02" { print "#@ platform: windows" }' "$WORK/notes.keep" > "$NF"
+  [ $x = lf ] || { LC_ALL=C awk -v BINMODE=3 '{ printf "%s\r\n", $0 }' "$NF" > "$WORK/x" && cat "$WORK/x" > "$NF"; }
+  forget; OSTYPE=msys DG "$NM"; has "[$x] a Windows-only step counts on Windows" "$OUT" ": 2 setup steps for you"
+  forget; OSTYPE=linux-gnu DG "$NM"; has "[$x] ...and nowhere else; the step after it is not taken for one" "$OUT" ": 1 setup step for you"
+done
+LC_ALL=C awk '{ print } $0 == "id: 0.20.1-02" { print "#@ platform: macos"; print "#@ platform: windows " }' "$WORK/notes.keep" > "$NF"
+forget; OSTYPE=linux-gnu DG "$NM"; has "...only that exact line marks one" "$OUT" ": 2 setup steps for you"
+cat "$WORK/notes.keep" > "$NF"; mkdir -p "$SD"; mv "$WORK/log.keep" "$SD/migrations.log"; rm -f "$SD/digest-notices"
 
 echo "== t_pending_focus_and_offers"
 git -C "$NM" config sumela.devKey dev-one; git -C "$NM" config sumela.devKeyClaimed dev-one; git -C "$NM" config --unset sumela.baseRefs
@@ -966,6 +978,7 @@ DG "$LO"; S="$(sect '# Your work')"; same "one stamp, a rule of a later day on t
 LF="$(wdf_file "$WORK/lo-branch/two" "$LK")"; wdf_touch_rule "$LF" R5 "$TODAY" "in the worktree the same day"
 DG "$LO"; S="$(sect '# Your work')"; same "one stamp, one day: the copy in the live worktree speaks" "R2 R3 R5" "$(inforce R "$S")"
 has "...and the other local copy is named" "$S" "(copies: another one differs, on "
+hasnt "...without task show --copies, which marks that other copy as the one that binds" "$S" " --copies"
 
 echo "== t_every_command_opens_the_copy_shown"
 # the base checkout holds an older copy; the worktree's has more rules and decisions than the block takes
@@ -1015,6 +1028,9 @@ git -C "$CL" checkout -q pr-7; TK "$CL" close 2026-12-06-pr; same "...works ther
 git -C "$CL" worktree add -q --detach "$WORK/cl/d" pr-7; git -C "$CL" branch -q -D pr-7; DG "$CL"; S="$(sect '# Your work')"
 has "its record is in a worktree: there" "$S" "merged or gone: if finished, offer to close it in its worktree: task close 2026-12-06-pr)"; has "...which the next line names" "$S" "Then read $(at cl/d)/$TASKS/2026-12-06-pr.md first"
 wdf_touch_rule "$(wdf_file "$WORK/cl/d" 2026-12-06-pr)" R1 "$TODAY" "again under R1"; DG "$CL"; has "...an ID twice in it: repaired there" "$(sect '# Notices')" "task merge --repair 2026-12-06-pr, where that copy is"; git -C "$WORK/cl/d" checkout -q -- .
+# an unconfirmed rule of a finished task: there is no branch to confirm it on
+printf -- '- R7 %s %s %s agent %s inferred at the end\n' "$DOT" "$TODAY" "$DOT" "$DOT" > "$WORK/ins"; wdf_into "$(wdf_file "$WORK/cl/d" 2026-12-06-pr)" "## Task Ground Rules" "$WORK/ins"; DG "$CL"
+has "...an unconfirmed rule of it: marked, with no command to run on a branch that is gone" "$(sect '# Your work')" "inferred at the end [unconfirmed: binds only once the user agrees]$NL"; git -C "$WORK/cl/d" checkout -q -- .
 TK "$WORK/cl/d" close 2026-12-06-pr; same "...works there" 0 "$RC"
 # the branch was renamed: the page does not offer to close the task this branch works on
 git -C "$CL" checkout -q -b feat/a; wdf_record "$CL" 2026-12-07-a dev-one active feat/a "$TODAY" 1 1; wdf_commit "$CL" a; git -C "$CL" branch -q -m feat/a feat/a2; DG "$CL"; S="$(sect '# Your work')"
@@ -1315,6 +1331,14 @@ echo "== t_copy_and_links"
 DG "$AM"
 same "the page is copied to .sumela/.wiki/digest.md" "$OUT" "$(cat "$AM/.sumela/.wiki/digest.md")"
 same "...which git ignores" "" "$(git -C "$AM" status --porcelain -- .sumela/.wiki)"
+# a directory in the copy's place: said, and no temporary file is moved into it, run after run
+rm -f "$AM/.sumela/.wiki/digest.md"; mkdir "$AM/.sumela/.wiki/digest.md"; DG "$AM"; DG "$AM"; whole "a directory where the copy goes: the page still prints" 8000
+same "...nothing is left in it or beside it" "" "$(ls -A "$AM/.sumela/.wiki/digest.md"; ls -A "$AM/.sumela/.wiki" | grep sumela-tmp)"; has "...and the reason is said" "$ERR" "digest.md: it is a directory"
+# what runs killed outright left in the temporary directory: gone after two days; nothing else goes
+mkdir -p "$TMPDIR/sumela-wiki.OLDold/x" "$TMPDIR/sumela-wiki.NEWnew" "$TMPDIR/sumela-wiki.old-notes" "$TMPDIR/sumela-import.OLDold" "$WORK/keepme"; echo k > "$WORK/keepme/k"; ln -s "$WORK/keepme" "$TMPDIR/sumela-wiki.LNKlnk" 2> /dev/null
+touch -t 202601010000 "$TMPDIR/sumela-wiki.OLDold" "$TMPDIR/sumela-wiki.old-notes" "$TMPDIR/sumela-import.OLDold" "$WORK/keepme"; DG "$AM"; whole "with a killed run's directory left behind" 8000
+same "...it goes; a recent one, another name and a link's target stay" "sumela-import.OLDold sumela-wiki.NEWnew sumela-wiki.old-notes|k" "$(ls -A "$TMPDIR" | grep '^sumela-' | grep -v LNKlnk | tr '\n' ' ' | sed 's/ $//')|$(cat "$WORK/keepme/k")"
+rm -rf "$TMPDIR"/sumela-*
 rm -rf "$AM/.sumela/.wiki"; mkdir -p "$WORK/away"; ln -s "$WORK/away" "$AM/.sumela/.wiki" 2> /dev/null
 DG "$AM"; whole "a link where the runtime state goes: the page still prints" 8000
 same "...nothing is written through it" "" "$(ls -A "$WORK/away")"

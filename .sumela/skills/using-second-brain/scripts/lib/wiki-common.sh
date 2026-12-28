@@ -365,6 +365,13 @@ _wiki_write_tmp() {  # <file>: stdin -> WIKI_TMP, a new file beside <file>, LF l
   wiki_err "cannot write $(wiki_safe "$f"): writing its temporary file failed"; return 1
 }
 _wiki_rename_tmp() {  # <file>: WIKI_TMP over <file>
+  # mv would move it INTO a directory in the file's place, one more at every run: a directory is
+  # refused, a link to one replaced (as the rename replaces any other link)
+  if [ -L "$1" ] && [ -d "$1" ]; then rm -f -- "$1"; fi
+  if [ -d "$1" ]; then
+    rm -f -- "$WIKI_TMP"; WIKI_TMP=""
+    wiki_err "cannot write $(wiki_safe "$1"): it is a directory"; return 1
+  fi
   if mv -f -- "$WIKI_TMP" "$1"; then WIKI_TMP=""; return 0; fi
   rm -f -- "$WIKI_TMP"; WIKI_TMP=""
   wiki_err "cannot write $(wiki_safe "$1"): the rename failed"; return 1

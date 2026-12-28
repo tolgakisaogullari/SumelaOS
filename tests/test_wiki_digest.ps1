@@ -291,6 +291,29 @@ wdf_shapes "$W0/fx" || die shapes
         if ($d -ceq 'moved/wt') { Has 'a loss in a merge git leaves out of a range and a path' $p.Out 'lost R3 in ' }
         if ($d -ceq 'paste/who') { Same 'every author but user is unconfirmed' 5 ([regex]::Matches($p.Out, '\[unconfirmed: binds only once the user agrees; then task confirm R[0-9]+\]').Count) }
     }
+    # an unconfirmed rule of a finished task names no command; a directory where the page's copy goes
+    $f = Join-Path $work 'fx/fin/at/docs/second-brain/wiki/_tasks/2026-12-06-at.md'; $keep = [IO.File]::ReadAllText($f, $utf8); $dt = [string][char]0x00B7
+    Write-Text $f ($keep.Replace($LF + '## Task Ground Rules' + $LF, $LF + '## Task Ground Rules' + $LF + "- R7 $dt 2026-12-06 $dt agent $dt inferred at the end" + $LF))
+    $p = Compare-Digest 'an unconfirmed rule of a finished task' (Join-Path $work 'fx/fin/main') @() $null; Has '...marked, no command' $p.Out ('inferred at the end [unconfirmed: binds only once the user agrees]' + $LF)
+    Write-Text $f $keep
+    $x = Join-Path $work 'fx/fin/main/.sumela/.wiki/digest.md'; [IO.File]::Delete($x); [void][IO.Directory]::CreateDirectory($x)
+    $p = Compare-Digest 'a directory where the copy goes' (Join-Path $work 'fx/fin/main') @() $null; Has '...said' $p.Err 'digest.md: it is a directory'
+    Same '...nothing is left in it or beside it' 0 (@([IO.Directory]::GetFileSystemEntries($x)).Count + @([IO.Directory]::GetFiles((Split-Path -Parent $x), '*sumela-tmp*')).Count)
+    [IO.Directory]::Delete($x)
+    # what a run killed outright left in the temporary directory: gone after two days, a recent one stays
+    $td = Join-Path $work 'sweep'; foreach ($n in @('sumela-wiki.abcdefgh.old', 'sumela-wiki.abcdefgh.new', 'sumela-wiki.old-notes')) { [void][IO.Directory]::CreateDirectory((Join-Path $td $n)); if ($n -cne 'sumela-wiki.abcdefgh.new') { [IO.Directory]::SetLastWriteTimeUtc((Join-Path $td $n), [DateTime]::UtcNow.AddDays(-3)) } }
+    $p = Invoke-Child $hostExe @('-NoProfile', '-File', $toolPs, '-C', (Join-Path $work 'fx/fin/main'), 'digest') $work @{ TMPDIR = $td; TEMP = $td; TMP = $td }
+    $left = @([IO.Directory]::GetDirectories($td, 'sumela-*') | ForEach-Object { [IO.Path]::GetFileName($_) }); [Array]::Sort($left, [StringComparer]::Ordinal)
+    Same 'a killed run''s temporary directory goes, a recent one and another name stay' '0|sumela-wiki.abcdefgh.new sumela-wiki.old-notes' ([string]$p.Code + '|' + [string]::Join(' ', $left))
+    # a Windows-only step ("#@ platform: windows"): counted on Windows alone, by both twins
+    $x = Join-Path $work 'fx/fin/main'; [void][IO.Directory]::CreateDirectory((Join-Path $x 'scripts/sumela-migrations')); Write-Text (Join-Path $x '.sumela/VERSION') ('0.20.1' + $LF)
+    $s = ''; foreach ($n in @('1', '2')) { $s += '```sumela-step' + $LF + 'id: 0.20.1-0' + $n + $LF; if ($n -ceq '1') { $s += '#@ platform: windows' + $LF }; $s += 'scope: developer' + $LF + '```' + $LF }
+    foreach ($nl in @($LF, "`r`n")) {
+        Write-Text (Join-Path $x 'scripts/sumela-migrations/0.20.1.md') ($s.Replace($LF, $nl))
+        $e = $null; if (-not $onWindows) { $e = @{ OSTYPE = 'msys'; OS = 'Windows_NT'; LOCALAPPDATA = (Join-Path $work ('lad' + $nl.Length)) } }
+        $p = Compare-Digest 'a Windows-only step, on Windows' $x @() $e; Has '...counted' $p.Out ': 2 setup steps for you'
+        if (-not $onWindows) { $p = Compare-Digest 'a Windows-only step, elsewhere' $x @() $null; Has '...not counted' $p.Out ': 1 setup step for you' }
+    }
     foreach ($d in @('copy/main', 'copy/wt', 'pushed/main', 'left/main', 'long/main', 'fin/main', 'fin/other', 'done/main', 'paste/main')) { [void](Compare-Digest ('digest --wip @ ' + $d) (Join-Path $work ('fx/' + $d)) @('--wip') $null) }
     foreach ($d in @('odd/one', 'copy/main', 'paste/theirs')) { [void](Compare-Digest ('digest --branch --if-record @ ' + $d) (Join-Path $work ('fx/' + $d)) @('--branch', '--if-record') $null) }
     foreach ($v in @(@(), @('--branch'))) { $p = Compare-Digest ('digest ' + [string]::Join(' ', $v) + ' in a repository git refuses') (Join-Path $work 'rich/wt') $v @{ GIT_TEST_ASSUME_DIFFERENT_OWNER = '1' }; Same '...exit 1, nothing on stdout' '1|' ([string]$p.Code + '|' + $p.Out) }

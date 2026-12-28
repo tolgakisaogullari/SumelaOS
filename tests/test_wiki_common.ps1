@@ -598,7 +598,13 @@ try {
         [void](New-Item -ItemType SymbolicLink -Path $lk -Target $outside)
         [void](Write-WikiLf $lk ('replaced' + $LF))
         Same 'a link at the target is replaced, never followed' ('outside' + $LF + '|regular') ([IO.File]::ReadAllText($outside) + '|' + $(if (Test-WikiRegularFile $lk) { 'regular' } else { 'link' }))
+        $od = Join-Path $work 'outside-dir'; [void][IO.Directory]::CreateDirectory($od); $lk = Join-Path $work 'dirlink.md'
+        [void](New-Item -ItemType SymbolicLink -Path $lk -Target $od)
+        [void](Write-WikiLf $lk ('replaced' + $LF))
+        Same 'a link to a directory is replaced, never followed' '0|regular' ([string]@([IO.Directory]::GetFileSystemEntries($od)).Count + '|' + $(if (Test-WikiRegularFile $lk) { 'regular' } else { 'link' }))
     } else { Skip 'a link at the target (Windows)' }
+    $dd = Join-Path $work 'dir.md'; [void][IO.Directory]::CreateDirectory($dd)
+    Same 'a directory at the target: refused, nothing in it' 'False|0' ([string](Write-WikiLf $dd ('x' + $LF)) + '|' + @([IO.Directory]::GetFileSystemEntries($dd)).Count)
     Same '...no temporary file is left' 0 @([IO.Directory]::GetFiles($work) | Where-Object { $_.IndexOf('.sumela-tmp.', [StringComparison]::Ordinal) -ge 0 }).Count
 
     # ------------------------------------------------------------------------------------------

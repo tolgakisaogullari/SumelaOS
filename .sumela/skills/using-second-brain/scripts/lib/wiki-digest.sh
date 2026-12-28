@@ -39,6 +39,7 @@
 # used only when it ended with 0; the base's pages only when all of them came whole. Two exceptions, both
 # said on the page: whether a branch changed after its Continue Point ("git could not say whether ..."),
 # and the check of the merges (the Health line).
+#   A full run also removes the temporary directories killed runs left behind, once a day old (_wdg_sweep).
 #   Every field a user or a teammate can write (branch and file names, record and page text, commit
 # subjects) prints through lib/wiki-task.sh's san(): controls, bidi and invisible characters as
 # "?", secret shapes as "[redacted]"; and is bounded by its renderer. A rule in force is printed
@@ -93,7 +94,8 @@
 #     - R2 · ... [unconfirmed: binds only once the user agrees; then task confirm R2]    (every rule whose
 #                                              author is not exactly "user": lib/wiki-task.sh's mark();
 #                                              away from the task's branch "... R2 on its branch]", or
-#                                              "... R2 --task <key>]" when the record is in this checkout)
+#                                              "... R2 --task <key>]" when the record is in this checkout;
+#                                              no command for a finished task whose record is elsewhere)
 #     +<n> lines without an ID: read the record                  (then never "none in force")
 #     Next (<branch> · <stamp>[ · stale: ...]): <next step, 200 B>
 #     Lifted in the last 7 days (no longer binding):
@@ -122,7 +124,8 @@
 #   one in the worktree, or on the local branch, that this line names; this checkout's, a worktree's, a
 #   base's, a local branch's. So a branch or worktree a merged PR left behind never beats a base's newer copy.
 #   "(copies: another one differs, on ...)" names a local copy with other text whose newest entry is of the
-#   same day or later, or that is alive. Known limits: entries carry a day only, so of two copies with one
+#   same day or later, or that is alive; with no command: task show's own order can mark another copy than
+#   the one shown here as the one that binds. Known limits: entries carry a day only, so of two copies with one
 #   Continue Point line (two of one second count as one) that both changed the same day the one where the
 #   branch is alive speaks, on a further tie the first in the readers' order; and a rule
 #   lifted or added in this checkout is told of only until the branch goes on on a later day: write rules
@@ -183,7 +186,8 @@
 # task shown first; the ones that do not fit are counted, with the command that lists them all); the record
 # shown when it is in conflict (a merge not finished: task merge --resolve) or holds an ID twice (task merge
 # --repair, where that copy is), once [R1-21 review: A12, A13, B15]; a current state over its budget;
-# pending developer migration steps (scripts/sumela-migrations/ against <state dir>/migrations.log); IDs renumbered
+# pending developer migration steps (scripts/sumela-migrations/ against <state dir>/migrations.log; a step
+# marked "#@ platform: windows" counts on Windows only); IDs renumbered
 # by a merge in the last 14 days (the Close-out lines "· renumbered ·" of the records read; an "also
 # struck" line gets none); a pending focus line; pending /evolve entries; raw sources without a
 # summary; sumela.baseRefs trouble; and the one-time offers (sumela.baseRefs unset, sumela.devKey
@@ -1156,7 +1160,7 @@ BEGIN {
   if (lb == "current") { src = ENVIRON["WDG_S"]; dn = ENVIRON["WDG_DN"] + 0; na = split(ENVIRON["WDG_DO"], at, "\t")
     if (src != "") tl = "source " lab(src) (ENVIRON["WDG_SRC4"] != "" ? ", an unmerged branch outside this branch'"'"'s line" : "")
     if (dn > 0) tl = tl (tl == "" ? "" : "; ") plural(dn, "difference") " on " lab(at[1]) (na > 1 ? " and " (na - 1) " more" : "") MD "task show --task " key " --copies" }
-  else if (ENVIRON["WDG_NN"] + 0 > 0) tl = "another one differs, on " lab(cl(ENVIRON["WDG_NL"])) (ENVIRON["WDG_NN"] > 1 ? " and " (ENVIRON["WDG_NN"] - 1) " more" : "") MD "task show --task " key " --copies"
+  else if (ENVIRON["WDG_NN"] + 0 > 0) tl = "another one differs, on " lab(cl(ENVIRON["WDG_NL"])) (ENVIRON["WDG_NN"] > 1 ? " and " (ENVIRON["WDG_NN"] - 1) " more" : "")
   if (tl != "") putopt("(copies: " tl ")")
   if (lb != "current" && ENVIRON["WDG_PN"] + 0 > 0) putopt("(a copy at least as new is on " lab(cl(ENVIRON["WDG_PL"])) (ENVIRON["WDG_PN"] > 1 ? " and " (ENVIRON["WDG_PN"] - 1) " more" : "") ", pushed, unauthenticated)")
   putopt("Title: " ell(cl(F["title"]), 80) SD ell(cl(F["status"]), 20))
@@ -1184,8 +1188,11 @@ BEGIN {
   else if (ns) putopt("Decisions: none in force (+" ns " superseded)")
   putopt(lines_)
   others(0); flush() }
-# mark(), and away from the branch of the task where that command writes to this record and no other
-function marked(s,   m) { m = mark(s); if (lb == "current" || m == s) return m
+# mark(), and away from the branch of the task where that command writes to this record and no other; a
+# finished task has no branch to run it on, so there the mark names no command
+function marked(s,   m, c) { m = mark(s); if (lb == "current" || m == s) return m
+  c = "; then task confirm " idof(s) "]"
+  if (wh != "H" && ENVIRON["WDG_FL"] == "F" && substr(m, length(m) - length(c) + 1) == c) return substr(m, 1, length(m) - length(c)) "]"
   return substr(m, 1, length(m) - 1) (wh == "H" ? " --task " key : " on its branch") "]" }
 # where the rest of the record is: the command on its branch; elsewhere the copy the label names, which is not
 # the one task show reads there [R1-21 review 2: C1]
@@ -1469,7 +1476,7 @@ _wdg_band() {  # <count>: its size band (header: NOTICES)
 _wdg_note() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$RT/notes"; }   # <code> <band | ! (every run)> <text>
 
 _wdg_steps() {  # the pending developer steps of the installed release (scripts/sumela-migrate.sh: select_steps)
-  local ver="" log=/dev/null
+  local ver="" log=/dev/null win=0
   if wiki_regular_file "$WIKI_ROOT/.sumela/VERSION"; then IFS= read -r ver < "$WIKI_ROOT/.sumela/VERSION" || :; fi
   ver="${ver%$'\r'}"; ver="${ver#$'\357\273\277'}"
   case "$ver" in [0-9]*.[0-9]*.[0-9]*) ;; *) return 0 ;; esac
@@ -1478,15 +1485,18 @@ _wdg_steps() {  # the pending developer steps of the installed release (scripts/
   for f in "$WIKI_ROOT/scripts/sumela-migrations/"[0-9]*.md; do wiki_regular_file "$f" && set -- "$@" "$f"; done
   [ $# -gt 0 ] || return 0
   [ "$WIKI_STATE_DIR" = - ] || ! wiki_regular_file "$WIKI_STATE_DIR/migrations.log" || log="$WIKI_STATE_DIR/migrations.log"
-  n="$(WDG_VER="$ver" LC_ALL=C awk '
+  # "#@ platform: windows" in a step: only Windows (Git Bash) has it to do. $OSTYPE says so without a process
+  case "${OSTYPE:-$(uname -s 2>/dev/null)}" in msys*|cygwin*|MINGW*|MSYS*|CYGWIN*) win=1 ;; esac
+  n="$(WDG_VER="$ver" WDG_WIN="$win" LC_ALL=C awk '
     function vk(v,   a) { split(v, a, "."); return sprintf("%05d%05d%05d", a[1], a[2], a[3]) }
-    function close_() { if (id != "" && scope == "developer" && vk(v) <= top && !(until != "" && vk(until) <= top)) { s = st[id]; if (s == "" || s == "rolled-back") n++ } }
+    function close_() { if (id != "" && scope == "developer" && !(plat && ENVIRON["WDG_WIN"] != "1") && vk(v) <= top && !(until != "" && vk(until) <= top)) { s = st[id]; if (s == "" || s == "rolled-back") n++ } }
     BEGIN { top = vk(ENVIRON["WDG_VER"]) }
     { sub(/\r$/, "") }
     FILENAME == ARGV[1] { if (split($0, f, "\t") >= 2) st[f[1]] = f[2]; next }
     FNR == 1 { v = FILENAME; sub(/^.*\//, "", v); sub(/\.md$/, "", v); inb = 0 }
-    $0 == "```sumela-step" { inb = 1; id = ""; scope = ""; until = ""; next }
+    $0 == "```sumela-step" { inb = 1; id = ""; scope = ""; until = ""; plat = 0; next }
     inb && /^```/ { close_(); inb = 0; next }
+    inb && $0 == "#@ platform: windows" { plat = 1 }
     inb && /^id: / { id = substr($0, 5) } inb && /^scope: / { scope = substr($0, 8) } inb && /^until: / { until = substr($0, 8) }
     END { print n + 0 }' "$log" "$@")" || return 0
   if [ "${n:-0}" -gt 0 ]; then _wdg_note steps "$ver:$(_wdg_band "$n")" "SumelaOS $ver: $n setup step$([ "$n" = 1 ] || printf s) for you $MDASH_ I can walk you through them (scripts/sumela-migrate.sh plan)"; else _wdg_note steps 0 ""; fi
@@ -1613,6 +1623,18 @@ _wdg_assemble() {
 _wdg_copy() {  # .sumela/.wiki/digest.md; a copy that cannot be written is said on stderr and is no failure
   ! cmp -s "$RT/digest.body" "$WIKI_STATE/digest.md" 2> /dev/null || return 0
   wiki_state_mkdir && write_lf "$WIKI_STATE/digest.md" < "$RT/digest.body" || :
+}
+
+# _wdg_sweep: the temporary directories of runs killed outright (SIGKILL, a power cut: no trap runs), once
+# they are over a day old; by their name (wiki_rt's), this user's own, never a link. After the page is
+# out, and with no process while there is none
+_wdg_sweep() {
+  local d
+  for d in "${TMPDIR:-/tmp}"/sumela-wiki.??????; do
+    if [ "$d" = "$RT" ] || [ -L "$d" ] || [ ! -d "$d" ] || [ ! -O "$d" ]; then continue; fi
+    find "$d" -prune -type d -mtime +1 -exec rm -rf -- {} + 2> /dev/null
+  done
+  return 0
 }
 
 # _wdg_beside <name> <function>...: runs the functions in order in the background, while the team view
@@ -1764,7 +1786,7 @@ wiki_digest_main() {
       wiki_budget cap wiki-output digest
       _wdg_health; _wdg_notices
       _wdg_assemble "$cap" header notices wip current catalog team landed log health
-      _wdg_copy; _wdg_remember ;;
+      _wdg_copy; _wdg_remember; _wdg_sweep ;;
   esac
   return 0
 }

@@ -79,7 +79,11 @@ WIKI_EXITING=false WIKI_SUB="" RT="" WIKI_TMP=""
 wiki_on_exit() {
   local rc=$?
   [ -n "$WIKI_TMP" ] && rm -f -- "$WIKI_TMP"
-  [ -n "$RT" ] && [ -d "$RT" ] && rm -rf -- "$RT"
+  if [ -n "$RT" ] && [ -d "$RT" ]; then
+    # a job in the background ignores INT and can still write there while it is removed: once it ended, again
+    rm -rf -- "$RT" 2>/dev/null
+    [ ! -d "$RT" ] || { wait; rm -rf -- "$RT"; }
+  fi
   if [ "$rc" -ne 0 ] && [ "$WIKI_EXITING" != true ]; then
     printf 'sumela-wiki: %s failed to run (bash stopped with exit %s; its message, if any, is above)\n' "${WIKI_SUB:-sumela-wiki}" "$rc" >&2
   fi

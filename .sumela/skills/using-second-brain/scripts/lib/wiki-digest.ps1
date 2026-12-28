@@ -1173,7 +1173,10 @@ function Get-WdgWork([string]$Variant, [int]$Cap, $Own) {
             if ($inc) { if ($s.IndexOf('-->', $script:WikiOrd) -ge 0) { $inc = $false }; continue }
             if ($s -cmatch ('\A- R[0-9]+ ' + $dot + ' ')) { $id = Get-WtIdOf $s; $x = ConvertTo-WtSan $s; $y = Get-WtMark $x
                 # marked(): away from the task's branch, where that command writes to this record and no other
-                if (($label -cne 'current') -and ($y.Length -ne $x.Length)) { $z = ' on its branch'; if ($where -ceq 'H') { $z = ' --task ' + $key }; $y = $y.Substring(0, $y.Length - 1) + $z + ']' }
+                if (($label -cne 'current') -and ($y.Length -ne $x.Length)) { $z = ' on its branch'; if ($where -ceq 'H') { $z = ' --task ' + $key }
+                    $c = '; then task confirm ' + $id + ']'      # a finished task has no branch to run it on
+                    if (($where -cne 'H') -and ($flag -ceq 'F') -and $y.EndsWith($c, $script:WikiOrd)) { $y = $y.Substring(0, $y.Length - $c.Length) + ']' }
+                    else { $y = $y.Substring(0, $y.Length - 1) + $z + ']' } }
                 $Ru.Add($y); $ri.Add($id); if ($seen.ContainsKey($id)) { $seen[$id]++ } else { $seen[$id] = 1 }; continue }
             if ($s -cmatch ('\A- ~~R[0-9]+ ' + $dot + ' ')) { $m = [regex]::Match($s, '~~ ' + [char]0x2014 + ' lifted ([0-9]{4}-[0-9]{2}-[0-9]{2})'); if ($m.Success -and ([string]::CompareOrdinal($m.Groups[1].Value, $c7) -ge 0)) { $Li.Add((ConvertTo-WtSan $s)) }; continue }
             if (($s -cmatch '\A- ~~R[0-9]+([ ~]|\z)') -or $script:WdgBlankRe.IsMatch($s)) { continue }
@@ -1257,7 +1260,6 @@ function Get-WdgWork([string]$Variant, [int]$Cap, $Own) {
         }
     } elseif ($noteN -gt 0) {
         $tl = 'another one differs, on ' + (& $lab (ConvertTo-WtSan $note)); if ($noteN -gt 1) { $tl += ' and ' + ($noteN - 1) + ' more' }
-        $tl += $md + 'task show --task ' + $key + ' --copies'
     }
     if ($tl) { & $opt ('(copies: ' + $tl + ')') }
     if (($label -cne 'current') -and ($pnoteN -gt 0)) { $x = ''; if ($pnoteN -gt 1) { $x = ' and ' + ($pnoteN - 1) + ' more' }; & $opt ('(a copy at least as new is on ' + (& $lab (ConvertTo-WtSan $pnote)) + $x + ', pushed, unauthenticated)') }
@@ -1479,6 +1481,18 @@ function Get-WdgHealth {
 
 # --- Section 2: notices ------------------------------------------------------------------------------------------------------------
 
+function Remove-WdgStaleRT {
+    # _wdg_sweep: the temporary directories (Get-WikiRT's name) of runs killed outright, over a day old, never a link
+    try {
+        $old = [DateTime]::UtcNow.AddDays(-2)
+        foreach ($d in [IO.Directory]::GetDirectories([IO.Path]::GetTempPath(), 'sumela-wiki.*')) {
+            if (-not ([IO.Path]::GetFileName($d) -cmatch '\Asumela-wiki\.[a-z0-9]{8}\.[a-z0-9]{3}\z')) { continue }
+            $i = New-Object IO.DirectoryInfo $d
+            if ((([int]$i.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) -or ($i.LastWriteTimeUtc -gt $old)) { continue }
+            try { [IO.Directory]::Delete($d, $true) } catch { }
+        }
+    } catch { }
+}
 function Get-WdgBand([int]$N) { $b = 0; foreach ($t in @(1, 5, 10, 25, 50, 100)) { if ($N -ge $t) { $b = $t } }; return [string]$b }
 function Get-WdgSteps($Add) {
     # _wdg_steps: the pending developer steps of the installed release
@@ -1494,18 +1508,21 @@ function Get-WdgSteps($Add) {
     }
     $vk = { param([string]$v) $o = ''; $a = $v.Split([char]'.'); for ($i = 0; $i -lt 3; $i++) { $x = 0; if ($i -lt $a.Length) { [void][int]::TryParse($a[$i], [ref]$x) }; $o += $x.ToString('00000', [Globalization.CultureInfo]::InvariantCulture) }; return $o }
     $top = & $vk $ver; $n = 0; $any = $false
+    # "#@ platform: windows" in a step: only Windows has it to do
+    $win = [string]::Equals([string]$env:OS, 'Windows_NT', $script:WikiOrd)
     foreach ($f in [IO.Directory]::GetFiles($dir, '*.md')) {
         $bn = [IO.Path]::GetFileName($f); if (-not ($bn -cmatch '\A[0-9].*\.md\z') -or -not (Test-WikiRegularFile $f)) { continue }
         $any = $true
-        $v = & $vk $bn.Substring(0, $bn.Length - 3); $inb = $false; $id = ''; $scope = ''; $until = ''
+        $v = & $vk $bn.Substring(0, $bn.Length - 3); $inb = $false; $id = ''; $scope = ''; $until = ''; $plat = $false
         foreach ($l in (Read-WikiLines $f)) {
-            if ($l -ceq '```sumela-step') { $inb = $true; $id = ''; $scope = ''; $until = ''; continue }
+            if ($l -ceq '```sumela-step') { $inb = $true; $id = ''; $scope = ''; $until = ''; $plat = $false; continue }
             if (-not $inb) { continue }
             if ($l.StartsWith('```', $script:WikiOrd)) {
-                if ($id -and ($scope -ceq 'developer') -and ([string]::CompareOrdinal($v, $top) -le 0) -and -not ($until -and ([string]::CompareOrdinal((& $vk $until), $top) -le 0))) { $s = ''; if ($st.ContainsKey($id)) { $s = [string]$st[$id] }; if ((-not $s) -or ($s -ceq 'rolled-back')) { $n++ } }
+                if ($id -and ($scope -ceq 'developer') -and ($win -or -not $plat) -and ([string]::CompareOrdinal($v, $top) -le 0) -and -not ($until -and ([string]::CompareOrdinal((& $vk $until), $top) -le 0))) { $s = ''; if ($st.ContainsKey($id)) { $s = [string]$st[$id] }; if ((-not $s) -or ($s -ceq 'rolled-back')) { $n++ } }
                 $inb = $false; continue
             }
-            if ($l.StartsWith('id: ', $script:WikiOrd)) { $id = $l.Substring(4) } elseif ($l.StartsWith('scope: ', $script:WikiOrd)) { $scope = $l.Substring(7) } elseif ($l.StartsWith('until: ', $script:WikiOrd)) { $until = $l.Substring(7) }
+            if ($l -ceq '#@ platform: windows') { $plat = $true }
+            elseif ($l.StartsWith('id: ', $script:WikiOrd)) { $id = $l.Substring(4) } elseif ($l.StartsWith('scope: ', $script:WikiOrd)) { $scope = $l.Substring(7) } elseif ($l.StartsWith('until: ', $script:WikiOrd)) { $until = $l.Substring(7) }
         }
     }
     if (-not $any) { return }
@@ -1754,5 +1771,6 @@ function Invoke-WikiDigest([string[]]$Arguments) {
     Write-WikiOut $page
     if (New-WikiStateDir) { [void](Write-WikiLf ([IO.Path]::Combine($script:WikiState, 'digest.md')) $page) }
     Save-WdgNotices
+    Remove-WdgStaleRT
     return 0
 }

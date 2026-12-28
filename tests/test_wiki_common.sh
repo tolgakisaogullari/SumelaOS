@@ -539,6 +539,13 @@ rm -f "$D/.page.md.sumela-tmp.$$"
 ln -s "$WORK/outside-target" "$D/linked.md"
 printf 'replaced\n' | lib "$D" write_lf "$D/linked.md"
 same "a link at the target itself is replaced, never followed" "outside|regular" "$(cat "$WORK/outside-target")|$( [ ! -L "$D/linked.md" ] && echo regular)"
+# A directory in the file's place: mv would move the new file into it, one more at every run.
+mkdir "$D/dir.md"; printf 'x\n' | lib "$D" write_lf "$D/dir.md" 2> "$WORK/w.err"; rc=$?
+same "a directory at the target: refused, nothing in it" "1|" "$rc|$(ls -A "$D/dir.md")"
+has "…and said" "$(cat "$WORK/w.err")" "dir.md: it is a directory"
+mkdir "$WORK/outside-dir"; ln -s "$WORK/outside-dir" "$D/dirlink.md"; printf 'x\n' | lib "$D" write_lf "$D/dirlink.md"
+if [ "$ON_WINDOWS" = true ]; then skip "a link to a directory at the target (Windows)"
+else same "a link to a directory is replaced, never followed" "|regular" "$(ls -A "$WORK/outside-dir")|$( [ -f "$D/dirlink.md" ] && [ ! -L "$D/dirlink.md" ] && echo regular)"; fi
 # Cut short by TERM while it writes: the temporary file goes.
 cat > "$TC/.sumela/skills/using-second-brain/scripts/lib/wiki-legacy.sh" <<'MOD'
 wiki_legacy_main() { wiki_write_checked "$WIKI_ROOT/slow.md" "x" < <(sleep 2; printf 'x\n'); }

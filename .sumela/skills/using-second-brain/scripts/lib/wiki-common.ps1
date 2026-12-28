@@ -189,9 +189,9 @@ function Test-WikiLinkedWorktree([string]$GitFile) {
     if (-not $line.StartsWith('gitdir: ', $script:WikiOrd)) { return $false }
     $gd = $line.Substring(8).Replace('\', '/')
     while (($gd.Length -gt 1) -and $gd.EndsWith('/', $script:WikiOrd)) { $gd = $gd.Substring(0, $gd.Length - 1) }
-    $i = $gd.LastIndexOf('/')
+    $i = $gd.LastIndexOf([char]'/')
     if ($i -ge 0) { $gd = $gd.Substring(0, $i) }
-    $j = $gd.LastIndexOf('/')
+    $j = $gd.LastIndexOf([char]'/')
     if ($j -ge 0) { $gd = $gd.Substring($j + 1) }
     return [string]::Equals($gd, 'worktrees', $script:WikiOrd)
 }
@@ -455,7 +455,15 @@ function Remove-WikiTmp {
 }
 
 function Move-WikiTmp([string]$Path) {
-    # $script:WikiTmp over $Path: a link at $Path is replaced, never followed.
+    # $script:WikiTmp over $Path: a link at $Path is replaced, never followed; a directory is refused.
+    if ([IO.Directory]::Exists($Path)) {
+        if (([int](New-Object IO.DirectoryInfo $Path).Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) { try { [IO.Directory]::Delete($Path) } catch { } }
+        else {
+            Remove-WikiTmp
+            Write-WikiErr ('cannot write ' + (ConvertTo-WikiSafe $Path) + ': it is a directory')
+            return $false
+        }
+    }
     try {
         if ($null -ne ([IO.File].GetMethod('Move', [type[]]@([string], [string], [bool])))) { [IO.File]::Move($script:WikiTmp, $Path, $true) }
         elseif ([IO.File]::Exists($Path)) { [IO.File]::Replace($script:WikiTmp, $Path, [NullString]::Value) }
