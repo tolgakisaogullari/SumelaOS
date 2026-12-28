@@ -186,9 +186,10 @@ never suggests running `scripts/update.sh` or `update.ps1` yourself: the copy on
 branch is the older updater, which overwrites files you changed. Instead it reads your base
 branch (the first ref in `git config sumela.baseRefs`, else `origin/HEAD`) and says either:
 
-- `SumelaOS <v> is already on <base> — merge <base> into this branch`, when the base already
-  holds a newer SumelaOS than this branch (read from local objects only: a partial clone
-  never fetches for it, git 2.44+); or
+- `SumelaOS <v> is already on <base> — merge <base> into this branch`, when a newer SumelaOS
+  than this branch's reached the base after the branch forked from it, the case in which
+  `update.sh --plan` refuses (read from local objects only: a partial clone never fetches
+  for it, git 2.44+); or
 - `SumelaOS <v> is available … Ask your agent to upgrade by the release's
   scripts/sumela-migrations/README.md`, otherwise.
 

@@ -515,6 +515,20 @@ g -C "$r" checkout -q --orphan empty && g -C "$r" rm -rqf . && g -C "$r" commit 
 g -C "$r" config sumela.baseRefs empty
 same "n2: set -eo pipefail, a base without .sumela/VERSION: the notice, and the caller goes on" "$(proc_line 0.20.0 0.19.0)${NL}after" "$(strict "$r")"
 
+echo "== t_notice_on_a_branch_that_holds_its_base"
+# The two-part test of update.sh's base_has_release: a base this branch forked from after the release
+# got there is held already (the upgrade worktree after the undo of an older updater's commit);
+# the procedure's own upgrade that landed on it after the fork (a new ledger) is not.
+r="$WORK/n5"; notice_repo "$r" 0.19.0; printf '0.20.0\n' > "$r/.sumela/VERSION"; g -C "$r" commit -qam "an older updater: 0.20.0"
+g -C "$r" checkout -q -b feature; printf '0.19.0\n' > "$r/.sumela/VERSION"; g -C "$r" commit -qam "undo it"
+g -C "$r" config sumela.baseRefs main; cache "$r" "" 0.20.0
+same "n5: the fork point has the base's version: the procedure, not a merge that changes nothing" "$(proc_line 0.20.0 0.19.0)" "$(notice "$r" "")"
+g -C "$r" checkout -q main; echo x > "$r/other.txt"; g -C "$r" add other.txt; g -C "$r" commit -qm other; g -C "$r" checkout -q feature
+same "n5: ... also once the base moved on by other commits" "$(proc_line 0.20.0 0.19.0)" "$(notice "$r" "")"
+g -C "$r" checkout -q main; mkdir -p "$r/.sumela/migrations-applied"; echo done > "$r/.sumela/migrations-applied/upgrade-03@0.20.0"
+g -C "$r" add -A; g -C "$r" commit -qm "the upgrade, by the procedure"; g -C "$r" checkout -q feature
+same "n5: a ledger of that version the fork point lacks: merge the base" "$(merge_line 0.20.0 main 0.19.0)" "$(notice "$r" "")"
+
 echo "== t_notice_ignores_rc_tags"
 r="$WORK/n3"; notice_repo "$r" 0.19.0; cache "$r" "" 0.20.0-rc.1
 same "n3: a release candidate in the cache shows nothing" "" "$(notice "$r" "")"

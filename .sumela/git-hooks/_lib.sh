@@ -617,6 +617,28 @@ _sumela_upstream_repo() {  # $1 = install root
   printf '%s' "$url"
 }
 
+# _sumela_release_after_fork <repo> <base commit> <prefix> <base version>: exit 0 when that version
+# reached the base after this branch forked from it, the two-part test of update.sh's
+# base_has_release (its --plan refuses, "merge the base instead", in just these cases): the fork
+# point's VERSION is another one, or the base holds a migration ledger of its version that the fork
+# point lacks. Otherwise the branch holds that base already (the upgrade worktree after the undo of
+# an older updater's commit), and merging it changes nothing. Local objects only, as below.
+_sumela_release_after_fork() {
+  local mb fork_ver lb lf n
+  mb="$(git -C "$1" merge-base "$2" HEAD 2>/dev/null)" && [ -n "$mb" ] || return 0
+  fork_ver="$(GIT_NO_LAZY_FETCH=1 GIT_TERMINAL_PROMPT=0 git -C "$1" show "$mb:${3}.sumela/VERSION" 2>/dev/null | tr -d '[:space:]')" || fork_ver=""
+  [ "$fork_ver" = "$4" ] || return 0
+  lb="$(GIT_NO_LAZY_FETCH=1 git -C "$1" ls-tree --name-only "$2:${3}.sumela/migrations-applied" 2>/dev/null | tr -d '\r')" || lb=""
+  lf="$(GIT_NO_LAZY_FETCH=1 git -C "$1" ls-tree --name-only "$mb:${3}.sumela/migrations-applied" 2>/dev/null | tr -d '\r')" || lf=""
+  while IFS= read -r n; do
+    case "$n" in ?*"@$4") ;; *) continue ;; esac
+    printf '%s\n' "$lf" | LC_ALL=C grep -Fxq -- "$n" || return 0
+  done <<EOF
+$lb
+EOF
+  return 1
+}
+
 # Best-effort "a newer SumelaOS is available" notice. Piggybacks on the pull/checkout
 # hooks. Refreshes the upstream's latest release tag at most once per interval
 # (default 24h) in a DETACHED background probe (`git ls-remote --tags` — the caller's
@@ -675,7 +697,7 @@ sumela_update_check() {
   [ "$remote" = "$local_ver" ] && return 0
   [ "$(printf '%s\n%s\n' "$local_ver" "$remote" | sort -V | tail -1)" = "$remote" ] || return 0
   # Never a bare update.sh: on a pre-0.20 branch that names the old updater, which overwrites
-  # forks [RU-C2]. A branch whose base is already past it merges the base instead. The base is read
+  # forks [RU-C2]. A branch whose base got past it after the fork merges the base instead. The base is read
   # from local objects only: in a partial clone a missing blob is never fetched (git 2.44+), and
   # nothing prompts on the pull. Every assignment survives a caller's set -e.
   local base base_id="" prefix base_ver=""
@@ -690,7 +712,8 @@ sumela_update_check() {
     case "$base_ver" in *[!0-9.]*) base_ver="" ;; esac  # a release candidate on the base is not a release
   fi
   if [ -n "$base_ver" ] && [ "$base_ver" != "$local_ver" ] &&
-     [ "$(printf '%s\n%s\n' "$local_ver" "$base_ver" | sort -V | tail -1)" = "$base_ver" ]; then
+     [ "$(printf '%s\n%s\n' "$local_ver" "$base_ver" | sort -V | tail -1)" = "$base_ver" ] &&
+     _sumela_release_after_fork "$repo" "$base_id" "$prefix" "$base_ver"; then
     printf 'sumela: SumelaOS %s is already on %s — merge %s into this branch (you are on %s).  (silence: export SUMELA_DISABLE_UPDATE_CHECK=1)\n' "$base_ver" "$base" "$base" "$local_ver"
   else
     printf "sumela: SumelaOS %s is available (you are on %s). Ask your agent to upgrade by the release's scripts/sumela-migrations/README.md — never run an older update.sh or update.ps1.  (silence: export SUMELA_DISABLE_UPDATE_CHECK=1)\n" "$remote" "$local_ver"
