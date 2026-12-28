@@ -21,6 +21,12 @@
         suite's processes inherit it. On Windows the culture is the user's setting: run
         "Set-Culture <name>" first, as the CI job does. Every process started after that takes it.
 
+    -Only <name>[,<name>...] runs only the named suites; -Except <name>[,<name>...] runs every
+    other one. A name is a file name in tests/ (test_wiki_lint.ps1). A name with no such suite,
+    an empty name or list, a name given twice, both options, or one option given twice is a usage
+    error: a typo never runs zero suites. The CI job splits the suites of each host and culture
+    across two lanes this way, so a suite added later runs in the -Except lane.
+
     Before any suite, a self-check sends two throwaway suites down the same path. One runs
     "exit 3" and must fail with 3. The other prints its culture and must pass. Under -Culture
     that passing suite also starts PowerShell again and ends after a failing native command,
@@ -41,13 +47,13 @@
     SUMELA_FIXTURE_LOG_DIR=<dir> saves the full log of each failing suite as <dir>/<suite>.log
     (UTF-8; the CI job uploads that directory).
 
-    Usage:  powershell -NoProfile -File tests/run-ps-fixtures.ps1 [-Culture <name>]
-            pwsh -NoProfile -File tests/run-ps-fixtures.ps1 [-Culture <name>]
+    Usage:  powershell -NoProfile -File tests/run-ps-fixtures.ps1 [-Culture <name>] [-Only <names> | -Except <names>]
+            pwsh -NoProfile -File tests/run-ps-fixtures.ps1 [-Culture <name>] [-Only <names> | -Except <names>]
 
 .NOTES
     Exit 0 = every suite passed, or none exists yet ("0 suites").
     Exit 1 = a suite failed (its failure lines and the tail of its output are printed).
-    Exit 2 = a usage error (including a missing or empty -Culture value), an unknown culture, or
+    Exit 2 = a usage error (including a missing or empty value), an unknown culture, or
              a failed self-check.
     Keep this file ASCII-only: Windows PowerShell 5.1 reads a script without a BOM as ANSI.
 #>
@@ -66,7 +72,7 @@ $tailLines = 60
 $contextLines = 6     # lines shown after each failure line
 $excerptCap = 400     # lines of failure excerpt shown per suite, before its tail
 $drainMs = 10000      # how long to wait for a suite's output once its process has exited
-$usage = 'usage: run-ps-fixtures.ps1 [-Culture <name>]'
+$usage = 'usage: run-ps-fixtures.ps1 [-Culture <name>] [-Only <name>[,<name>...] | -Except <name>[,<name>...]]'
 
 # How a failing suite's output is read (see Write-Excerpt): case-sensitive, culture-invariant.
 $rxOptions = [System.Text.RegularExpressions.RegexOptions]::CultureInvariant
@@ -91,6 +97,8 @@ function Test-Word([string]$Value, [string[]]$Words) {
 # The arguments are read here, not by a param block. The parameter binder exits 1 on a
 # missing value, the same code as a failed suite, and every usage error must exit 2.
 $Culture = $null
+$selectMode = ''          # '-Only' or '-Except'
+$selectList = ''
 for ($i = 0; $i -lt $args.Count; $i++) {
     $arg = [string]$args[$i]
     if (Test-Word $arg @('-Culture')) {
@@ -98,6 +106,16 @@ for ($i = 0; $i -lt $args.Count; $i++) {
         $i++
         if ($i -ge $args.Count -or ([string]$args[$i]).Length -eq 0) { Exit-Usage '-Culture needs a culture name, such as tr-TR' }
         $Culture = [string]$args[$i]
+    }
+    elseif (Test-Word $arg @('-Only', '-Except')) {
+        $mode = '-Only'
+        if (Test-Word $arg @('-Except')) { $mode = '-Except' }
+        if ($selectMode -ceq $mode) { Exit-Usage ($mode + ' given twice') }
+        if ($selectMode.Length -gt 0) { Exit-Usage '-Only and -Except do not go together' }
+        $i++
+        if ($i -ge $args.Count -or ([string]$args[$i]).Length -eq 0) { Exit-Usage ($mode + ' needs a suite name') }
+        $selectMode = $mode
+        $selectList = [string]$args[$i]
     }
     elseif (Test-Word $arg @('-h', '-?', '-Help', '--help')) {
         [Console]::Out.WriteLine($usage)
@@ -109,6 +127,24 @@ for ($i = 0; $i -lt $args.Count; $i++) {
 
 $testsDir = $PSScriptRoot
 $repoRoot = Split-Path -Parent $testsDir
+
+# The suites, and the selection: every name is checked before anything runs.
+[string[]]$suites = @(Get-ChildItem -LiteralPath $testsDir -File | ForEach-Object { $_.Name } |
+    Where-Object { $_ -cmatch '\Atest_[^\\/]*\.ps1\z' })
+[Array]::Sort($suites, [System.StringComparer]::Ordinal)
+$selection = 'all suites'
+if ($selectMode.Length -gt 0) {
+    $picked = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($name in $selectList.Split([char]44)) {
+        if ($name.Length -eq 0) { Exit-Usage ($selectMode + " '" + $selectList + "': an empty suite name") }
+        if (-not ($suites -ccontains $name)) { Exit-Usage ($selectMode + ": there is no suite '" + $name + "' in tests/") }
+        if ($picked.Contains($name)) { Exit-Usage ($selectMode + ": '" + $name + "' is given twice") }
+        $picked.Add($name)
+    }
+    if ($selectMode -ceq '-Only') { $suites = @($suites | Where-Object { $picked.Contains($_) }); $selection = 'only ' }
+    else { $suites = @($suites | Where-Object { -not $picked.Contains($_) }); $selection = 'every suite except ' }
+    $selection += ($picked -join ', ')
+}
 $onWindows = ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT)
 $inCI = [string]::Equals([string]$env:CI, 'true', [System.StringComparison]::OrdinalIgnoreCase)
 # Where the full log of each failing suite is saved; empty = nowhere. A path that cannot be used
@@ -286,6 +322,7 @@ try {
     Write-Host 'PowerShell fixtures (tests/test_*.ps1)'
     Write-Host ('  host:       ' + $hostExe)
     Write-Host ('  PSVersion:  ' + $PSVersionTable.PSVersion.ToString() + ' (' + $PSVersionTable.PSEdition + ')')
+    Write-Host ('  selection:  ' + $selection)
     if ($logDir.Length -gt 0) { Write-Host ('  full logs:  ' + $logDir + " (each failing suite's)") }
 
     # --- Self-check: the path every suite takes must tell a failure from a pass -------------
@@ -371,10 +408,6 @@ if ($env:OS -ceq 'Windows_NT') { & cmd.exe /d /c 'exit 4' } else { & /bin/sh -c 
     }
 
     # --- The suites ---------------------------------------------------------------------------
-    $names = @(Get-ChildItem -LiteralPath $testsDir -File | ForEach-Object { $_.Name } |
-        Where-Object { $_ -cmatch '\Atest_[^\\/]*\.ps1\z' })
-    [string[]]$suites = $names
-    [Array]::Sort($suites, [System.StringComparer]::Ordinal)
     foreach ($name in $suites) {
         $result = Invoke-Suite (Join-Path $testsDir $name)
         $took = '{0:0.0} s' -f $result.Seconds

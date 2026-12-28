@@ -12,9 +12,9 @@
 # checks what both runners show, the same way: a FAIL line far from the end with the lines
 # after it, git's line-ending warnings counted instead of shown (real ones from git, too), the
 # 400-line cap on the excerpt, and the full log saved under SUMELA_FIXTURE_LOG_DIR.
-# For the Git Bash runner's --only and --except it checks which suites run, every way a
-# selection is refused, and that the CI job's Git Bash lanes of each culture, by the gb_args
-# in .github/workflows/sumela-validate.yml, run every suite in the runner's list exactly once.
+# For --only and --except (-Only and -Except) it checks which suites run, every way a selection
+# is refused, and that the CI job's lanes, by the gb_args and ps_args in
+# .github/workflows/sumela-validate.yml, run every suite of their set exactly once.
 #
 # Needs bash and git. The PowerShell half needs pwsh (SKIP without it) and runs outside Windows,
 # where LC_ALL selects the culture. On Windows the CI job relies on the runner's own self-check.
@@ -336,7 +336,8 @@ gb_usage_error "--only a listed name that is a directory" --only test_wiki_dir.s
 
 # The CI lanes. Each culture's Git Bash lanes, by their gb_args in the workflow, run every suite
 # in the runner's list exactly once: one planted suite per entry of the list (the runner's own
-# SUITES line), so a suite added to the list must land in some lane (the --except one).
+# SUITES line), so a suite added to the list must land in some lane (the --except one). For a
+# pattern, that is one suite no lane can name and every suite tests/ holds now.
 WF="$SCRIPT_DIR/../.github/workflows/sumela-validate.yml"
 S="$WORK/gb-lanes/tests"
 mkdir -p "$S"
@@ -351,6 +352,10 @@ for p in $listed; do
     $p) printf 'exit 0\n' >"$S/$n"; planted="$planted $n" ;;
     *)  bad "a suite can be planted for the list entry $p" ;;
   esac
+  [ "$n" != "$p" ] || continue
+  for n in $(ls "$SCRIPT_DIR"); do
+    case "$n" in $p) printf 'exit 0\n' >"$S/$n"; planted="$planted $n" ;; esac
+  done
 done
 expected="$(printf '%s\n' $planted | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
 joined="$(set -- $listed; IFS=,; printf '%s' "$*" | sed 's/,/, /g')"
@@ -368,7 +373,7 @@ if [ ! -f "$WF" ]; then
   bad "the workflow is there ($WF)"
 else
   has "the en-US Git Bash step runs the git-bash-* lanes" "$WF" "if: \${{ startsWith(matrix.lane, 'git-bash-') && "
-  has "the culture step runs for the tr-TR-git-bash-* lanes" "$WF" "if: \${{ (matrix.lane == 'tr-TR' || startsWith(matrix.lane, 'tr-TR-git-bash-')) && "
+  has "the culture step runs for the tr-TR-git-bash-* lanes" "$WF" "if: \${{ startsWith(matrix.lane, 'tr-TR') && "
   has "the tr-TR Git Bash step runs the tr-TR-git-bash-* lanes" "$WF" "if: \${{ startsWith(matrix.lane, 'tr-TR-git-bash-') && "
   n="$(LC_ALL=C grep -c 'bash tests/run-gitbash-fixtures.sh --require-crlf \$GB_ARGS$' "$WF")"
   if [ "$n" = 2 ]; then ok "both Git Bash steps pass a lane's gb_args"; else bad "both Git Bash steps pass a lane's gb_args (found $n)"; fi
@@ -483,6 +488,72 @@ EOF
   has   "an uncaught error still gives exit 1" "$log" "  FAIL  test_c_throw.ps1 (exit 1,"
   lacks "no warning" "$log" "WARNING"
 
+  # -Only and -Except: which suites run, and every way a selection is refused.
+  log="$WORK/ps-only.log"
+  run "$log" env -u CI LC_ALL=en_US.UTF-8 "$PWSH" -NoProfile -File "$p/run-ps-fixtures.ps1" -Only test_d_culture.ps1,test_b_fail.ps1
+  rc_is "-Only two suites, one failing: exit 1" 1
+  has   "...the header names both" "$log" "  selection:  only test_d_culture.ps1, test_b_fail.ps1"
+  ran_is "...exactly those two run" "$log" "test_b_fail.ps1 test_d_culture.ps1"
+  last_is "...and the summary counts them" "$log" "2 suites, 1 failed"
+  log="$WORK/ps-except.log"
+  run "$log" env -u CI LC_ALL=en_US.UTF-8 "$PWSH" -NoProfile -File "$p/run-ps-fixtures.ps1" -Except test_b_fail.ps1,test_c_throw.ps1 -Culture en-US
+  rc_is "-Except the failing suites, with -Culture: exit 0" 0
+  ran_is "...every other suite runs" "$log" "test_a_pass.ps1 test_d_culture.ps1 test_e_child.ps1"
+  n=0
+  while IFS='|' read -r label args; do
+    n=$((n + 1)); log="$WORK/ps-sel-$n.log"
+    run "$log" "$PWSH" -NoProfile -File "$p/run-ps-fixtures.ps1" $args
+    rc_is "$label: exit 2" 2
+    has   "...with the usage line" "$log" "usage: run-ps-fixtures.ps1 [-Culture <name>] [-Only"
+    lacks "...before any suite" "$log" "PowerShell fixtures ("
+  done <<'EOF'
+-Only a suite that is not there|-Only test_nope.ps1
+-Except a suite that is not there|-Except test_nope.ps1
+-Only a file that is no suite|-Only helper.ps1
+-Only without a value|-Only
+-Only with an empty name|-Only test_a_pass.ps1,
+-Only a name twice|-Only test_a_pass.ps1,test_a_pass.ps1
+-Only and -Except together|-Only test_a_pass.ps1 -Except test_b_fail.ps1
+-Except given twice|-Except test_a_pass.ps1 -Except test_b_fail.ps1
+EOF
+
+  # The CI lanes: each host's and culture's PowerShell lanes run every suite tests/ holds, and one
+  # no lane can name, exactly once.
+  if [ -f "$WF" ]; then
+    Q="$WORK/ps-lanes/tests"; mkdir -p "$Q"; cp "$PS_RUNNER" "$Q/"
+    for n in test_new_lane.ps1 $(cd "$SCRIPT_DIR" && ls test_*.ps1); do printf 'exit 0\n' >"$Q/$n"; done
+    expected="$(cd "$Q" && ls test_*.ps1 | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+    lanes="$(LC_ALL=C sed -n 's/^ *- { lane: \([A-Za-z0-9.-]*\), ps_args: "\([^"]*\)" }$/\1|\2/p' "$WF")"
+    n="$(LC_ALL=C grep -E '^ *- [{] lane: ' "$WF" | LC_ALL=C grep -vcE 'lane: (tr-TR-)?git-bash-')"
+    k="$(printf '%s\n' "$lanes" | LC_ALL=C grep -c .)"
+    if [ "$n" = "$k" ] && [ "$k" -gt 0 ]; then ok "every PowerShell lane has its ps_args on its line ($k lanes)"; else bad "every PowerShell lane has its ps_args on its line ($n lanes, $k read)"; fi
+    for set in powershell-5.1 pwsh-7 tr-TR; do
+      got="" k=0
+      while IFS='|' read -r lane args; do
+        case "$lane" in "$set" | "$set-wiki") ;; *) continue ;; esac
+        k=$((k + 1)); log="$WORK/ps-lane-$lane.log"
+        run "$log" env -u CI LC_ALL=en_US.UTF-8 "$PWSH" -NoProfile -File "$Q/run-ps-fixtures.ps1" $args
+        rc_is "lane $lane passes" 0
+        got="$got $(ran "$log")"
+      done <<EOF
+$lanes
+EOF
+      got="$(printf '%s\n' $got | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+      if [ "$k" = 2 ] && [ "$got" = "$expected" ]; then ok "the 2 $set lanes run every PowerShell suite exactly once"
+      else bad "the $set lanes run every PowerShell suite exactly once ($k lanes; expected [$expected], got [$got])"; fi
+    done
+    has "the 5.1 step runs the powershell-5.1* lanes" "$WF" "if: \${{ startsWith(matrix.lane, 'powershell-5.1') && "
+    has "the pwsh 7 step runs the pwsh-7* lanes" "$WF" "if: \${{ startsWith(matrix.lane, 'pwsh-7') && "
+    has "the tr-TR step runs both tr-TR lanes" "$WF" "if: \${{ (matrix.lane == 'tr-TR' || matrix.lane == 'tr-TR-wiki') && "
+    n="$(LC_ALL=C awk '
+      /^      - / { if (e && a && r) k++; e = 0; a = 0; r = 0 }
+      /^ *PS_ARGS: [$][{][{] matrix[.]ps_args [}][}]$/ { e = 1 }
+      /[$]select = [$]env:PS_ARGS -split / { a = 1 }
+      /-File tests\/run-ps-fixtures[.]ps1( -Culture tr-TR)? @select$/ { r = 1 }
+      END { if (e && a && r) k++; print k + 0 }' "$WF")"
+    if [ "$n" = 3 ]; then ok "the three PowerShell steps pass a lane's ps_args"; else bad "the three PowerShell steps pass a lane's ps_args (found $n)"; fi
+  fi
+
   mkdir -p "$WORK/ps-empty/tests"
   cp "$PS_RUNNER" "$WORK/ps-empty/tests/"
   log="$WORK/ps-empty.log"
@@ -539,7 +610,7 @@ EOF
   rc_is "an unknown culture: exit 2" 2
   run "$WORK/ps-u5.log" "$PWSH" -NoProfile -File "$p/run-ps-fixtures.ps1" -h
   rc_is "-h: exit 0" 0
-  has   "...with the usage line" "$WORK/ps-u5.log" "usage: run-ps-fixtures.ps1 [-Culture <name>]"
+  has   "...with the usage line" "$WORK/ps-u5.log" "usage: run-ps-fixtures.ps1 [-Culture <name>] [-Only <name>[,<name>...] | -Except <name>[,<name>...]]"
 fi
 
 echo

@@ -9,9 +9,9 @@ name: SumelaOS Validate
 #
 # The `windows` job parses every tracked *.ps1 under Windows PowerShell 5.1. It runs the
 # PowerShell suites (tests/test_*.ps1) under Windows PowerShell 5.1 and pwsh 7, and the bash
-# suites that touch tracked text under Git Bash with core.autocrlf=true, split across three
+# suites that touch tracked text under Git Bash with core.autocrlf=true, split across six
 # lanes. Then it sets the user culture to tr-TR and runs the PowerShell suites and the Git Bash
-# suites (again in three lanes) once more, so every process they start runs under tr-TR too.
+# suites (again in six lanes) once more, so every process they start runs under tr-TR too.
 # The runners are tests/run-ps-fixtures.ps1 and tests/run-gitbash-fixtures.sh, both tested by
 # tests/test_fixture_runners.sh. Each prints "0 suites" and passes when none of its suites
 # exists (the Git Bash runner's --only refuses a suite that does not exist, with exit 2). For a
@@ -75,34 +75,43 @@ jobs:
           }
           if ($bad) { exit 1 } else { Write-Host "PowerShell scripts parse clean ($($files.Count) tracked *.ps1 files)." }
 
-  # One Windows job per lane, in parallel: run in sequence, the lanes outgrew one job's time
-  # limit (the first run was cancelled at 60 minutes, mid-suite). tr-TR runs its PowerShell and
-  # its Git Bash suites in separate lanes. The Git Bash suites of each culture run in three
-  # lanes: in one lane they took about 110 minutes under en-US and outran the 120-minute limit
-  # under tr-TR (v0.20.0-rc.2). Lane a runs test_migrate_runner.sh, lane b test_update_merge.sh,
-  # and lane c every other suite in the runner's list (--except those two), so a suite added to
-  # that list runs in lane c and none is left out; tests/test_fixture_runners.sh checks, from
-  # the gb_args below, that each culture's lanes run every suite exactly once.
+  # One Windows job per lane, in parallel: run in sequence, the suites outgrew one job's time
+  # limit. Each host and culture has two PowerShell lanes: <name>-wiki runs the wiki tool's suites
+  # named here, <name> every other one (-Except). Each culture has six Git Bash lanes: a runs
+  # test_migrate_runner.sh, b test_update_merge.sh, d to f the wiki tool's suites named here, and c
+  # every other suite in the runner's list (--except). So a suite added later runs in the -Except
+  # or --except lane and none is left out; give it a lane of its own when that one gets slow (at
+  # v0.20.1 one lane for all of these ran into the limit). tests/test_fixture_runners.sh checks,
+  # from ps_args and gb_args below, that each set of lanes runs every suite exactly once.
   windows:
     name: windows (${{ matrix.lane }})
     runs-on: windows-latest
-    timeout-minutes: 120                  # per lane (measured on the split: 35-41 minutes per lane, 52 for the slowest tr-TR Git Bash lane); a hung suite must not hold the runner for the 6-hour default
+    timeout-minutes: 120                  # per lane; a hung suite must not hold the runner for the 6-hour default
     strategy:
       fail-fast: false                    # one push reports every lane
       matrix:
-        # Lanes: powershell-5.1, pwsh-7, git-bash-a/-b/-c, tr-TR, tr-TR-git-bash-a/-b/-c.
+        # ps_args: the suites a PowerShell lane runs (tests/run-ps-fixtures.ps1 -Only/-Except).
         # gb_args: the suites a Git Bash lane runs (tests/run-gitbash-fixtures.sh --only/--except).
-        # One lane per line, in this form: tests/test_fixture_runners.sh reads the gb_args lines.
+        # One lane per line, in this form: tests/test_fixture_runners.sh reads these lines.
         include:
-          - { lane: powershell-5.1 }
-          - { lane: pwsh-7 }
+          - { lane: powershell-5.1, ps_args: "-Except test_wiki_bases.ps1,test_wiki_common.ps1,test_wiki_digest.ps1,test_wiki_lint.ps1,test_wiki_lookup.ps1,test_wiki_tasks.ps1,test_wiki_team.ps1" }
+          - { lane: powershell-5.1-wiki, ps_args: "-Only test_wiki_bases.ps1,test_wiki_common.ps1,test_wiki_digest.ps1,test_wiki_lint.ps1,test_wiki_lookup.ps1,test_wiki_tasks.ps1,test_wiki_team.ps1" }
+          - { lane: pwsh-7, ps_args: "-Except test_wiki_bases.ps1,test_wiki_common.ps1,test_wiki_digest.ps1,test_wiki_lint.ps1,test_wiki_lookup.ps1,test_wiki_tasks.ps1,test_wiki_team.ps1" }
+          - { lane: pwsh-7-wiki, ps_args: "-Only test_wiki_bases.ps1,test_wiki_common.ps1,test_wiki_digest.ps1,test_wiki_lint.ps1,test_wiki_lookup.ps1,test_wiki_tasks.ps1,test_wiki_team.ps1" }
           - { lane: git-bash-a, gb_args: "--only test_migrate_runner.sh" }
           - { lane: git-bash-b, gb_args: "--only test_update_merge.sh" }
-          - { lane: git-bash-c, gb_args: "--except test_migrate_runner.sh,test_update_merge.sh" }
-          - { lane: tr-TR }
+          - { lane: git-bash-c, gb_args: "--except test_migrate_runner.sh,test_update_merge.sh,test_wiki_bases.sh,test_wiki_common.sh,test_wiki_digest.sh,test_wiki_lint.sh,test_wiki_lookup.sh,test_wiki_reviewtree.sh,test_wiki_task_legacy.sh,test_wiki_task_merge.sh,test_wiki_tasks.sh" }
+          - { lane: git-bash-d, gb_args: "--only test_wiki_bases.sh,test_wiki_common.sh,test_wiki_digest.sh" }
+          - { lane: git-bash-e, gb_args: "--only test_wiki_lint.sh,test_wiki_lookup.sh" }
+          - { lane: git-bash-f, gb_args: "--only test_wiki_reviewtree.sh,test_wiki_task_legacy.sh,test_wiki_task_merge.sh,test_wiki_tasks.sh" }
+          - { lane: tr-TR, ps_args: "-Except test_wiki_bases.ps1,test_wiki_common.ps1,test_wiki_digest.ps1,test_wiki_lint.ps1,test_wiki_lookup.ps1,test_wiki_tasks.ps1,test_wiki_team.ps1" }
+          - { lane: tr-TR-wiki, ps_args: "-Only test_wiki_bases.ps1,test_wiki_common.ps1,test_wiki_digest.ps1,test_wiki_lint.ps1,test_wiki_lookup.ps1,test_wiki_tasks.ps1,test_wiki_team.ps1" }
           - { lane: tr-TR-git-bash-a, gb_args: "--only test_migrate_runner.sh" }
           - { lane: tr-TR-git-bash-b, gb_args: "--only test_update_merge.sh" }
-          - { lane: tr-TR-git-bash-c, gb_args: "--except test_migrate_runner.sh,test_update_merge.sh" }
+          - { lane: tr-TR-git-bash-c, gb_args: "--except test_migrate_runner.sh,test_update_merge.sh,test_wiki_bases.sh,test_wiki_common.sh,test_wiki_digest.sh,test_wiki_lint.sh,test_wiki_lookup.sh,test_wiki_reviewtree.sh,test_wiki_task_legacy.sh,test_wiki_task_merge.sh,test_wiki_tasks.sh" }
+          - { lane: tr-TR-git-bash-d, gb_args: "--only test_wiki_bases.sh,test_wiki_common.sh,test_wiki_digest.sh" }
+          - { lane: tr-TR-git-bash-e, gb_args: "--only test_wiki_lint.sh,test_wiki_lookup.sh" }
+          - { lane: tr-TR-git-bash-f, gb_args: "--only test_wiki_reviewtree.sh,test_wiki_task_legacy.sh,test_wiki_task_merge.sh,test_wiki_tasks.sh" }
     steps:
       - uses: actions/checkout@v4
         id: checkout
@@ -150,18 +159,28 @@ jobs:
       # SUMELA_FIXTURE_LOG_DIR: where a runner saves the full log of each failing suite (see the
       # last step).
       - name: PowerShell fixtures (Windows PowerShell 5.1)
-        if: ${{ matrix.lane == 'powershell-5.1' && !cancelled() && steps.checkout.outcome == 'success' }}
+        if: ${{ startsWith(matrix.lane, 'powershell-5.1') && !cancelled() && steps.checkout.outcome == 'success' }}
         shell: powershell
-        env: { SUMELA_FIXTURE_LOG_DIR: "${{ runner.temp }}/fixture-logs/powershell-5.1" }
-        run: powershell -NoProfile -File tests/run-ps-fixtures.ps1
+        env:
+          SUMELA_FIXTURE_LOG_DIR: "${{ runner.temp }}/fixture-logs/${{ matrix.lane }}"
+          PS_ARGS: ${{ matrix.ps_args }}
+        run: |
+          $select = $env:PS_ARGS -split ' '      # an option and its value; the value's commas stay one argument
+          powershell -NoProfile -File tests/run-ps-fixtures.ps1 @select
+          exit $LASTEXITCODE
 
       - name: PowerShell fixtures (pwsh 7)
-        if: ${{ matrix.lane == 'pwsh-7' && !cancelled() && steps.checkout.outcome == 'success' }}
+        if: ${{ startsWith(matrix.lane, 'pwsh-7') && !cancelled() && steps.checkout.outcome == 'success' }}
         shell: pwsh
-        env: { SUMELA_FIXTURE_LOG_DIR: "${{ runner.temp }}/fixture-logs/pwsh-7" }
-        run: pwsh -NoProfile -File tests/run-ps-fixtures.ps1
+        env:
+          SUMELA_FIXTURE_LOG_DIR: "${{ runner.temp }}/fixture-logs/${{ matrix.lane }}"
+          PS_ARGS: ${{ matrix.ps_args }}
+        run: |
+          $select = $env:PS_ARGS -split ' '      # an option and its value; the value's commas stay one argument
+          pwsh -NoProfile -File tests/run-ps-fixtures.ps1 @select
+          exit $LASTEXITCODE
 
-      # The Git Bash steps run lanes git-bash-a/-b/-c and tr-TR-git-bash-a/-b/-c, each with its
+      # The Git Bash steps run lanes git-bash-* and tr-TR-git-bash-*, each with its
       # gb_args. GB_ARGS goes unquoted: an option and its value, split at the space.
       - name: Bash fixtures under Git Bash with CRLF checkouts       # Git for Windows' installer default
         if: ${{ startsWith(matrix.lane, 'git-bash-') && !cancelled() && steps.checkout.outcome == 'success' }}
@@ -185,7 +204,7 @@ jobs:
 
       - name: Set the user culture to tr-TR for the steps below      # "I".ToLower() is "ı" there
         id: culture
-        if: ${{ (matrix.lane == 'tr-TR' || startsWith(matrix.lane, 'tr-TR-git-bash-')) && !cancelled() && steps.checkout.outcome == 'success' }}
+        if: ${{ startsWith(matrix.lane, 'tr-TR') && !cancelled() && steps.checkout.outcome == 'success' }}
         shell: powershell
         run: |
           # A process takes the user culture when it starts. This step keeps its own culture, and
@@ -202,10 +221,15 @@ jobs:
           exit $bad
 
       - name: PowerShell fixtures under the tr-TR culture
-        if: ${{ matrix.lane == 'tr-TR' && !cancelled() && steps.culture.outcome == 'success' }}
+        if: ${{ (matrix.lane == 'tr-TR' || matrix.lane == 'tr-TR-wiki') && !cancelled() && steps.culture.outcome == 'success' }}
         shell: pwsh
-        env: { SUMELA_FIXTURE_LOG_DIR: "${{ runner.temp }}/fixture-logs/pwsh-7-tr-TR" }
-        run: pwsh -NoProfile -File tests/run-ps-fixtures.ps1 -Culture tr-TR
+        env:
+          SUMELA_FIXTURE_LOG_DIR: "${{ runner.temp }}/fixture-logs/${{ matrix.lane }}"
+          PS_ARGS: ${{ matrix.ps_args }}
+        run: |
+          $select = $env:PS_ARGS -split ' '      # an option and its value; the value's commas stay one argument
+          pwsh -NoProfile -File tests/run-ps-fixtures.ps1 -Culture tr-TR @select
+          exit $LASTEXITCODE
 
       - name: Bash fixtures under Git Bash, with the PowerShell processes they start under tr-TR   # twin parity
         if: ${{ startsWith(matrix.lane, 'tr-TR-git-bash-') && !cancelled() && steps.culture.outcome == 'success' }}

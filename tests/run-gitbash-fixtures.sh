@@ -20,9 +20,9 @@
 # test_wiki_task_merge.sh for test_wiki_*.sh). A name the list does not cover, an empty name or
 # list, a name given twice, both options, or one option given twice is a usage error, and so is
 # an --only name with no such file in tests/: a typo never runs zero suites. The header says
-# which selection ran. The CI job splits each culture's suites across three lanes this way
-# (--only test_migrate_runner.sh, --only test_update_merge.sh, and --except both), so no lane
-# reaches the time limit and a suite added to the list runs in the third lane.
+# which selection ran. The CI job splits each culture's suites across lanes this way (--only for
+# the slow ones, --except all of those for the rest), so no lane reaches the time limit and a suite
+# added to the list runs in the --except lane.
 #
 # Before any suite, a self-check sends two throwaway suites down the same path. One runs
 # "exit 3" and must fail with 3. The other must pass, and it reports how a repository it
