@@ -1834,6 +1834,19 @@ _wt_lock_break() {
   fi
   return 1
 }
+# _wt_lock_absent <lock dir>: mkdir failed, and no lock is there: released in between, or Windows is still
+# removing it (another program holds a file of it open), so the caller tries again: at once a few times,
+# then every 0.1 s, counted in its waited (5 s in all) and races. What waiting cannot change ends the run
+_wt_lock_absent() {
+  if [ -e "$1" ] || [ -L "$1" ]; then
+    [ -d "$1" ] || internal_error "cannot create the lock $(wiki_safe "$1"): something that is no directory stands in its place; remove it. Nothing was written"
+    return 0
+  fi
+  [ -d "$WT_LOCKS" ] && [ -w "$WT_LOCKS" ] || internal_error "cannot create the lock $(wiki_safe "$1"): its directory is gone or read-only. Nothing was written"
+  races=$((races + 1)); [ "$races" -gt 5 ] || return 0
+  [ "$waited" -lt 50 ] || internal_error "cannot create the lock $(wiki_safe "$1") (waited 5 s: $(mkdir -- "$1" 2>&1)). Nothing was written"
+  if sleep 0.1 2>/dev/null; then waited=$((waited + 1)); else sleep 1; waited=$((waited + 10)); fi
+}
 _wt_lock() {  # <key> [<subject>]: the key's lock (header); exit 3 after 5 s. Every pass that does not
   # take the lock or break a stale one sleeps and counts toward the 5 s [R1-19 review 2]. <subject>
   # opens the refusal (default "task: record <key>"), for another module that locks a key [R1-19b].
@@ -1849,10 +1862,7 @@ _wt_lock() {  # <key> [<subject>]: the key's lock (header); exit 3 after 5 s. Ev
       WT_LOCK="$lock" WT_LOCK_ME="$$ $WT_HOST $nonce $WT_BOOT"
       return 0
     fi
-    if [ ! -d "$lock" ]; then                   # released in between, or no permission
-      races=$((races + 1)); [ "$races" -lt 50 ] || internal_error "cannot create the lock $(wiki_safe "$lock")"
-      continue
-    fi
+    if [ ! -d "$lock" ]; then _wt_lock_absent "$lock"; continue; fi
     o="$(_wt_owner "$lock")"
     if [ -z "$o" ]; then
       empty=$((empty + 1))

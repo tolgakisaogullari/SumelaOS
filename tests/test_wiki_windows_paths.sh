@@ -18,6 +18,8 @@
 #   t_the_output_is_the_same           every reading subcommand, and the writes, print and write there what
 #                                      they do here, C: before a path aside
 #   t_crlf_records                     a record checked out with CRLF reads and keeps its line ends' text
+#   t_a_lock_being_removed             mkdir fails for a while where a lock was just released (Windows still
+#                                      removes it): waited for by time, not by a number of tries
 #   t_messages_name_the_drive          the paths in the refusals and notices
 #   t_backslashes_in_tmpdir            lint's record checks with such a TMPDIR
 #   t_glob_characters_without_backslash   lint's pathspec for a wiki path with [ ]
@@ -141,6 +143,18 @@ for a in "digest" "digest --branch" "task show" "task show --rules" "task list" 
   WANT_RC=0 both "a CRLF record: $a" "$WORK/r/wt" $a
 done
 win "$WORK/r/wt" task rule "after the CRLF checkout"; same "a CRLF record takes a rule: exit 0" "0|" "$RC|$ERR"
+
+echo "== t_a_lock_being_removed"
+# Windows keeps a removed directory's name until the last program that holds it open lets go: mkdir fails and
+# test -d says no. Here mkdir does so on a lock for two seconds
+mkdir -p "$W/mk"; MKDIR="$(command -v mkdir)"
+printf '#!/bin/bash\nfor a; do :; done\ncase "$a" in *.lock) [ "$(date +%%s)" -ge "$MK_UNTIL" ] || { echo "mkdir: $a: Permission denied" >&2; exit 1; } ;; esac\nexec "%s" "$@"\n' "$MKDIR" > "$W/mk/mkdir"; chmod +x "$W/mk/mkdir"
+export MK_UNTIL=$(( $(date +%s) + 3 )); OUT="$(PATH="$W/mk:$PATH" "${BASH:-bash}" "$TOOL_DIR/sumela-wiki.sh" -C "$WORK/r/wt" task rule "while the lock's name is still taken" 2> "$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"
+same "task rule waits for it and lands" "0|" "$RC|$ERR"
+MK_UNTIL=$(( $(date +%s) + 3 )); OUT="$(PATH="$W/mk:$PATH" "${BASH:-bash}" "$TOOL_DIR/sumela-wiki.sh" -C "$WORK/r/wb" team focus "while its name is still taken" 2> "$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"
+same "...and so does team focus" "0|" "$RC|$ERR"
+MK_UNTIL=9999999999; OUT="$(PATH="$W/mk:$PATH" "${BASH:-bash}" "$TOOL_DIR/sumela-wiki.sh" -C "$WORK/r/wt" task rule "never free" 2> "$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"
+same "...one that never goes: exit 1" 1 "$RC"; has "...with mkdir's own reason" "$ERR" "Permission denied"; unset MK_UNTIL
 
 echo "== t_messages_name_the_drive"
 if [ "$ON_WINDOWS" = true ]; then skip "the drive form of the messages (tests/test_wiki_common.ps1 compares the twins there)"

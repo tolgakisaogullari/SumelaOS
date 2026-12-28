@@ -749,18 +749,25 @@ has "...naming the lock" "$ERR" "is locked by another task write"
 same "...nothing written" "$(cat "$WORK/lock.before")" "$(cat "$FF")"
 [ $((t1 - t0)) -ge 4500 ] && ok "...it waited about 5 s ($((t1 - t0)) ms)" || bad "...it waited about 5 s ($((t1 - t0)) ms)"
 same "...and the lock is still the holder's" "$$ $(uname -n) nonce-a" "$(cat "$LK/owner")"
-# a pid kill -0 may not signal (pid 1) is alive
-printf '1 %s nonce-b\n' "$(uname -n)" > "$LK/owner"
-T "$PM" rule --task "$FK" "a rule while pid 1 holds it"
-same "a holder kill -0 is not permitted to signal counts as alive: exit 3" 3 "$RC"
+# a pid kill -0 may not signal (pid 1) is alive. Git Bash numbers its own processes only and has no
+# pid 1: there the tool rightly takes that holder for gone, so there is nothing to check
+if ps -p 1 > /dev/null 2>&1; then
+  printf '1 %s nonce-b\n' "$(uname -n)" > "$LK/owner"
+  T "$PM" rule --task "$FK" "a rule while pid 1 holds it"
+  same "a holder kill -0 is not permitted to signal counts as alive: exit 3" 3 "$RC"
+else skip "a holder kill -0 is not permitted to signal (no pid 1 here: Git Bash lists only its own processes)"; fi
 # another host: fresh is waited for, old (mtime over 2 minutes) is broken
-printf '4242 other-host.example nonce-c\n' > "$LK/owner"; touch "$LK"
+mkdir -p "$LK" && printf '4242 other-host.example nonce-c\n' > "$LK/owner" && touch "$LK"
 T "$PM" rule --task "$FK" "a rule while another host holds it"
 same "another host's fresh lock: exit 3" 3 "$RC"
 touch -t 200001010000 "$LK"
 T "$PM" rule --task "$FK" "a rule after another host's old lock"
 same "another host's lock over 2 minutes old: broken, the write lands" 0 "$RC"
 has "...with a notice" "$ERR" "removed a stale lock"
+# a file in the lock's place: said at once, never waited for
+rm -rf "$LK"; : > "$LK"; t0="$(ms)"; T "$PM" rule --task "$FK" "a rule with a file in the lock's place"; t1="$(ms)"
+same "a file in the lock's place: exit 1, nothing written" "1|0" "$RC|$(grep -c "a file in the lock's place" "$FF")"
+has "...said, with what to do" "$ERR" "something that is no directory stands in its place; remove it"; rm -f "$LK"
 # a gone pid on this host
 mkdir -p "$LK" && printf '99999999 %s nonce-d\n' "$(uname -n)" > "$LK/owner"
 T "$PM" rule --task "$FK" "a rule after a dead holder"

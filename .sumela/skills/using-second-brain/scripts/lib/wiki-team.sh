@@ -677,10 +677,7 @@ _wtm_lock() {
       WT_LOCK="$lock" WT_LOCK_ME="$$ $WT_HOST $nonce $WT_BOOT"
       return 0
     fi
-    if [ ! -d "$lock" ]; then
-      races=$((races + 1)); [ "$races" -lt 50 ] || internal_error "cannot create the lock $(_wtm_say 400 "$lock")"
-      continue
-    fi
+    if [ ! -d "$lock" ]; then _wt_lock_absent "$lock"; continue; fi
     o="$(_wt_owner "$lock")"
     if [ -z "$o" ]; then
       empty=$((empty + 1))
