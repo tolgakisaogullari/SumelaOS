@@ -123,13 +123,13 @@ for d in "$M" "$WORK/r/wt"; do
 done
 WANT_RC=0 both "task show @ wt" "$WORK/r/wt" task show; WANT_RC=0 both "task show --copies" "$WORK/r/wt" task show --copies
 if [ "$ON_WINDOWS" = false ]; then
-  win "$WORK/r/wt" digest; has "the digest names the tool with its drive" "$OUT" "tool (runs the commands below): C:/"
+  win "$WORK/r/wt" digest; same "digest: exit 0, nothing on stderr" "0|" "$RC|$ERR"; has "the digest names the tool with its drive" "$OUT" "tool (runs the commands below): C:/"
   win "$M" digest --fallback; has "...and so does the fallback" "$OUT" "tool: C:/"
 fi
 # the writes: a rule, an attach to a worktree, a focus file, a merge of two copies
-win "$WORK/r/wt" task rule "written from there"; same "task rule: exit 0" "0" "$RC"; has "...the record holds it" "$(cat "$(wdf_file "$WORK/r/wt" "$K")")" "written from there"
+win "$WORK/r/wt" task rule "written from there"; same "task rule: exit 0" "0|" "$RC|$ERR"; has "...the record holds it" "$(cat "$(wdf_file "$WORK/r/wt" "$K")")" "written from there"
 git -C "$M" worktree add -q -b task/b "$WORK/r/wb" main; D="$WORK/r/wb"; [ "$ON_WINDOWS" = true ] || D="C:$D"
-win "$M" task new "Beta" --key 2026-10-02-beta; same "task new: exit 0" 0 "$RC"
+win "$M" task new "Beta" --key 2026-10-02-beta; same "task new: exit 0" "0|" "$RC|$ERR"
 win "$M" task attach --task 2026-10-02-beta --worktree "$D"; same "task attach --worktree: exit 0" "0|" "$RC|$ERR"
 [ -f "$(wdf_file "$WORK/r/wb" 2026-10-02-beta)" ] && ok "...the record is in the worktree" || bad "...the record is in the worktree"
 win "$WORK/r/wb" team focus "the export"; same "team focus: exit 0" "0|" "$RC|$ERR"
@@ -140,7 +140,7 @@ for a in "digest" "digest --branch" "task show" "task show --rules" "task list" 
   # shellcheck disable=SC2086
   WANT_RC=0 both "a CRLF record: $a" "$WORK/r/wt" $a
 done
-win "$WORK/r/wt" task rule "after the CRLF checkout"; same "a CRLF record takes a rule: exit 0" "0" "$RC"
+win "$WORK/r/wt" task rule "after the CRLF checkout"; same "a CRLF record takes a rule: exit 0" "0|" "$RC|$ERR"
 
 echo "== t_messages_name_the_drive"
 if [ "$ON_WINDOWS" = true ]; then skip "the drive form of the messages (tests/test_wiki_common.ps1 compares the twins there)"

@@ -1375,7 +1375,7 @@ else
   chmod +x "$WORK/count/"*
   procs() { local d="$1" lim="$2" n; shift 2; "$SH" "$TOOL" -C "$d" digest "$@" > /dev/null 2>&1; : > "$WORK/count.log"
     WDT_COUNT="$WORK/count.log" PATH="$WORK/count:$PATH" "$SH" "$TOOL" -C "$d" digest "$@" > /dev/null 2>&1; n="$(wc -l < "$WORK/count.log" | tr -d ' ')"; le "digest ${*:-(the page)}, 20 refs: processes" "$n" "$lim"; echo "  count  digest $*: $n"; }
-  procs "$WORK/t20/wt" 150; procs "$WORK/t20/main" 115; procs "$WORK/t20/wt" 75 --branch --if-record; procs "$WORK/t20/main" 30 --branch --if-record
+  procs "$WORK/t20/wt" 142; procs "$WORK/t20/main" 102; procs "$WORK/t20/wt" 66 --branch --if-record; procs "$WORK/t20/main" 14 --branch --if-record
 fi
 
 echo "== t_scale_runtime_under_2s"
