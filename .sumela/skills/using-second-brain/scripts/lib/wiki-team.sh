@@ -1143,7 +1143,7 @@ function tabx(s) { gsub(/\t/, "\001", s); return s }
 function fmv(s,   v) { v = s; if (index(v, ":")) sub(/^[^:]*:[ \t]*/, "", v); else v = ""; sub(/[ \t]+$/, "", v); return v }
 function stampok(s) { return s ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/ }
 function lastck(t,   i, k, n) { k = " \302\267 checkpoint: "; n = length(k); for (i = length(t) - n + 1; i > 0; i--) if (substr(t, i, n) == k) return i; return 0 }
-function rec(m,   r, f, g, nf, i, s, sec, fm, ln, k, cr, br, st, nx, bst, bbr, bnx, p, seen, save, up, upn, c, obst, oraw, obr, onx) {
+function rec(m,   r, f, g, nf, i, s, sec, fm, ln, k, cr, br, sta, nx, bst, bbr, bnx, p, seen, save, up, upn, c, obst, oraw, obr, onx) {
   r = one(NL); nf = split(r, f, "\t")
   # a tab in task, status or owner_key: no row (one() of R1-19b gives it as \001; of R1-19, more fields)
   if (nf != 10 || index(f[1] f[2] f[3], "\001")) { print "X\t" m; return }
@@ -1159,12 +1159,12 @@ function rec(m,   r, f, g, nf, i, s, sec, fm, ln, k, cr, br, st, nx, bst, bbr, b
     if (sec != "## Continue Point") continue
     if (s ~ /^### /) { br = substr(s, 5); continue }
     if (s ~ /^- [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T/) {
-      st = substr(s, 3, 20); if (!stampok(st)) continue
+      sta = substr(s, 3, 20); if (!stampok(sta)) continue
       nx = s; sub(/^- [^ ]+ \302\267 /, "", nx); p = lastck(nx); if (p) nx = substr(nx, 1, p - 1)
-      if (now1 == "" || st <= now1) { c = (st > nowc) ? nowc : st
-        if (obst == "" || c > obst || (c == obst && st > oraw)) { obst = c; oraw = st; obr = br; onx = nx } }
-      if (st > nowc) continue
-      if (bst == "" || st > bst) { bst = st; bbr = br; bnx = nx } } }
+      if (now1 == "" || sta <= now1) { c = (sta > nowc) ? nowc : sta
+        if (obst == "" || c > obst || (c == obst && sta > oraw)) { obst = c; oraw = sta; obr = br; onx = nx } }
+      if (sta > nowc) continue
+      if (bst == "" || sta > bst) { bst = sta; bbr = br; bnx = nx } } }
   print "T\t" m "\t" u8fix(f[2]) "\t" u8fix(f[3]) "\t" up "\t" upn "\t" f[8] "\t" tabx(u8fix(cr)) "\t" (bst == "" ? "-" : bst) "\t" (bst == "" ? "-" : tabx(u8fix(bbr))) "\t" (bst == "" ? "-" : tabx(u8fix(bnx))) "\t" u8fix(f[9]) "\t" substr(f[10], 1, 10) \
     "\t" (obst == "" ? "-" : obst) "\t" (obst == "" ? "-" : tabx(u8fix(obr))) "\t" (obst == "" ? "-" : tabx(u8fix(onx))) }
 function foc(m,   i, s, ln, fm, sec, k, seen, dk, bn, up, l1, l2, nl, fut, hu) {
@@ -1824,10 +1824,10 @@ _wtm_merge() {
   if [ -s "$RT/rows.x" ] || [ -s "$RT/oversize" ] || [ "$(cat "$RT/refs.future" 2>/dev/null)" != 0 ]; then
     { [ ! -s "$RT/rows.x" ] || cat "$RT/rows.x"; [ ! -s "$RT/oversize" ] || cat "$RT/oversize"; } | LC_ALL=C awk -v BINMODE=3 -F '\t' -v max="$WTM_MAXBLOB" "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT"'
       function where(s, w) { if (s == "wt") return "worktree " w; sub(/^refs\/heads\//, "", w); sub(/^refs\/remotes\//, "", w); return w }
-      function c(s, n) { return wiki_cut(san(u8fix(s)), n) }
-      $1 == "X" { print "team: the record " c($4, 60) " on " c(where($2, $3), 200) " has a tab in its task, status, owner_key or created line; it is left out of the view"; next }
-      $1 == "M" { print "team: the focus file _team/" c($5, 100) ".md on " c(where($3, $4), 200) " names developer_key " c($9, 40) ", not its directory; it is left out of the view"; next }
-      $1 == "O" { print "team: " c($4, 120) " on " c(where($2, $3), 200) " is " $5 " B, over the " max " B a record or focus file may be; it is left out of the view" }' |
+      function say_(s, n) { return wiki_cut(san(u8fix(s)), n) }
+      $1 == "X" { print "team: the record " say_($4, 60) " on " say_(where($2, $3), 200) " has a tab in its task, status, owner_key or created line; it is left out of the view"; next }
+      $1 == "M" { print "team: the focus file _team/" say_($5, 100) ".md on " say_(where($3, $4), 200) " names developer_key " say_($9, 40) ", not its directory; it is left out of the view"; next }
+      $1 == "O" { print "team: " say_($4, 120) " on " say_(where($2, $3), 200) " is " $5 " B, over the " max " B a record or focus file may be; it is left out of the view" }' |
       LC_ALL=C sort -u > "$RT/rows.xn"
     a="$(cat "$RT/refs.future" 2>/dev/null)"
     case "$a" in ''|0) ;; *) printf 'team: %s pushed ref(s) dated after tomorrow are left out of the view\n' "$a" >> "$RT/rows.xn" ;; esac

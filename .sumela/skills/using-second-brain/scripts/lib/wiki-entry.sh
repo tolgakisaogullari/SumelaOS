@@ -485,7 +485,7 @@ _wiki_entry_next() {  # <file> <rel> <prefix or "">
     wiki_err "notice: $(wiki_safe "$WIKI_ROOT") is in no git repository: only this checkout's $(wiki_safe "$2") was read"
     strip_cr "$1" > "$RT/entry.copies" || internal_error "cannot read $(wiki_safe "$2")"
   fi
-  res="$(WIKI_A_f="$RT/entry.copies" LC_ALL=C awk -v BINMODE=3 -v want="$3" 'BEGIN { f = ENVIRON["WIKI_A_f"] }'"$_WIKI_AWK_LOOKUP$_WIKI_AWK_ENTRY"'
+  res="$(WIKI_A_f="$RT/entry.copies" LC_ALL=C awk -v BINMODE=3 -v want="$3" 'BEGIN { f = ENVIRON["WIKI_A_f"] }'"$_WIKI_AWK_LOOKUP$_WIKI_AWK_DOC$_WIKI_AWK_ENTRY"'
     function take(id,   p) {
       if (!match(id, /-[0-9]/)) return
       p = substr(id, 1, RSTART - 1)

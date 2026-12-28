@@ -986,7 +986,7 @@ function page(f,   k, n, i, s, sz, over, ov1, lim, bud, lb, T, art, art1, dn, dn
     if (dupn) info(10, "W10", "-", f, 0, plural(dupn, "ID names", "IDs name") " more than one entry: " many(dupn, ids), "renumber the newer one (entry " REL[f] " --next-id prints a free ID); a heading that only details its entry starts with another word than the ID") }
   if (k == "active" && !heads) info(17, "W17", "-", f, 0, "none of the headings the digest reads by is there", "use the template'"'"'s: ## Focus, ## Next, ## Risks & Blockers, ## Pointers") }
 BEGIN { DIR = ENVIRON["WL_D"]; W = ENVIRON["WL_W"]; SUMP = ENVIRON["WL_SUMP"]; sump = SUMP; TODAY = today; LINKS = ENVIRON["WL_RT"] "/links"; UPD = ENVIRON["WL_RT"] "/upd"
-  while ((getline s < (ENVIRON["WL_RT"] "/artd")) > 0) ARTD[s] = 1 }
+  while ((r = (getline s < (ENVIRON["WL_RT"] "/artd"))) > 0) ARTD[s] = 1; if (r < 0) exit 1 }
 { if (index($0, DIR) != 1) next
   f = ++NF_; REL[f] = substr($0, length(DIR) + 1); KIND[f] = kindof(REL[f]); KNOWN[REL[f]] = 1
   s = tolower(REL[f]); sub(/\.md$/, "", s); while (1) { if (!(s in SUF)) SUF[s] = REL[f]; if (!sub(/^[^\/]*\//, "", s)) break } }
@@ -1082,8 +1082,8 @@ function many(owner, T, C) { return T[owner] (C[owner] > 3 ? ", +" (C[owner] - 3
 # toowner(o, fix): the fix for a task or file of developer o: the owner'"'"'s to do
 function toowner(o, fix) { return o == ME ? fix : ME == "" ? "tell its owner; if it is yours: " fix : "tell its owner" }
 function who(o) { return o == "-" ? "(no owner_key)" : wiki_cut(san(u8fix(o)), 40) }
-BEGIN { FS = "\t"; entinit(); W = ENVIRON["WL_W"]; D = ENVIRON["WL_D"]; RT = ENVIRON["WL_RT"]; SEL = ENVIRON["WL_SEL"]; ME = ENVIRON["WL_ME"]; TD = W "_tasks/"
-  while ((getline r < (RT "/recs")) > 0) { split(r, f, "\t"); k = f[1]; sub(/^[a-z]*:/, "", k); if (k == "") continue
+BEGIN { FS = "\t"; entinit(); W = ENVIRON["WL_W"]; D = ENVIRON["WL_D"]; RTD = ENVIRON["WL_RT"]; SEL = ENVIRON["WL_SEL"]; ME = ENVIRON["WL_ME"]; TD = W "_tasks/"
+  while (more_(getline r < (RTD "/recs"))) { split(r, f, "\t"); k = f[1]; sub(/^[a-z]*:/, "", k); if (k == "") continue
     if (SEL != "" && SEL != "_tasks/" k ".md") continue
     if (f[3] != "active" && f[3] != "paused") continue
     loadsize(D "_tasks/" k ".md")
@@ -1093,12 +1093,12 @@ BEGIN { FS = "\t"; entinit(); W = ENVIRON["WL_W"]; D = ENVIRON["WL_D"]; RT = ENV
     if (f[3] != "active") continue
     keep(f[4], k, NT, NC)
     if (f[6] != "-" && f[6] < cut30) { if (SEL != "") row(123, "I", "W23", "-", TD k ".md", 0, "an active task not updated since " substr(f[6], 1, 10), toowner(f[4], "task close " k ", or task set --task " k " --status paused")); else keep(f[4], k, OT, OC) } }
-  while ((getline r < (RT "/zombies")) > 0) { split(r, f, "\t"); keep(f[1], f[2], ZT, ZC) }
+  while (more_(getline r < (RTD "/zombies"))) { split(r, f, "\t"); keep(f[1], f[2], ZT, ZC) }
   for (i = 1; i <= NOWN && SEL == ""; i++) { o = OWN[i]
     if (NC[o] > 5) row(121, "I", "W21", "-", TD, 0, who(o) " has " NC[o] " active tasks (over 5)", toowner(o, "pause the ones at rest (task set --task <key> --status paused) or close them (task close <key>)"))
     if (OC[o]) row(123, "I", "W23", "-", TD, 0, plural(OC[o], "active task of ", "active tasks of ") who(o) " not updated for 30 days: " many(o, OT, OC), toowner(o, "task close <key>, or task set --task <key> --status paused"))
     if (ZC[o]) row(125, "I", "W25", "-", TD, 0, plural(ZC[o], "task of ", "tasks of ") who(o) " still active on the base over 7 days after its last branch landed: " many(o, ZT, ZC), toowner(o, "close it on a docs-only branch: task close <key>, then the memory commit it prints")) }
-  while ((getline r < (RT "/focs")) > 0) { p = substr(r, length(D) + 1); if (SEL != "" && SEL != p) continue
+  while (more_(getline r < (RTD "/focs"))) { p = substr(r, length(D) + 1); if (SEL != "" && SEL != p) continue
     n = p; sub(/^.*\//, "", n); d = substr(p, 7, length(p) - length(n) - 7); loadfocus(r)
     if (FZ_ > focb + 0) row(121, "I", "W21", "B", W p, 0, "the focus file is " FZ_ " B, over its " focb " B budget", toowner(d, "on its branch: team focus \"<one short line>\" replaces it"))
     if (FK_ != d) row(121, "I", "W21", "-", W p, 0, "its developer_key is not its directory'"'"'s name: the team view leaves it out", toowner(d, "set its developer_key line to " d))
@@ -1114,11 +1114,11 @@ function loadsize(file,   s, fm, sec) { SZ = 0; RB_ = 0; sec = 0
 _wl_print() {
   local cap=60 more strict n
   WL_NB="$WL_NOBUDGET" WL_ONLY="$( [ "$WL_MODE" = file ] && printf '%s%s' "$(_wl_wrel)" "$WL_SEL")" LC_ALL=C awk -v BINMODE=3 -F '\t' "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT"'
-    function c(s, w,   t) { s = san(u8fix(s)); t = wiki_cut(s, w); return t == s ? s : t "..." }
+    function say_(s, w,   t) { s = san(u8fix(s)); t = wiki_cut(s, w); return t == s ? s : t "..." }
     BEGIN { nb = (ENVIRON["WL_NB"] == "true"); only = ENVIRON["WL_ONLY"] }
     nb && $4 == "B" { next }
     only != "" && $2 != "N" && $5 != only { next }
-    { print $1 "\t" $2 "\t" $3 "\t" $4 "\t" c($5, 200) "\t" $6 "\t" c($7, 300) "\t" c($8, 700) }' "$RT/rows" |
+    { print $1 "\t" $2 "\t" $3 "\t" $4 "\t" say_($5, 200) "\t" $6 "\t" say_($7, 300) "\t" say_($8, 700) }' "$RT/rows" |
     LC_ALL=C sort -t "$WIKI_TAB" -k1,1n -k5,5 -k6,6n -k3,3 -k7,7 -k8,8 > "$RT/sorted" || internal_error "ordering the findings failed"
   if [ "$WL_ROWS" = true ]; then cat "$RT/sorted"; return 0; fi
   _wl_summary > "$RT/summary" || internal_error "counting the findings failed"

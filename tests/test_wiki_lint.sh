@@ -939,20 +939,42 @@ fi
 # The awk programs under every awk this machine has, and what mawk stops on wherever it runs: a
 # function named like a parameter or a variable of the same program.
 if run t_awk_portable; then
-  # shellcheck disable=SC2016
-  "$SH" -c 'WIKI_TOOL_DIR="$1"; for f in common entry catalog task task-merge lint; do . "$1/lib/wiki-$f.sh"; done; cd "$2" || exit 1
-    P="$_WIKI_AWK_LOOKUP$_WIKI_AWK_DOC$_WIKI_AWK_ENTRY$_WIKI_AWK_PERART$_WL_AWK$_WL_AWK_TEXT"; E="$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT"
-    printf "%s" "$P$_WL_AWK_DIFF" > diff.awk; printf "%s" "$P$_WL_AWK_WHOLE" > whole.awk; printf "%s" "$_WL_AWK$_WL_AWK_LINKS" > links.awk
-    printf "%s" "$E$_WT_AWK_LOOSE$_WTM_AWK_LIB$_WL_AWK$_WL_AWK_REC$_WL_AWK_RECDIFF" > recdiff.awk; printf "%s" "$E$_WTM_AWK_LIB$_WL_AWK$_WL_AWK_REC$_WL_AWK_RECWHOLE" > recwhole.awk' _ "$TOOL_DIR" "$WORK"
-  for p in diff whole links recdiff recwhole; do
-    out="$(LC_ALL=C awk '
-      { s = $0; gsub(/\\\\/, "", s); gsub(/\\"/, "", s); gsub(/"[^"]*"/, "", s); sub(/(^|[ \t;{}])#.*$/, "", s); L[++n] = s
-        while (match(s, /function +[A-Za-z_][A-Za-z0-9_]* *\([^)]*\)/)) { d = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH); f = d; sub(/^function +/, "", f); a = f; sub(/ *\(.*/, "", f); sub(/^[^(]*\(/, "", a); sub(/\)$/, "", a)
-          if (f in F) print f " defined twice"; F[f] = 1; k = split(a, P, /[ ,]+/); for (i = 1; i <= k; i++) if (P[i] != "") Q[f " " P[i]] = P[i] } }
-      END { for (q in Q) if (Q[q] in F) print q
-        for (i = 1; i <= n; i++) { s = L[i]; while (match(s, /[A-Za-z_][A-Za-z0-9_]* *=[^=~]/)) { v = substr(s, RSTART, RLENGTH); sub(/ *=.*/, "", v); if (v in F) print v " assigned"; s = substr(s, RSTART + RLENGTH) } } }' "$WORK/$p.awk")"
-    same "the $p program: no function named like a parameter or a variable" "" "$out"
-  done
+  # every awk program of the framework, as assembled (tests/lib/awk-programs.awk says what is checked)
+  set --
+  while IFS= read -r f; do set -- "$@" "$f"; done <<EOF
+$(cd "$REPO_ROOT" && LC_ALL=C grep -rlE '(^|[^A-Za-z_-])awk ' .sumela scripts | LC_ALL=C grep -vE '\.(md|ps1|py|tsv|list|json|yml)$' | LC_ALL=C sort)
+EOF
+  out="$(cd "$REPO_ROOT" && LC_ALL=C awk -v consts=1 -f tests/lib/awk-programs.awk "$@")"
+  same "no program has a name that another awk takes otherwise" "" "$(printf '%s\n' "$out" | LC_ALL=C grep -vE '^(programs [0-9]+|constant .*)$')"
+  n="$(printf '%s\n' "$out" | sed -n 's/^programs //p')"
+  if [ "${n:-0}" -ge 500 ]; then ok "...in $n programs of $# files"; else bad "...in ${n:-0} programs of $# files: the checker does not see them all"; fi
+  same "...each constant that holds awk code is in one of them" "" "$(printf '%s\n' "$out" | LC_ALL=C grep '^constant .* 0$')"
+  # the checker itself: what it must find, and what it must not
+  cat > "$WORK/bad.sh" <<'EOF'
+_X_AWK_A='function st(d) { return d }
+'
+_X_AWK_B='function rec(m,   st) { st = m; return st }
+'
+awk "$_X_AWK_A$_X_AWK_B"'{ print rec($1) }' f
+  x="$(LC_ALL=C awk -v BINMODE=3 -v len=1 'function len(s) { return 1 }
+    BEGIN { RT = ENVIRON["X"]; while ((getline r < (RT "/x")) > 0) n++ }')"
+awk 'function f(a, a) { return gensub(/a/, "b", "g", a) } { g(1); func = 2 }' f
+EOF
+  same "the checker finds a parameter, a -v name and a variable of each kind" "bad.sh:5: the name st of rec() is a function of the program too|bad.sh:6: the name RT of the program is one of gawk|bad.sh:6: the name len of -v is a function of the program too|bad.sh:8: the function f has the parameter a twice|bad.sh:8: the function g is called but is not defined|bad.sh:8: the function gensub is called but is not defined|bad.sh:8: the name func of the program is one of gawk|programs 3|" \
+    "$(cd "$WORK" && LC_ALL=C awk -f "$REPO_ROOT/tests/lib/awk-programs.awk" bad.sh | LC_ALL=C sort | tr '\n' '|')"
+  cat > "$WORK/good.sh" <<'EOF'
+# awk 'in a comment { RT = 1 }'
+awk -F '\t' '# RT = 1
+  /RT = [/"]\/ g(1)/ { s = "RT = g(1)"; n = NF / 2; print s, n / 2 }' "$(awk '{ print }' "x y")"
+EOF
+  same "...and nothing in strings, regular expressions and comments" "programs 2" "$(LC_ALL=C awk -f "$REPO_ROOT/tests/lib/awk-programs.awk" "$WORK/good.sh")"
+  # the program that reads several lists the tool wrote: one that is missing is an error, not no findings
+  mkdir -p "$WORK/rw"
+  RW() { "$SH" -c 'WIKI_TOOL_DIR="$1"; for f in common entry catalog task task-merge lint; do . "$1/lib/wiki-$f.sh"; done
+      WL_W=w/ WL_D=d/ WL_RT="$2" WL_SEL="" WL_ME="" LC_ALL=C awk -v BINMODE=3 -v recb=1 -v hard=1 -v inf=1 -v focb=1 -v cut30=x "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB$_WL_AWK$_WL_AWK_REC$_WL_AWK_RECWHOLE" < /dev/null' _ "$TOOL_DIR" "$WORK/rw" > /dev/null 2>&1; echo $?; }
+  : > "$WORK/rw/recs"; : > "$WORK/rw/zombies"; : > "$WORK/rw/focs"
+  same "the whole wiki's record checks with their three lists: exit 0" 0 "$(RW)"
+  for p in recs zombies focs; do rm "$WORK/rw/$p"; same "...without $p: exit 1" 1 "$(RW)"; : > "$WORK/rw/$p"; done
   W="$WORK/awk"; mk "$W"; rec "$W/$TASKS/$KEY.md" "$KEY" dev-one "$(R R1 "keep the API")"; wf_commit "$W" record; base "$W"; git -C "$W" checkout -q -b feature/one; wl_changes "$W"; git -C "$W" add -A; wl_whole "$W" 2> /dev/null; git -C "$W" reset -q; git -C "$W" add -A
   for a in "--staged --all" "--branch --all" ""; do
     # shellcheck disable=SC2086
