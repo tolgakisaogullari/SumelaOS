@@ -1188,6 +1188,35 @@ has "...and owner no longer names the previous developer" "$(cat "$(recf "$RM" "
 T "$RM" set --task "$RK" --owner dev-one
 
 # ---------------------------------------------------------------------------------------------
+echo "== t_a_git_that_fails_is_no_empty_list"
+case "$(uname -s 2>/dev/null)" in
+  MINGW*|MSYS*|CYGWIN*) echo "  SKIP  a failing git (the wrapper is a POSIX sh script)" ;;
+  *)
+    mkfx "$WORK/gf" > /dev/null 2>&1 || bad "building fixture gf"
+    GF="$WORK/gf/main"; T "$GF" new "Listed" --key 2026-12-01-listed; mkdir -p "$WORK/gfbin"
+    # GF_PAT: the call that fails; GF_HEAD: after that many bytes of its answer
+    printf '#!/bin/sh\ncase " $* " in *"$GF_PAT"*) "%s" "$@" | head -c "$GF_HEAD"; echo "fatal: injected" >&2; exit 128 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" "$(command -v git)" > "$WORK/gfbin/git"; chmod +x "$WORK/gfbin/git"
+    GFT() { local pat="$1" n="$2"; shift 2; OUT="$(PATH="$WORK/gfbin:$PATH" GF_PAT="$pat" GF_HEAD="$n" "$SH" "$TOOL" -C "$GF" "$@" 2> "$WORK/run.err")"; RC=$?; ERR="$(cat "$WORK/run.err")"; }
+    for n in 1 40; do for c in "task list" "team show"; do
+      # shellcheck disable=SC2086
+      GFT "worktree list" "$n" $c
+      same "$c, git worktree list fails after $n bytes: exit 1, no view" "1|" "$RC|$OUT"
+      has "...it says so" "$ERR" "git worktree list failed"
+    done; done
+    GFT "ls-files -u" 1 task merge --resolve
+    same "merge --resolve, git cannot list the conflicts: exit 1, not \"nothing to resolve\"" 1 "$RC"
+    has "...it says so" "$ERR" "git ls-files -u failed"
+    GFT "no such call" 1 task list; same "the wrapper alone changes nothing" "0" "$RC" ;;
+esac
+# a stream of blobs that ends in the middle of one, and a list that is not there: errors, not fewer rows
+FLD() { "$SH" -c 'WIKI_TOOL_DIR="$1"; . "$1/lib/wiki-common.sh"; . "$1/lib/wiki-task.sh"; WT_CUR="" WT_NOW1="" WT_NOW=2026-12-28T00:00:00Z; _wt_fields "$2" "$3"' _ "${TOOL%/*}" "$1" "$2" > "$WORK/fld.out" 2> /dev/null; RC=$?; }
+FID=1111111111111111111111111111111111111111
+printf 'a\tblob:%s\n' "$FID" > "$WORK/fld.list"; printf '%s blob 40\n%s\n' "$FID" "---" > "$WORK/fld.raw"
+FLD "$WORK/fld.list" "$WORK/fld.raw"; same "a blob cut short: exit 1" 1 "$RC"
+printf '%s blob 3\n%s\n' "$FID" "---" > "$WORK/fld.raw"; FLD "$WORK/fld.list" "$WORK/fld.raw"; same "...the whole blob: exit 0, its row" "0 1" "$RC $(LC_ALL=C awk 'END { print NR }' "$WORK/fld.out")"
+FLD "$WORK/fld.none" ""; same "...a list that is not there: exit 1" 1 "$RC"
+
+# ---------------------------------------------------------------------------------------------
 echo "== t_duplicate_frontmatter_keys (minor)"
 awk '{ print } /^status: / && !d { print "status: done"; d = 1 }' "$(recf "$RM" "$RK")" > "$WORK/x" && cp "$WORK/x" "$(recf "$RM" "$RK")"
 T "$RM" show --task "$RK" --json

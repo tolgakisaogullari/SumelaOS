@@ -451,7 +451,10 @@ EOF
 # print the same bytes for a record that holds invalid UTF-8.
 # (The lead bytes are listed, not given as ranges: gawk 4.2.1, RHEL 8's, stops at \302-\337 with
 # "Invalid range end", under LC_ALL=C too.)
+# more_(getline s < f): 1 for a line, 0 at the end; a file that cannot be read, or not to its end, ends
+# the program with exit 1, never a short answer (for the lists and streams the tool wrote itself).
 _WT_AWK_U8='
+function more_(r) { if (r < 0) exit 1; return r }
 function u8init() { U8RE = "^([\001-\177]|[\302\303\304\305\306\307\310\311\312\313\314\315\316\317\320\321\322\323\324\325\326\327\330\331\332\333\334\335\336\337][\200-\277]|\340[\240-\277][\200-\277]|[\341\342\343\344\345\346\347\350\351\352\353\354\356\357][\200-\277][\200-\277]|\355[\200-\237][\200-\277]|\360[\220-\277][\200-\277][\200-\277]|[\361\362\363][\200-\277][\200-\277][\200-\277]|\364[\200-\217][\200-\277][\200-\277])*$" }
 function u8fix(s,   o, b, i, n, c, d, k, j, lo, hi) {
   if (U8RE == "") u8init()
@@ -658,7 +661,7 @@ BEGIN {
   cur = ENVIRON["WT_CUR"]; now1 = ENVIRON["WT_NOW1"]; nowc = ENVIRON["WT_NOW"]
   if (batch != "") {                 # "<id> <type> <size>", then the blob (NUL read as \001)
     need = -1
-    while ((getline s < batch) > 0) {
+    while (more_(getline s < batch)) {
       if (need < 0) {
         if (s ~ /^[0-9a-f]+ [a-z]+ [0-9]+$/) { split(s, h, " "); id = h[1]; need = h[3] + 1; n = 0 }
         else if (s ~ / missing$/) { print "MISSING"; exit 2 }
@@ -667,9 +670,10 @@ BEGIN {
       if (need > 0 || s != "") L[++n] = s
       if (need <= 0) { pc["blob:" id] = one(n); need = -1 }
     }
+    if (need > 0) exit 1             # git stopped in the middle of a blob
     close(batch)
   }
-  while ((getline row < list) > 0) {
+  while (more_(getline row < list)) {
     lab = row; sub(/\t.*$/, "", lab); p = row; sub(/^[^\t]*\t/, "", p)
     if (!(p in pc)) {
       n = 0; c = ""
@@ -3047,7 +3051,8 @@ _wt_worktrees() {  # $RT/wt.tsv: "<path><TAB><branch ref or ->", git's order
     /^worktree / { if (p != "") print p "\t" b; p = substr($0, 10); b = "-"; next }
     /^branch / { b = substr($0, 8); next }
     /^bare$/ { p = "" }
-    END { if (p != "") print p "\t" b }' > "$RT/wt.tsv" || internal_error "git worktree list failed"
+    END { if (p != "") print p "\t" b }' > "$RT/wt.tsv"
+  [ "${PIPESTATUS[*]}" = "0 0" ] || internal_error "git worktree list failed"      # git's status too, never a list of none
 }
 _wt_is_base_branch() {  # <branch name>: 0 when a checkout of it is a base checkout, as wiki_head_base_find
   # decides it: the branch is a base, or a base is refs/remotes/<configured remote>/<branch>. A branch

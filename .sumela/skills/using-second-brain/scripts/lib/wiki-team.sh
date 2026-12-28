@@ -630,7 +630,7 @@ _wtm_kf_count() {
   out="$(WTM_K="$2" WTM_KEY="$1" LC_ALL=C awk -v BINMODE=3 -F '\t' '
     function done_() { if (on && dk == KEY) { n++; if (w == "") w = where } }
     BEGIN { KEY = ENVIRON["WTM_KEY"]; src = ENVIRON["WTM_K"]
-            if (src != "worktree") while ((getline l < src) > 0) { split(l, a, "\t"); lab[a[1]] = a[3] } }
+            if (src != "worktree") { while ((r = (getline l < src)) > 0) { split(l, a, "\t"); lab[a[1]] = a[3] }; if (r < 0) exit 1 } }
     /^@\t/ { done_(); x = substr($0, 3); kind = x; sub(/\t.*$/, "", kind); where = x; sub(/^[^\t]*\t/, "", where)
              if (kind == "ref") { where = lab[where]; sub(/^refs\/heads\//, "", where); sub(/^refs\/remotes\//, "", where) } else where = "worktree " where
              on = 1; ln = 0; fm = 0; dk = ""; split("", seen); next }

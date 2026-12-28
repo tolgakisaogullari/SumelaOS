@@ -685,7 +685,7 @@ _wl_archives() {
 # IDL[t, 1..NIDL[t]].
 _WL_AWK_REC='
 function rdline(s) { sub(/\r$/, "", s); return s }
-function loadarch(   r, f, s, lt) { while ((getline r < (ENVIRON["WL_RT"] "/arch")) > 0) { split(r, f, "\t"); lt = ""
+function loadarch(   r, f, s, lt) { while (more_(getline r < (ENVIRON["WL_RT"] "/arch"))) { split(r, f, "\t"); lt = ""
     if (f[1] == "d") { ONDISK[f[2]] = 1; continue }
     while ((getline s < f[3]) > 0) { s = rdline(s); if (s ~ /^## /) { lt = letter(s); continue }
       if (!isentry(s, lt)) continue; parse(s, lt); if (!P_STUB && !((f[1], f[2], lt, P_ID) in ARID)) ARID[f[1], f[2], lt, P_ID] = P_IDENT }
@@ -832,7 +832,7 @@ function dofocus(i,   path, d, nm, ok, os, q) { path = P[i]; q = shq(path); nm =
   if (FZ_ > focb + 0 && FZ_ > os) row(51, "W", "W21", "B", path, 0, "the focus file is " FZ_ " B, over its " focb " B budget", owned(d) ? "on its branch: team focus \"<one short line>\" replaces it" : "tell its owner") }
 BEGIN { FS = "\t"; entinit(); W = ENVIRON["WL_W"]; ME = ENVIRON["WL_ME"]; MINEF = ENVIRON["WL_MINE"]; loadarch()
   FROMC = ENVIRON["WL_FROM"]
-  if (MINEF != "") while ((getline s < MINEF) > 0) MINE[unq(s)] = 1
+  if (MINEF != "") while (more_(getline s < MINEF)) MINE[unq(s)] = 1
   NLW = split(LOOSE_WORDS, LW, "|")
   n = split(ENVIRON["WL_WORDS"], a, ","); for (i = 1; i <= n; i++) { s = tolower(a[i]); sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); if (s != "") LW[++NLW] = s } }
 $1 == "rec" || $1 == "focus" { i = ++NR_; KN[i] = $1; ST[i] = $2; OF[i] = ($3 == "-") ? "" : ENVIRON["WL_RT"] "/b." $3; NW[i] = ($5 == "-") ? "" : $5; P[i] = unq($6); UNT[i] = ($4 == ""); if ($5 == "?") NW[i] = ENVIRON["WL_TOP"] "/" P[i] }
@@ -1053,14 +1053,16 @@ _wl_zombies() {
   wiki_git ls-tree -r --full-tree "$base" -- "$WIKI_TOP_REL/_tasks/" | LC_ALL=C awk -v BINMODE=3 '
     { t = index($0, "\t"); p = substr($0, t + 1); split(substr($0, 1, t - 1), m, " "); sub(/^.*\//, "", p)
       if (m[2] == "blob" && m[1] ~ /^100/ && p ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[a-z0-9][a-z0-9-]*\.md$/) { sub(/\.md$/, "", p); print p "\tblob:" m[3] } }' > "$RT/z.list"
+  [ "${PIPESTATUS[*]}" = "0 0" ] || internal_error "git ls-tree failed (the task records of the base)"
   [ -s "$RT/z.list" ] || return 0
   LC_ALL=C sed 's/^.*blob://' "$RT/z.list" | LC_ALL=C sort -u | wiki_git cat-file --batch | LC_ALL=C tr '\000' '\001' > "$RT/z.batch"
   _wt_fields "$RT/z.list" "$RT/z.batch" > "$RT/z.rows" ||          # a partial clone: the other checks go on
     { wiki_err "lint: W25 was not checked: this clone cannot read every task record of the base"; return 0; }
   LC_ALL=C awk -v BINMODE=3 -F '\t' -v cut="$cut" '$3 == "active" && $5 != "-" && $6 != "-" && $6 < cut' "$RT/z.rows" > "$RT/z.old"
   [ -s "$RT/z.old" ] || return 0
-  { wiki_git for-each-ref --format='%(refname)' --no-merged="$base" refs/heads refs/remotes && wiki_git worktree list --porcelain | LC_ALL=C sed -n 's/^branch //p'; } > "$RT/z.alive" ||
-    internal_error "git for-each-ref failed (the unmerged branches)"
+  { wiki_git for-each-ref --format='%(refname)' --no-merged="$base" refs/heads refs/remotes && wiki_git worktree list --porcelain; } > "$RT/z.refs" ||
+    internal_error "git failed listing the branches that are unmerged or checked out"
+  LC_ALL=C sed -n -e 's/^branch //p' -e '/^refs\//p' "$RT/z.refs" > "$RT/z.alive" || internal_error "reading the branches failed"
   wiki_git log --first-parent -m --format='@%ct' --name-only "$base" -- "$WIKI_TOP_REL/_tasks/" > "$RT/z.log" || internal_error "git log failed (the task records' landings)"
   now="$(date +%s)" || internal_error "date failed"
   # alive: a ref whose name ends in the branch, unmerged or checked out; landed: the record's newest

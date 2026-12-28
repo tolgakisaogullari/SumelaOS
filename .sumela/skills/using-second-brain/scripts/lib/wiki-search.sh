@@ -193,7 +193,7 @@ wiki_search_main() {
       fold_load(fold_file)
       nt = split(ENVIRON["WIKI_TERMS"], T, "\n")
       split("date session_date created date_created date_updated reviewed_at", DK, " ")
-      while ((getline e < list) > 0) {
+      while ((lrc = (getline e < list)) > 0) {
         c = substr(e, 1, index(e, "\t") - 1); p = substr(e, index(e, "\t") + 1)
         cls = "page"
         if (c == "w") {
@@ -212,6 +212,7 @@ wiki_search_main() {
         if (!index(types, " " c " ")) continue
         F[++nf] = p; FC[nf] = cls; DOCS[key(p)] = 1
       }
+      if (lrc < 0) exit 1            # the list itself could not be read to its end
       close(list)
       for (fi = 1; fi <= nf; fi++) {
         p = F[fi]; k = key(p); cls = FC[fi]

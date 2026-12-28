@@ -132,7 +132,7 @@ wiki_catalog_main() {
       fold_load(fold_file)
       nt = split(ENVIRON["WIKI_TERMS"], T, "\n")
       split("date session_date created date_created date_updated reviewed_at", DK, " ")
-      while ((getline f < list) > 0) {
+      while ((lrc = (getline f < list)) > 0) {
         b = f; sub(/^.*\//, "", b); stem = b; sub(/\.md$/, "", stem)
         h1 = ""; title = ""; hay = fold(stem); split("", FD)
         n = rd_all(f)
@@ -168,6 +168,7 @@ wiki_catalog_main() {
         }
         printf "%s\t%s\t%s\t%s\n", d, clean(key(f)), cut(clean(slug), 120), cut(clean(h1), 120)
       }
+      if (lrc < 0) exit 1            # the list itself could not be read to its end
       close(list)
     }' > "$RT/catalog.rows" || internal_error "awk failed reading the $kind"
   LC_ALL=C sort -t "$WIKI_TAB" -k1,1r -k2,2 "$RT/catalog.rows" > "$RT/catalog.sorted" || internal_error "sort failed"

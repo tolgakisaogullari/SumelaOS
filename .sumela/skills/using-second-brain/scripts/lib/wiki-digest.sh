@@ -581,12 +581,12 @@ _wdg_pages() {
       for (n = 1; n <= 4; n++) sz[n] = -1
       if (raw != "") {
         n = 0; need = 0
-        while ((getline s < raw) > 0) {
+        while ((r = (getline s < raw)) > 0) {
           if (need > 0) { need -= length(s) + 1; if (need > 0 || s != "") text(n, s); continue }
           left_out(n); acc = 0; n++; if (n > 4) break
           if (s ~ /^blob [0-9]+$/) { sz[n] = substr(s, 6) + 0; where[n] = "base"; need = sz[n] + 1; first = 1; big = (sz[n] > 32000); cmp = (n == 1 && index(ENVIRON["WDG_HAS"], " 1 ")) } }
         left_out(n)
-        if (n < 4 || need > 0) exit 4
+        if (r < 0 || n < 4 || need > 0) exit 4
         if (sz[1] >= 0 && index(ENVIRON["WDG_HAS"], " 1 ")) { if (!dif && (getline t < own) > 0) dif = 1; close(own) } }
       for (n = 1; n <= 4; n++) { if (sz[n] >= 0) continue
         where[n] = "here"; if (!index(ENVIRON["WDG_HAS"], " " n " ")) continue
@@ -696,7 +696,7 @@ _wdg_current() {
         if (SN[k] == 0) continue
         m++; KS[m] = k; z = (k ? length(SH[k]) + 1 : 0); for (i = 1; i <= SN[k]; i++) { SL[k, i] = ell(SL[k, i], 400); z += (substr(SL[k, i], 1, 1) == "\002") ? 2500 : length(SL[k, i]) + 1 }; Z[m] = z; got[m] = 0; tot += z }
       na = 0; if ((getline s < ENVIRON["WDG_ACT"]) > 0) { from = s; getline more < ENVIRON["WDG_ACT"]
-        while ((getline s < ENVIRON["WDG_ACT"]) > 0) { sub(/^[ \t]+/, "", s); s = cl(s); A[++na] = (length(s) > 300) ? ell(s, 294) " [cut]" : s }
+        while (more_(getline s < ENVIRON["WDG_ACT"])) { sub(/^[ \t]+/, "", s); s = cl(s); A[++na] = (length(s) > 300) ? ell(s, 294) " [cut]" : s }
         if (more + 0 > 0) A[++na] = "+" (more + 0) " more line" (more + 0 == 1 ? "" : "s") " of yours in that section" }
       l1 = "[" rel ", a page of the 0.19 layout, " SZ " B, until it is compacted."
       if (skip) l1 = l1 (na ? " Of its \"## Active Work\", a line per developer or branch, only what names you or this branch is here: the rest is in" : " Its \"## Active Work\", a line per developer or branch, is left out, and yours may be there: read") " that section of the file (grep -n \"^## \" finds it)."
@@ -733,7 +733,7 @@ _wdg_catalog() {
       # the decisions first in the arithmetic: at most 170 B, the Core pages take what is left
       d = ""; n = 0; f = 0; k = 0
       if ((getline s < ENVIRON["WDG_AD"]) > 0) { split(s, a, "\t"); n = a[1] + 0; f = a[2] + 0 }
-      while ((getline s < ENVIRON["WDG_AD"]) > 0) { split(s, a, "\t"); t = s; sub(/^[^\t]*\t/, "", t); T[++k] = sprintf("AD-%02d", a[1]) " " cl(t) }
+      while (more_(getline s < ENVIRON["WDG_AD"])) { split(s, a, "\t"); t = s; sub(/^[^\t]*\t/, "", t); T[++k] = sprintf("AD-%02d", a[1]) " " cl(t) }
       if (n > 0) { d = "Decisions: " f " in force" (n > f ? " of " n : ""); if (k) { d = d "; newest: "; w = int((170 - length(d) - (k - 1) * length(DOT)) / k); for (i = 1; i <= k; i++) d = d (i > 1 ? DOT : "") ell(T[i], w) }
         room -= length(d) + 1 }
       page(ENVIRON["WDG_F"]); core = 0; m = 0
@@ -767,8 +767,8 @@ _wdg_landed_log() {
         else if (x ~ /^Merge pull request #[0-9]+ from [^ \/]+\/[^ ]+$/) { y = x; sub(/^Merge pull request /, "", y); sub(/ .*$/, "", y); sub(/^.* from [^\/]+\//, "", x); x = x " (" y ")" }
         else if (x ~ /^Merged in [^ ]+ \(pull request #[0-9]+\)$/) { y = x; sub(/^.*pull request /, "", y); sub(/^Merged in /, "", x); sub(/ .*$/, "", x); x = x " (" y } }
       return ell("- " d " " cl(x), w) }
-    BEGIN { n = 0; while ((getline s < ENVIRON["WDG_L"]) > 0) { if (!n++) print "# Recently landed" > ENVIRON["WDG_OL"]; print item(s, 59, 1) > ENVIRON["WDG_OL"] }
-      n = 0; while ((getline s < ENVIRON["WDG_G"]) > 0) { if (!n++) print "# Log" > ENVIRON["WDG_OG"]; print item(s, 56, 0) > ENVIRON["WDG_OG"] } }' ||
+    BEGIN { n = 0; while (more_(getline s < ENVIRON["WDG_L"])) { if (!n++) print "# Recently landed" > ENVIRON["WDG_OL"]; print item(s, 59, 1) > ENVIRON["WDG_OL"] }
+      n = 0; while (more_(getline s < ENVIRON["WDG_G"])) { if (!n++) print "# Log" > ENVIRON["WDG_OG"]; print item(s, 56, 0) > ENVIRON["WDG_OG"] } }' ||
     internal_error "rendering what landed and the log failed"
 }
 
@@ -1088,8 +1088,8 @@ _wdg_counts() {
     BEGIN { FS = "\t"; entinit(); raw = ENVIRON["WDG_RAW"] }
     { if (NR > '"$2"') { more++; next }
       N[NR] = 0
-      if ($3 == "L" || $3 == "B") { if ((getline s < raw) > 0 && s ~ / blob [0-9]+$/) { split(s, h, " "); need = h[3] + 1
-          while (need > 0 && (getline s < raw) > 0) { need -= length(s) + 1; if (need > 0 || s != "") { sub(/\r$/, "", s); T[NR, ++N[NR]] = u8fix(s) } } } }
+      if ($3 == "L" || $3 == "B") { if (!more_(getline s < raw)) exit 1; if (s ~ / blob [0-9]+$/) { split(s, h, " "); need = h[3] + 1
+          while (need > 0) { if (!more_(getline s < raw)) exit 1; need -= length(s) + 1; if (need > 0 || s != "") { sub(/\r$/, "", s); T[NR, ++N[NR]] = u8fix(s) } } } }
       else if ($3 != "R") { while ((getline s < $4) > 0) { sub(/\r$/, "", s); T[NR, ++N[NR]] = u8fix(s) }; close($4) }
       count(NR); w = ($5 == "-") ? $4 : $5; sub(/^refs\/(heads|remotes)\//, "", w)
       print $1 "\t" $2 "\t" $3 "\t" w "\t" $6 "\t" $7 "\t" F1["R"] + 0 "\t" F1["D"] + 0 "\t" S1["D"] + 0 "\t" $8 "\t" $9 "\t" $10 "\t" $11 "\t" (($3 == "L" || $3 == "B") ? heldby($4) : "") }
@@ -1135,14 +1135,14 @@ function lbl(n, f,   p, br, wt, q, fl) {
 BEGIN {
   entinit(); CAP = ENVIRON["WDG_CAP"] + 0; RCAP = ENVIRON["WDG_RCAP"] + 0; MD = " \342\200\224 "; SD = " " DOT " "; CUTF = ENVIRON["WDG_CUTF"]; cut = 0; REST = 0
   key = ENVIRON["WDG_KEY"]; lb = ENVIRON["WDG_LB"]; me = ENVIRON["WDG_ME"]; b = ENVIRON["WDG_B"]; wh = ENVIRON["WDG_WH"]
-  no = 0; while ((getline s < ENVIRON["WDG_O"]) > 0) { if (substr(s, 1, 1) == "+") { omore = substr(s, 2) + 0; continue }; OR[++no] = s }
+  no = 0; while (more_(getline s < ENVIRON["WDG_O"])) { if (substr(s, 1, 1) == "+") { omore = substr(s, 2) + 0; continue }; OR[++no] = s }
   ntot = no + omore; oo = ntot ? length(omark(ntot)) + 1 : 0
   sm = ENVIRON["WDG_SM"]; ho = ENVIRON["WDG_HO"]; lines_ = lastline()
   putl("# Your work")
   if (key == "") { none(); others(1); flush(); exit }
   # the record, as the read view gives it
   ln = 0; fm = 0; lt = ""; nr = 0; nd = 0; ns = 0; nl = 0; stray = 0; inc = 0
-  while ((getline s < ENVIRON["WDG_V"]) > 0) { ln++
+  while (more_(getline s < ENVIRON["WDG_V"])) { ln++
     if (ln == 1 && s == "---") { fm = 1; continue }
     if (fm) { if (s == "---") { fm = 0; continue }; k = s; sub(/:.*$/, "", k); v = s; if (index(v, ":")) sub(/^[^:]*:[ \t]*/, "", v); else v = ""; sub(/[ \t]+$/, "", v); if (!(k in F)) F[k] = v; continue }
     if (s ~ /^## /) { lt = letter(s); inc = 0; continue }
@@ -1243,7 +1243,7 @@ function others(first,   i, a, l, h, r, q) { if (!ntot) return
 # LKIND LP; LHEAD, their heading; LMARK, the line that says they continue; LPLAN, the plan that has some too; LQ,
 # what import-legacy takes: the branch, when its name is one that command takes, else the file
 function legacy_(   s, n, i) {
-  n = 0; LKIND = ""; LP = ""; while ((getline s < ENVIRON["WDG_LEG"]) > 0) { if (LKIND == "") { LKIND = s; continue }; if (!n++) { LP = s; continue }; LG[n - 1] = s }
+  n = 0; LKIND = ""; LP = ""; while (more_(getline s < ENVIRON["WDG_LEG"])) { if (LKIND == "") { LKIND = s; continue }; if (!n++) { LP = s; continue }; LG[n - 1] = s }
   LGN = n ? n - 1 : 0; LZ = 0; for (i = 1; i <= LGN; i++) LZ += length(LG[i]) + 1
   LQ = ENVIRON["WDG_CO"]; if (LQ ~ /^[A-Za-z0-9_@+][A-Za-z0-9._\/@+-]*$/ && length(LQ) <= 160) LQ = "--branch " LQ
   else { LQ = pasteq(LP); LQ = "--" (LKIND == "plan" ? "plan " : "summary ") ((LQ != "" && length(LQ) <= 200) ? LQ : "<that file>") }
@@ -1587,7 +1587,7 @@ EOF
   [ "$WIKI_STATE_DIR" = - ] || ! wiki_regular_file "$WIKI_STATE_DIR/digest-notices" || l="$WIKI_STATE_DIR/digest-notices"
   WDG_ST="$l" WDG_SH="$RT/shown" WDG_NOW="$WT_NOW" WDG_CUTF="$RT/s.notices.cut" _wdg_awk '
     BEGIN { FS = "\t"; MD = " \342\200\224 "; CAP = 380; TAIL = 34          # "+<n> more, in the next sessions"
-      while ((getline s < ENVIRON["WDG_ST"]) > 0) { if (split(s, a, "\t") != 3) continue; seen[a[1] SUBSEP a[2]] = 1; OS[++no] = s; OC[no] = a[1] } }
+      while (more_(getline s < ENVIRON["WDG_ST"])) { if (split(s, a, "\t") != 3) continue; seen[a[1] SUBSEP a[2]] = 1; OS[++no] = s; OC[no] = a[1] } }
     { if ($2 == "0") { zero[$1] = 1; next }
       if ($2 != "!" && (($1 SUBSEP $2) in seen)) next
       if ($1 == "loss") { LO[++nl] = "- " ell(cl($3), 200); next }
@@ -1689,7 +1689,7 @@ _wdg_wip() {
     function plural(n, w) { return n " " w (n == 1 ? "" : "s") }
     function dirword(p,   h) { h = home(p); if (h ~ /^~?[A-Za-z0-9_.\/:@%+=,-]+$/ && length(h) <= 200) return h; h = pasteq(p); return (length(h) <= 220) ? h : "" }
     BEGIN { SD = " \302\267 "; MD = " \342\200\224 "; CAP = ENVIRON["WDG_CAP"] + 0; print "# Your open tasks (newest first)"; used = 34
-      while ((getline s < ENVIRON["WDG_O"]) > 0) { if (substr(s, 1, 1) == "+") { more = substr(s, 2) + 0; continue }; R[++n] = s }
+      while (more_(getline s < ENVIRON["WDG_O"])) { if (substr(s, 1, 1) == "+") { more = substr(s, 2) + 0; continue }; R[++n] = s }
       if (n == 0) print (ENVIRON["WDG_ME"] == "") ? "sumela.devKey is not set, so no task counts as yours (team key --detect)" : "none (task new \"<title>\" creates one)"
       for (i = 1; i <= n; i++) { split(R[i], a, "\t"); l = a[1] SD ell(cl(a[2]), 12) SD ell(cl(a[13]), 80) "\n  "
         if (a[3] == "R") l = a[1] SD "pushed copy only (" ell(cl(a[4]), 80) "), unauthenticated"

@@ -218,7 +218,7 @@ BEGIN { HOMERE = "^(task|session|AD-[0-9]+|AD candidate \\(deferred\\)|AD declin
   # each source'"'"'s time ("<epoch><TAB><date><TAB><kind><TAB><path>"); WTL_PLANOLD: "given" (a planold
   # source holds the plan as it was at the newest summary'"'"'s commit), "absent" (the plan was not
   # there yet), "" (not needed)
-  tf = ENVIRON["WTL_TIMES"]; if (tf != "") { while ((getline l < tf) > 0) { split(l, a, "\t"); STIME[a[4]] = a[1] + 0 }; close(tf) }
+  tf = ENVIRON["WTL_TIMES"]; if (tf != "") { while (more_(getline l < tf)) { split(l, a, "\t"); STIME[a[4]] = a[1] + 0 }; close(tf) }
   PLANOLD = ENVIRON["WTL_PLANOLD"] }
 /^@\t/ { flush(); split(substr($0, 3), f, "\t"); kind = f[1]; fdate = f[2]; path = f[3]; src = path; nl = 0; next }
 /^\|/ { LN[++nl] = substr($0, 2); next }
@@ -353,7 +353,8 @@ _wtl_read_all() {  # <out framed>: every one of them
     return 0
   fi
   LC_ALL=C awk -v BINMODE=3 -F '\t' -v r="$WTL_REV" -v pre="$WIKI_PREFIX" '{ print r ":" pre $4 }' "$RT/l.sel" > "$RT/l.q"
-  wiki_git cat-file --batch < "$RT/l.q" | LC_ALL=C tr '\000' '\001' > "$RT/l.raw" || internal_error "git cat-file failed (the legacy sources)"
+  wiki_git cat-file --batch < "$RT/l.q" | LC_ALL=C tr '\000' '\001' > "$RT/l.raw"
+  [ "${PIPESTATUS[*]}" = "0 0" ] || internal_error "git cat-file failed (the legacy sources)"
   WTL_MISS="$RT/l.missing" LC_ALL=C awk -v BINMODE=3 -F '\t' 'FILENAME == ARGV[1] { K[++n] = $3; D[n] = $2; P[n] = $4; next }
     need < 1 { if ($0 ~ / missing$/) { k++; print P[k] > ENVIRON["WTL_MISS"]; next }
                if ($0 ~ /^[0-9a-f]+ blob [0-9]+$/) { k++; split($0, h, " "); need = h[3] + 1; first = 1; print "@\t" K[k] "\t" D[k] "\t" P[k] }; next }
@@ -650,10 +651,10 @@ _wtl_plan_before() {
   [ -s "$RT/l.pq" ] || return 0
   : > "$RT/l.given"
   wiki_git cat-file --batch < "$RT/l.pq" | LC_ALL=C tr '\000' '\001' | WTL_PK="$RT/l.pk" WTL_PLAN="$WTL_PLANUSED" WTL_G="$RT/l.given" LC_ALL=C awk -v BINMODE=3 '
-    BEGIN { while ((getline k < ENVIRON["WTL_PK"]) > 0) K[++nk] = k; need = -1 }
+    BEGIN { while ((r = (getline k < ENVIRON["WTL_PK"])) > 0) K[++nk] = k; if (r < 0) exit 1; need = -1 }
     need < 0 { if ($0 ~ /^[0-9a-f]+ blob [0-9]+$/) { i++; split($0, h, " "); need = h[3] + 1; printf "@\t%s\t-\t%s\n", K[i], ENVIRON["WTL_PLAN"]; if (K[i] == "planold") print "GIVEN" > ENVIRON["WTL_G"] } else if ($0 ~ / missing$/) i++; next }
-    { need -= length($0) + 1; s = $0; sub(/\r$/, "", s); if (need > 0 || $0 != "") print "|" s; if (need <= 0) need = -1 }' > "$RT/l.old" ||
-    internal_error "reading the plan at the summaries' commits failed"
+    { need -= length($0) + 1; s = $0; sub(/\r$/, "", s); if (need > 0 || $0 != "") print "|" s; if (need <= 0) need = -1 }' > "$RT/l.old"
+  [ "${PIPESTATUS[*]}" = "0 0 0" ] || internal_error "reading the plan at the summaries' commits failed"
   LC_ALL=C grep -q GIVEN "$RT/l.given" && WTL_PLANOLD=given
   return 0
 }
@@ -684,7 +685,8 @@ _wtl_target() {
       LC_ALL=C awk -v BINMODE=3 -v r="refs/heads/$b" '/\.md$/ { print r ":" $0 }' "$RT/l.lst" > "$RT/l.q2"
       if [ -s "$RT/l.q2" ]; then
         hit="$(wiki_git cat-file --batch < "$RT/l.q2" | LC_ALL=C tr '\000' '\001' | WIKI_B="### $b" LC_ALL=C awk -v BINMODE=3 'FILENAME == ARGV[1] { q[++n] = $0; next }
-          /^[0-9a-f]+ blob [0-9]+$/ { k++; cp = 0; next } { sub(/\r$/, "") } /^## / { cp = ($0 == "## Continue Point") } cp && $0 == ENVIRON["WIKI_B"] { p = q[k]; sub(/^.*\//, "", p); print p }' "$RT/l.q2" -)"
+          /^[0-9a-f]+ blob [0-9]+$/ { k++; cp = 0; next } { sub(/\r$/, "") } /^## / { cp = ($0 == "## Continue Point") } cp && $0 == ENVIRON["WIKI_B"] { p = q[k]; sub(/^.*\//, "", p); print p }' "$RT/l.q2" -; [ "${PIPESTATUS[*]}" = "0 0 0" ])" ||
+          internal_error "reading the task records on $(_wt_san_str "$b") failed"
       fi
     fi
     hit="$(printf '%s' "$hit" | LC_ALL=C awk -v BINMODE=3 'NF && !s[$0]++')"
@@ -734,8 +736,8 @@ _wtl_lines() {
     wiki_git ls-tree --name-only "refs/heads/$WTL_BRANCH" -- "$WIKI_TOP_REL/archive/tasks/" > "$RT/l.alst" 2>/dev/null || : > "$RT/l.alst"
     LC_ALL=C awk -v BINMODE=3 -v r="refs/heads/$WTL_BRANCH" -v k="$WTL_KEY" '{ n = $0; sub(/^.*\//, "", n); if (substr(n, 1, length(k) + 1) == k "-" && substr(n, length(k) + 2) ~ /^[0-9]+\.md$/) print r ":" $0 }' "$RT/l.alst" > "$RT/l.aq"
     if [ -s "$RT/l.aq" ]; then
-      wiki_git cat-file --batch < "$RT/l.aq" | LC_ALL=C tr '\000' '\001' | LC_ALL=C awk -v BINMODE=3 '/^[0-9a-f]+ blob [0-9]+$/ { print "## (archive)"; next } { print }' | entry_core >> "$RT/l.have" ||
-        internal_error "reading the archives on $(_wt_san_str "$WTL_BRANCH") failed"
+      wiki_git cat-file --batch < "$RT/l.aq" | LC_ALL=C tr '\000' '\001' | LC_ALL=C awk -v BINMODE=3 '/^[0-9a-f]+ blob [0-9]+$/ { print "## (archive)"; next } { print }' | entry_core >> "$RT/l.have"
+      [ "${PIPESTATUS[*]}" = "0 0 0 0" ] || internal_error "reading the archives on $(_wt_san_str "$WTL_BRANCH") failed"
     fi
   fi
   WT_KEY="$WTL_KEY"
@@ -1068,7 +1070,8 @@ _wtl_scan() {
       [ -z "$f" ] || continue
     fi
     if wiki_git ls-tree --name-only "refs/heads/$b" -- "$WIKI_TOP_REL/_tasks/" 2>/dev/null | LC_ALL=C awk -v BINMODE=3 -v r="refs/heads/$b" '/\.md$/ { print r ":" $0 }' > "$RT/sc.q" && [ -s "$RT/sc.q" ]; then
-      wiki_git cat-file --batch < "$RT/sc.q" | LC_ALL=C tr '\000' '\001' | WIKI_B="### $b" LC_ALL=C awk -v BINMODE=3 '{ sub(/\r$/, "") } /^## / { cp = ($0 == "## Continue Point") } cp && $0 == ENVIRON["WIKI_B"] { f = 1 } END { exit !f }' && continue
+      wiki_git cat-file --batch < "$RT/sc.q" | LC_ALL=C tr '\000' '\001' | WIKI_B="### $b" LC_ALL=C awk -v BINMODE=3 '{ sub(/\r$/, "") } /^## / { cp = ($0 == "## Continue Point") } cp && $0 == ENVIRON["WIKI_B"] { f = 1 } END { exit f ? 10 : 0 }'
+      case "${PIPESTATUS[*]}" in "0 0 0") ;; "0 0 10") continue ;; *) internal_error "reading the task records on $(_wt_san_str "$b") failed" ;; esac
     fi
     d="$(LC_ALL=C sort -t "$WIKI_TAB" -k1,1n "$RT/l.files" | tail -1 | cut -f2)"
     listed="$listed$b$WIKI_NL"
@@ -1127,6 +1130,7 @@ _wtl_scan() {
         s ~ /^(#|##|###) / { r = 0; next }
         r && s ~ /^[-*] / && tolower(s) !~ /^[-*] none\.?[ \t]*$/ { rules++ }
         END { out() }' "$RT/sc.named" "$RT/sc.bf" - >> "$RT/sc.out"
+      [ "${PIPESTATUS[*]}" = "0 0 0" ] || internal_error "git cat-file failed (the legacy sources of the base)"
     fi
   fi
   if [ -s "$RT/sc.out" ]; then LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN"'{ print san(u8fix($0)) }' "$RT/sc.out"; else echo "(none)"; fi

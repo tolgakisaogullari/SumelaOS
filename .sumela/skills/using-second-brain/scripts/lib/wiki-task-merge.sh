@@ -235,7 +235,7 @@ function alsoparse(s,   t) { A_ID = ""; A_SUF = ""
 function renparse(s,   t) { R_FROM = ""; R_TO = ""
   if (s !~ /^- [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z \302\267 renumbered \302\267 [RDQN][0-9]+\342\206\222[RDQN][0-9]+$/) return 0
   t = s; sub(/^.* renumbered \302\267 /, "", t); R_FROM = t; sub(/\342\206\222.*$/, "", R_FROM); R_TO = substr(t, length(R_FROM) + 4); return 1 }
-function load(sd, f,   s, n) { n = 0; if (f != "") { while ((getline s < f) > 0) { sub(/\r$/, "", s); if (n == 0) sub(/^\357\273\277/, "", s); TX[sd, ++n] = s }; close(f) }; NTX[sd] = n }
+function load(sd, f,   s, n) { n = 0; if (f != "") { while (more_(getline s < f)) { sub(/\r$/, "", s); if (n == 0) sub(/^\357\273\277/, "", s); TX[sd, ++n] = s }; close(f) }; NTX[sd] = n }
 function side(sd,   n, i, s, cur, k, seen) {
   n = NTX[sd]; HASFM[sd] = 0; FMN[sd] = 0; FMDUP[sd] = ""; i = 1; split("", seen)
   if (n >= 1 && TX[sd, 1] == "---") {
@@ -953,13 +953,14 @@ _wtm_archives_of() {
   LC_ALL=C awk -v BINMODE=3 '!s[$1]++' "$RT/m.ablobs" > "$RT/m.ablobs1"
   LC_ALL=C awk -v BINMODE=3 '{ print $1 }' "$RT/m.ablobs1" | wiki_git cat-file --batch | LC_ALL=C tr '\000' '\001' |
     WTM_MAP="$RT/m.ablobs1" WTM_FILES="$out.files" WTM_D="$RT" LC_ALL=C awk -v BINMODE=3 '
-    BEGIN { while ((getline l < ENVIRON["WTM_MAP"]) > 0) { split(l, a, " "); NM[a[1]] = a[2] }; need = -1 }
+    BEGIN { while ((r = (getline l < ENVIRON["WTM_MAP"])) > 0) { split(l, a, " "); NM[a[1]] = a[2] }; if (r < 0) exit 1; need = -1 }
     need < 0 { if ($0 ~ /^[0-9a-f]+ blob [0-9]+$/) { split($0, h, " "); id = h[1]; need = h[3] + 1; f = ENVIRON["WTM_D"] "/ab." id; printf "" > f
                  print "\001F " NM[id] " there"; print NM[id] "\t" f > ENVIRON["WTM_FILES"]; first = 1 }
                next }
     { need -= length($0) + 1; s = $0; if (first) { first = 0; sub(/^\357\273\277/, "", s) }; sub(/\r$/, "", s)
       if (need > 0 || $0 != "") { print s; print s > f }
-      if (need <= 0) { need = -1; close(f) } }' >> "$out" || internal_error "reading the archives of $key failed"
+      if (need <= 0) { need = -1; close(f) } }' >> "$out"
+  [ "${PIPESTATUS[*]}" = "0 0 0 0" ] || internal_error "reading the archives of $key failed"
 }
 
 # _wtm_insert_lines <pending> <in> <out>: <in> with each pending line ("<heading><TAB><line>") at
@@ -1008,7 +1009,7 @@ _wtm_arch_bring() {
     k=$((k + 1)); out="$RT/m.apiece.$k"
     why="$(WTM_NAME="$name" WTM_IDS="$RT/m.anames" WTM_HERE="$here" WTM_OUT="$out" LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT"'
       function rd(f, w,   s, fm, ln, lt, sec) { ln = 0; fm = 0; lt = ""; sec = ""
-        while ((getline s < f) > 0) { sub(/\r$/, "", s); ln++
+        while (more_(getline s < f)) { sub(/\r$/, "", s); ln++
           if (w == "S") SL[++SN] = s
           if (ln == 1 && s == "---") { fm = 1; if (w == "S") FM[++FMN_] = s; continue }
           if (fm) { if (w == "S") FM[++FMN_] = s; if (s == "---") fm = 0; continue }
@@ -1017,7 +1018,7 @@ _wtm_arch_bring() {
           parse(s, lt)
           if (w == "H") { HX[lt, P_ID] = P_IDENT; HL[s] = 1 } else if (!((lt, P_ID) in SX)) { SX[lt, P_ID] = P_IDENT; SLN[lt, P_ID] = s; SSEC[lt, P_ID] = sec } }
         close(f) }
-      BEGIN { entinit(); while ((getline l < ENVIRON["WTM_IDS"]) > 0) { split(l, a, "\t"); if (a[1] == ENVIRON["WTM_NAME"]) WANT[a[2], a[3]] = 1 }
+      BEGIN { entinit(); while (more_(getline l < ENVIRON["WTM_IDS"])) { split(l, a, "\t"); if (a[1] == ENVIRON["WTM_NAME"]) WANT[a[2], a[3]] = 1 }
         here = ENVIRON["WTM_HERE"]; if (here != "") rd(here, "H"); rd(ARGV[1], "S"); ARGV[1] = ""
         out = ENVIRON["WTM_OUT"]; printf "" > out; n = 0
         for (k in WANT) { split(k, z, SUBSEP); if (!((z[1], z[2]) in SX)) continue
@@ -1311,8 +1312,8 @@ EOF
 # and archive/tasks/ (git ls-files -u -z)
 _wtm_resolve_list() {
   wiki_git ls-files -u -z -- "$WIKI_TOP_REL/_tasks/" "$(_wtm_arch_top)/" | LC_ALL=C tr '\000' '\n' |
-    LC_ALL=C awk -v BINMODE=3 '{ t = index($0, "\t"); if (!t) next; split(substr($0, 1, t - 1), m, " "); print substr($0, t + 1) "\t" m[3] "\t" m[2] "\t" m[1] }' > "$1" ||
-    internal_error "git ls-files -u failed"
+    LC_ALL=C awk -v BINMODE=3 '{ t = index($0, "\t"); if (!t) next; split(substr($0, 1, t - 1), m, " "); print substr($0, t + 1) "\t" m[3] "\t" m[2] "\t" m[1] }' > "$1"
+  [ "${PIPESTATUS[*]}" = "0 0 0" ] || internal_error "git ls-files -u failed"
 }
 _wtm_stage_file() {  # <path> <stage>: the file holding that stage's text ("" when it has none)
   LC_ALL=C awk -v BINMODE=3 -F '\t' -v w="$1:$2" '$1 == w { print $2; exit }' "$RT/r.files"
@@ -1360,10 +1361,10 @@ _wtm_hand_check() {
     BEGIN { entinit(); third = ENVIRON["WTM_THIRD"]; list = ENVIRON["WTM_HLIST"]; printf "" > third; printf "" > list
       c = split(ENVIRON["WTM_ST"], fs, "\n")
       for (i = 1; i <= c; i++) { if (fs[i] == "") continue; lt = ""
-        while ((getline s < fs[i]) > 0) { sub(/\r$/, "", s); ids_(s); if (s ~ /^## /) { lt = letter(s); continue }; if (isentry(s, lt) && !isstub(s)) seen_(lt, s); else if (isentry(s, lt)) KID[lt, idof(s)] = 1 }
+        while (more_(getline s < fs[i])) { sub(/\r$/, "", s); ids_(s); if (s ~ /^## /) { lt = letter(s); continue }; if (isentry(s, lt) && !isstub(s)) seen_(lt, s); else if (isentry(s, lt)) KID[lt, idof(s)] = 1 }
         close(fs[i]) }
       if (ENVIRON["WTM_X"] != "") { lt = ""
-        while ((getline s < ENVIRON["WTM_X"]) > 0) { if (substr(s, 1, 3) == "\001F " || s ~ /^## /) { lt = (s ~ /^## /) ? letter(s) : ""; continue }; if (isentry(s, lt) && !isstub(s)) seen_(lt, s) }
+        while (more_(getline s < ENVIRON["WTM_X"])) { if (substr(s, 1, 3) == "\001F " || s ~ /^## /) { lt = (s ~ /^## /) ? letter(s) : ""; continue }; if (isentry(s, lt) && !isstub(s)) seen_(lt, s) }
         close(ENVIRON["WTM_X"]) } }
     { n = $0; sub(/\t.*$/, "", n); r = substr($0, length(n) + 2); sec = r; sub(/\t.*$/, "", sec); s = substr(r, length(sec) + 2); L = letter(sec)
       if (!(L != "" && isentry(s, L))) no(n, "is not an entry line" (sec == "" ? "" : " (in the section " substr(san(u8fix(sec)), 1, 120) ")"))
@@ -1594,7 +1595,7 @@ function blobline(id, s,   k, L) {
   if (!P_STUB && !((id, L, P_ID) in ARB)) ARB[id, L, P_ID] = P_IDENT
   CNTI[id, L P_ID]++; if (!((id, L P_ID) in SEENI)) { SEENI[id, L P_ID] = 1; IDL[id, ++NIDL[id]] = L P_ID } }
 function readraw(f,   s, need, id, h, first) { need = -1
-  while ((getline s < f) > 0) {
+  while (more_(getline s < f)) {
     if (need < 0) {
       if (s ~ /^[0-9a-f]+ blob [0-9]+$/) { split(s, h, " "); id = h[1]; need = h[3] + 1; CR[id] = CR[id]; first = 1; RESP[++NRESP] = id }
       else if (s ~ / missing$/) { if (f == ENVIRON["WTM_RAW"]) { print "missing\t" s; exit 2 }; RESP[++NRESP] = "0" }
@@ -1603,6 +1604,7 @@ function readraw(f,   s, need, id, h, first) { need = -1
     if (need > 0 || s != "") { if (first) { first = 0; if (sub(/^\357\273\277/, "", s) && s ~ /^\r?$/) { if (need <= 0) need = -1; continue } }
       sub(/\r$/, "", s); blobline(id, s) }
     if (need <= 0) need = -1 }
+  if (need > 0) exit 1               # git stopped in the middle of a blob
   close(f) }
 # the identity a stub names: the archive blob of its commit (role 0: the merge, k: parent k)
 function sident(r, role, L, s,   f, ab, c) { f = stubfile(s); parse(s, L)
@@ -1629,7 +1631,7 @@ function basehome(r, tm, m,   tb, n, c, ids, i, h) { if (!((MC[r], MP[r]) in BAS
 BEGIN { entinit(); PHASE2 = (ENVIRON["WTM_RAW2"] != "")
   readraw(ENVIRON["WTM_RAW"]); NRESP = 0
   nr = 0
-  while ((getline row < ENVIRON["WTM_TAB"]) > 0) { split(row, f, "\t")
+  while (more_(getline row < ENVIRON["WTM_TAB"])) { split(row, f, "\t")
     if (f[1] == "arch") { np = split(f[5], pb, " "); MAB[f[6], nameof(f[3])] = f[4]; for (k = 1; k <= np; k++) PAB[f[6], k, nameof(f[3])] = pb[k]; continue }
     nr++; MS[nr] = f[2]; MP[nr] = f[3]; MBL[nr] = f[4]; PBL[nr] = f[5]; MC[nr] = f[6]; PCL[nr] = f[7]; BYM[f[2], ++NBYM[f[2]]] = nr
     q = split(f[7], pc, " "); for (k = 1; k <= q; k++) PCOM[nr, k] = pc[k] }
@@ -1637,7 +1639,7 @@ BEGIN { entinit(); PHASE2 = (ENVIRON["WTM_RAW2"] != "")
   # the second read: "arch<TAB><merge><TAB><role><TAB><name>" or "base<TAB><merge><TAB><path>", one per
   # response, in order
   if (PHASE2) { readraw(ENVIRON["WTM_RAW2"]); i = 0
-    while ((getline l < ENVIRON["WTM_MAP2"]) > 0) { i++; split(l, f, "\t"); b = RESP[i]
+    while (more_(getline l < ENVIRON["WTM_MAP2"])) { i++; split(l, f, "\t"); b = RESP[i]
       if (f[1] == "arch") { if (f[3] == 0) MAB[f[2], f[4]] = b; else PAB[f[2], f[3], f[4]] = b }
       else if (f[1] == "base") BASEB[f[2], f[3]] = b } }
   for (r = 1; r <= nr; r++) { c = MS[r]; mb = MBL[r]; key = keyof(MP[r]); np = split(PBL[r], pb, " ")
@@ -1702,7 +1704,7 @@ BEGIN { entinit(); PHASE2 = (ENVIRON["WTM_RAW2"] != "")
 _WTM_AWK_REPAIRED='
 function flush_(   n, t) { if (key == "") return; etfold(key) }
 BEGIN { entinit(); f = ENVIRON["WTM_CUR"]
-  while ((getline s < f) > 0) {
+  while (more_(getline s < f)) {
     if (substr(s, 1, 3) == "\001K ") { flush_(); key = substr(s, 4); mode = "a"; lt = ""; af = ""; continue }
     if (substr(s, 1, 3) == "\001F ") { af = substr(s, 4); sub(/ [^ ]*$/, "", af); lt = ""; continue }
     if (s == "\001R") { mode = "r"; lt = ""; continue }
@@ -1776,8 +1778,8 @@ _wtm_scan() {
   LC_ALL=C grep -q '^rec' "$RT/v.tab" || return 0
   LC_ALL=C awk -v BINMODE=3 -F '\t' '{ print $4; n = split($5, b, " "); for (i = 1; i <= n; i++) print b[i] }' "$RT/v.tab" |
     LC_ALL=C awk -v BINMODE=3 '$0 !~ /^0+$/ && !s[$0]++' > "$RT/v.blobs"
-  wiki_git cat-file --batch < "$RT/v.blobs" | LC_ALL=C tr '\000' '\001' > "$RT/v.raw" ||
-    internal_error "git cat-file failed (the merges' records)"
+  wiki_git cat-file --batch < "$RT/v.blobs" | LC_ALL=C tr '\000' '\001' > "$RT/v.raw"
+  [ "${PIPESTATUS[*]}" = "0 0" ] || internal_error "git cat-file failed (the merges' records)"
   WTM_RAW="$RT/v.raw" WTM_TAB="$RT/v.tab" WTM_RAW2="" \
     LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB$_WTM_AWK_SCAN" < /dev/null > "$RT/v.items" || return $?
   # the second read [N5, F2], only when a row needs it: the archives no diff-tree line named and
@@ -1796,8 +1798,8 @@ _wtm_scan() {
       printf '%s:%s\n' "$k" "$path" >> "$RT/v.q2"; printf 'base\t%s\t%s\n' "$mc" "$path" >> "$RT/v.map2"
     done < "$RT/v.need"
     if [ -s "$RT/v.q2" ]; then
-      wiki_git cat-file --batch < "$RT/v.q2" | LC_ALL=C tr '\000' '\001' > "$RT/v.raw2" ||
-        internal_error "git cat-file failed (the archives and merge bases a row needs)"
+      wiki_git cat-file --batch < "$RT/v.q2" | LC_ALL=C tr '\000' '\001' > "$RT/v.raw2"
+      [ "${PIPESTATUS[*]}" = "0 0" ] || internal_error "git cat-file failed (the archives and merge bases a row needs)"
       WTM_RAW="$RT/v.raw" WTM_TAB="$RT/v.tab" WTM_RAW2="$RT/v.raw2" WTM_MAP2="$RT/v.map2" \
         LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB$_WTM_AWK_SCAN" < /dev/null > "$RT/v.items" || return $?
     else
@@ -1995,7 +1997,7 @@ EOF
   WTM_X="$RT/c.oarch" WTM_FR="$RT/s.framed" LC_ALL=C awk -v BINMODE=3 -F '\t' "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB"'
     BEGIN { entinit(); load("X", ENVIRON["WTM_X"]); archives("X")
       f = ENVIRON["WTM_FR"]
-      while ((getline s < f) > 0) { if (s ~ /^@\t/) { lt = ""; continue }; s = substr(s, 2)
+      while (more_(getline s < f)) { if (s ~ /^@\t/) { lt = ""; continue }; s = substr(s, 2)
         if (s ~ /^## /) { lt = letter(s); continue }
         if (isentry(s, lt) && isstub(s)) { id = idof(s); OS[lt, id] = OS[lt, id] " " stubfile(s) } }
       close(f) }
