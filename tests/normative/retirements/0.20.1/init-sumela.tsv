@@ -1,0 +1,2 @@
+# Lines of init-sumela retired in 0.20.1: line<TAB>reason<TAB>replacement
+1. **`.gitattributes` union-merge** for the append-only log (kills merge conflicts when teammates append to the shared `_LOG.md` concurrently). If the line is not already present, append:	the wiki's LF line now goes first in the file, so one sentence covers both lines	Step 3.6b item 1: If a line is not already present, append it, but the `wiki/**` one goes FIRST

@@ -341,9 +341,11 @@ dg; same "checkoutDigest: local" "local|on again: git config --local --unset-all
 export GIT_CONFIG_GLOBAL="$WORK/global.cfg"; printf '[sumela]\n\tcheckoutDigest = no\n' > "$GIT_CONFIG_GLOBAL"
 dg; same "checkoutDigest: global" "global|on again: git config --global --unset-all sumela.checkoutDigest" "$DG"
 ( cd "$I" && eval "${DG#*on again: }" ); dg; same "...and its command turns it on" "" "$DG"
-printf '[sumela]\n\tcheckoutDigest = no\n' > "$WORK/inc.cfg"; printf '[include]\n\tpath = %s\n' "$WORK/inc.cfg" > "$GIT_CONFIG_GLOBAL"
+printf '[sumela]\n\tcheckoutDigest = no\n' > "$WORK/inc.cfg"; INC="$WORK/inc.cfg"
+if command -v cygpath > /dev/null 2>&1; then INC="$(cygpath -m "$INC")"; fi   # Git for Windows reads no /c/... in an include
+printf '[include]\n\tpath = %s\n' "$INC" > "$GIT_CONFIG_GLOBAL"
 dg; has "checkoutDigest: an included file" "$DG" "global|set in a file it includes"
-has "...its command names the file" "$(cd "$I" && eval "${DG#*line there: }")" "$WORK/inc.cfg"
+has "...its command names the file" "$(cd "$I" && eval "${DG#*line there: }")" "$INC"
 : > "$GIT_CONFIG_GLOBAL"; git -C "$I" config extensions.worktreeConfig true; git -C "$I" config --worktree sumela.checkoutDigest false
 dg; same "checkoutDigest: worktree" "worktree|on again: git config --worktree --unset-all sumela.checkoutDigest" "$DG"
 ( cd "$I" && eval "${DG#*on again: }" ); dg; same "...and its command turns it on" "" "$DG"

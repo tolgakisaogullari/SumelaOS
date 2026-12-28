@@ -80,7 +80,7 @@ check can detect a newer upstream via `git ls-remote --tags`.
   word, out of all removed lines):
   normative: agents-md-template 1/4; normative: context-handoff 35/74; normative:
   executing-plans 7/9; normative: finishing-a-development-branch 10/18; normative:
-  qdrant-session-memory 0/1; normative: receiving-code-review 1/1; normative:
+  init-sumela 1/1; normative: qdrant-session-memory 0/1; normative: receiving-code-review 1/1; normative:
   requesting-code-review 7/14; normative: self-improvement-curator 0/1; normative: sumela-prompt
   9/23; normative: systematic-debugging 1/1; normative: using-git-worktrees 1/1; normative:
   using-second-brain 12/29; normative: wiki-schema 13/58.

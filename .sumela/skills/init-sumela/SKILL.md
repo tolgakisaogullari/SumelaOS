@@ -418,7 +418,7 @@ Copy `docs/second-brain/template/` structure to `docs/second-brain/`.
 
 `setup.sh` makes these idempotent, marker-guarded edits; the brownfield path MUST make them too, otherwise team-safe merge, per-developer privacy, and secret governance silently never activate on this install route. Use a marker comment (or a stable entry line) so a re-run never duplicates the block.
 
-1. **`.gitattributes` union-merge** for the append-only log (kills merge conflicts when teammates append to the shared `_LOG.md` concurrently), and LF line ends for the wiki. Each line not already present: append the `_LOG.md` one; put the `wiki/**` one FIRST in the file, so the project's own rules (`*.pdf binary`) still win:
+1. **`.gitattributes`**: union-merge for the append-only `_LOG.md`, LF for the wiki. If a line is not already present, append it, but the `wiki/**` one goes FIRST: project rules must win:
 
    ```
    # SumelaOS — append-only ledger: concurrent log appends combine instead of conflicting
