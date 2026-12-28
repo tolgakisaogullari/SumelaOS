@@ -679,7 +679,7 @@ BEGIN {
   }
 }'
 _wt_fields() {  # <list file> [<cat-file --batch stream>]: the rows above (WT_CUR: the branch whose block is looked for)
-  WT_CUR="${WT_CUR:-}" WT_NOW1="$WT_NOW1" WT_NOW="$WT_NOW" LC_ALL=C awk -v list="$1" -v batch="${2:-}" "$_WT_AWK_U8$_WT_AWK_FIELDS"
+  WT_CUR="${WT_CUR:-}" WT_NOW1="$WT_NOW1" WT_NOW="$WT_NOW" LC_ALL=C awk -v BINMODE=3 -v list="$1" -v batch="${2:-}" "$_WT_AWK_U8$_WT_AWK_FIELDS"
 }
 
 # Entries (THE READ VIEW, header): the shared parse of an entry line and the cluster of an ID within
@@ -993,7 +993,7 @@ _wt_home_ok() {  # <home>: one of the homes the record format knows
 # value is never printed [R1-19 review][R1-19 review 2]
 _wt_secret() {
   local kind
-  kind="$(WIKI_T="$2" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN"'BEGIN { printf "%s", secretkind(ENVIRON["WIKI_T"]) }')"
+  kind="$(WIKI_T="$2" LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN"'BEGIN { printf "%s", secretkind(ENVIRON["WIKI_T"]) }')"
   [ -z "$kind" ] || refuse "task: the $1 looks like a secret ($kind): reference the secret by name and location, never its value. Nothing was written."
 }
 
@@ -1004,7 +1004,7 @@ _wt_secret() {
 _wt_text() {
   local _tv="$1" what="$2" max="$4" entry="${5:-}" out rc
   _wt_secret "$what" "$3"
-  out="$(WIKI_T="$3" LC_ALL=C awk -v max="$max" -v entry="$entry" "$_WT_AWK_U8$_WT_AWK_SAN"'BEGIN {
+  out="$(WIKI_T="$3" LC_ALL=C awk -v BINMODE=3 -v max="$max" -v entry="$entry" "$_WT_AWK_U8$_WT_AWK_SAN"'BEGIN {
       t = ENVIRON["WIKI_T"]
       if (t ~ /[\001-\037\177]/) { print "control"; exit 4 }
       u8init(); if (t !~ U8RE) { print "utf8"; exit 4 }
@@ -1111,10 +1111,10 @@ _wt_scan_here() {
         LC_ALL=C cut -f2- "$RT/here.files" | LC_ALL=C tr '\n' '\000' | xargs -0 grep -l -F "$@" -- > "$RT/here.hold" 2> "$RT/here.err"
         [ ! -s "$RT/here.err" ] || internal_error "reading the task records failed"
       fi
-      LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { h[$0] = 1; next } ($2 in h)' "$RT/here.hold" "$RT/here.files" > "$RT/here.few" && mv -f -- "$RT/here.few" "$RT/here.files" ||
+      LC_ALL=C awk -v BINMODE=3 -F '\t' 'FILENAME == ARGV[1] { h[$0] = 1; next } ($2 in h)' "$RT/here.hold" "$RT/here.files" > "$RT/here.few" && mv -f -- "$RT/here.few" "$RT/here.files" ||
         internal_error "reading the task records failed"
     fi
-    WIKI_P="$WIKI_TOP_REL/_tasks/" LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { t[$0] = 1; next }
+    WIKI_P="$WIKI_TOP_REL/_tasks/" LC_ALL=C awk -v BINMODE=3 -F '\t' 'FILENAME == ARGV[1] { t[$0] = 1; next }
       { print ((ENVIRON["WIKI_P"] $1 ".md") in t ? "tracked:" : "untracked:") $0 }' "$RT/here.tracked" "$RT/here.files" > "$RT/here.list" ||
       internal_error "reading the task records failed"
   fi
@@ -1139,8 +1139,8 @@ _wt_cp_framed() {
   WT_CP_REFS=""
   [ -n "$WIKI_TOP_REL" ] || return 0
   wiki_bases_load || internal_error "cannot read the bases (git's message is above)"
-  { LC_ALL=C awk '/^@\t/ { cp = 0; next } { s = substr($0, 2) } s ~ /^## / { cp = (s == "## Continue Point"); next } cp && s ~ /^### / { print substr(s, 5) }' < "$have"
-    if [ -n "$mine" ]; then LC_ALL=C awk '{ sub(/\r$/, "") } /^## / { cp = ($0 == "## Continue Point"); next } cp && /^### / { print substr($0, 5) }' < "$mine"; fi
+  { LC_ALL=C awk -v BINMODE=3 '/^@\t/ { cp = 0; next } { s = substr($0, 2) } s ~ /^## / { cp = (s == "## Continue Point"); next } cp && s ~ /^### / { print substr(s, 5) }' < "$have"
+    if [ -n "$mine" ]; then LC_ALL=C awk -v BINMODE=3 '{ sub(/\r$/, "") } /^## / { cp = ($0 == "## Continue Point"); next } cp && /^### / { print substr($0, 5) }' < "$mine"; fi
   } | LC_ALL=C sort -u > "$RT/cp.names" || internal_error "reading the Continue Point headings failed"
   while IFS= read -r b; do
     case "$b" in ''|*[!A-Za-z0-9._/@+-]*|-*|*..*) continue ;; esac
@@ -1152,26 +1152,26 @@ EOF
   [ -n "$pats" ] || return 0
   # shellcheck disable=SC2086
   refs="$(wiki_git for-each-ref --format='%(refname)' $pats)" || internal_error "git for-each-ref failed (the branches the record names)"
-  WT_CP_REFS="$(WIKI_P="$pats" LC_ALL=C awk 'BEGIN { n = split(ENVIRON["WIKI_P"], p, " "); for (i = 1; i <= n; i++) w[p[i]] = 1 }
+  WT_CP_REFS="$(WIKI_P="$pats" LC_ALL=C awk -v BINMODE=3 'BEGIN { n = split(ENVIRON["WIKI_P"], p, " "); for (i = 1; i <= n; i++) w[p[i]] = 1 }
     ($0 in w) && !s[$0]++ { print }' <<EOF
 $refs
 EOF
 )"
   [ -n "$WT_CP_REFS" ] || return 0
-  want="$(WIKI_R="$WT_CP_REFS" LC_ALL=C awk 'BEGIN { n = split(ENVIRON["WIKI_R"], r, "\n"); for (i = 1; i <= n; i++) w[r[i]] = 1 }
+  want="$(WIKI_R="$WT_CP_REFS" LC_ALL=C awk -v BINMODE=3 'BEGIN { n = split(ENVIRON["WIKI_R"], r, "\n"); for (i = 1; i <= n; i++) w[r[i]] = 1 }
     /^@\tref\t/ { delete w[substr($0, 7)] }
     END { for (i = 1; i <= n; i++) if (r[i] in w) print r[i] }' < "$have")"
   [ -n "$want" ] || return 0
-  printf '%s\n' "$want" | WIKI_CP="$WIKI_TOP_REL/_tasks/$key.md" LC_ALL=C awk '{ print $0 ":" ENVIRON["WIKI_CP"] }' > "$RT/cp.in" &&
+  printf '%s\n' "$want" | WIKI_CP="$WIKI_TOP_REL/_tasks/$key.md" LC_ALL=C awk -v BINMODE=3 '{ print $0 ":" ENVIRON["WIKI_CP"] }' > "$RT/cp.in" &&
     wiki_git cat-file --batch-check='%(objectname) %(objecttype)' < "$RT/cp.in" > "$RT/cp.chk" ||
     internal_error "git cat-file failed (the branches the record names)"
-  printf '%s\n' "$want" | LC_ALL=C awk 'FILENAME == ARGV[1] { c[++n] = $0; next } { k++; split(c[k], a, " "); if (a[2] == "blob") print $0 "\t" a[1] }' "$RT/cp.chk" - > "$RT/cp.map" ||
+  printf '%s\n' "$want" | LC_ALL=C awk -v BINMODE=3 'FILENAME == ARGV[1] { c[++n] = $0; next } { k++; split(c[k], a, " "); if (a[2] == "blob") print $0 "\t" a[1] }' "$RT/cp.chk" - > "$RT/cp.map" ||
     internal_error "reading the branches the record names failed"
   [ -s "$RT/cp.map" ] || return 0
-  LC_ALL=C awk -F '\t' '!s[$2]++ { print $2 }' < "$RT/cp.map" > "$RT/cp.oids" &&
+  LC_ALL=C awk -v BINMODE=3 -F '\t' '!s[$2]++ { print $2 }' < "$RT/cp.map" > "$RT/cp.oids" &&
     wiki_git cat-file --batch='%(objectname) %(objecttype) %(objectsize)' < "$RT/cp.oids" > "$RT/cp.cf" &&
     LC_ALL=C tr '\000' '\001' < "$RT/cp.cf" > "$RT/cp.raw" || internal_error "git cat-file failed (the branches the record names)"
-  LC_ALL=C awk 'FILENAME == ARGV[1] { t = index($0, "\t"); ref[++nr] = substr($0, 1, t - 1); oid[nr] = substr($0, t + 1); next }
+  LC_ALL=C awk -v BINMODE=3 'FILENAME == ARGV[1] { t = index($0, "\t"); ref[++nr] = substr($0, 1, t - 1); oid[nr] = substr($0, t + 1); next }
     need < 1 { if ($0 ~ /^[0-9a-f]+ [a-z]+ [0-9]+$/) { split($0, h, " "); id = h[1]; need = h[3] + 1; n[id] = 0 } else if ($0 ~ / missing$/) bad = 1; next }
     { s = $0; need -= length(s) + 1
       if (need > 0 || s != "") { if (n[id] == 0 && sub(/^\357\273\277/, "", s) && s ~ /^\r?$/) { if (need <= 0) need = 0; next }
@@ -1193,7 +1193,7 @@ EOF
 _wt_view() {
   local key="$1" local_f="${2:-}" dir want n pick rel mine
   wiki_rt; _wt_clock
-  case "$RT" in /*) dir="$RT" ;; *) dir="./$RT" ;; esac
+  dir="$RT"; _wiki_abs "$dir" || dir="./$dir"
   WT_VIEW_N=0 WT_VIEW_KIND="" WT_VIEW_WHERE="" WT_VIEW_UPD="" WT_VIEW_FILE="" WT_VIEW_LOCAL=false
   wiki_copies_framed "_tasks/$key.md" > "$RT/v.framed" ||
     internal_error "cannot read the copies of $key (git's message is above)"
@@ -1215,7 +1215,7 @@ _wt_view() {
   fi
   # one text file per copy, for the fields
   rm -f "$RT"/v.c.* 2>/dev/null
-  LC_ALL=C awk -v dir="$dir" '
+  LC_ALL=C awk -v BINMODE=3 -v dir="$dir" '
     /^@\t/ { if (f != "") close(f); n++; f = dir "/v.c." n; printf "" > f
              k = substr($0, 3); w = k; sub(/\t.*$/, "", k); sub(/^[^\t]*\t/, "", w)
              print n "\t" k "\t" w > (dir "/v.src"); print n "\t" f > (dir "/v.list"); next }
@@ -1223,12 +1223,12 @@ _wt_view() {
     { bad = 1; exit }
     END { if (n == 0) { printf "" > (dir "/v.src"); printf "" > (dir "/v.list") }; exit bad }' < "$RT/v.framed" ||
     internal_error "reading the copies of $key failed"
-  WT_VIEW_N="$(LC_ALL=C awk 'END { print NR }' < "$RT/v.src")"
+  WT_VIEW_N="$(LC_ALL=C awk -v BINMODE=3 'END { print NR }' < "$RT/v.src")"
   [ "$WT_VIEW_N" -gt 0 ] || return 0
   _wt_fields "$RT/v.list" > "$RT/v.fields" || internal_error "reading the copies of $key failed"
   rel=""; [ -n "$WIKI_TOP_REL" ] && rel="$WIKI_TOP_REL/_tasks/$key.md"
   # this checkout's copy, the future stamps, and each copy's where as --copies prints it
-  WIKI_W="$want" WT_REL="$rel" LC_ALL=C awk -F '\t' -v k="$key" "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT"'
+  WIKI_W="$want" WT_REL="$rel" LC_ALL=C awk -v BINMODE=3 -F '\t' -v k="$key" "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT"'
     BEGIN { REL = ENVIRON["WT_REL"] }
     FILENAME == ARGV[1] { KIND[$1] = $2; WHERE[$1] = $3; next }
     { n = $1; if ($10 != "-") print "N\ttask-future\t" san(u8fix("record " k ": the copy in " KIND[n] " " WHERE[n] " holds a stamp in the future (" $10 "); it is ignored when choosing a copy"))
@@ -1241,7 +1241,7 @@ _wt_view() {
   mine="$(LC_ALL=C sed -n 's/^M\t//p' "$RT/v.pick")"
   WT_VIEW_TIER=0
   if [ -n "$WT_VIEW_PICK" ]; then
-    n="$(WIKI_P="$WT_VIEW_PICK" LC_ALL=C awk -F '\t' '$1 == "C" && $5 == ENVIRON["WIKI_P"] { print $2 }' "$RT/v.pick")"
+    n="$(WIKI_P="$WT_VIEW_PICK" LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "C" && $5 == ENVIRON["WIKI_P"] { print $2 }' "$RT/v.pick")"
     [ -n "$n" ] || refuse "task: --copy $(_wt_san_str "$WT_VIEW_PICK"): no copy of $key is there (task show --task $key --copies lists them, as --copy takes them)"
     case "$n" in *"$WIKI_NL"*)
       refuse "task: --copy $(_wt_san_str "$WT_VIEW_PICK"): $(printf '%s\n' "$n" | LC_ALL=C grep -c .) copies of $key print as that name (a ? stands for a character that cannot be printed); --copy cannot choose between them: rename or remove one" ;;
@@ -1254,18 +1254,18 @@ _wt_view() {
     _wt_tier_pick
     n="${WT_PICKED%%"$WIKI_TAB"*}"; WT_VIEW_TIER="${WT_PICKED#*"$WIKI_TAB"}"
   fi
-  WT_VIEW_KIND="$(LC_ALL=C awk -F '\t' -v n="$n" '$1 == n { print $2; exit }' "$RT/v.src")"
-  WT_VIEW_WHERE="$(LC_ALL=C awk -F '\t' -v n="$n" '$1 == n { sub(/^[^\t]*\t[^\t]*\t/, ""); print; exit }' "$RT/v.src")"
+  WT_VIEW_KIND="$(LC_ALL=C awk -v BINMODE=3 -F '\t' -v n="$n" '$1 == n { print $2; exit }' "$RT/v.src")"
+  WT_VIEW_WHERE="$(LC_ALL=C awk -v BINMODE=3 -F '\t' -v n="$n" '$1 == n { sub(/^[^\t]*\t[^\t]*\t/, ""); print; exit }' "$RT/v.src")"
   [ -n "$mine" ] && WT_VIEW_LOCAL=true
   WT_VIEW_FILE="$RT/v.c.$n"
-  WT_VIEW_UPD="$(LC_ALL=C awk -F '\t' -v n="$n" '$1 == n { print $6; exit }' < "$RT/v.fields")"
+  WT_VIEW_UPD="$(LC_ALL=C awk -v BINMODE=3 -F '\t' -v n="$n" '$1 == n { print $6; exit }' < "$RT/v.fields")"
   # the frames again, each with its updated, the skeleton first
-  LC_ALL=C awk -v p="$n" 'FILENAME == ARGV[1] { split($0, f, "\t"); u[f[1]] = f[6]; next }
+  LC_ALL=C awk -v BINMODE=3 -v p="$n" 'FILENAME == ARGV[1] { split($0, f, "\t"); u[f[1]] = f[6]; next }
     /^@\t/ { c++; $0 = "@\t" u[c] "\t" substr($0, 3) } { if (c == p) a = a $0 "\n"; else b = b $0 "\n" } END { printf "%s%s", a, b }' \
     "$RT/v.fields" "$RT/v.framed" > "$RT/v.uin" || internal_error "ordering the copies of $key failed"
   WT_KEY="$key" WT_NOTES="$RT/v.notes" WT_REL="$rel" WT_LOCAL="$mine" WT_COPIES="${WT_VIEW_COPIES:+$RT/view.copies}" \
     WT_META="$RT/v.meta" WT_TIER="$WT_VIEW_TIER" \
-    LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WT_AWK_VIEW" < "$RT/v.uin" > "$RT/view.md" ||
+    LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WT_AWK_VIEW" < "$RT/v.uin" > "$RT/view.md" ||
     internal_error "reading the copies of $key failed"
   while IFS="$WIKI_TAB" read -r n pick; do
     [ -n "$n" ] && wiki_notice "$n" "$(wiki_safe "$pick")"
@@ -1276,11 +1276,11 @@ _wt_view() {
   return 0
 }
 _wt_san_str() {  # <text>: san()'s output for it, for a message that echoes a value given
-  WIKI_T="$1" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN"'BEGIN { printf "%s", san(u8fix(ENVIRON["WIKI_T"])) }'
+  WIKI_T="$1" LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN"'BEGIN { printf "%s", san(u8fix(ENVIRON["WIKI_T"])) }'
 }
 # _wt_view_labels: every copy's where (as --copies names it), comma-separated
 _wt_view_labels() {
-  LC_ALL=C awk -F '\t' '$1 == "label" { o = o (o == "" ? "" : ", ") substr($0, 7) } END { print o }' "$RT/v.meta"
+  LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "label" { o = o (o == "" ? "" : ", ") substr($0, 7) } END { print o }' "$RT/v.meta"
 }
 # _wt_view_place: the copy read, for the messages of attach and new --from: a worktree's file path,
 # else the ref's name as --copies names it
@@ -1302,7 +1302,7 @@ _wt_tier_pick() {
   while IFS="$WIKI_TAB" read -r t r f; do
     [ "$t" = ref ] && refs="$refs$WIKI_NL$f"
     [ "$t" = worktree ] && paths[${#paths[@]}]="$f"
-  done < <(LC_ALL=C awk -F '\t' '{ print $2 "\t" $1 "\t" substr($0, length($1) + length($2) + 3) }' "$RT/v.src")
+  done < <(LC_ALL=C awk -v BINMODE=3 -F '\t' '{ print $2 "\t" $1 "\t" substr($0, length($1) + length($2) + 3) }' "$RT/v.src")
   refs="${refs#"$WIKI_NL"}"
   : > "$RT/v.mtime"
   if [ ${#paths[@]} -ge 2 ]; then
@@ -1322,7 +1322,7 @@ _wt_tier_pick() {
     fi
   fi
   case "$WIKI_NL$refs" in *"${WIKI_NL}refs/heads/"*) _wt_me ;; esac
-  WT_PICKED="$(WIKI_ME="$WT_ME" WIKI_B="$BASE_REFS" WIKI_M="$merged" WIKI_T="$times" WIKI_NOWE="$(date -u +%s)" LC_ALL=C awk -F '\t' '
+  WT_PICKED="$(WIKI_ME="$WT_ME" WIKI_B="$BASE_REFS" WIKI_M="$merged" WIKI_T="$times" WIKI_NOWE="$(date -u +%s)" LC_ALL=C awk -v BINMODE=3 -F '\t' '
     BEGIN { n = split(ENVIRON["WIKI_B"], a, " "); for (i = 1; i <= n; i++) base[a[i]] = 1
             n = split(ENVIRON["WIKI_M"], a, "\n"); for (i = 1; i <= n; i++) mg[a[i]] = 1
             nowe = ENVIRON["WIKI_NOWE"] + 0; me = ENVIRON["WIKI_ME"]
@@ -1361,7 +1361,7 @@ _wt_scope_copies() {
     wiki_candidate_refs_load || internal_error "cannot list the candidate refs (git's message is above)"
     win="$WIKI_CANDIDATES$WIKI_NL$WT_CP_REFS"
   fi
-  WIKI_W="$(_wt_abs "$WT_KEY")" WIKI_C="$win" WIKI_ON="${2:-}" LC_ALL=C awk '
+  WIKI_W="$(_wt_abs "$WT_KEY")" WIKI_C="$win" WIKI_ON="${2:-}" LC_ALL=C awk -v BINMODE=3 '
     BEGIN { n = split(ENVIRON["WIKI_C"], a, "\n"); for (i = 1; i <= n; i++) ok[a[i]] = 1; all = (ENVIRON["WIKI_ON"] == "") }
     function flush() { if (keep && !(txt in seen)) { seen[txt] = 1; printf "%s%s", fr, txt }; txt = "" }
     /^@\t/ { flush(); x = substr($0, 3); k = x; sub(/\t.*$/, "", k); w = x; sub(/^[^\t]*\t/, "", w)
@@ -1382,9 +1382,9 @@ _wt_adopt_lookup() {
   for f in s.others s.scope; do
     if [ "$f" = s.others ]; then _wt_scope_copies "$RT/$f"; else _wt_scope_copies "$RT/$f" window; fi
     if [ $# -eq 1 ]; then
-      WT_AD="$(WT_ID="$1" WT_L="" WT_X="" WT_CREATED="$cr" WT_REL="$rel" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WT_AWK_ADOPT" < "$RT/$f")"
+      WT_AD="$(WT_ID="$1" WT_L="" WT_X="" WT_CREATED="$cr" WT_REL="$rel" LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WT_AWK_ADOPT" < "$RT/$f")"
     else
-      WT_AD="$(WT_ID="" WT_L="$1" WT_X="$2" WT_CREATED="$cr" WT_REL="$rel" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WT_AWK_ADOPT" < "$RT/$f")"
+      WT_AD="$(WT_ID="" WT_L="$1" WT_X="$2" WT_CREATED="$cr" WT_REL="$rel" LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WT_AWK_ADOPT" < "$RT/$f")"
     fi || internal_error "reading the other copies of $WT_KEY failed"
     [ -n "$WT_AD" ] || return 0
   done
@@ -1417,7 +1417,7 @@ _wt_ad_conflict() {  # <command> <what>: exit 3 when the copies give one ID diff
 # bidi control, no secret shape); else exit 3 naming the copy and the ID [R1-19 review 3]
 _wt_copy_line_ok() {
   local why
-  why="$(WIKI_T="$4" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN"'BEGIN { printf "%s", textbad(ENVIRON["WIKI_T"]) }')"
+  why="$(WIKI_T="$4" LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN"'BEGIN { printf "%s", textbad(ENVIRON["WIKI_T"]) }')"
   [ -z "$why" ] || refuse "task $1: $3 on $(wiki_safe "$2") holds $why; it is not copied here. Fix it there, or record the entry anew. Nothing was written."
 }
 # _wt_copy_text_ok <command> <where> <file> [<ids>]: the same for every line of a copy that is to be
@@ -1425,7 +1425,7 @@ _wt_copy_line_ok() {
 # the entry, else the section, and the line
 _wt_copy_text_ok() {
   local bad
-  bad="$(WIKI_IDS="${4:-}" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN"'
+  bad="$(WIKI_IDS="${4:-}" LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN"'
     BEGIN { n = split(ENVIRON["WIKI_IDS"], a, " "); for (i = 1; i <= n; i++) want[a[i]] = 1; only = (n > 0) }
     { s = $0; sub(/\r$/, "", s) }
     s ~ /^## / { sec = s }
@@ -1475,7 +1475,7 @@ _wt_state_notice() {
   wiki_notice task-state "record $WT_KEY: $1 is struck on $(wiki_safe "$AD_SW") ($(wiki_safe "$AD_SY")); this write changed this checkout's copy only"
 }
 _wt_adopted_from() {  # <id>: where the run adopted <id> from ("" when it did not)
-  printf '%s\n' "$WT_ADOPTED" | LC_ALL=C awk -F '\t' -v id="$1" '$1 == id { print $2; exit }'
+  printf '%s\n' "$WT_ADOPTED" | LC_ALL=C awk -v BINMODE=3 -F '\t' -v id="$1" '$1 == id { print $2; exit }'
 }
 
 # --- Which record ----------------------------------------------------------------------------
@@ -1491,12 +1491,12 @@ _wt_branch_state() {
 
 # _wt_candidates <rows>: the candidate lines on stderr (see the header), newest first, at most 20
 _wt_candidates() {
-  printf '%s\n' "$1" | WIKI_ME="$WT_ME" LC_ALL=C awk -F '\t' '
+  printf '%s\n' "$1" | WIKI_ME="$WT_ME" LC_ALL=C awk -v BINMODE=3 -F '\t' '
     BEGIN { me = ENVIRON["WIKI_ME"] }
     $1 == "" { next }
     { tr = ($1 ~ /^tracked:/); live = ($3 == "active" || $3 == "paused")
       if ($7 == 1 || (!tr && live) || (live && me != "" && $4 == me)) print $11 "\t" substr($1, index($1, ":") + 1) "\t" $3 "\t" $5 "\t" $6 }' |
-    LC_ALL=C sort -t "$WIKI_TAB" -k1,1r -k2,2 | LC_ALL=C awk -F '\t' -v dot="$_WT_DOT" -v dash="$_WT_MDASH" "$_WT_AWK_U8$_WT_AWK_SAN"'
+    LC_ALL=C sort -t "$WIKI_TAB" -k1,1r -k2,2 | LC_ALL=C awk -v BINMODE=3 -F '\t' -v dot="$_WT_DOT" -v dash="$_WT_MDASH" "$_WT_AWK_U8$_WT_AWK_SAN"'
       NR <= 20 { print "  " san(u8fix($2 " " dot " " $3 " " dot " " $4 " " dot " " $5)) }
       END { if (NR > 20) printf "  +%d more %s task list --mine\n", NR - 20, dash; if (NR == 0) print "  (none)" }' >&2
 }
@@ -1511,7 +1511,7 @@ _wt_candidates() {
 _wt_stack_parents() {
   local names pats="" bpats="" b r x refs tips bl stack
   WT_PARENTS=""
-  names="$(printf '%s\n' "$1" | WIKI_ME="$WT_ME" WIKI_BR="$WT_BRANCH" LC_ALL=C awk -F '\t' '
+  names="$(printf '%s\n' "$1" | WIKI_ME="$WT_ME" WIKI_BR="$WT_BRANCH" LC_ALL=C awk -v BINMODE=3 -F '\t' '
     BEGIN { me = ENVIRON["WIKI_ME"]; br = ENVIRON["WIKI_BR"] }
     $1 != "" && ($3 == "active" || $3 == "paused") && me != "" && $4 == me && $5 != "-" {
       n = split($5, b, ","); for (i = 1; i <= n; i++) if (b[i] != br && !s[b[i]]++) print b[i] }')"
@@ -1547,19 +1547,19 @@ EOF
   refs="$(wiki_git for-each-ref --format='%(refname)%09%(objectname)' $pats $bpats)" ||
     internal_error "git for-each-ref failed (the branches the records name)"
   # a pattern also matches the refs below it: exact names only
-  tips="$(WIKI_P="$pats" LC_ALL=C awk -F '\t' 'BEGIN { n = split(ENVIRON["WIKI_P"], p, " "); for (i = 1; i <= n; i++) w[p[i]] = 1 } ($1 in w) { print }' <<EOF
+  tips="$(WIKI_P="$pats" LC_ALL=C awk -v BINMODE=3 -F '\t' 'BEGIN { n = split(ENVIRON["WIKI_P"], p, " "); for (i = 1; i <= n; i++) w[p[i]] = 1 } ($1 in w) { print }' <<EOF
 $refs
 EOF
 )"
   [ -n "$tips" ] || return 0
-  bl="$(WIKI_P="$bpats" LC_ALL=C awk -F '\t' 'BEGIN { n = split(ENVIRON["WIKI_P"], p, " "); for (i = 1; i <= n; i++) w[p[i]] = 1 } ($1 in w) { print $1 }' <<EOF
+  bl="$(WIKI_P="$bpats" LC_ALL=C awk -v BINMODE=3 -F '\t' 'BEGIN { n = split(ENVIRON["WIKI_P"], p, " "); for (i = 1; i <= n; i++) w[p[i]] = 1 } ($1 in w) { print $1 }' <<EOF
 $refs
 EOF
 )"
   # shellcheck disable=SC2086
   stack="$(wiki_git rev-list HEAD --not $BASE_REFS $bl --)" || internal_error "git rev-list failed (the branches HEAD is stacked on)"
   [ -n "$stack" ] || return 0
-  WT_PARENTS="$(printf '%s\n' "$1" | WIKI_T="$tips" WIKI_S="$stack" WIKI_ME="$WT_ME" WIKI_BR="$WT_BRANCH" LC_ALL=C awk -F '\t' '
+  WT_PARENTS="$(printf '%s\n' "$1" | WIKI_T="$tips" WIKI_S="$stack" WIKI_ME="$WT_ME" WIKI_BR="$WT_BRANCH" LC_ALL=C awk -v BINMODE=3 -F '\t' '
     FILENAME == ARGV[1] { br[$1] = $2; next }
     FNR == 1 && !init { init = 1; m = split(ENVIRON["WIKI_S"], s, "\n"); for (i = 1; i <= m; i++) st[s[i]] = 1
       m = split(ENVIRON["WIKI_T"], t, "\n"); for (i = 1; i <= m; i++) { split(t[i], a, "\t"); if ((a[1] in br) && (a[2] in st)) ok[br[a[1]]] = 1 } }
@@ -1593,7 +1593,7 @@ EOF
   done < "$RT/wt.tsv" > "$RT/op.list"
   [ -s "$RT/op.list" ] || return 0
   _wt_fields "$RT/op.list" > "$RT/op.fields" || internal_error "reading the task records of the other worktrees failed"
-  WT_OTHER_ROWS="$(WIKI_ME="$WT_ME" LC_ALL=C awk -F '\t' '($3 == "active" || $3 == "paused") && $4 == ENVIRON["WIKI_ME"] && $8 == 0' < "$RT/op.fields")"
+  WT_OTHER_ROWS="$(WIKI_ME="$WT_ME" LC_ALL=C awk -v BINMODE=3 -F '\t' '($3 == "active" || $3 == "paused") && $4 == ENVIRON["WIKI_ME"] && $8 == 0' < "$RT/op.fields")"
 }
 
 # _wt_resolve_pick: WHICH RECORD's rules (header) without a message or an exit (_wt_resolve prints
@@ -1611,7 +1611,7 @@ _wt_resolve_pick() {
   rows="$WT_ROWS"
   WT_PARENTS=""
   if [ "$WT_TASKBR" = true ] && [ "$HEAD_BASE_HOW" != unborn ]; then _wt_stack_parents "$rows"; fi
-  pick="$(printf '%s\n' "$rows" | WIKI_ME="$WT_ME" WIKI_TB="$WT_TASKBR" WIKI_BR="$WT_BRANCH" WIKI_PAR="$WT_PARENTS" LC_ALL=C awk -F '\t' '
+  pick="$(printf '%s\n' "$rows" | WIKI_ME="$WT_ME" WIKI_TB="$WT_TASKBR" WIKI_BR="$WT_BRANCH" WIKI_PAR="$WT_PARENTS" LC_ALL=C awk -v BINMODE=3 -F '\t' '
     BEGIN { me = ENVIRON["WIKI_ME"]; tb = (ENVIRON["WIKI_TB"] == "true"); br = ENVIRON["WIKI_BR"]
             m = split(ENVIRON["WIKI_PAR"], p, "\n"); for (i = 1; i <= m; i++) par[p[i]] = 1 }
     function sorted(a, n,   i, j, t, o) { for (i = 2; i <= n; i++) { t = a[i]; for (j = i - 1; j >= 1 && a[j] > t; j--) a[j + 1] = a[j]; a[j + 1] = t }
@@ -1641,7 +1641,7 @@ _wt_resolve_pick() {
       l1b="${n%%"$WIKI_TAB"*}"; l2=""; [ "$how" = both ] && l2="${n#*"$WIKI_TAB"}"
       _wt_other_pre_branch
       if [ -n "$WT_OTHER_ROWS" ]; then
-        l2="$l2${l2:+, }$(printf '%s\n' "$WT_OTHER_ROWS" | LC_ALL=C awk -F '\t' '{ l = l (l == "" ? "" : ", ") substr($1, index($1, ":") + 1) } END { print l }')"
+        l2="$l2${l2:+, }$(printf '%s\n' "$WT_OTHER_ROWS" | LC_ALL=C awk -v BINMODE=3 -F '\t' '{ l = l (l == "" ? "" : ", ") substr($1, index($1, ":") + 1) } END { print l }')"
         rows="$rows$WIKI_NL$WT_OTHER_ROWS"
       fi
       if [ -n "$l2" ]; then how=both; else n="${n%%"$WIKI_TAB"*}"; fi ;;
@@ -1710,7 +1710,7 @@ _wt_target_write() {
   fi
 }
 _wt_has_block() {  # <file>: 0 when its Continue Point has a block for WT_CUR
-  WT_CUR="$WT_CUR" LC_ALL=C awk 'BEGIN { b = "### " ENVIRON["WT_CUR"] }
+  WT_CUR="$WT_CUR" LC_ALL=C awk -v BINMODE=3 'BEGIN { b = "### " ENVIRON["WT_CUR"] }
     { sub(/\r$/, "") } /^## / { cp = ($0 == "## Continue Point"); next } cp && $0 == b { f = 1; exit } END { exit !f }' < "$1"
 }
 _wt_sources() {  # <key>: sets WT_SRC (wiki_copy_sources --all); a failure exits 1, never "no copy" [R1-19 review]
@@ -1879,7 +1879,7 @@ _wt_on_exit() {  # the EXIT trap: a temporary file and the lock go, then the dis
 
 # _wt_x_insert <in> <out> <heading> <line>: <line> at the end of the section (the plan's insert_under)
 _wt_x_insert() {
-  WIKI_H="$3" WIKI_L="$4" LC_ALL=C awk '
+  WIKI_H="$3" WIKI_L="$4" LC_ALL=C awk -v BINMODE=3 '
     BEGIN { h = ENVIRON["WIKI_H"]; l = ENVIRON["WIKI_L"] }
     NR == 1 && sub(/^\357\273\277/, "") && /^\r?$/ { next }
     { sub(/\r$/, "") }
@@ -1893,7 +1893,7 @@ _wt_x_insert() {
 # _wt_x_replace <in> <out> <section heading> <old line> <new line>: the first line equal to <old>
 # within that section becomes <new>; a line elsewhere is left as it is [R1-19 review]
 _wt_x_replace() {
-  WIKI_H="$3" WIKI_O="$4" WIKI_N="$5" LC_ALL=C awk '
+  WIKI_H="$3" WIKI_O="$4" WIKI_N="$5" LC_ALL=C awk -v BINMODE=3 '
     BEGIN { h = ENVIRON["WIKI_H"]; o = ENVIRON["WIKI_O"]; n = ENVIRON["WIKI_N"] }
     NR == 1 && sub(/^\357\273\277/, "") && /^\r?$/ { next }
     { sub(/\r$/, "") }
@@ -1903,7 +1903,7 @@ _wt_x_replace() {
 }
 # _wt_x_fm <in> <out> <key> <value>: the frontmatter line "<key>: <value>" (replaced, else added last)
 _wt_x_fm() {
-  WIKI_K="$3" WIKI_V="$4" LC_ALL=C awk '
+  WIKI_K="$3" WIKI_V="$4" LC_ALL=C awk -v BINMODE=3 '
     BEGIN { k = ENVIRON["WIKI_K"]; v = ENVIRON["WIKI_V"] }
     NR == 1 && sub(/^\357\273\277/, "") && /^\r?$/ { next }
     { sub(/\r$/, "") }
@@ -1915,7 +1915,7 @@ _wt_x_fm() {
 # _wt_x_cp <in> <out> <branch> <line>: this branch's Continue Point block holds <line>, replaced in
 # place, else inserted in branch order (the plan's set_continue) [RT-06]
 _wt_x_cp() {
-  WIKI_B="### $3" WIKI_L="$4" LC_ALL=C awk '
+  WIKI_B="### $3" WIKI_L="$4" LC_ALL=C awk -v BINMODE=3 '
     BEGIN { b = ENVIRON["WIKI_B"]; l = ENVIRON["WIKI_L"] }
     function emit() { print b; print l; print ""; done = 1 }
     NR == 1 && sub(/^\357\273\277/, "") && /^\r?$/ { next }
@@ -1936,9 +1936,9 @@ _wt_guard() {
   local old="$1" new="$2" allowed=""
   shift 2
   [ $# -gt 0 ] && allowed="$(printf '%s\n' "$@")"
-  case "$old" in /*) ;; *) old="./$old" ;; esac
-  case "$new" in /*) ;; *) new="./$new" ;; esac
-  WIKI_A="$allowed" LC_ALL=C awk '
+  _wiki_abs "$old" || old="./$old"
+  _wiki_abs "$new" || new="./$new"
+  WIKI_A="$allowed" LC_ALL=C awk -v BINMODE=3 '
     BEGIN { n = split(ENVIRON["WIKI_A"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") ok[a[i]]++ }
     FNR == 1 && sub(/^\357\273\277/, "") && /^\r?$/ { next }
     { sub(/\r$/, "") }
@@ -1984,7 +1984,7 @@ function idsof(s, L, arr,   t, z) {
   if (match(s, / \302\267 renumbered \302\267 [RDQN][0-9]+\342\206\222[RDQN][0-9]+$/)) { t = substr(s, RSTART + 17); sub(/\342\206\222/, " ", t); split(t, z, " ")
     if (substr(z[1], 1, 1) == L) arr[z[1]] = 1; if (substr(z[2], 1, 1) == L) arr[z[2]] = 1 } }'
 _wt_find_text() {
-  WIKI_S="$(_wt_section_of "$2")" WIKI_X="$3" LC_ALL=C awk -v L="$2" "$_WT_AWK_TEXT"'
+  WIKI_S="$(_wt_section_of "$2")" WIKI_X="$3" LC_ALL=C awk -v BINMODE=3 -v L="$2" "$_WT_AWK_TEXT"'
     BEGIN { h = ENVIRON["WIKI_S"]; x = ftnobl(ENVIRON["WIKI_X"]) }
     NR == 1 && sub(/^\357\273\277/, "") && /^\r?$/ { next }
     { sub(/\r$/, "") }
@@ -2010,7 +2010,7 @@ _wt_find_archived() {
 
 # _wt_find_id <file> <id>: the lines of that entry in its section, "<in|struck><TAB><line>"
 _wt_find_id() {
-  WIKI_S="$(_wt_section_of "${2%%[0-9]*}")" LC_ALL=C awk -v id="$2" '
+  WIKI_S="$(_wt_section_of "${2%%[0-9]*}")" LC_ALL=C awk -v BINMODE=3 -v id="$2" '
     BEGIN { h = ENVIRON["WIKI_S"] }
     NR == 1 && sub(/^\357\273\277/, "") && /^\r?$/ { next }
     { sub(/\r$/, "") }
@@ -2040,7 +2040,7 @@ _wt_next_id() {  # sets WT_NEXT
     internal_error "cannot read every copy of $2 to number the entry"
   # an ID a renumbering or a fold took away (R1-19b: the Close-out line "· renumbered · R5→R3",
   # the suffix "(renumbered from R5 on <date>)") is never handed out again
-  WT_NEXT="$(LC_ALL=C awk -v L="$1" "$_WT_AWK_TEXT"'
+  WT_NEXT="$(LC_ALL=C awk -v BINMODE=3 -v L="$1" "$_WT_AWK_TEXT"'
     { split("", z); idsof($0, L, z); for (k in z) if (substr(k, 2) + 0 > m) m = substr(k, 2) + 0 }
     END { print m + 1 }' < "$RT/ids.all")" || internal_error "numbering the entry failed"
 }
@@ -2064,14 +2064,14 @@ _wt_begin_write() {
     n="$(LC_ALL=C tr '\000' '\001' < "$RT/w.raw" | LC_ALL=C grep -n "$WT_MARK" | head -1 | cut -d: -f1)"
     internal_error "$(_wt_rel "$WT_KEY") holds a NUL byte (line ${n:-?}); a write would lose the rest of that line, so nothing was written: remove it by hand"
   fi
-  n="$(LC_ALL=C awk 'NR == 1 && sub(/^\357\273\277/, "") && /^\r?$/ { next } { sub(/\r$/, "") }
+  n="$(LC_ALL=C awk -v BINMODE=3 'NR == 1 && sub(/^\357\273\277/, "") && /^\r?$/ { next } { sub(/\r$/, "") }
     ++ln == 1 && $0 == "---" { fm = 1; next } fm && $0 == "---" { exit }
     fm { k = $0; sub(/:.*$/, "", k); if (seen[k]++ == 1) d = d (d == "" ? "" : ", ") k }
     END { print d }' < "$RT/w.raw")"
   [ -z "$n" ] || [ -n "${WTM_CONFLICTED:-}" ] || refuse "task: the frontmatter of $(wiki_safe "$(_wt_rel "$WT_KEY")") holds $(wiki_safe "$n") more than once; which one counts is unclear, so nothing was written. Keep one of each by hand."
   strip_cr "$RT/w.raw" > "$RT/w.0" || internal_error "cannot read $(wiki_safe "$WT_FILE")"
   [ -z "${WTM_CONFLICTED:-}" ] || return 0
-  n="$(LC_ALL=C awk '/^(<<<<<<<|>>>>>>>)( |$)/ { print NR; exit }' "$RT/w.0")"
+  n="$(LC_ALL=C awk -v BINMODE=3 '/^(<<<<<<<|>>>>>>>)( |$)/ { print NR; exit }' "$RT/w.0")"
   if [ -n "$n" ]; then n="conflict markers, line $n"
   elif [ -n "$WIKI_TOP_REL" ] && [ -n "$(wiki_git ls-files -u -- "$WT_FILE" 2>/dev/null)" ]; then n="unmerged in git's index"
   fi
@@ -2087,12 +2087,12 @@ _wt_cur() { printf '%s' "$RT/w.$WT_STEP"; }
 _wt_check() { WT_CHECKS="$WT_CHECKS$1$WIKI_NL"; }
 _wt_allow() { WT_ALLOWS="$WT_ALLOWS$1$WIKI_NL"; }
 _wt_fm_get() {  # <file> <key>: the frontmatter value (the first time the key is read)
-  LC_ALL=C awk -v k="$2" 'NR == 1 && sub(/^\357\273\277/, "") && /^\r?$/ { next } { sub(/\r$/, "") }
+  LC_ALL=C awk -v BINMODE=3 -v k="$2" 'NR == 1 && sub(/^\357\273\277/, "") && /^\r?$/ { next } { sub(/\r$/, "") }
     ++ln == 1 && $0 == "---" { fm = 1; next } fm && $0 == "---" { exit }
     fm && index($0, k ":") == 1 { v = substr($0, length(k) + 2); sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v); print v; exit }' < "$1"
 }
 _wt_fm_line() {  # <file> <key>: the frontmatter line itself
-  LC_ALL=C awk -v k="$2" 'NR == 1 && sub(/^\357\273\277/, "") && /^\r?$/ { next } { sub(/\r$/, "") }
+  LC_ALL=C awk -v BINMODE=3 -v k="$2" 'NR == 1 && sub(/^\357\273\277/, "") && /^\r?$/ { next } { sub(/\r$/, "") }
     ++ln == 1 && $0 == "---" { fm = 1; next } fm && $0 == "---" { exit }
     fm && index($0, k ":") == 1 { print; exit }' < "$1"
 }
@@ -2187,7 +2187,7 @@ _wt_budget_report() {  # <file>: W22 at write time
   local rec info hard size rules
   wiki_budget rec wiki-record task; wiki_budget hard wiki-record rules-in-force; wiki_budget info wiki-record rules-in-force-info
   size="$(strip_cr "$1" | wc -c | tr -d ' ')"
-  rules="$(strip_cr "$1" | LC_ALL=C awk '/^## / { s = ($0 == "## Task Ground Rules"); next } s && /^- R[0-9]+ \302\267 / { n += length($0) + 1 } END { print n + 0 }')"
+  rules="$(strip_cr "$1" | LC_ALL=C awk -v BINMODE=3 '/^## / { s = ($0 == "## Task Ground Rules"); next } s && /^- R[0-9]+ \302\267 / { n += length($0) + 1 } END { print n + 0 }')"
   if [ "$rules" -gt "$hard" ]; then
     wiki_err "W22 warning: the rules in force are $rules B, over the $hard B the digest prints whole; ask the user which related rules to merge, and only on their word lift those (task lift) and record the merged rule as the user words it (task rule)"
   elif [ "$rules" -ge "$info" ]; then
@@ -2209,7 +2209,7 @@ function loose_find(t, w, from,   p, q) {
   return 0 }
 '
 _wt_loosening() {  # <text>: prints the first loosening word, 0 when there is one (W24)
-  WIKI_T="$1" LC_ALL=C awk "$_WT_AWK_LOOSE"'BEGIN { t = " " tolower(ENVIRON["WIKI_T"]) " "
+  WIKI_T="$1" LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_LOOSE"'BEGIN { t = " " tolower(ENVIRON["WIKI_T"]) " "
     n = split(LOOSE_WORDS, w, "|")
     for (i = 1; i <= n; i++) if (loose_find(t, w[i], 1)) { print w[i]; exit 0 }
     exit 1 }'
@@ -2357,7 +2357,7 @@ _wt_adopt_add() {
 # parse() takes as text kept [R1-21 review: B9]. 1 when it is the user's already, 2 when the line has no
 # date to put it after
 _wt_by_user() {
-  WIKI_L="$1" LC_ALL=C awk 'BEGIN { s = ENVIRON["WIKI_L"]
+  WIKI_L="$1" LC_ALL=C awk -v BINMODE=3 'BEGIN { s = ENVIRON["WIKI_L"]
     if (s ~ /^- [RDQN][0-9]+ \302\267 [^ ]+ \302\267 user \302\267 /) exit 1
     if (match(s, /^- [RDQN][0-9]+ \302\267 [^ ]+ \302\267 agent \302\267 /)) { h = substr(s, 1, RLENGTH); sub(/agent \302\267 $/, "user \302\267 ", h) }
     else if (match(s, /^- [RDQN][0-9]+ \302\267 [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] \302\267 /)) h = substr(s, 1, RLENGTH) "user \302\267 "
@@ -2523,7 +2523,7 @@ _wt_inplace_locked() {
   if [ "$cmd" = confirm ]; then _wt_confirm_line "$id" "$old"; return 0; fi
   from="$(_wt_adopted_from "$id")"
   # the home is the text after the last " → " only when that text is a home; else it is appended
-  new="$(WIKI_L="$old" WIKI_H="$home" LC_ALL=C awk 'BEGIN { s = ENVIRON["WIKI_L"]; a = " \342\206\222 "; p = 0; r = ""
+  new="$(WIKI_L="$old" WIKI_H="$home" LC_ALL=C awk -v BINMODE=3 'BEGIN { s = ENVIRON["WIKI_L"]; a = " \342\206\222 "; p = 0; r = ""
     re = "^(task|session|AD-[0-9]+|AD candidate \\(deferred\\)|AD declined \\([0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\\)|wiki candidate \\(deferred\\)|IMP-[A-Za-z0-9._-]+)$"
     if (match(s, / \(renumbered from [RDQN][0-9]+ on [0-9-]+\)$/)) { r = substr(s, RSTART); s = substr(s, 1, RSTART - 1) }
     for (i = length(s) - 4; i > 0; i--) if (substr(s, i, 5) == a) { p = i; break }
@@ -2554,7 +2554,7 @@ _wt_checkpoint() {  # <record file>: "<plan> [CHECKPOINT <date>]" of the plan's 
   case "$plan" in ''|-|/*|*..*) echo -; return 0 ;; esac
   f="$WIKI_ROOT/$plan"
   wiki_regular_file "$f" || { echo -; return 0; }
-  WIKI_P="$plan" LC_ALL=C awk '{ sub(/\r$/, "") }
+  WIKI_P="$plan" LC_ALL=C awk -v BINMODE=3 '{ sub(/\r$/, "") }
     match($0, /^> \*\*\[CHECKPOINT [^]]*\]/) { c = substr($0, 5, RLENGTH - 4) }
     END { if (c == "") print "-"; else print ENVIRON["WIKI_P"] " " c }' < "$f" | LC_ALL=C tr '\000-\037' '?'
 }
@@ -2589,7 +2589,7 @@ _wt_continue_locked() {
     WT_ATTACH=false
   fi
   _wt_prelude yes
-  old="$(WT_CUR="$WT_BRANCH" LC_ALL=C awk 'BEGIN { b = "### " ENVIRON["WT_CUR"] } { sub(/\r$/, "") }
+  old="$(WT_CUR="$WT_BRANCH" LC_ALL=C awk -v BINMODE=3 'BEGIN { b = "### " ENVIRON["WT_CUR"] } { sub(/\r$/, "") }
     /^## / { cp = ($0 == "## Continue Point"); inb = 0; next }
     cp && /^### / { inb = ($0 == b); next } cp && inb && /^[ \t]*$/ { inb = 0; next } cp && inb { print }' < "$(_wt_cur)")"
   _wt_step _wt_x_cp "$WT_BRANCH" "$line"
@@ -2627,7 +2627,7 @@ _wt_cmd_session() {
 _wt_session_locked() {
   local p="$1" br line
   _wt_begin_write
-  if WIKI_P="$p" LC_ALL=C awk 'BEGIN { t = " \302\267 " ENVIRON["WIKI_P"] }
+  if WIKI_P="$p" LC_ALL=C awk -v BINMODE=3 'BEGIN { t = " \302\267 " ENVIRON["WIKI_P"] }
        /^## / { s = ($0 == "## Sessions"); next }
        s && /^- / && length($0) >= length(t) && substr($0, length($0) - length(t) + 1) == t { f = 1; exit } END { exit !f }' < "$RT/w.0"; then
     echo "session $(wiki_safe "$p"): already in $(_wt_rel "$WT_KEY"); nothing written"
@@ -2777,8 +2777,8 @@ _wt_close_locked() {
 
 _wt_slug() {  # <title>: the slug (may be empty)
   local fold="$WIKI_TOOL_DIR/fold-latin.tsv"
-  case "$fold" in /*) ;; *) fold="./$fold" ;; esac
-  WIKI_T="$1" LC_ALL=C awk -v fold="$fold" 'BEGIN {
+  _wiki_abs "$fold" || fold="./$fold"
+  WIKI_T="$1" LC_ALL=C awk -v BINMODE=3 -v fold="$fold" 'BEGIN {
     while ((getline r < fold) > 0) { sub(/\r$/, "", r); if (r ~ /^#/ || r == "") continue
       split(r, f, "\t"); if (f[1] != "" && f[2] != "") m[f[1]] = f[2] }
     t = ENVIRON["WIKI_T"]
@@ -2803,7 +2803,7 @@ _wt_slug() {  # <title>: the slug (may be empty)
 }
 
 _wt_render() {  # <key> <title> <owner> <owner_key> <utc>: the template, filled, one pass per line
-  _wt_template | WIKI_K="$1" WIKI_T="$2" WIKI_O="$3" WIKI_D="$4" WIKI_U="$5" LC_ALL=C awk '
+  _wt_template | WIKI_K="$1" WIKI_T="$2" WIKI_O="$3" WIKI_D="$4" WIKI_U="$5" LC_ALL=C awk -v BINMODE=3 '
     BEGIN { v["<YYYY-MM-DD>-<slug>"] = ENVIRON["WIKI_K"]; v["<title>"] = ENVIRON["WIKI_T"]
             v["<git user.name>"] = ENVIRON["WIKI_O"]; v["<dev-key>"] = ENVIRON["WIKI_D"]; v["<UTC>"] = ENVIRON["WIKI_U"] }
     { s = $0; o = ""
@@ -2884,7 +2884,7 @@ _wt_cmd_new() {
   _wt_no_links_here "$key"
   _wt_lock "$key"
   if _wt_taken "$key"; then
-    a="$(printf '%s\n' "$WT_SRC" | LC_ALL=C awk -F '\t' 'NR == 1 { print (NF > 1) ? "in " $1 " " $2 : "in " $0 }')"
+    a="$(printf '%s\n' "$WT_SRC" | LC_ALL=C awk -v BINMODE=3 -F '\t' 'NR == 1 { print (NF > 1) ? "in " $1 " " $2 : "in " $0 }')"
     n=2; while [ $n -lt 100 ] && _wt_taken "$key-$n"; do n=$((n + 1)); done
     refuse "task new: a record $key exists already ($(wiki_safe "$a")). If it is this task, use it: --task $key. If not, take another key: task new \"<title>\" --key $key-$n. Nothing was written."
   fi
@@ -2963,7 +2963,7 @@ _wt_carry() {
   [ "$WT_VIEW_N" -gt 0 ] || refuse "task new: --from $src: no record $src (looked in this checkout, its worktrees, the bases and every unmerged ref). Nothing was written."
   _wt_choice_check "new --from $src" "$src" "task new \"<title>\" --from $src --copy <where>"
   WT_CARRIED="carried from $src's copy in $(_wt_view_place) ($(_wt_view_how)):"
-  out="$(WIKI_X=" $(printf '%s' "$except" | tr -d ',') " WIKI_K="$src" LC_ALL=C awk '
+  out="$(WIKI_X=" $(printf '%s' "$except" | tr -d ',') " WIKI_K="$src" LC_ALL=C awk -v BINMODE=3 '
     BEGIN { x = ENVIRON["WIKI_X"]; key = ENVIRON["WIKI_K"]; arw = " \342\206\222 "
       re = "^(task|session|AD-[0-9]+|AD candidate \\(deferred\\)|AD declined \\([0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\\)|wiki candidate \\(deferred\\)|IMP-[A-Za-z0-9._-]+)$" }
     /^## / { s = ($0 == "## Task Ground Rules") ? "R" : ($0 == "## Task Decisions") ? "D" : ($0 == "## Open Questions") ? "Q" : ($0 == "## Agent Notes") ? "N" : ""; next }
@@ -2988,7 +2988,7 @@ $out
 EOF
   _wt_copy_text_ok "new --from $src" "$WT_VIEW_LABEL" "$WT_VIEW_FILE" "$ids"
   # an entry carried in force that another copy of the source holds struck: refused [R1-19 review 4]
-  l="$(WIKI_IDS="$ids" LC_ALL=C awk -F '\t' 'BEGIN { n = split(ENVIRON["WIKI_IDS"], a, " "); for (i = 1; i <= n; i++) w[a[i]] = 1 }
+  l="$(WIKI_IDS="$ids" LC_ALL=C awk -v BINMODE=3 -F '\t' 'BEGIN { n = split(ENVIRON["WIKI_IDS"], a, " "); for (i = 1; i <= n; i++) w[a[i]] = 1 }
     $1 == "struckelse" && ($2 in w) { print $2 "\t" $3 "\t" $4; exit }' "$RT/v.meta")"
   if [ -n "$l" ]; then
     id="${l%%"$WIKI_TAB"*}"; l="${l#*"$WIKI_TAB"}"
@@ -3012,7 +3012,7 @@ EOF
 
 _wt_worktrees() {  # $RT/wt.tsv: "<path><TAB><branch ref or ->", git's order
   wiki_rt
-  wiki_git worktree list --porcelain | LC_ALL=C awk '
+  wiki_git worktree list --porcelain | LC_ALL=C awk -v BINMODE=3 '
     /^worktree / { if (p != "") print p "\t" b; p = substr($0, 10); b = "-"; next }
     /^branch / { b = substr($0, 8); next }
     /^bare$/ { p = "" }
@@ -3058,13 +3058,13 @@ _wt_cmd_attach() {
   if [ -n "$wtp" ]; then
     [ -d "$wtp" ] || refuse "task attach: no such directory: create the worktree first (git worktree add <path> -b <branch>). Nothing was written."
     ttop="$(_wt_git_in "$wtp" rev-parse --show-toplevel 2>/dev/null)" || ttop=""
-    want="$(LC_ALL=C awk -F '\t' -v p="$ttop" '$1 == p { print; exit }' < "$RT/wt.tsv")"
+    want="$(LC_ALL=C awk -v BINMODE=3 -F '\t' -v p="$ttop" '$1 == p { print; exit }' < "$RT/wt.tsv")"
     [ -n "$ttop" ] && [ -n "$want" ] || refuse "task attach: that directory is not a worktree of this repository (git worktree list). Nothing was written."
   elif [ -n "$brn" ]; then
-    want="$(LC_ALL=C awk -F '\t' -v b="refs/heads/$brn" '$2 == b { print; exit }' < "$RT/wt.tsv")"
+    want="$(LC_ALL=C awk -v BINMODE=3 -F '\t' -v b="refs/heads/$brn" '$2 == b { print; exit }' < "$RT/wt.tsv")"
     [ -n "$want" ] || refuse "task attach: that branch is not checked out in any worktree. Check it out first (git worktree add <path> <branch>), then run task attach --worktree <path>. Nothing was written."
   else
-    want="$(LC_ALL=C awk -F '\t' -v p="$WIKI_TOP" '$1 == p { print; exit }' < "$RT/wt.tsv")"
+    want="$(LC_ALL=C awk -v BINMODE=3 -F '\t' -v p="$WIKI_TOP" '$1 == p { print; exit }' < "$RT/wt.tsv")"
     [ -n "$want" ] || internal_error "this checkout ($(wiki_safe "$WIKI_TOP")) is missing from git worktree list"
   fi
   tdir="${want%%"$WIKI_TAB"*}"; tbr="${want#*"$WIKI_TAB"}"
@@ -3166,7 +3166,7 @@ _wt_cmd_attach() {
   return 0
 }
 _wt_blocks0() {  # <file>: 0 when its Continue Point has no block
-  ! LC_ALL=C awk '{ sub(/\r$/, "") } /^## / { cp = ($0 == "## Continue Point"); next } cp && /^### / { f = 1; exit } END { exit !f }' < "$1"
+  ! LC_ALL=C awk -v BINMODE=3 '{ sub(/\r$/, "") } /^## / { cp = ($0 == "## Continue Point"); next } cp && /^### / { f = 1; exit } END { exit !f }' < "$1"
 }
 
 # --- show and list -----------------------------------------------------------------------------
@@ -3270,13 +3270,13 @@ _wt_view_src() {
   [ "$WT_VIEW_TIER" = 4 ] && WT_SRCT4=1
   [ "$WT_VIEW_TIER" = 5 ] && WT_SRCPICK=1
   [ "$WT_VIEW_DIFFERS" = 1 ] && WT_SRCDIFF=1
-  WT_DIFFAT="$(LC_ALL=C awk -F '\t' '$1 == "diffat" { o = o (o == "" ? "" : "\t") substr($0, 8) } END { printf "%s", o }' "$RT/v.meta")"
-  WT_DIFFON="$(LC_ALL=C awk -F '\t' '$1 == "diffat" { n++; if (n <= 2) o = o (o == "" ? "" : ", ") substr($0, 8) } END { if (n > 2) o = o " and " (n - 2) " more"; printf "%s", o }' "$RT/v.meta")"
+  WT_DIFFAT="$(LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "diffat" { o = o (o == "" ? "" : "\t") substr($0, 8) } END { printf "%s", o }' "$RT/v.meta")"
+  WT_DIFFON="$(LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "diffat" { n++; if (n <= 2) o = o (o == "" ? "" : ", ") substr($0, 8) } END { if (n > 2) o = o " and " (n - 2) " more"; printf "%s", o }' "$RT/v.meta")"
 }
 
 _wt_tool_path() {  # the main checkout's sumela-wiki.sh, else this one's
   local main t
-  main="$(wiki_git worktree list --porcelain | LC_ALL=C awk '/^worktree / { p = substr($0, 10); getline; if ($0 != "bare") { print p }; exit }')" || main=""
+  main="$(wiki_git worktree list --porcelain | LC_ALL=C awk -v BINMODE=3 '/^worktree / { p = substr($0, 10); getline; if ($0 != "bare") { print p }; exit }')" || main=""
   t="$main/${WIKI_PREFIX}.sumela/skills/using-second-brain/scripts/sumela-wiki.sh"
   if [ -n "$main" ] && wiki_regular_file "$t"; then printf '%s' "$t"; else printf '%s' "$WIKI_TOOL_DIR/sumela-wiki.sh"; fi
 }
@@ -3321,7 +3321,7 @@ _wt_cmd_show() {
   WT_MODE="$mode" WT_KEY="$WT_KEY" WT_RELP="$rel" WT_ABS="$abs" WT_TOOLP="$(_wt_tool_path)" \
     WT_CUTOFF="$(_wt_days_ago 7)" WT_UPD="$WT_VIEW_UPD" WT_SRC="$WT_SRC" WT_SRCT4="$WT_SRCT4" WT_DIFFN="$WT_VIEW_DIFFN" \
     WT_SRCPICK="$WT_SRCPICK" WT_SRCDIFF="$WT_SRCDIFF" \
-    WT_DIFFON="$WT_DIFFON" WT_DIFFAT="$WT_DIFFAT" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WT_AWK_MARK$_WT_AWK_SHOW" < "$RT/view.md" > "$RT/show.out" ||
+    WT_DIFFON="$WT_DIFFON" WT_DIFFAT="$WT_DIFFAT" LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN$_WT_AWK_MARK$_WT_AWK_SHOW" < "$RT/view.md" > "$RT/show.out" ||
     internal_error "rendering $(wiki_safe "$rel") failed"
   cap_section "$RT/show.out" "$cap" "read $rel"
 }
@@ -3364,7 +3364,7 @@ _wt_cmd_list() {
   wiki_candidate_refs_load || internal_error "cannot list the candidate refs (git's message is above)"
   _wt_visible > "$RT/list.out" || internal_error "listing the task records failed"
   wiki_budget rec wiki-record task
-  WIKI_ME="$WT_ME" LC_ALL=C awk -F '\t' -v mine="$mine" -v st="$status" -v skip="$skip" -v cap="$rec" -v dot="$_WT_DOT" \
+  WIKI_ME="$WT_ME" LC_ALL=C awk -v BINMODE=3 -F '\t' -v mine="$mine" -v st="$status" -v skip="$skip" -v cap="$rec" -v dot="$_WT_DOT" \
     -v hint="task list$( [ "$mine" = true ] && echo " --mine")${status:+ --status $status}" "$_WT_AWK_U8$_WT_AWK_SAN"'
     BEGIN { me = ENVIRON["WIKI_ME"] }
     mine == "true" && $4 != me { next }
@@ -3406,7 +3406,7 @@ _wt_wt_records() {
     { printf '@\t'; cat "$RT/vis.wt.$i" "$RT/vis.ls.$i"; } >> "$RT/vis.ls" || return 1
     i=$((i + 1))
   done
-  WIKI_W="$WIKI_TOP_REL/_tasks/" WIKI_RT="$RT" LC_ALL=C awk '
+  WIKI_W="$WIKI_TOP_REL/_tasks/" WIKI_RT="$RT" LC_ALL=C awk -v BINMODE=3 '
     function flush(   i, q, nm, f) {
       for (i = 1; i <= np; i++) { q = ord[i]; nm = substr(q, length(pre) + 1)
         if (index(q, pre) != 1 || index(nm, "/")) continue
@@ -3433,10 +3433,10 @@ _wt_ref_records() {
   local refs trees e
   refs="$WIKI_CANDIDATES"
   [ -n "$refs" ] || return 0
-  trees="$(printf '%s\n' "$refs" | LC_ALL=C awk '$0 != "" { printf "%s^{tree} ", $0 }')"
+  trees="$(printf '%s\n' "$refs" | LC_ALL=C awk -v BINMODE=3 '$0 != "" { printf "%s^{tree} ", $0 }')"
   # shellcheck disable=SC2086
   trees="$(wiki_git rev-parse $trees)" || { wiki_err "git rev-parse failed (the candidate refs' trees)"; return 1; }
-  WIKI_R="$refs" WIKI_T="$trees" LC_ALL=C awk 'BEGIN { n = split(ENVIRON["WIKI_R"], r, "\n"); split(ENVIRON["WIKI_T"], t, "\n")
+  WIKI_R="$refs" WIKI_T="$trees" LC_ALL=C awk -v BINMODE=3 'BEGIN { n = split(ENVIRON["WIKI_R"], r, "\n"); split(ENVIRON["WIKI_T"], t, "\n")
     for (i = 1; i <= n; i++) if (r[i] != "") print r[i] "\t" t[i] }' > "$RT/vis.reftree" || return 1
   case "$(LC_ALL=C sed -n 1p "$RT/vis.reftree" | cut -f2)" in
     ????????????????????????????????????????????????????????????????) e=6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321 ;;
@@ -3444,10 +3444,10 @@ _wt_ref_records() {
   esac
   # the first tree against the empty tree, every other one against the first: an entry it shares with
   # the first is a (name, blob) the first gave already, so only what differs is listed
-  LC_ALL=C cut -f2 "$RT/vis.reftree" | LC_ALL=C awk -v e="$e" '$0 != "" && !s[$0]++ { if (f == "") { f = $0; print e " " $0 } else print f " " $0 }' |
+  LC_ALL=C cut -f2 "$RT/vis.reftree" | LC_ALL=C awk -v BINMODE=3 -v e="$e" '$0 != "" && !s[$0]++ { if (f == "") { f = $0; print e " " $0 } else print f " " $0 }' |
     wiki_git diff-tree --stdin -r --raw --no-relative -- "$WIKI_TOP_REL/_tasks/" > "$RT/vis.dt" ||
     { wiki_err "git diff-tree failed (the candidate refs' records)"; return 1; }
-  WIKI_W="$WIKI_TOP_REL/_tasks/" LC_ALL=C awk '
+  WIKI_W="$WIKI_TOP_REL/_tasks/" LC_ALL=C awk -v BINMODE=3 '
     /^[0-9a-f]+ [0-9a-f]+$/ { split($0, h, " "); t = h[2]; next }
     substr($0, 1, 1) != ":" { next }
     { tab = index($0, "\t"); p = substr($0, tab + 1); w = ENVIRON["WIKI_W"]
@@ -3455,7 +3455,7 @@ _wt_ref_records() {
       split(substr($0, 1, tab - 1), m, " "); if (m[2] != "100644" && m[2] != "100755") next
       print t "\t" m[4] "\t" nm }' < "$RT/vis.dt" > "$RT/vis.tb" || return 1
   LC_ALL=C cut -f2 "$RT/vis.tb" >> "$RT/vis.need" || return 1
-  LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { n = ++c[$1]; b[$1, n] = $2; nm[$1, n] = $3; next }
+  LC_ALL=C awk -v BINMODE=3 -F '\t' 'FILENAME == ARGV[1] { n = ++c[$1]; b[$1, n] = $2; nm[$1, n] = $3; next }
     { for (i = 1; i <= c[$2]; i++) print "b" (++k) "\tblob:" b[$2, i] "\tref " $1 "\t" nm[$2, i] }' "$RT/vis.tb" "$RT/vis.reftree"
 }
 
@@ -3476,14 +3476,14 @@ _wt_visible() {
     _wt_wt_records > "$RT/vis.src" || return 1
     _wt_ref_records >> "$RT/vis.src" || return 1
     if [ -s "$RT/vis.need" ]; then
-      LC_ALL=C awk '!s[$0]++' < "$RT/vis.need" > "$RT/vis.uniq" || return 1
+      LC_ALL=C awk -v BINMODE=3 '!s[$0]++' < "$RT/vis.need" > "$RT/vis.uniq" || return 1
       wiki_git cat-file --batch='%(objectname) %(objecttype) %(objectsize)' < "$RT/vis.uniq" > "$RT/vis.cf" || return 1
       LC_ALL=C tr '\000' '\001' < "$RT/vis.cf" > "$RT/vis.raw" || return 1
     fi
   fi
   # number the sources: key-shaped names only, a (name, blob) once, a file read only when it is a
   # regular file (not a link)
-  WIKI_RT="$RT" LC_ALL=C awk -F '\t' -v OFS='\t' '
+  WIKI_RT="$RT" LC_ALL=C awk -v BINMODE=3 -F '\t' -v OFS='\t' '
     function sq(s) { gsub(/'"'"'/, "'"'"'\\'"'"''"'"'", s); return "'"'"'" s "'"'"'" }
     { k = $4; sub(/\.md$/, "", k)
       if (k !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[a-z0-9][a-z0-9-]*$/ || length(k) > 60) next
@@ -3497,7 +3497,7 @@ _wt_visible() {
     2) wiki_err "cannot read every task record: a blob was never fetched into this partial clone (the tool never fetches; git fetch brings it)"; return 1 ;;
     *) return 1 ;;
   esac
-  LC_ALL=C awk -F '\t' -v OFS='\t' "$_WIKI_AWK_CUT"'
+  LC_ALL=C awk -v BINMODE=3 -F '\t' -v OFS='\t' "$_WIKI_AWK_CUT"'
     FILENAME == ARGV[1] { w[$1] = $2; key[$1] = $3; next }
     { n = $1; k = key[n]
       if (!(k in best) || $11 > up[k]) { best[k] = n; up[k] = $11; row[k] = $0; wh[k] = w[n] } }

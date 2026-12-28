@@ -49,6 +49,7 @@ function Same([string]$label, $expected, $got) {
 function Has([string]$label, [string]$text, [string]$want) {
     if ($text.IndexOf($want, [StringComparison]::Ordinal) -ge 0) { Ok $label } else { Bad "$label (wanted '$want' in '$text')" }
 }
+. (Join-Path $PSScriptRoot 'lib/wiki-twin-diff.ps1')
 $utf8 = New-Object System.Text.UTF8Encoding $false
 $onWindows = ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT)
 $LF = [string][char]10
@@ -137,7 +138,7 @@ function Compare-Digest([string]$label, [string]$dir, [string[]]$argList, [hasht
     $s = Invoke-Child $bash (@((P $toolSh)) + $a) $work (Join-Env (Get-StateEnv ('s' + $script:RunN)) $envs)
     $p = Invoke-Child $hostExe (@('-NoProfile', '-File', $toolPs) + $a) $work (Join-Env (Get-StateEnv ('p' + $script:RunN)) $envs)
     if ([string]::Equals($s.Out, $p.Out, [StringComparison]::Ordinal) -and [string]::Equals($s.Err, $p.Err, [StringComparison]::Ordinal) -and ($s.Code -eq $p.Code)) { Ok "$label (exit $($p.Code), $($utf8.GetByteCount($p.Out)) B)" }
-    else { Bad "$label`n    bash exit $($s.Code):`n$($s.Out)$($s.Err)    pwsh exit $($p.Code):`n$($p.Out)$($p.Err)" }
+    else { Bad ($label + (Format-TwinDiff $s $p)) }
     return $p
 }
 $variants = @(@(), @('--branch'), @('--branch', '--if-record'), @('--wip'), @('--team'))

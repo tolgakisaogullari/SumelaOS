@@ -196,6 +196,12 @@ function Test-WikiLinkedWorktree([string]$GitFile) {
     return [string]::Equals($gd, 'worktrees', $script:WikiOrd)
 }
 
+function ConvertTo-WikiFwd([string]$Path, [bool]$Windows = $script:WikiOnWindows) {
+    # On Windows, D:\a\b as D:/a/b: git's spelling and the bash twin's (`pwd -W`), and one that both
+    # shells take. Elsewhere a backslash is a character of the name.
+    if ($Windows) { return $Path.Replace('\', '/') }
+    return $Path
+}
 function Initialize-WikiAnchor([string]$Dir) {
     # wiki_anchor: no git. The walk up stops at .sumela/ or refuses at the top of a linked worktree
     # (a .git FILE naming <...>/worktrees/<name>); a nested clone or a submodule does not stop it.
@@ -210,29 +216,31 @@ function Initialize-WikiAnchor([string]$Dir) {
     while (-not [IO.Directory]::Exists([IO.Path]::Combine($p, '.sumela'))) {
         $gf = [IO.Path]::Combine($p, '.git')
         if ([IO.File]::Exists($gf) -and (Test-WikiLinkedWorktree $gf)) {
-            Exit-WikiRefuse ('no SumelaOS install (.sumela/) in this linked worktree (' + (ConvertTo-WikiSafe $p) + '), at or above ' + (ConvertTo-WikiSafe $start) + ': a worktree of a branch without one never reads the main checkout''s install. Run with -C <a checkout that has one>')
+            Exit-WikiRefuse ('no SumelaOS install (.sumela/) in this linked worktree (' + (ConvertTo-WikiSafe (ConvertTo-WikiFwd $p)) + '), at or above ' + (ConvertTo-WikiSafe (ConvertTo-WikiFwd $start)) + ': a worktree of a branch without one never reads the main checkout''s install. Run with -C <a checkout that has one>')
         }
         $parent = [IO.Path]::GetDirectoryName($p)
         if ([string]::IsNullOrEmpty($parent) -or [string]::Equals($parent, $p, $script:WikiOrd)) {
-            Exit-WikiRefuse ('no SumelaOS install (.sumela/) at or above ' + (ConvertTo-WikiSafe $start))
+            Exit-WikiRefuse ('no SumelaOS install (.sumela/) at or above ' + (ConvertTo-WikiSafe (ConvertTo-WikiFwd $start)))
         }
         $p = $parent
     }
+    $p = ConvertTo-WikiFwd $p
     $script:WikiRoot = $p
+    $slash = $p; if (-not $slash.EndsWith('/', $script:WikiOrd)) { $slash += '/' }
     $script:WikiWorkTreeDone = $false
     $raw = [string]$env:WIKI_PATH
     if (-not $raw) { $raw = 'docs/second-brain/wiki' }
     $rel = ConvertTo-WikiRel $raw
     if (Test-WikiBadRel $rel) { Exit-WikiRefuse ("WIKI_PATH must name the wiki directory, not '" + (ConvertTo-WikiSafe ([string]$env:WIKI_PATH)) + "'") }
     $script:WikiRel = $rel
-    if (Test-WikiAbsolute $rel) { $script:WikiDir = $rel } else { $script:WikiDir = [IO.Path]::Combine($p, $rel) }
+    if (Test-WikiAbsolute $rel) { $script:WikiDir = $rel } else { $script:WikiDir = $slash + $rel }
     $raw = [string]$env:SUMELA_SUMMARIES_DIR
     if (-not $raw) { $raw = $rel + '/session-summaries' }
     $rel = ConvertTo-WikiRel $raw
     if (Test-WikiBadRel $rel) { Exit-WikiRefuse ("SUMELA_SUMMARIES_DIR must name the summaries directory, not '" + (ConvertTo-WikiSafe ([string]$env:SUMELA_SUMMARIES_DIR)) + "'") }
     $script:WikiSummariesRel = $rel
-    if (Test-WikiAbsolute $rel) { $script:WikiSummariesDir = $rel } else { $script:WikiSummariesDir = [IO.Path]::Combine($p, $rel) }
-    $script:WikiState = [IO.Path]::Combine($p, '.sumela/.wiki')
+    if (Test-WikiAbsolute $rel) { $script:WikiSummariesDir = $rel } else { $script:WikiSummariesDir = $slash + $rel }
+    $script:WikiState = $slash + '.sumela/.wiki'
 }
 
 function Initialize-WikiWorkTree {

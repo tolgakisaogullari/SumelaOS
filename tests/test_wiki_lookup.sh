@@ -440,7 +440,7 @@ git -C "$WORK/fx/wt-beta" checkout -q -- docs/second-brain/wiki/architecture-dec
 NG="$WORK/nogit"; mkinstall "$NG"; cp "$W/architecture-decisions.md" "$NG/docs/second-brain/wiki/"
 twin "--next-id outside git" -C "$NG" entry architecture-decisions --next-id
 same "outside git: this checkout's file" "AD-05" "$OUT"
-same "…and a notice says only that file was read [R1-18 review]" "sumela-wiki: notice: $NG is in no git repository: only this checkout's architecture-decisions.md was read" "$ERR"
+same "…and a notice says only that file was read [R1-18 review]" "sumela-wiki: notice: $(gp "$NG") is in no git repository: only this checkout's architecture-decisions.md was read" "$ERR"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_search_finds_task_decision_line"

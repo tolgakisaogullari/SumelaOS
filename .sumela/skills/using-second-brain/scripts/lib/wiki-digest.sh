@@ -373,7 +373,7 @@ function capfit(L, a, b, cap, hint,   i, tot, used, k, left, some) {
 _wdg_awk() {  # <program> [<awk operand>...]: the shared functions, then the program
   local prog="$1"
   shift
-  LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WT_AWK_MARK$_WT_AWK_PASTE$_WIKI_AWK_CUT$_WT_AWK_ENT$_WDG_AWK_LIB$prog" "$@"
+  LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN$_WT_AWK_MARK$_WT_AWK_PASTE$_WIKI_AWK_CUT$_WT_AWK_ENT$_WDG_AWK_LIB$prog" "$@"
 }
 
 # --- Inputs: what the sections read ---------------------------------------------------------------------
@@ -403,7 +403,7 @@ _wdg_worktree_self() {
   f="$RT/pf.$WDG_AT.out"
   ! LC_ALL=C grep -qxF "worktree $WIKI_TOP" "$f" || return 0
   [ "$WTM_GITPATH" != "$WTM_COMMON/sumela-wiki" ] || main=1
-  WDG_TOP="$WIKI_TOP" WDG_M="$main" LC_ALL=C awk '
+  WDG_TOP="$WIKI_TOP" WDG_M="$main" LC_ALL=C awk -v BINMODE=3 '
     { L[NR] = $0 } /^worktree / { n++; at[n] = NR; p[n] = substr($0, 10) }
     END { t = ENVIRON["WDG_TOP"]; for (i = 1; i <= n && !k; i++) if (tolower(p[i]) == tolower(t)) k = i
       if (!k && ENVIRON["WDG_M"] != "") k = 1
@@ -512,7 +512,7 @@ _wdg_pages() {
     raw="$RT/pages.raw"
   fi
   [ "$WDG_TASKBR" = false ] || br="$WT_BRANCH"
-  WDG_RAW="$raw" WDG_DIR="$WIKI_DIR" WDG_RT="$RT" WDG_HAS="$has" WDG_KEY="$WTM_ME" WDG_BR="$br" LC_ALL=C awk '
+  WDG_RAW="$raw" WDG_DIR="$WIKI_DIR" WDG_RT="$RT" WDG_HAS="$has" WDG_KEY="$WTM_ME" WDG_BR="$br" LC_ALL=C awk -v BINMODE=3 '
     # the bullets of "## Active Work" that name this branch (2) or "@<the developer key>" (1), each with the lines
     # indented under it; w: 1 the base, 2 this checkout
     function named(s,   l, p, q, a, b) { l = " " s " "
@@ -769,7 +769,7 @@ _wdg_own() {
   : > "$RT/own.sorted"
   [ -s "$RT/own.tsv" ] || return 0
   [ -f "$RT/loc.wt" ] || : > "$RT/loc.wt"
-  WDG_TOP="$WIKI_TOP" WDG_W="$WIKI_TOP_REL" WDG_ME="$WTM_ME" WDG_RM="$WIKI_REMOTES" WDG_HR="$([ "$WDG_TASKBR" = true ] && printf '%s' "$HEAD_REF")" LC_ALL=C awk -F '\t' -v OFS='\t' '
+  WDG_TOP="$WIKI_TOP" WDG_W="$WIKI_TOP_REL" WDG_ME="$WTM_ME" WDG_RM="$WIKI_REMOTES" WDG_HR="$([ "$WDG_TASKBR" = true ] && printf '%s' "$HEAD_REF")" LC_ALL=C awk -v BINMODE=3 -F '\t' -v OFS='\t' '
     function closed(j) { return ST[j] == "done" || ST[j] == "abandoned" }
     function ord(j) { return KD[j] == "w" ? (WT[j] == TOP ? 0 : 1) : KD[j] == "b" ? 2 : 3 }
     function lt(a, b) { return (a == "-" ? "" : a) < (b == "-" ? "" : b) }
@@ -821,7 +821,7 @@ _wdg_stale() {
   WDG_STALE=""
   _wtm_stamp_ok "$stamp" || return 0
   _wdg_out wdg-commits || { WDG_STALE="?"; return 0; }
-  out="$(WDG_S="$stamp" WDG_P="$WIKI_TOP_REL/" LC_ALL=C awk "$_WTM_AWK_ISO"'
+  out="$(WDG_S="$stamp" WDG_P="$WIKI_TOP_REL/" LC_ALL=C awk -v BINMODE=3 "$_WTM_AWK_ISO"'
     function epoch(s,   y, m, d, era, yoe, doy, doe) { y = substr(s, 1, 4) + 0; m = substr(s, 6, 2) + 0; d = substr(s, 9, 2) + 0; if (m <= 2) y--
       era = int(y / 400); yoe = y - era * 400; doy = int((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1; doe = yoe * 365 + int(yoe / 4) - int(yoe / 100) + doy
       return (era * 146097 + doe - 719468) * 86400 + substr(s, 12, 2) * 3600 + substr(s, 15, 2) * 60 + substr(s, 18, 2) }
@@ -839,7 +839,7 @@ _wdg_stale() {
   while IFS= read -r p; do
     [ -n "$p" ] && [ "$dir/$p" -nt "$ref" ] && { WDG_STALE=1; break; }
   done <<EOF
-$(LC_ALL=C tr '\000' '\n' < "$WDG_OUT" | WDG_P="$WIKI_TOP_REL/" LC_ALL=C awk 'BEGIN { pre = ENVIRON["WDG_P"] }
+$(LC_ALL=C tr '\000' '\n' < "$WDG_OUT" | WDG_P="$WIKI_TOP_REL/" LC_ALL=C awk -v BINMODE=3 'BEGIN { pre = ENVIRON["WDG_P"] }
     substr($0, 3, 1) != " " { next } { x = substr($0, 1, 2); p = substr($0, 4) }
     x ~ /D$/ || x == "D " || index(p, pre) == 1 { next } ++n <= 300 { print p }')
 EOF
@@ -871,12 +871,12 @@ _wdg_legacy() {
   _wdg_out wdg-sum-added "git could not list the summaries and plans this branch added"; cp -- "$WDG_OUT" "$RT/legacy.in"
   _wdg_out wdg-sum-new "git could not list this checkout's untracked summaries and plans"; cat "$WDG_OUT" >> "$RT/legacy.in" || internal_error "reading this branch's summaries failed"
   [ -s "$RT/legacy.in" ] || return 0
-  WDG_S="${srel:+$srel/}" WDG_P="${prel:+$prel/}" LC_ALL=C awk 'BEGIN { d["s"] = ENVIRON["WDG_S"]; d["p"] = ENVIRON["WDG_P"] }
+  WDG_S="${srel:+$srel/}" WDG_P="${prel:+$prel/}" LC_ALL=C awk -v BINMODE=3 'BEGIN { d["s"] = ENVIRON["WDG_S"]; d["p"] = ENVIRON["WDG_P"] }
     !s[$0]++ { for (k in d) if (d[k] != "" && index($0, d[k]) == 1) { n = substr($0, length(d[k]) + 1); if (n ~ /\.md$/ && !index(n, "/")) print k "\t" n } }' < "$RT/legacy.in" |
     LC_ALL=C sort -r | while IFS="$WIKI_TAB" read -r k l; do
       if [ "$k" = s ]; then ! wiki_regular_file "$WIKI_SUMMARIES_DIR/$l" || printf 's\t%s\n' "$l"
       else ! wiki_regular_file "$pd/$l" || printf 'p\t%s\n' "$l"; fi; done |
-    LC_ALL=C awk -F '\t' '++n[$1] <= 20' > "$RT/legacy.names" || internal_error "ordering the session summaries failed"
+    LC_ALL=C awk -v BINMODE=3 -F '\t' '++n[$1] <= 20' > "$RT/legacy.names" || internal_error "ordering the session summaries failed"
   WDG_SD="$WIKI_SUMMARIES_DIR/" WDG_SR="$WIKI_SUMMARIES_REL/" WDG_PD="$pd/" WDG_PR="docs/second-brain/artifacts/plans/" WDG_B="$WT_BRANCH" WDG_RT="$RT" _wdg_awk "$_WT_AWK_FMTASK"'
     # rules(): T[1..m], the lines of the page'"'"'s ground-rules section; 0 when it has none
     function rules(   i, on, lv, x) { m = 0; on = 0; split("", T)
@@ -950,7 +950,7 @@ _wdg_one() {
   [ -s "$RT/one.raw" ] || internal_error "the record $1 cannot be read"
   LC_ALL=C sed "1s/^@$WIKI_TAB/@$WIKI_TAB-$WIKI_TAB/" "$RT/one.raw" |
     WT_KEY="$1" WT_NOTES="$RT/one.notes" WT_REL="" WT_LOCAL=1 WT_COPIES="" WT_META="$RT/one.meta" WT_TIER=0 \
-    LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WT_AWK_VIEW" > "$RT/view.md" || internal_error "reading the record $1 failed"
+    LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WT_AWK_VIEW" > "$RT/view.md" || internal_error "reading the record $1 failed"
   [ ! -s "$RT/one.notes" ] || cat "$RT/one.notes" >> "$RT/wn"
 }
 
@@ -963,7 +963,7 @@ _wdg_work() {
     if _wdg_pick; then key="$WT_KEY" file="$WT_FILE" where=H b="$WT_BRANCH" wd="$WIKI_TOP"; fi
   elif [ "$WDG_HAVE_WIKI" = true ]; then
     label=applies
-    LC_ALL=C awk -F '\t' 'NR == 1 { print $1; print $3; print $4; print $5; print $6; print $7; print $12; print $13; print $14; print $15; print $16; print $17 }' < "$RT/own.sorted" > "$RT/head.own" || internal_error "reading the reader's tasks failed"
+    LC_ALL=C awk -v BINMODE=3 -F '\t' 'NR == 1 { print $1; print $3; print $4; print $5; print $6; print $7; print $12; print $13; print $14; print $15; print $16; print $17 }' < "$RT/own.sorted" > "$RT/head.own" || internal_error "reading the reader's tasks failed"
     { IFS= read -r key; IFS= read -r where; IFS= read -r file; IFS= read -r wd; IFS= read -r b; IFS= read -r flag; IFS= read -r blob; IFS= read -r note; IFS= read -r noten; IFS= read -r pnote; IFS= read -r pnoten; IFS= read -r tie; } < "$RT/head.own" || key=""
     if [ "$where" = R ]; then key=""; fi
     if [ -n "$key" ]; then
@@ -979,7 +979,7 @@ _wdg_work() {
     if [ "$label" = current ]; then _wdg_view "$key" "$file"; _wdg_legacy_unheld "$file"; else _wdg_one "$key" "$where" "$file" "$blob"; fi
     # the Continue Point line: this branch's on a task branch, else the newest; each stamp capped at
     # now, one past now plus a day left out; then the path of the newest "## Sessions" line
-    WDG_B="$( [ "$label" = current ] && printf '%s' "$WT_BRANCH")" WDG_N="$WT_NOW" WDG_N1="$WT_NOW1" LC_ALL=C awk '
+    WDG_B="$( [ "$label" = current ] && printf '%s' "$WT_BRANCH")" WDG_N="$WT_NOW" WDG_N1="$WT_NOW1" LC_ALL=C awk -v BINMODE=3 '
       function lastck(t,   i, k, n) { k = " \302\267 checkpoint: "; n = length(k); for (i = length(t) - n + 1; i > 0; i--) if (substr(t, i, n) == k) return i; return 0 }
       BEGIN { me = ENVIRON["WDG_B"]; now = ENVIRON["WDG_N"]; n1 = ENVIRON["WDG_N1"] }
       /^## / { cp = ($0 == "## Continue Point"); se = ($0 == "## Sessions"); br = ""; next }
@@ -1028,7 +1028,7 @@ _wdg_work() {
   fi
   # the other tasks (left out of --branch when the branch has a record)
   if [ "$variant" = full ] || [ "$label" = applies ] || [ -z "$key" ]; then
-    WDG_K="$key" LC_ALL=C awk -F '\t' '$1 != ENVIRON["WDG_K"]' < "$RT/own.sorted" > "$RT/others.tsv" || internal_error "reading the reader's tasks failed"
+    WDG_K="$key" LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 != ENVIRON["WDG_K"]' < "$RT/own.sorted" > "$RT/others.tsv" || internal_error "reading the reader's tasks failed"
   else : > "$RT/others.tsv"; fi
   _wdg_counts "$RT/others.tsv" 6 > "$RT/others.n"
   WDG_KEY="$key" WDG_LB="$label" WDG_B="$b" WDG_CO="$WT_BRANCH" WDG_WH="$where" WDG_WT="$wd" WDG_FL="$flag" WDG_FILE="$file" WDG_REF="$ref" WDG_HM="$WDG_HOME" WDG_REL_="$([ -n "$key" ] && _wt_rel "$key")" WDG_NL="$note" WDG_NN="$noten" WDG_PL="$pnote" WDG_PN="$pnoten" WDG_TIE="$tie" \
@@ -1057,7 +1057,7 @@ _wdg_summary() {
 # pushed-only one is never read
 _wdg_counts() {
   : > "$RT/cnt.raw"
-  LC_ALL=C awk -F '\t' -v m="$2" 'NR <= m && ($3 == "L" || $3 == "B") { print $12 }' < "$1" > "$RT/cnt.in" || internal_error "reading the reader's tasks failed"
+  LC_ALL=C awk -v BINMODE=3 -F '\t' -v m="$2" 'NR <= m && ($3 == "L" || $3 == "B") { print $12 }' < "$1" > "$RT/cnt.in" || internal_error "reading the reader's tasks failed"
   if [ -s "$RT/cnt.in" ]; then
     wiki_git cat-file --batch < "$RT/cnt.in" > "$RT/cnt.cf" || internal_error "git cat-file failed (the reader's tasks)"
     LC_ALL=C tr '\000' '\001' < "$RT/cnt.cf" > "$RT/cnt.raw" || internal_error "reading the reader's tasks failed"
@@ -1279,7 +1279,7 @@ _wdg_int_load() {
   _wtm_seed digest-integrity.tsv
   for f in "$WTM_GITPATH/digest-integrity.tsv" ${WTM_SEED:+"$WTM_SEED"}; do
     [ -z "$h" ] && wiki_regular_file "$f" || continue
-    h="$(WDG_M="$_wdg_int_magic$WIKI_TAB$WIKI_TOP_REL$WIKI_TAB" WDG_O="$RT/int.rows" LC_ALL=C awk -F '\t' '
+    h="$(WDG_M="$_wdg_int_magic$WIKI_TAB$WIKI_TOP_REL$WIKI_TAB" WDG_O="$RT/int.rows" LC_ALL=C awk -v BINMODE=3 -F '\t' '
       function sha(s) { return s ~ /^[0-9a-f]+$/ && (length(s) == 40 || length(s) == 64) }
       NR == 1 { m = ENVIRON["WDG_M"]; if (index($0, m) != 1) { bad = 1; exit }; n = split(substr($0, length(m) + 1), h, "\t")
         if (n != 5 || !sha(h[1]) || h[2] !~ /^(-|[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9])$/ || h[3] !~ /^[0-9]+$/ || length(h[3]) > 12 || h[4] !~ /^[-a-z0-9=:, ]+$/ || h[5] !~ /^[0-9]+$/) { bad = 1; exit }
@@ -1306,7 +1306,7 @@ _wdg_int_files() {
     set -- "$@" "$WIKI_DIR/_tasks/$k.md"
     for f in "$WIKI_DIR/archive/tasks/$k"-*.md; do [ -f "$f" ] && set -- "$@" "$f"; done
   done <<EOF
-$(LC_ALL=C awk -F '\t' '$1 == "I" && $11 == 1 && !s[$4]++ { print $4 }' < "$RT/int.rows" | LC_ALL=C sort)
+$(LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "I" && $11 == 1 && !s[$4]++ { print $4 }' < "$RT/int.rows" | LC_ALL=C sort)
 EOF
   [ $# -gt 0 ] && [ "$1" != "$WIKI_DIR/_tasks/.md" ] || return 0
   _wtm_stat_guess
@@ -1314,7 +1314,7 @@ EOF
     case "$k" in gnu) out="$(stat -c '%s:%Y %n' -- "$@" 2> /dev/null)" ;; bsd) out="$(stat -f '%z:%m %N' -- "$@" 2> /dev/null)" ;; esac
     [ -n "$out" ] && break
   done
-  WDG_SIG="$(printf '%s\n' "$out" | LC_ALL=C sort | LC_ALL=C awk '{ p = index($0, " "); n = substr($0, p + 1); sub(/^.*\//, "", n); sub(/\.md$/, "", n); if (n ~ /^[a-z0-9-]+$/) s = s (s == "" ? "" : ",") n "=" substr($0, 1, p - 1) } END { print (s == "") ? "-" : s }')"
+  WDG_SIG="$(printf '%s\n' "$out" | LC_ALL=C sort | LC_ALL=C awk -v BINMODE=3 '{ p = index($0, " "); n = substr($0, p + 1); sub(/^.*\//, "", n); sub(/\.md$/, "", n); if (n ~ /^[a-z0-9-]+$/) s = s (s == "" ? "" : ",") n "=" substr($0, 1, p - 1) } END { print (s == "") ? "-" : s }')"
 }
 
 _wdg_int_start() {  # the merges since the commit listed last, asked with the other inputs
@@ -1348,7 +1348,7 @@ _wdg_int_scan() {  # the merges of int.now checked: int.found, "I" rows, "T" for
   set --
   while IFS= read -r k; do set -- "$@" "$k"; done < "$RT0/int.now"
   _wtm_scan_run nowalk "$@"
-  LC_ALL=C awk -F '\t' -v OFS='\t' 'FILENAME == ARGV[1] { split($0, h, " "); full[h[2]] = h[1]; next }
+  LC_ALL=C awk -v BINMODE=3 -F '\t' -v OFS='\t' 'FILENAME == ARGV[1] { split($0, h, " "); full[h[2]] = h[1]; next }
     FILENAME == ARGV[2] { if ($1 != "item" || !($2 in full)) next; m = full[$2]; if (NF != 9) { bad[m] = 1; next }; I[m] = I[m] "I" OFS m OFS $2 OFS $3 OFS $4 OFS $5 OFS $6 OFS $7 OFS $8 OFS $9 "\n"; next }
     FILENAME == ARGV[3] { in_[$2] = $3; next }
     { hi = ($1 in in_) ? in_[$1] : 0; if ($1 in bad) { print "T", $1, hi; next }
@@ -1356,12 +1356,12 @@ _wdg_int_scan() {  # the merges of int.now checked: int.found, "I" rows, "T" for
       n = split(I[$1], x, "\n"); for (i = 1; i < n; i++) print x[i], hi }' "$RT/v.log" "$RT/v.find" "$RT0/int.wait" "$RT0/int.now" > "$RT0/int.found"
 }
 _wdg_int_judge() {  # the findings in HEAD's history judged against this checkout's files: int.r2, the rows again
-  LC_ALL=C awk -F '\t' -v OFS='\t' '$1 == "I" && $11 == 1 { print "item", $3, $4, $5, $6, $7, $8, $9 }' < "$RT0/int.rows" > "$RT/j.in"
+  LC_ALL=C awk -v BINMODE=3 -F '\t' -v OFS='\t' '$1 == "I" && $11 == 1 { print "item", $3, $4, $5, $6, $7, $8, $9 }' < "$RT0/int.rows" > "$RT/j.in"
   _wtm_judge "$RT/j.in" "$RT/j.out"
-  LC_ALL=C awk -F '\t' -v OFS='\t' 'FILENAME == ARGV[1] { r[++n] = $NF; next } $1 == "I" && $11 == 1 { $10 = r[++k] } { print }' "$RT/j.out" "$RT0/int.rows" > "$RT0/int.r2"
+  LC_ALL=C awk -v BINMODE=3 -F '\t' -v OFS='\t' 'FILENAME == ARGV[1] { r[++n] = $NF; next } $1 == "I" && $11 == 1 { $10 = r[++k] } { print }' "$RT/j.out" "$RT0/int.rows" > "$RT0/int.r2"
 }
 _wdg_int_lines() {
-  LC_ALL=C awk -F '\t' -v OFS='\t' '$1 == "I" && $11 == 1 { print "item", $3, $4, $5, $6, $7, $8, $9, $10 }' < "$RT0/int.rows" > "$RT/int.f"
+  LC_ALL=C awk -v BINMODE=3 -F '\t' -v OFS='\t' '$1 == "I" && $11 == 1 { print "item", $3, $4, $5, $6, $7, $8, $9, $10 }' < "$RT0/int.rows" > "$RT/int.f"
   _wtm_findings "$RT/int.f" unrepaired > "$RT0/int.lines"
 }
 
@@ -1384,16 +1384,16 @@ _wdg_integrity() {
       wiki_git rev-list --merges "--since=${WDG_IF}T00:00:00Z" --end-of-options "$WDG_HEAD" > "$RT/int.listed" 2> "$RT/int.err" || { _wdg_int_failed; return 0; }
     fi
     # the listed merges not known yet, those that touched a record
-    LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { k[$2] = 1; next } !($1 in k)' "$RT/int.rows" "$RT/int.listed" > "$RT/int.l2" && mv -f -- "$RT/int.l2" "$RT/int.listed" || internal_error "reading the remembered merges failed"
+    LC_ALL=C awk -v BINMODE=3 -F '\t' 'FILENAME == ARGV[1] { k[$2] = 1; next } !($1 in k)' "$RT/int.rows" "$RT/int.listed" > "$RT/int.l2" && mv -f -- "$RT/int.l2" "$RT/int.listed" || internal_error "reading the remembered merges failed"
     : > "$RT/int.new"
     if [ -s "$RT/int.listed" ]; then _wdg_int_merge _wdg_int_filter || { _wdg_int_failed; return 0; }; fi
     # what waits or was lost: is its merge in HEAD's history? A commit this clone no longer has goes
     if LC_ALL=C grep -q '^[TI]' "$RT/int.rows"; then
-      LC_ALL=C awk -F '\t' '($1 == "T" || $1 == "I") && !s[$2]++ { print $2 }' < "$RT/int.rows" > "$RT/int.revs"
+      LC_ALL=C awk -v BINMODE=3 -F '\t' '($1 == "T" || $1 == "I") && !s[$2]++ { print $2 }' < "$RT/int.rows" > "$RT/int.revs"
       { wiki_git cat-file --batch-check='%(objectname) %(objecttype)' < "$RT/int.revs" > "$RT/int.chk" &&
-          LC_ALL=C awk '$2 == "commit" { print $1 }' < "$RT/int.chk" > "$RT/int.have" &&
+          LC_ALL=C awk -v BINMODE=3 '$2 == "commit" { print $1 }' < "$RT/int.chk" > "$RT/int.have" &&
           { cat "$RT/int.have"; echo "^$WDG_HEAD"; } > "$RT/int.revs" && wiki_git rev-list --stdin < "$RT/int.revs" > "$RT/int.out"; } 2> "$RT/int.err" || { _wdg_int_failed; return 0; }
-      LC_ALL=C awk -F '\t' -v OFS='\t' 'FILENAME == ARGV[1] { have[$1] = 1; next } FILENAME == ARGV[2] { out[$1] = 1; next }
+      LC_ALL=C awk -v BINMODE=3 -F '\t' -v OFS='\t' 'FILENAME == ARGV[1] { have[$1] = 1; next } FILENAME == ARGV[2] { out[$1] = 1; next }
         $1 == "C" { print; next } !($2 in have) { next } { h = ($2 in out) ? 0 : 1; if ($1 == "T") $3 = h; else $11 = h; print }' "$RT/int.have" "$RT/int.out" "$RT/int.rows" > "$RT/int.r2" &&
         mv -f -- "$RT/int.r2" "$RT/int.rows" || internal_error "reading the remembered merges failed"
     fi
@@ -1403,27 +1403,27 @@ _wdg_integrity() {
   LC_ALL=C grep "^T" "$RT/int.rows" > "$RT/int.wait"
   if [ -s "$RT/int.wait" ]; then
     changed=true
-    { LC_ALL=C awk -F '\t' '$3 == 1 { print $2 }' < "$RT/int.wait"; LC_ALL=C awk -F '\t' '$3 != 1 { print $2 }' < "$RT/int.wait"; } | sed "${WDG_INT_MAX}q" > "$RT/int.now"
+    { LC_ALL=C awk -v BINMODE=3 -F '\t' '$3 == 1 { print $2 }' < "$RT/int.wait"; LC_ALL=C awk -v BINMODE=3 -F '\t' '$3 != 1 { print $2 }' < "$RT/int.wait"; } | sed "${WDG_INT_MAX}q" > "$RT/int.now"
     _wdg_int_merge _wdg_int_scan || { _wdg_int_failed; return 0; }
-    { LC_ALL=C grep "^[TI]" "$RT/int.found"; LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { d[$1] = 1; next } $1 != "C" && !($1 == "T" && ($2 in d))' "$RT/int.now" "$RT/int.rows"
+    { LC_ALL=C grep "^[TI]" "$RT/int.found"; LC_ALL=C awk -v BINMODE=3 -F '\t' 'FILENAME == ARGV[1] { d[$1] = 1; next } $1 != "C" && !($1 == "T" && ($2 in d))' "$RT/int.now" "$RT/int.rows"
       { LC_ALL=C grep "^C" "$RT/int.found"; LC_ALL=C grep "^C" "$RT/int.rows"; } | sed "${WDG_INT_KEEP}q"; } > "$RT/int.r2"
     mv -f -- "$RT/int.r2" "$RT/int.rows" || internal_error "reading the merges' findings failed"
   fi
   WDG_SIG=-
   if LC_ALL=C grep -q "^I.*${WIKI_TAB}1\$" "$RT/int.rows"; then
     _wdg_int_files
-    if [ "$changed" = true ] || [ "$WDG_SIG" != "$WDG_IS" ] || ! printf '%s\n' "$WDG_SIG" | WDG_W="$WDG_IW" LC_ALL=C awk '{ n = split($0, a, ","); for (i = 1; i <= n; i++) { t = a[i]; sub(/^.*:/, "", t); if (t + 0 >= ENVIRON["WDG_W"] - 1) exit 1 } }'; then
+    if [ "$changed" = true ] || [ "$WDG_SIG" != "$WDG_IS" ] || ! printf '%s\n' "$WDG_SIG" | WDG_W="$WDG_IW" LC_ALL=C awk -v BINMODE=3 '{ n = split($0, a, ","); for (i = 1; i <= n; i++) { t = a[i]; sub(/^.*:/, "", t); if (t + 0 >= ENVIRON["WDG_W"] - 1) exit 1 } }'; then
       changed=true
       _wdg_int_merge _wdg_int_judge && mv -f -- "$RT/int.r2" "$RT/int.rows" || { _wdg_int_failed; return 0; }
     fi
     _wdg_int_merge _wdg_int_lines || { _wdg_int_failed; return 0; }
   fi
   if [ "$changed" = true ] && _wtm_cache_dir; then
-    { printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_wdg_int_magic" "$WIKI_TOP_REL" "$WDG_HEAD" "${WDG_IF:--}" "$WTM_EPOCH" "$WDG_SIG" "$(LC_ALL=C awk 'END { print NR }' < "$RT/int.rows")"; cat "$RT/int.rows"; } |
+    { printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_wdg_int_magic" "$WIKI_TOP_REL" "$WDG_HEAD" "${WDG_IF:--}" "$WTM_EPOCH" "$WDG_SIG" "$(LC_ALL=C awk -v BINMODE=3 'END { print NR }' < "$RT/int.rows")"; cat "$RT/int.rows"; } |
       write_lf "$WTM_GITPATH/digest-integrity.tsv" 2> /dev/null || :
   fi
-  n="$(LC_ALL=C awk 'END { print NR }' < "$RT/int.lines")"
-  k="$(LC_ALL=C awk -F '\t' '$1 == "T" && $3 == 1 { n++ } END { print n + 0 }' < "$RT/int.rows")"
+  n="$(LC_ALL=C awk -v BINMODE=3 'END { print NR }' < "$RT/int.lines")"
+  k="$(LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "T" && $3 == 1 { n++ } END { print n + 0 }' < "$RT/int.rows")"
   # never "ok" while a loss or a merge not checked is known
   WDG_RECORDS="records ok"
   if [ "$n" -gt 0 ]; then WDG_RECORDS="records: $n not repaired"; elif [ "$k" -gt 0 ]; then WDG_RECORDS="records:"; fi
@@ -1461,7 +1461,7 @@ _wdg_health() {
   for f in "$WIKI_SUMMARIES_DIR/"*.md; do [ -f "$f" ] && sums=$((sums + 1)); done
   # what does not fit goes from the end: the counts, the log's lint entry, the codes of the lint summary
   if [ -z "$short" ] && [ "$last" = never ]; then last=""; else last="; last lint entry $last"; fi
-  WDG_1="Health: $WDG_RECORDS" WDG_2="; $lint" WDG_S="; ${short:-$lint}" WDG_3="$last" WDG_4="; pages $pages, specs $specs, plans $plans, summaries $sums" LC_ALL=C awk 'BEGIN {
+  WDG_1="Health: $WDG_RECORDS" WDG_2="; $lint" WDG_S="; ${short:-$lint}" WDG_3="$last" WDG_4="; pages $pages, specs $specs, plans $plans, summaries $sums" LC_ALL=C awk -v BINMODE=3 'BEGIN {
     l = ENVIRON["WDG_1"]; x = ENVIRON["WDG_2"]; if (length(l) + length(x) > 119) x = ENVIRON["WDG_S"]; if (length(l) + length(x) <= 119) l = l x
     for (i = 3; i <= 4; i++) { x = ENVIRON["WDG_" i]; if (length(l) + length(x) > 119) break; l = l x }
     print substr(l, 1, 119) }' > "$RT/s.health" || internal_error "rendering the health line failed"
@@ -1488,7 +1488,7 @@ _wdg_steps() {  # the pending developer steps of the installed release (scripts/
   [ "$WIKI_STATE_DIR" = - ] || ! wiki_regular_file "$WIKI_STATE_DIR/migrations.log" || log="$WIKI_STATE_DIR/migrations.log"
   # "#@ platform: windows" in a step: only Windows (Git Bash) has it to do. $OSTYPE says so without a process
   case "${OSTYPE:-$(uname -s 2>/dev/null)}" in msys*|cygwin*|MINGW*|MSYS*|CYGWIN*) win=1 ;; esac
-  n="$(WDG_VER="$ver" WDG_WIN="$win" LC_ALL=C awk '
+  n="$(WDG_VER="$ver" WDG_WIN="$win" LC_ALL=C awk -v BINMODE=3 '
     function vk(v,   a) { split(v, a, "."); return sprintf("%05d%05d%05d", a[1], a[2], a[3]) }
     function close_() { if (id != "" && scope == "developer" && !(plat && ENVIRON["WDG_WIN"] != "1") && vk(v) <= top && !(until != "" && vk(until) <= top)) { s = st[id]; if (s == "" || s == "rolled-back") n++ } }
     BEGIN { top = vk(ENVIRON["WDG_VER"]) }
@@ -1524,7 +1524,7 @@ _wdg_notices() {
   f=""; _wdg_steps
   # IDs a merge renumbered in the last 14 days, in the records read above
   if [ -n "$WDG_MAIN" ]; then
-    WDG_C="$WTM_C14" WDG_K="$WDG_MAIN" LC_ALL=C awk '/^## / { on = ($0 == "## Close-out"); next }
+    WDG_C="$WTM_C14" WDG_K="$WDG_MAIN" LC_ALL=C awk -v BINMODE=3 '/^## / { on = ($0 == "## Close-out"); next }
       on && /^- [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z \302\267 renumbered \302\267 [RDQN][0-9]+\342\206\222[RDQN][0-9]+$/ && substr($0, 3, 20) >= ENVIRON["WDG_C"] { x = $0; sub(/^.* renumbered \302\267 /, "", x); n++; if (n <= 8) o = o (o == "" ? "" : ", ") x }
       END { if (n) print "renumbered\t!\trecord " ENVIRON["WDG_K"] ": a merge renumbered " o (n > 8 ? " and " (n - 8) " more" : "") " (update references)" }' < "$RT/view.md" >> "$RT/notes"
   fi
@@ -1537,7 +1537,7 @@ _wdg_notices() {
   set --
   for f in "$WIKI_DIR/_improvement-queue/"IMP-*.md; do [ -f "$f" ] && set -- "$@" "$f"; done
   n=0
-  if [ $# -gt 0 ]; then n="$(LC_ALL=C grep -l "^status: pending" -- "$@" | LC_ALL=C awk 'END { print NR }')"; fi
+  if [ $# -gt 0 ]; then n="$(LC_ALL=C grep -l "^status: pending" -- "$@" | LC_ALL=C awk -v BINMODE=3 'END { print NR }')"; fi
   _wdg_note evolve "$(_wdg_band "$n")" "$n self-improvement signal$([ "$n" = 1 ] || printf s) pending $MDASH_ review with /evolve"
   # raw sources without a summary page of their name (as it is, or as a slug)
   n=0; : > "$RT/raw"
@@ -1549,7 +1549,7 @@ _wdg_notices() {
   done
   if [ -s "$RT/raw" ]; then
     while IFS= read -r slug; do [ -n "$slug" ] && [ -f "$WIKI_DIR/summaries/$slug.md" ] || n=$((n + 1)); done <<EOF
-$(LC_ALL=C awk '{ l = tolower($0); gsub(/[\001-\057\072-\140\173-\177]+/, "-", l); sub(/^-+/, "", l); sub(/-+$/, "", l); print l "" }' < "$RT/raw")
+$(LC_ALL=C awk -v BINMODE=3 '{ l = tolower($0); gsub(/[\001-\057\072-\140\173-\177]+/, "-", l); sub(/^-+/, "", l); sub(/-+$/, "", l); print l "" }' < "$RT/raw")
 EOF
   fi
   _wdg_note raw "$(_wdg_band "$n")" "$n raw source$([ "$n" = 1 ] || printf s) without a summary page $MDASH_ offer to ingest (never automatic)"
@@ -1607,7 +1607,7 @@ _wdg_assemble() {
     if [ -f "$RT/s.$name.cut" ]; then parts="$parts $name:1"; else parts="$parts $name:0"; fi
   done
   # the last line is ASCII; three rounds settle its own digits in the count
-  why="$(WDG_P="$parts" WDG_CAPS="$WDG_SECTIONS" WDG_RT="$RT" LC_ALL=C awk -v total="$total" 'BEGIN {
+  why="$(WDG_P="$parts" WDG_CAPS="$WDG_SECTIONS" WDG_RT="$RT" LC_ALL=C awk -v BINMODE=3 -v total="$total" 'BEGIN {
       rt = ENVIRON["WDG_RT"]; n = split(ENVIRON["WDG_CAPS"], c, " "); for (i = 1; i <= n; i++) { split(c[i], x, ":"); cap[x[1]] = x[2] + 0 }
       np = split(ENVIRON["WDG_P"], p, " "); bytes = 0; cut = 0; out = rt "/digest.body"; printf "" > out
       for (i = 1; i <= np; i++) { split(p[i], x, ":"); f = rt "/s." x[1]; z = 0; cut += x[2]

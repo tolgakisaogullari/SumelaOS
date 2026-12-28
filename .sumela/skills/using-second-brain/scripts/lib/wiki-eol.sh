@@ -100,7 +100,7 @@ _wiki_eol_scan() {
 # control bytes as '?'; the first <max>, then "+N more"
 _wiki_eol_list() {
   LC_ALL=C tr '\001-\037\177' '?' < "$1" | LC_ALL=C tr '\0' '\n' |
-    LC_ALL=C awk -v max="$2" 'NR <= max { print "  " $0 } END { if (NR > max) print "  +" (NR - max) " more" }'
+    LC_ALL=C awk -v BINMODE=3 -v max="$2" 'NR <= max { print "  " $0 } END { if (NR > max) print "  +" (NR - max) " more" }'
 }
 _wiki_eol_count() { LC_ALL=C tr -cd '\0' < "$1" | wc -c | tr -d ' '; }
 
@@ -163,7 +163,7 @@ $path
     LC_ALL=C tr '\0' '\n' < "$RT/eol.paths" | wiki_git hash-object --stdin-paths > "$RT/eol.have" ||
       internal_error "git hash-object failed under $(wiki_safe "$WIKI_REL")"
     LC_ALL=C tr '\0' '\n' < "$RT/eol.paths" > "$RT/eol.names"
-    LC_ALL=C awk 'FILENAME == ARGV[1] { want[FNR] = $0; next } FILENAME == ARGV[2] { have[FNR] = $0; next }
+    LC_ALL=C awk -v BINMODE=3 'FILENAME == ARGV[1] { want[FNR] = $0; next } FILENAME == ARGV[2] { have[FNR] = $0; next }
       have[FNR] != want[FNR] { printf "%s%c", $0, 0 }' "$RT/eol.want" "$RT/eol.have" "$RT/eol.names" > "$RT/eol.changed" ||
       internal_error "comparing the wiki files with the index failed"
     if [ -s "$RT/eol.changed" ]; then

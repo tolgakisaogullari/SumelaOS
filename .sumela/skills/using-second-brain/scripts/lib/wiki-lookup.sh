@@ -259,7 +259,7 @@ wiki_lookup_terms() {  # wiki_lookup_terms <var> <query>
   local _wl_out _wl_fold
   wiki_lookup_fold_file
   _wl_fold="$WIKI_FOLD_FILE"
-  _wl_out="$(WIKI_Q="$2" WIKI_A_fold_file="$_wl_fold" LC_ALL=C awk 'BEGIN { fold_file = ENVIRON["WIKI_A_fold_file"] }'"$_WIKI_AWK_LOOKUP"'
+  _wl_out="$(WIKI_Q="$2" WIKI_A_fold_file="$_wl_fold" LC_ALL=C awk -v BINMODE=3 'BEGIN { fold_file = ENVIRON["WIKI_A_fold_file"] }'"$_WIKI_AWK_LOOKUP"'
     BEGIN { fold_load(fold_file); n = terms_of(ENVIRON["WIKI_Q"], T); for (i = 1; i <= n; i++) print T[i] }')" ||
     internal_error "awk failed reading the terms"
   printf -v "$1" '%s' "$_wl_out"
@@ -275,12 +275,12 @@ wiki_lookup_date_ok() {
 wiki_lookup_md_files() {  # wiki_lookup_md_files <dir> [deep]
   local d="$1" p
   [ -d "$d" ] || return 0
-  p="$(cd -P -- "$d" && pwd -P)" && [ -n "$p" ] || return 0
+  p="$(cd -P -- "$d" && pwd "$WIKI_PWD")" && [ -n "$p" ] || return 0
   if [ "${2:-}" = deep ]; then
     find "$p" -mindepth 1 -name '.*' -prune -o -type f -name '*.md' -print
   else
     find "$p" -mindepth 1 -maxdepth 1 -name '.*' -prune -o -type f -name '*.md' -print
-  fi | WIKI_A_p="$p/" WIKI_A_d="$d/" LC_ALL=C awk 'BEGIN { p = ENVIRON["WIKI_A_p"]; d = ENVIRON["WIKI_A_d"] }
+  fi | WIKI_A_p="$p/" WIKI_A_d="$d/" LC_ALL=C awk -v BINMODE=3 'BEGIN { p = ENVIRON["WIKI_A_p"]; d = ENVIRON["WIKI_A_d"] }
     index($0, p) == 1 { print d substr($0, length(p) + 1) }' | LC_ALL=C sort
 }
 

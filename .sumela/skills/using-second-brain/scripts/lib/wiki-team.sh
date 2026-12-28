@@ -312,7 +312,7 @@ EOF
 
 # _wtm_render <key> <branch> <utc> <line> [<line>]: the focus file's text, the template filled
 _wtm_render() {
-  _wtm_template | WTM_K="$1" WTM_B="$2" WTM_U="$3" WTM_L1="$4" WTM_L2="${5:-}" LC_ALL=C awk '
+  _wtm_template | WTM_K="$1" WTM_B="$2" WTM_U="$3" WTM_L1="$4" WTM_L2="${5:-}" LC_ALL=C awk -v BINMODE=3 '
     $0 == "developer_key: <dev-key>" { print "developer_key: " ENVIRON["WTM_K"]; f++; next }
     $0 == "branch: <branch>" { print "branch: " ENVIRON["WTM_B"]; f++; next }
     $0 == "- <focus>" { print "- " ENVIRON["WTM_L1"]; if (ENVIRON["WTM_L2"] != "") print "- " ENVIRON["WTM_L2"]; f++; next }
@@ -338,7 +338,7 @@ _wtm_sha256() {  # stdin -> lowercase hex
 # _wtm_slug <branch>: WTM_SLUG, the branch's focus file name without .md (THE FOCUS FILE)
 _wtm_slug() {
   local s h
-  s="$(WTM_B="$1" LC_ALL=C awk 'BEGIN { l = tolower(ENVIRON["WTM_B"]); gsub(/[^a-z0-9]+/, "-", l); sub(/^-+/, "", l); sub(/-+$/, "", l)
+  s="$(WTM_B="$1" LC_ALL=C awk -v BINMODE=3 'BEGIN { l = tolower(ENVIRON["WTM_B"]); gsub(/[^a-z0-9]+/, "-", l); sub(/^-+/, "", l); sub(/-+$/, "", l)
       if (length(l) > 40) { l = substr(l, 1, 40); sub(/-+$/, "", l) }; printf "%s", l }')" || internal_error "deriving the branch slug failed"
   h="$(printf 'sumela-branch:%s' "$1" | _wtm_sha256 | cut -c1-8)"
   case "$h" in [0123456789abcdef][0123456789abcdef][0123456789abcdef][0123456789abcdef][0123456789abcdef][0123456789abcdef][0123456789abcdef][0123456789abcdef]) ;;
@@ -348,7 +348,7 @@ _wtm_slug() {
 
 # _wtm_say <width> <text>: the text through san(), cut to <width> bytes (every echoed value)
 _wtm_say() {
-  WIKI_T="$2" LC_ALL=C awk -v w="$1" "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT"'BEGIN { printf "%s", wiki_cut(san(u8fix(ENVIRON["WIKI_T"])), w) }'
+  WIKI_T="$2" LC_ALL=C awk -v BINMODE=3 -v w="$1" "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT"'BEGIN { printf "%s", wiki_cut(san(u8fix(ENVIRON["WIKI_T"])), w) }'
 }
 
 # _wtm_cfg: one git config call: WTM_ME (sumela.devKey, local scope, when it is a key; WTM_ME_RAW as
@@ -359,7 +359,7 @@ _wtm_cfg() {
   [ "$WTM_CFG_DONE" = true ] && return 0
   out="$(wiki_git config --show-scope --get-regexp '^sumela\.(devkey|devkeyclaimed|teamremotes|teampullrefs)$')"; rc=$?
   [ "$rc" -le 1 ] || internal_error "git config failed (exit $rc) reading the sumela settings"
-  out="$(printf '%s\n' "$out" | LC_ALL=C awk -F '\t' '
+  out="$(printf '%s\n' "$out" | LC_ALL=C awk -v BINMODE=3 -F '\t' '
     { sp = index($2, " "); k = sp ? substr($2, 1, sp - 1) : $2; v = sp ? substr($2, sp + 1) : ""
       if (k == "sumela.devkey" && $1 == "local") me = v
       else if (k == "sumela.devkeyclaimed" && $1 == "local") cl = v
@@ -391,7 +391,7 @@ _wtm_clock() {
   [ -n "$WTM_EPOCH" ] && return 0
   WTM_EPOCH="$(date +%s)" || internal_error "date failed"
   case "$WTM_EPOCH" in ''|*[!0123456789]*) internal_error "date +%s printed no number" ;; esac
-  out="$(LC_ALL=C awk -v e="$WTM_EPOCH" "$_WTM_AWK_ISO"'BEGIN { print iso(e); print iso(e + 86400); print iso(e - 14 * 86400); print iso(e - 30 * 86400) }')" ||
+  out="$(LC_ALL=C awk -v BINMODE=3 -v e="$WTM_EPOCH" "$_WTM_AWK_ISO"'BEGIN { print iso(e); print iso(e + 86400); print iso(e - 14 * 86400); print iso(e - 30 * 86400) }')" ||
     internal_error "computing the dates failed"
   WT_NOW="${out%%"$WIKI_NL"*}"; out="${out#*"$WIKI_NL"}"
   WT_NOW1="${out%%"$WIKI_NL"*}"; out="${out#*"$WIKI_NL"}"
@@ -466,7 +466,7 @@ _wtm_state_dir() {
 # for empty or over 200 B; the value is never printed
 _wtm_text() {
   local _tv="$1" what="$2" out rc
-  out="$(WIKI_T="$3" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN"'BEGIN { t = ENVIRON["WIKI_T"]; w = textbad(t)
+  out="$(WIKI_T="$3" LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN"'BEGIN { t = ENVIRON["WIKI_T"]; w = textbad(t)
       if (w != "") { print w; exit 3 }
       gsub(/ +/, " ", t); sub(/^ /, "", t); sub(/ $/, "", t)
       if (t == "") exit 4
@@ -481,7 +481,7 @@ _wtm_text() {
   esac
 }
 _wtm_textbad() {  # <text>: what keeps it out of a file ("" when nothing)
-  WIKI_T="$1" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN"'BEGIN { printf "%s", textbad(ENVIRON["WIKI_T"]) }'
+  WIKI_T="$1" LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN"'BEGIN { printf "%s", textbad(ENVIRON["WIKI_T"]) }'
 }
 
 # --- key ----------------------------------------------------------------------------------------
@@ -510,7 +510,7 @@ _wtm_cmd_key() {
   if [ "$mode" = detect ]; then
     email="$(wiki_git config --get user.email)"
     [ -n "$email" ] || refuse "team key --detect: git config user.email is not set; set it, or choose a key yourself ([a-z0-9-], at most 40) and run team key --write <key>"
-    lp="$(WTM_E="$email" LC_ALL=C awk 'BEGIN { e = ENVIRON["WTM_E"]; sub(/^[ \t]+/, "", e); sub(/[ \t]+$/, "", e)
+    lp="$(WTM_E="$email" LC_ALL=C awk -v BINMODE=3 'BEGIN { e = ENVIRON["WTM_E"]; sub(/^[ \t]+/, "", e); sub(/[ \t]+$/, "", e)
         p = e; for (i = length(e); i > 0; i--) if (substr(e, i, 1) == "@") { p = substr(e, 1, i - 1); break }
         l = tolower(p); gsub(/[^a-z0-9]+/, "-", l); sub(/^-+/, "", l); sub(/-+$/, "", l)
         if (length(l) > 40) { l = substr(l, 1, 40); sub(/-+$/, "", l) }
@@ -600,7 +600,7 @@ _wtm_key_files() {  # <key> [focus]: focus: focus files only (no task records)
   _wtm_paths; _wtm_feeds
   [ -e "$RT/oversize" ] || : > "$RT/oversize"
   _wtm_base
-  WTM_KEY="$key" WTM_ONLY="$only" LC_ALL=C awk -F '\t' '
+  WTM_KEY="$key" WTM_ONLY="$only" LC_ALL=C awk -v BINMODE=3 -F '\t' '
     ($1 == "T" && NF == 21 && ENVIRON["WTM_ONLY"] != "focus" && $9 == ENVIRON["WTM_KEY"]) || ($1 == "F" && NF == 13 && $8 == ENVIRON["WTM_KEY"] && index($4, ENVIRON["WTM_KEY"] "/") == 1) {
       n++; if (w == "") { w = $3; sub(/^refs\/remotes\//, "", w); sub(/^refs\/heads\//, "", w) } }
     END { printf "%d\t%s", n, w }' "$RT/rows.base" > "$RT/kf.base" || internal_error "reading the bases' rows failed"
@@ -610,15 +610,15 @@ _wtm_key_files() {  # <key> [focus]: focus: focus files only (no task records)
   WTM_KF_N=0 WTM_KF_WHERE=""
   _wtm_refs
   [ -s "$RT/refs.tsv" ] || return 0
-  trees="$(LC_ALL=C awk -F '\t' '$2 != "" && !s[$2]++ { print $2 }' "$RT/refs.tsv")"
+  trees="$(LC_ALL=C awk -v BINMODE=3 -F '\t' '$2 != "" && !s[$2]++ { print $2 }' "$RT/refs.tsv")"
   case "$(printf '%s' "$trees" | head -1)" in
     ????????????????????????????????????????????????????????????????) e=6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321 ;;
     *) e=4b825dc642cb6eb9a060e54bf8d69288fbee4904 ;;
   esac
-  printf '%s\n' "$trees" | LC_ALL=C awk -v e="$e" '$0 != "" { print e " " $0 }' |
+  printf '%s\n' "$trees" | LC_ALL=C awk -v BINMODE=3 -v e="$e" '$0 != "" { print e " " $0 }' |
     wiki_git diff-tree --stdin -r --raw --no-relative -- "$WIKI_TOP_REL/_team/$key/" > "$RT/kf.dt" ||
     internal_error "git diff-tree failed (the focus files of $key)"
-  LC_ALL=C cut -f1,2 "$RT/refs.tsv" | WTM_P="$WIKI_TOP_REL/_team/$key/" LC_ALL=C awk -F '\t' "$_WTM_AWK_NAMES"'
+  LC_ALL=C cut -f1,2 "$RT/refs.tsv" | WTM_P="$WIKI_TOP_REL/_team/$key/" LC_ALL=C awk -v BINMODE=3 -F '\t' "$_WTM_AWK_NAMES"'
     FILENAME == ARGV[1] { if ($0 ~ /^[0-9a-f]+ [0-9a-f]+$/) { split($0, h, " "); t = h[2]; next }
       if (substr($1, 1, 1) != ":") next; split($1, m, " "); if (m[2] != "100644" && m[2] != "100755") next
       p = $2; if (index(p, ENVIRON["WTM_P"]) != 1 || !slugok(substr(p, length(ENVIRON["WTM_P"]) + 1))) next
@@ -632,7 +632,7 @@ _wtm_key_files() {  # <key> [focus]: focus: focus files only (no task records)
 # _wtm_kf_count <key> worktree | <blobs file>: counts the framed copies whose developer_key is <key>
 _wtm_kf_count() {
   local out
-  out="$(WTM_K="$2" WTM_KEY="$1" LC_ALL=C awk -F '\t' '
+  out="$(WTM_K="$2" WTM_KEY="$1" LC_ALL=C awk -v BINMODE=3 -F '\t' '
     function done_() { if (on && dk == KEY) { n++; if (w == "") w = where } }
     BEGIN { KEY = ENVIRON["WTM_KEY"]; src = ENVIRON["WTM_K"]
             if (src != "worktree") while ((getline l < src) > 0) { split(l, a, "\t"); lab[a[1]] = a[3] } }
@@ -746,7 +746,7 @@ _wtm_pending_read() {
   WTM_PFILE="$WIKI_STATE_DIR/team-focus-pending"
   wiki_regular_file "$WTM_PFILE" || return 0
   cp -- "$WTM_PFILE" "$RT/pending.raw" 2>/dev/null || return 0
-  out="$(strip_cr "$RT/pending.raw" | LC_ALL=C awk -F '\t' '
+  out="$(strip_cr "$RT/pending.raw" | LC_ALL=C awk -v BINMODE=3 -F '\t' '
     $1 == "key" && !hk { hk = 1; k = substr($0, 5); next }
     $1 == "updated" && !hu { hu = 1; u = substr($0, 9); next }
     $1 == "line" && n < 2 { l[++n] = substr($0, 6); next }
@@ -789,8 +789,8 @@ _wtm_focus_write() {
   rm -f -- "$RT/focus.raw"
   if [ -e "$f" ]; then
     cp -p -- "$f" "$RT/focus.raw" || internal_error "cannot read $(_wtm_say 400 "$f")"
-    old="$(strip_cr "$RT/focus.raw" | LC_ALL=C awk '/^## / { s = ($0 == "## Focus"); next } s && /^- / { print }')"
-    new="$(LC_ALL=C awk '/^## / { s = ($0 == "## Focus"); next } s && /^- / { print }' < "$RT/focus.new")"
+    old="$(strip_cr "$RT/focus.raw" | LC_ALL=C awk -v BINMODE=3 '/^## / { s = ($0 == "## Focus"); next } s && /^- / { print }')"
+    new="$(LC_ALL=C awk -v BINMODE=3 '/^## / { s = ($0 == "## Focus"); next } s && /^- / { print }' < "$RT/focus.new")"
     if [ "$old" = "$new" ] && [ "$(_wt_fm_get "$RT/focus.raw" developer_key)" = "$WTM_ME" ] && [ "$(_wt_fm_get "$RT/focus.raw" branch)" = "$WT_BRANCH" ]; then
       echo "focus unchanged in $(_wtm_say 400 "$rel") ($(_wtm_say 40 "$(strip_cr "$RT/focus.raw" | LC_ALL=C sed -n 's/^updated: //p' | head -1)"))"
       return 0
@@ -851,7 +851,7 @@ _wtm_orphans() {
   [ -s "$RT/orph.files" ] || return 0
   # each file's frontmatter: its first developer_key and branch (one awk per candidate: few)
   while IFS= read -r f; do
-    WTM_K="$WTM_ME" LC_ALL=C awk '
+    WTM_K="$WTM_ME" LC_ALL=C awk -v BINMODE=3 '
       { sub(/\r$/, "") }
       NR == 1 { if ($0 != "---") exit; fm = 1; next }
       fm && $0 == "---" { if (dk == ENVIRON["WTM_K"] && hb && br != "") print br; exit }
@@ -871,7 +871,7 @@ _wtm_orphans() {
   for b in $BASE_REFS; do
     wiki_git ls-tree -r --name-only "$b" -- "$rel/" >> "$RT/orph.base" || internal_error "git ls-tree failed ($(_wtm_say 200 "$b"))"
   done
-  ok="$(LC_ALL=C awk 'FILENAME == ARGV[1] { b[$0] = 1; next } !($0 in b)' "$RT/orph.base" "$RT/orph.own")" || internal_error "reading what this branch added failed"
+  ok="$(LC_ALL=C awk -v BINMODE=3 'FILENAME == ARGV[1] { b[$0] = 1; next } !($0 in b)' "$RT/orph.base" "$RT/orph.own")" || internal_error "reading what this branch added failed"
   [ -n "$ok" ] || return 0
   refs="$(wiki_git for-each-ref --format='%(refname)' refs/heads refs/remotes)" || internal_error "git for-each-ref failed (the branches)"
   while IFS="$WIKI_TAB" read -r f b; do
@@ -879,7 +879,7 @@ _wtm_orphans() {
     nm="${f##*/}"
     [ "$nm" = "$WTM_SLUG.md" ] || continue
     case "$WIKI_NL$ok$WIKI_NL" in *"$WIKI_NL$rel/$nm$WIKI_NL"*) ;; *) continue ;; esac
-    if WTM_B="$b" WTM_R="$WIKI_REMOTES" LC_ALL=C awk '
+    if WTM_B="$b" WTM_R="$WIKI_REMOTES" LC_ALL=C awk -v BINMODE=3 '
          BEGIN { b = ENVIRON["WTM_B"]; n = split(ENVIRON["WTM_R"], r, "\n") }
          $0 == "refs/heads/" b { f = 1; exit }
          { for (i = 1; i <= n; i++) if (r[i] != "" && $0 == "refs/remotes/" r[i] "/" b) { f = 1; exit } }
@@ -937,7 +937,7 @@ _wtm_cmd_focus() {
     fi
     if [ -n "$cb" ]; then
       : > "$RT/orphans"
-      if [ -e "$WIKI_TOP/$here" ] && ! strip_cr "$WIKI_TOP/$here" | WTM_K="$WTM_ME" WTM_B="$cb" LC_ALL=C awk '
+      if [ -e "$WIKI_TOP/$here" ] && ! strip_cr "$WIKI_TOP/$here" | WTM_K="$WTM_ME" WTM_B="$cb" LC_ALL=C awk -v BINMODE=3 '
            NR == 1 { if ($0 != "---") exit; next }
            $0 == "---" { exit }
            /^developer_key:/ && !k++ { v = $0; sub(/^developer_key:[ \t]*/, "", v); sub(/[ \t]+$/, "", v); dk = (v "" == ENVIRON["WTM_K"]) }
@@ -988,7 +988,7 @@ _wtm_cmd_focus() {
     _wtm_lock "team-$WTM_ME" "the focus files of $WTM_ME"
     here="$WIKI_TOP/$(_wtm_focus_rel)"
     if wiki_regular_file "$here"; then
-      a="$(strip_cr "$here" | LC_ALL=C awk '/^## / { s = ($0 == "## Focus"); next } s && /^updated: / { print substr($0, 10); exit }')"
+      a="$(strip_cr "$here" | LC_ALL=C awk -v BINMODE=3 '/^## / { s = ($0 == "## Focus"); next } s && /^updated: / { print substr($0, 10); exit }')"
       if _wtm_stamp_ok "$a" && [ "$a" \> "$WTM_P_UPD" ]; then
         if _wtm_pending_drop; then echo "team focus --flush: this branch's focus ($a) is newer than the pending one ($WTM_P_UPD); the pending one was dropped, nothing written"; fi
         _wt_unlock
@@ -1199,7 +1199,7 @@ END { flush() }'
 
 # _wtm_parse <meta> <framed> <out>: the rows (above), appended to <out>
 _wtm_parse() {
-  WT_CUR="" WT_NOW1="$WT_NOW1" WT_NOW="$WT_NOW" LC_ALL=C awk -v list=/dev/null -v batch= \
+  WT_CUR="" WT_NOW1="$WT_NOW1" WT_NOW="$WT_NOW" LC_ALL=C awk -v BINMODE=3 -v list=/dev/null -v batch= \
     "$_WT_AWK_U8$_WT_AWK_FIELDS$_WTM_AWK_PARSE" "$1" "$2" >> "$3" || internal_error "reading the records and focus files failed"
 }
 
@@ -1208,15 +1208,15 @@ _wtm_parse() {
 # cat-file (_wiki_frame_blobs), files through one read (_wiki_frame_files); exits 1 on a failure
 _wtm_frame() {
   local blobs files
-  blobs="$(LC_ALL=C awk -F '\t' '$9 == "-" { print $1 "\t" $6 }' < "$1")" || internal_error "reading $2 failed"
+  blobs="$(LC_ALL=C awk -v BINMODE=3 -F '\t' '$9 == "-" { print $1 "\t" $6 }' < "$1")" || internal_error "reading $2 failed"
   if [ -n "$blobs" ]; then
-    printf '%s\n' "$blobs" | LC_ALL=C cut -f2 | LC_ALL=C awk '!s[$0]++' |
+    printf '%s\n' "$blobs" | LC_ALL=C cut -f2 | LC_ALL=C awk -v BINMODE=3 '!s[$0]++' |
       wiki_git cat-file --batch-check='%(objectname) %(objectsize)' > "$RT/frame.sz" || internal_error "git cat-file --batch-check failed ($2)"
-    blobs="$(LC_ALL=C awk -F '\t' -v max="$WTM_MAXBLOB" -v ov="$RT/oversize" 'FILENAME == ARGV[1] { split($0, a, " "); if (a[2] ~ /^[0-9]+$/) sz[a[1]] = a[2] + 0; next }
+    blobs="$(LC_ALL=C awk -v BINMODE=3 -F '\t' -v max="$WTM_MAXBLOB" -v ov="$RT/oversize" 'FILENAME == ARGV[1] { split($0, a, " "); if (a[2] ~ /^[0-9]+$/) sz[a[1]] = a[2] + 0; next }
         $9 == "-" { if (($6 in sz) && sz[$6] > max) { if ($3 != "held") print "O\t" $3 "\t" $4 "\t" $5 "\t" sz[$6] >> ov; next } print $1 "\t" $6 }' "$RT/frame.sz" "$1")" ||
       internal_error "reading $2 failed"
   fi
-  files="$(LC_ALL=C awk -F '\t' '$9 != "-" { print $9 }' < "$1")" || internal_error "reading $2 failed"
+  files="$(LC_ALL=C awk -v BINMODE=3 -F '\t' '$9 != "-" { print $9 }' < "$1")" || internal_error "reading $2 failed"
   if [ -n "$blobs" ]; then _wiki_frame_blobs "$blobs" || internal_error "cannot read $2 (git's message is above)"; fi
   if [ -n "$files" ]; then _wiki_frame_files "$files" || internal_error "cannot read $2 (the message above names it)"; fi
   return 0
@@ -1240,7 +1240,7 @@ EOF
   for r in $WTM_TEAMREMOTES; do
     case "$WIKI_NL$WIKI_REMOTES" in *"$WIKI_NL$r$WIKI_NL"*) WTM_FEEDS="$WTM_FEEDS$r$WIKI_NL" ;; esac
   done
-  WTM_FEEDS="$(printf '%s' "$WTM_FEEDS" | LC_ALL=C awk 'NF && !s[$0]++')"
+  WTM_FEEDS="$(printf '%s' "$WTM_FEEDS" | LC_ALL=C awk -v BINMODE=3 'NF && !s[$0]++')"
   if [ -n "$WTM_FEEDS" ]; then
     names="$(_wtm_say 60 "$(printf '%s' "$WTM_FEEDS" | tr '\n' ' ' | sed 's/ $//')")"
     if [ "$WTM_PULLREFS" = true ]; then names="pushed branches and pull requests of $names"; else names="pushed branches of $names"; fi
@@ -1267,7 +1267,7 @@ _wtm_refs() {
     wiki_git for-each-ref --sort=-committerdate --format='%(refname)%09%(committerdate:unix)%09%(symref)%09%(tree)' $nm refs/heads refs/remotes > "$RT/fer.out" ||
       internal_error "git for-each-ref failed (the refs merged into no base)"
   fi
-  WIKI_CB="$BASE_REFS" WTM_F="$WTM_FEEDS" LC_ALL=C awk -F '\t' -v cut="$((WTM_EPOCH - 14 * 86400))" -v top="$((WTM_EPOCH + 86400))" \
+  WIKI_CB="$BASE_REFS" WTM_F="$WTM_FEEDS" LC_ALL=C awk -v BINMODE=3 -F '\t' -v cut="$((WTM_EPOCH - 14 * 86400))" -v top="$((WTM_EPOCH + 86400))" \
     -v pull="$WTM_PULLREFS" -v fut="$RT/refs.future" '
     BEGIN { n = split(ENVIRON["WIKI_CB"], b, " "); for (i = 1; i <= n; i++) base[b[i]] = 1
             n = split(ENVIRON["WTM_F"], f, "\n"); for (i = 1; i <= n; i++) if (f[i] != "") fr[++nf] = "refs/remotes/" f[i] "/" }
@@ -1299,7 +1299,7 @@ _wtm_base() {
   _wtm_seed team-cache.tsv
   for from in ${cache:+"$cache"} ${WTM_SEED:+"$WTM_SEED"}; do
     [ "$ok" = false ] && wiki_regular_file "$from" || continue
-    if WTM_KEY="$key" WIKI_CB="$BASE_REFS" LC_ALL=C awk -F '\t' "$_WTM_AWK_NAMES"'
+    if WTM_KEY="$key" WIKI_CB="$BASE_REFS" LC_ALL=C awk -v BINMODE=3 -F '\t' "$_WTM_AWK_NAMES"'
          function st(s) { return s == "-" || s ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/ }
          BEGIN { n = split(ENVIRON["WIKI_CB"], b, " "); for (i = 1; i <= n; i++) base[b[i]] = 1 }
          NR == 1 { if (index($0, ENVIRON["WTM_KEY"] "\t") != 1) exit 1; want = substr($0, length(ENVIRON["WTM_KEY"]) + 2); if (want !~ /^[0-9]+$/) exit 1; next }
@@ -1316,18 +1316,18 @@ _wtm_base() {
     fi
   done
   [ "$ok" = true ] && return 0
-  trees="$(printf '%s\n' $WIKI_BASES_TREES | LC_ALL=C awk '$0 != "" && !s[$0]++')"
+  trees="$(printf '%s\n' $WIKI_BASES_TREES | LC_ALL=C awk -v BINMODE=3 '$0 != "" && !s[$0]++')"
   case "$(printf '%s' "$trees" | head -1)" in
     ????????????????????????????????????????????????????????????????) e=6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321 ;;
     *) e=4b825dc642cb6eb9a060e54bf8d69288fbee4904 ;;
   esac
   : > "$RT/rows.base"
   if [ -n "$trees" ]; then
-    printf '%s\n' "$trees" | LC_ALL=C awk -v e="$e" '{ print e " " $0 }' |
+    printf '%s\n' "$trees" | LC_ALL=C awk -v BINMODE=3 -v e="$e" '{ print e " " $0 }' |
       wiki_git diff-tree --stdin -r --raw --no-relative --no-renames -- "$WIKI_TOP_REL/_tasks/" "$WIKI_TOP_REL/_team/" > "$RT/base.dt" ||
       internal_error "git diff-tree failed (the bases' records)"
     : > "$RT/base.dup"
-    WIKI_B="$BASE_REFS" WIKI_T="$WIKI_BASES_TREES" WTM_P="$WIKI_TOP_REL/" LC_ALL=C awk -v dup="$RT/base.dup" "$_WTM_AWK_NAMES"'
+    WIKI_B="$BASE_REFS" WIKI_T="$WIKI_BASES_TREES" WTM_P="$WIKI_TOP_REL/" LC_ALL=C awk -v BINMODE=3 -v dup="$RT/base.dup" "$_WTM_AWK_NAMES"'
       BEGIN { nb = split(ENVIRON["WIKI_B"], b, " "); split(ENVIRON["WIKI_T"], tr, " "); pre = ENVIRON["WTM_P"] }
       /^[0-9a-f]+ [0-9a-f]+$/ { split($0, h, " "); t = h[2]; next }
       substr($0, 1, 1) != ":" { next }
@@ -1348,8 +1348,8 @@ _wtm_base() {
     cat "$RT/base.dup" >> "$RT/rows.base" || internal_error "reading the bases' records failed"
   fi
   # the cache: never a row with a stamp past now (it would rank differently later), nor an oversized blob
-  if [ -n "$cache" ] && [ ! -s "$RT/oversize" ] && ! WT_NOW="$WT_NOW" LC_ALL=C awk -F '\t' '($1 == "T" && ($17 != "-" || $10 != $11)) || ($1 == "F" && ($13 != "-" || ($10 != "-" && $10 > ENVIRON["WT_NOW"]))) { f = 1; exit } END { exit !f }' < "$RT/rows.base"; then
-    { printf '%s\t%s\n' "$key" "$(LC_ALL=C awk 'END { print NR }' < "$RT/rows.base")"; cat "$RT/rows.base"; } | write_lf "$cache" 2>/dev/null || :
+  if [ -n "$cache" ] && [ ! -s "$RT/oversize" ] && ! WT_NOW="$WT_NOW" LC_ALL=C awk -v BINMODE=3 -F '\t' '($1 == "T" && ($17 != "-" || $10 != $11)) || ($1 == "F" && ($13 != "-" || ($10 != "-" && $10 > ENVIRON["WT_NOW"]))) { f = 1; exit } END { exit !f }' < "$RT/rows.base"; then
+    { printf '%s\t%s\n' "$key" "$(LC_ALL=C awk -v BINMODE=3 'END { print NR }' < "$RT/rows.base")"; cat "$RT/rows.base"; } | write_lf "$cache" 2>/dev/null || :
   fi
   return 0
 }
@@ -1366,7 +1366,7 @@ _wtm_ref_rows() {
   wiki_git log --stdin --no-renames --name-only --source --format='%x01%S' -- "$WIKI_TOP_REL/_tasks/" "$WIKI_TOP_REL/_team/" < "$RT/log.revs" > "$RT/log.out" ||
     internal_error "git log failed (the records the refs changed)"
   # attributed files; then the window: the WTM_CAP newest pushed refs that changed one, every local branch
-  WTM_P="$WIKI_TOP_REL/" LC_ALL=C awk -F '\t' -v cap="$WTM_CAP" -v win="$RT/refs.win" "$_WTM_AWK_NAMES"'
+  WTM_P="$WIKI_TOP_REL/" LC_ALL=C awk -v BINMODE=3 -F '\t' -v cap="$WTM_CAP" -v win="$RT/refs.win" "$_WTM_AWK_NAMES"'
     BEGIN { pre = ENVIRON["WTM_P"] }
     FILENAME == ARGV[1] { if ($0 ~ /^\001/) { cur = substr($0, 2); next }
       if ($0 == "" || cur == "") next
@@ -1377,17 +1377,17 @@ _wtm_ref_rows() {
       for (i = 1; i <= na[$1]; i++) print $1 "\t" A[$1, i] }' "$RT/log.out" "$RT/refs.tsv" > "$RT/attr.tsv" ||
     internal_error "reading git log failed"
   if [ -n "$WTM_OWN_OUT" ]; then
-    LC_ALL=C awk -v t="$WIKI_TOP_REL/_tasks/" '!/^\001/ && index($0, t) == 1 && !s[$0]++' < "$RT/log.out" > "$RT/held.p" &&
-      LC_ALL=C awk -F '\t' -v some="$( [ -s "$RT/held.p" ] && echo 1)" 'some && $3 == "l"' < "$RT/refs.tsv" > "$RT/held.tr" || internal_error "reading git log failed"
+    LC_ALL=C awk -v BINMODE=3 -v t="$WIKI_TOP_REL/_tasks/" '!/^\001/ && index($0, t) == 1 && !s[$0]++' < "$RT/log.out" > "$RT/held.p" &&
+      LC_ALL=C awk -v BINMODE=3 -F '\t' -v some="$( [ -s "$RT/held.p" ] && echo 1)" 'some && $3 == "l"' < "$RT/refs.tsv" > "$RT/held.tr" || internal_error "reading git log failed"
   fi
   [ -s "$RT/attr.tsv" ] || : > "$RT/refs.win"
   [ -s "$RT/attr.tsv" ] || [ -s "$RT/held.tr" ] || return 0
   bt="${WIKI_BASES_TREES%% *}"
-  LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { t[$1] = $2; next } FILENAME == ARGV[2] { print t[$1]; next } { print $2 }' "$RT/refs.win" "$RT/attr.tsv" "$RT/held.tr" |
-    LC_ALL=C awk -v b="$bt" '$0 != "" && !s[$0]++ { print b " " $0 }' |
+  LC_ALL=C awk -v BINMODE=3 -F '\t' 'FILENAME == ARGV[1] { t[$1] = $2; next } FILENAME == ARGV[2] { print t[$1]; next } { print $2 }' "$RT/refs.win" "$RT/attr.tsv" "$RT/held.tr" |
+    LC_ALL=C awk -v BINMODE=3 -v b="$bt" '$0 != "" && !s[$0]++ { print b " " $0 }' |
     wiki_git diff-tree --stdin -r --raw --no-relative --no-renames -- "$WIKI_TOP_REL/_tasks/" "$WIKI_TOP_REL/_team/" > "$RT/ref.dt" ||
     internal_error "git diff-tree failed (the refs' records)"
-  WTM_P="$WIKI_TOP_REL/" LC_ALL=C awk -F '\t' "$_WTM_AWK_NAMES"'
+  WTM_P="$WIKI_TOP_REL/" LC_ALL=C awk -v BINMODE=3 -F '\t' "$_WTM_AWK_NAMES"'
     BEGIN { pre = ENVIRON["WTM_P"] }
     FILENAME == ARGV[1] { t[$1] = $2; kd[$1] = $3; next }
     FILENAME == ARGV[2] { if ($0 ~ /^[0-9a-f]+ [0-9a-f]+$/) { split($0, h, " "); tr = h[2]; next }
@@ -1404,14 +1404,14 @@ _wtm_ref_rows() {
   _wtm_frame "$RT/ref.meta" "the refs' records" > "$RT/ref.framed"
   _wtm_parse "$RT/ref.meta" "$RT/ref.framed" "$RT/rows.ref"
   [ -s "$RT/held.tr" ] || return 0
-  LC_ALL=C awk -F '\t' -v h="$RT/rows.held" '$2 == "held" { print > h; next } { print }' < "$RT/rows.ref" > "$RT/rows.ref2" && mv -f -- "$RT/rows.ref2" "$RT/rows.ref" ||
+  LC_ALL=C awk -v BINMODE=3 -F '\t' -v h="$RT/rows.held" '$2 == "held" { print > h; next } { print }' < "$RT/rows.ref" > "$RT/rows.ref2" && mv -f -- "$RT/rows.ref2" "$RT/rows.ref" ||
     internal_error "reading the refs' records failed"
 }
 
 # _wtm_held_out: the places in $RT/rows.held of the reader's own tasks, into WTM_OWN_OUT (header)
 _wtm_held_out() {
   [ -n "$WTM_OWN_OUT" ] && [ -n "$WTM_ME" ] && [ -s "$RT/rows.held" ] || return 0
-  WTM_ME="$WTM_ME" WTM_NOWE="$WTM_EPOCH" LC_ALL=C awk -F '\t' -v OFS='\t' 'BEGIN { me = ENVIRON["WTM_ME"]; now = ENVIRON["WTM_NOWE"] + 0 }
+  WTM_ME="$WTM_ME" WTM_NOWE="$WTM_EPOCH" LC_ALL=C awk -v BINMODE=3 -F '\t' -v OFS='\t' 'BEGIN { me = ENVIRON["WTM_ME"]; now = ENVIRON["WTM_NOWE"] + 0 }
     FILENAME == ARGV[1] { sec[$1] = (now > 0 && $4 + 0 > now) ? now : $4 + 0; next }
     FILENAME == ARGV[2] { own[$1] = 1; next }
     $1 != "T" { next }
@@ -1424,7 +1424,7 @@ _wtm_held_out() {
 _wtm_worktree_list() {
   if [ -n "$WTM_IN_WORKTREES" ]; then
     wiki_rt
-    LC_ALL=C awk '/^worktree / { if (p != "") print p "\t" b; p = substr($0, 10); b = "-"; next }
+    LC_ALL=C awk -v BINMODE=3 '/^worktree / { if (p != "") print p "\t" b; p = substr($0, 10); b = "-"; next }
       /^branch / { b = substr($0, 8); next } /^bare$/ { p = "" } END { if (p != "") print p "\t" b }' < "$WTM_IN_WORKTREES" > "$RT/wt.tsv" ||
       internal_error "cannot read $(_wtm_say 400 "$WTM_IN_WORKTREES")"
   else
@@ -1463,7 +1463,7 @@ _wtm_stat_files() {
   _wtm_stat_probe
   if [ "$WTM_STATFL" != none ] && _wtm_stat_run "$@"; then return 0; fi
   WTM_STATFL=none
-  find "$@" -maxdepth 1 -type f -name '*.md' -print 2> /dev/null | LC_ALL=C awk '{ print "0 0 " $0 }' > "$RT/loc.stat" ||
+  find "$@" -maxdepth 1 -type f -name '*.md' -print 2> /dev/null | LC_ALL=C awk -v BINMODE=3 '{ print "0 0 " $0 }' > "$RT/loc.stat" ||
     internal_error "listing the worktrees' files failed"
   return 0
 }
@@ -1502,7 +1502,7 @@ _wtm_local_rows() {
     # the join, one pass: each file against the cache (a hit: same size and mtime, the mtime a second
     # older than the cache). With no miss, the common run, it also picks the copies to read (lemit);
     # with misses it lists them, and every row, for the pass below. loc.state: keep, write or miss.
-    WIKI_TOP_="$WIKI_TOP" LC_ALL=C awk -v sc="${w0:+$sf}" -v seed="$( [ -z "$w0" ] || [ "$sf" = "$sc" ] || echo 1)" -v max="$WTM_MAXBLOB" -v ov="$RT/oversize" -v mk="$RT/loc.marks" \
+    WIKI_TOP_="$WIKI_TOP" LC_ALL=C awk -v BINMODE=3 -v sc="${w0:+$sf}" -v seed="$( [ -z "$w0" ] || [ "$sf" = "$sc" ] || echo 1)" -v max="$WTM_MAXBLOB" -v ov="$RT/oversize" -v mk="$RT/loc.marks" \
         -v meta="$RT/loc.meta" -v all="$RT/loc.all" -v miss="$RT/loc.miss0" -v st="$RT/loc.state" -v wf="$RT/loc.w" "$_WTM_AWK_LOCEMIT"'
       BEGIN { TOP = ENVIRON["WIKI_TOP_"]
               if (sc != "") { getline h < sc; split(h, hh, "\t"); wr = hh[5] + 0
@@ -1534,12 +1534,12 @@ _wtm_local_rows() {
         xargs -0 grep -l -F -e "$me" -- < "$RT/loc.miss0" > "$RT/loc.holds" 2> "$RT/loc.err"
         [ ! -s "$RT/loc.err" ] || internal_error "reading the worktrees' records failed: $(_wtm_say 400 "$(head -1 "$RT/loc.err")")"
       fi
-      LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { h[$0] = 1; next } $6 == "?" && ($7 == 1 || ($7 == "?" && ($1 in h))) { print $1 }' \
+      LC_ALL=C awk -v BINMODE=3 -F '\t' 'FILENAME == ARGV[1] { h[$0] = 1; next } $6 == "?" && ($7 == 1 || ($7 == "?" && ($1 in h))) { print $1 }' \
         "$RT/loc.holds" "$RT/loc.all" > "$RT/loc.hashin" || internal_error "reading the worktrees' records failed"
       if [ -s "$RT/loc.hashin" ]; then
         wiki_git hash-object --no-filters --stdin-paths < "$RT/loc.hashin" > "$RT/loc.hashout" || internal_error "git hash-object failed (the worktrees' records)"
       fi
-      WIKI_TOP_="$WIKI_TOP" LC_ALL=C awk -v mk="$RT/loc.marks" -v meta="$RT/loc.meta" -v all="$RT/loc.done" -v wf="$RT/loc.w" "$_WTM_AWK_LOCEMIT"'
+      WIKI_TOP_="$WIKI_TOP" LC_ALL=C awk -v BINMODE=3 -v mk="$RT/loc.marks" -v meta="$RT/loc.meta" -v all="$RT/loc.done" -v wf="$RT/loc.w" "$_WTM_AWK_LOCEMIT"'
         BEGIN { TOP = ENVIRON["WIKI_TOP_"] }
         FILENAME == ARGV[1] || FILENAME == ARGV[2] { split($0, r, "\t"); if (r[1] == "T" || r[1] == "F") seen[r[1] SUBSEP r[4] SUBSEP r[5]] = 1; next }
         FILENAME == ARGV[3] { t = index($0, "\t"); if (t && !(substr($0, t + 1) in WO)) WO[substr($0, t + 1)] = nwo++; next }
@@ -1551,7 +1551,7 @@ _wtm_local_rows() {
           print r[1] "\t" r[4] "\t" r[5] "\t" r[6] "\t" r[7] > all }' \
         "$RT/rows.base" "$RT/rows.ref" "$RT/loc.wt" "$RT/loc.holds" "$RT/loc.hashout" "$RT/loc.all" || internal_error "reading the worktrees' records failed"
     elif [ "$a" = write ]; then
-      LC_ALL=C awk -F '\t' '{ print $1 "\t" $4 "\t" $5 "\t" $6 "\t" $7 }' < "$RT/loc.all" > "$RT/loc.done" || internal_error "reading the worktrees' records failed"
+      LC_ALL=C awk -v BINMODE=3 -F '\t' '{ print $1 "\t" $4 "\t" $5 "\t" $6 "\t" $7 }' < "$RT/loc.all" > "$RT/loc.done" || internal_error "reading the worktrees' records failed"
     fi
     # the stat cache is written only when a file was new, changed or gone
     if [ -n "$sc" ] && { [ "$a" = miss ] || [ "$a" = write ]; }; then
@@ -1562,7 +1562,7 @@ _wtm_local_rows() {
   _wtm_pending_read
   if [ "$WTM_P_KEY" = "$me" ] && [ -n "$WTM_P_L1" ] && _wtm_stamp_ok "$WTM_P_UPD"; then
     _wtm_render "$me" "-" "$WTM_P_UPD" "$WTM_P_L1" "$WTM_P_L2" > "$RT/pending.md" 2>/dev/null &&
-      printf '%s\tF\tpending\tpending\t%s/pending\t!\t0\t1\t%s\n' "$(( $(LC_ALL=C awk 'END { print NR }' < "$RT/loc.meta") + 1 ))" "$me" "$RT/pending.md" >> "$RT/loc.meta"
+      printf '%s\tF\tpending\tpending\t%s/pending\t!\t0\t1\t%s\n' "$(( $(LC_ALL=C awk -v BINMODE=3 'END { print NR }' < "$RT/loc.meta") + 1 ))" "$me" "$RT/pending.md" >> "$RT/loc.meta"
   fi
   if [ -s "$RT/loc.meta" ]; then
     _wtm_frame "$RT/loc.meta" "the worktrees' records" > "$RT/loc.framed"
@@ -1582,7 +1582,7 @@ _wtm_tiers() {
   local out refs="" need=false l
   : > "$RT/merged"; : > "$RT/rows.rt"
   [ -n "$WTM_ME" ] || return 0
-  out="$(WTM_ME="$WTM_ME" LC_ALL=C awk -F '\t' '
+  out="$(WTM_ME="$WTM_ME" LC_ALL=C awk -v BINMODE=3 -F '\t' '
     $1 == "T" { if ($9 == ENVIRON["WTM_ME"]) own[$4] = 1
       if ($2 == "ref" || $2 == "head") { if (!(($4, $3) in rs)) { rs[$4, $3] = 1; r[$4] = r[$4] " " $3 } }
       else if ($2 == "base") { near[$4] = 1; if (!(($4, $5) in bb)) { bb[$4, $5] = 1; nb[$4]++ }; if (!(($4, $3) in br)) { br[$4, $3] = 1; nbr[$4]++ } }
@@ -1615,7 +1615,7 @@ _wtm_overlap() {
   local refs r
   : > "$RT/myp"; : > "$RT/refp"; : > "$RT/refown"
   [ "$WT_TASKBR" = true ] && [ -n "$HEAD_BASE" ] && [ "$HEAD_BASE_HOW" != unborn ] || return 0
-  WTM_ME="$WTM_ME" LC_ALL=C awk -F '\t' "$_WTM_AWK_NAMES"'
+  WTM_ME="$WTM_ME" LC_ALL=C awk -v BINMODE=3 -F '\t' "$_WTM_AWK_NAMES"'
     $1 == "T" && $2 == "ref" && keyok($9) && $9 != ENVIRON["WTM_ME"] { if (!($3 in d) || $4 < n[$3]) { d[$3] = $9; n[$3] = $4 }; if (!s[$3]++) o[++k] = $3 }
     END { for (i = 1; i <= k; i++) print o[i] "\t" d[o[i]] "\t" n[o[i]] }' "$RT/rows.ref" > "$RT/refown" || internal_error "reading the refs' owners failed"
   [ -s "$RT/refown" ] || return 0
@@ -1625,7 +1625,7 @@ _wtm_overlap() {
   { printf '%s\n' "$refs"; for r in $BASE_REFS; do printf '^%s\n' "$r"; done; echo '^HEAD'; } > "$RT/ov.revs"
   wiki_git log --stdin --no-renames --name-only --source --format='%x01%S' < "$RT/ov.revs" > "$RT/ov.log" ||
     internal_error "git log failed (the paths the pushed refs changed)"
-  LC_ALL=C awk '/^\001/ { cur = substr($0, 2); next } $0 != "" && cur != "" && !s[cur, $0]++ { print cur "\t" $0 }' < "$RT/ov.log" > "$RT/refp" ||
+  LC_ALL=C awk -v BINMODE=3 '/^\001/ { cur = substr($0, 2); next } $0 != "" && cur != "" && !s[cur, $0]++ { print cur "\t" $0 }' < "$RT/ov.log" > "$RT/refp" ||
     internal_error "reading git log failed"
 }
 
@@ -1770,7 +1770,7 @@ function section(   i, d, k, q, v, ts, na, np, nx, ns, line, ns_, ov, tot, drop,
 _wtm_view() {
   WTM_ME="$WTM_ME" WTM_NOW="$WT_NOW" WTM_NOWE="$WTM_EPOCH" WTM_C14="$WTM_C14" WTM_C30="$WTM_C30" WTM_MODE="$2" WTM_HDR="$WTM_HDR" WTM_SHDR="$WTM_SHDR" \
     WTM_TOPREL="$WIKI_TOP_REL" WTM_SCAP="$WTM_SECTION_CAP" WTM_OWNF="$WTM_OWN_OUT" \
-    LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WTM_AWK_VIEW" "$RT/refs.win" "$RT/myp" "$RT/refp" "$RT/refown" "$1"
+    LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WTM_AWK_VIEW" "$RT/refs.win" "$RT/myp" "$RT/refp" "$RT/refown" "$1"
 }
 
 # _wtm_fetch_time: WTM_FETCH, the newer mtime of <git common dir>/FETCH_HEAD and this worktree's own
@@ -1788,7 +1788,7 @@ _wtm_fetch_time() {
       case "$g" in gnu) s="$(stat -c '%Y' -- "$f" 2>/dev/null)" || s="" ;; bsd) s="$(stat -f '%m' -- "$f" 2>/dev/null)" || s="" ;; *) s="" ;; esac
       case "$s" in ''|*[!0123456789]*) s="" ;; *) break ;; esac
     done
-    [ -z "$s" ] || WTM_FETCH="$(LC_ALL=C awk -v e="$s" "$_WTM_AWK_ISO"'BEGIN { print iso(e) }')"
+    [ -z "$s" ] || WTM_FETCH="$(LC_ALL=C awk -v BINMODE=3 -v e="$s" "$_WTM_AWK_ISO"'BEGIN { print iso(e) }')"
   fi
 }
 
@@ -1801,9 +1801,9 @@ _wtm_merge() {
   # and for the own tasks every place of a copy: P (a base's or a ref's: name, blob, tier, ref), W
   # (a worktree's, from the local rows) and R (a base's commit time)
   cat "$RT/rows.base" "$RT/rows.ref" "$RT/rows.local" "$RT/rows.rt" > "$RT/rows.all" || internal_error "merging the copies failed"
-  WTM_ME="$WTM_ME" LC_ALL=C awk -F '\t' '$1 == "T" && ENVIRON["WTM_ME"] != "" && $9 == ENVIRON["WTM_ME"] && !s[$4]++ { print $4 }' < "$RT/rows.all" > "$RT/own.names" ||
+  WTM_ME="$WTM_ME" LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "T" && ENVIRON["WTM_ME"] != "" && $9 == ENVIRON["WTM_ME"] && !s[$4]++ { print $4 }' < "$RT/rows.all" > "$RT/own.names" ||
     internal_error "merging the copies failed"
-  WTM_ME="$WTM_ME" LC_ALL=C awk -F '\t' -v OFS='\t' -v xs="$RT/rows.x" '
+  WTM_ME="$WTM_ME" LC_ALL=C awk -v BINMODE=3 -F '\t' -v OFS='\t' -v xs="$RT/rows.x" '
     FILENAME == ARGV[1] { mg[$0] = 1; next }
     FILENAME == ARGV[2] { own[$0] = 1; next }
     function setcol(j, c, v,   f, r, i, n) { n = split(row[j], f, "\t"); f[c] = v; r = f[1]; for (i = 2; i <= n; i++) r = r "\t" f[i]; row[j] = r }
@@ -1825,7 +1825,7 @@ _wtm_merge() {
     internal_error "merging the copies failed"
   : > "$RT/rows.xn"
   if [ -s "$RT/rows.x" ] || [ -s "$RT/oversize" ] || [ "$(cat "$RT/refs.future" 2>/dev/null)" != 0 ]; then
-    { [ ! -s "$RT/rows.x" ] || cat "$RT/rows.x"; [ ! -s "$RT/oversize" ] || cat "$RT/oversize"; } | LC_ALL=C awk -F '\t' -v max="$WTM_MAXBLOB" "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT"'
+    { [ ! -s "$RT/rows.x" ] || cat "$RT/rows.x"; [ ! -s "$RT/oversize" ] || cat "$RT/oversize"; } | LC_ALL=C awk -v BINMODE=3 -F '\t' -v max="$WTM_MAXBLOB" "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT"'
       function where(s, w) { if (s == "wt") return "worktree " w; sub(/^refs\/heads\//, "", w); sub(/^refs\/remotes\//, "", w); return w }
       function c(s, n) { return wiki_cut(san(u8fix(s)), n) }
       $1 == "X" { print "team: the record " c($4, 60) " on " c(where($2, $3), 200) " has a tab in its task, status, owner_key or created line; it is left out of the view"; next }

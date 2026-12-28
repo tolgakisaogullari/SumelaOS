@@ -188,8 +188,8 @@ wiki_lint_main() {
   case "$rc" in
     0|10) [ "$WL_MODE" = staged ] || [ -z "$err" ] || printf '%s\n' "$err" >&2 ;;
     *)
-      why="$(printf '%s\n' "$err" | LC_ALL=C awk '/^sumela-wiki: lint failed to run \(/ && !n++ { print substr($0, 1, 400) }')"
-      [ -n "$why" ] || why="sumela-wiki: lint failed to run (stopped with exit $rc: $(printf '%s\n' "$err" | LC_ALL=C awk 'NF { l = $0 } END { print substr(l, 1, 300) }'))"
+      why="$(printf '%s\n' "$err" | LC_ALL=C awk -v BINMODE=3 '/^sumela-wiki: lint failed to run \(/ && !n++ { print substr($0, 1, 400) }')"
+      [ -n "$why" ] || why="sumela-wiki: lint failed to run (stopped with exit $rc: $(printf '%s\n' "$err" | LC_ALL=C awk -v BINMODE=3 'NF { l = $0 } END { print substr(l, 1, 300) }'))"
       printf '%s\n' "$(wiki_safe "$why")" >&2
       [ "$WL_STRICT" = true ] && return 1
       return 0 ;;
@@ -232,12 +232,12 @@ _wl_args() {
 # _wl_file_arg <path>: WL_SEL, the page relative to the wiki directory; exit 3 when it is none
 _wl_file_arg() {
   local f="${1//\\//}" c d wd
-  wd="$(cd -P -- "$WIKI_DIR" 2>/dev/null && pwd -P)" || wd=""
+  wd="$(cd -P -- "$WIKI_DIR" 2>/dev/null && pwd "$WIKI_PWD")" || wd=""
   [ -n "$wd" ] || refuse "lint --file: no wiki directory ($(wiki_safe "$WIKI_REL"))"
   for c in "$f" "$WIKI_ROOT/$f" "$WIKI_DIR/$f"; do
     wiki_regular_file "$c" || continue
     case "$c" in */*) d="${c%/*}" ;; *) d=. ;; esac
-    d="$(cd -P -- "${d:-/}" 2>/dev/null && pwd -P)" || continue
+    d="$(cd -P -- "${d:-/}" 2>/dev/null && pwd "$WIKI_PWD")" || continue
     case "$d/" in "$wd"/*) WL_SEL="$d/${c##*/}"; WL_SEL="${WL_SEL#"$wd"/}" ;; *) continue ;; esac
     case "$WL_SEL" in *.md) return 0 ;; esac
   done
@@ -255,7 +255,7 @@ _wl_group() {
   e="$( ( "$2" ) 2>&1 )"; rc=$?
   if [ "$rc" -eq 0 ]; then [ -z "$e" ] || printf '%s\n' "$e" >&2; return 0; fi
   WL_FAILED=true
-  e="$(printf '%s\n' "$e" | LC_ALL=C awk 'NF { l = $0 } END { sub(/^sumela-wiki: lint failed to run \(/, "", l); sub(/\)$/, "", l); print substr(l, 1, 300) }')"
+  e="$(printf '%s\n' "$e" | LC_ALL=C awk -v BINMODE=3 'NF { l = $0 } END { sub(/^sumela-wiki: lint failed to run \(/, "", l); sub(/\)$/, "", l); print substr(l, 1, 300) }')"
   wiki_err "lint failed to run (the $1 checks: ${e:-exit $rc})"
 }
 
@@ -418,7 +418,8 @@ _wl_diff() {
   wiki_work_tree || { WL_BLIND=true; wiki_err "lint --$WL_MODE: $(wiki_safe "$WIKI_ROOT") is not in a git work tree; nothing was checked"; return 1; }
   [ -n "$WIKI_TOP_REL" ] || return 1
   # the wiki's .md files, at any depth: no check reads anything else, and git diffs no large asset
-  WL_SPEC="${WIKI_TOP_REL//\\/\\\\}"; WL_SPEC="${WL_SPEC//\*/\\*}"; WL_SPEC="${WL_SPEC//\?/\\?}"; WL_SPEC=":(glob)${WL_SPEC//\[/\\[}/**/*.md"
+  # (a glob character in the path stands in brackets: git for Windows takes a backslash for a slash)
+  WL_SPEC="${WIKI_TOP_REL//\[/[[]}"; WL_SPEC="${WL_SPEC//\\/[\\\\]}"; WL_SPEC="${WL_SPEC//\*/[*]}"; WL_SPEC=":(glob)${WL_SPEC//\?/[?]}/**/*.md"
   case "$WL_MODE" in
     staged) WL_DARGS=(--cached) WL_FROM=HEAD ;;
     *)
@@ -453,7 +454,7 @@ EOF
   if [ "$WL_BUSY" = true ]; then WL_LAND=""; wiki_err "lint --$WL_MODE: a merge is in progress; only W10 is checked"
   elif [ -n "$WL_LAND" ]; then wiki_err "lint --$WL_MODE: $WL_LAND; only W10 and W22 are checked"; fi
   printf '%s\n' "$raw" > "$RT/raw"; printf '%s\n' "$others" > "$RT/others"
-  WL_W="$WIKI_TOP_REL/" WL_SUMP="$(_wl_sump)" WL_TOP="$WIKI_TOP" WL_RT="$RT" WL_M="$WL_MODE" LC_ALL=C awk "$_WL_AWK"'
+  WL_W="$WIKI_TOP_REL/" WL_SUMP="$(_wl_sump)" WL_TOP="$WIKI_TOP" WL_RT="$RT" WL_M="$WL_MODE" LC_ALL=C awk -v BINMODE=3 "$_WL_AWK"'
     BEGIN { W = ENVIRON["WL_W"]; SUMP = ENVIRON["WL_SUMP"]; TOP = ENVIRON["WL_TOP"]; staged = (ENVIRON["WL_M"] == "staged") }
     function out(st, ob, nb, q, sym,   p, k, nf) { p = unq(q); if (index(p, W) != 1) return
       k = kindof(substr(p, length(W) + 1)); if (k == "" || k == "sum" || sym) return
@@ -466,7 +467,7 @@ EOF
     $0 != "" { out("A", "0", "", $0, 0) }' "$RT/raw" "$RT/others" > "$RT/tab" || internal_error "reading the wiki's changes failed"
   [ -s "$RT/tab" ] || return 1
   # every blob a check reads, once, as a file $RT/b.<id>
-  LC_ALL=C awk -F '\t' -v staged="$( [ "$WL_MODE" = staged ] && echo 1)" '
+  LC_ALL=C awk -v BINMODE=3 -F '\t' -v staged="$( [ "$WL_MODE" = staged ] && echo 1)" '
     $1 == "page" { next }
     { if ($3 != "-" && !s[$3]++) print $3; if (staged && $4 != "-" && !s[$4]++) print $4 }' "$RT/tab" > "$RT/ids"
   if [ -s "$RT/ids" ]; then _wl_blobs "$RT/ids" "$RT/b." || internal_error "git cat-file failed (the changed wiki files)"; fi
@@ -481,7 +482,7 @@ _wl_sump() { case "$WIKI_SUMMARIES_REL" in "$WIKI_REL"/?*) printf '%s/' "${WIKI_
 # fails or this clone lacks one
 _wl_blobs() {
   local st
-  _wl_git cat-file --batch < "$1" | LC_ALL=C tr '\000' '\001' | WL_P="$2" LC_ALL=C awk '
+  _wl_git cat-file --batch < "$1" | LC_ALL=C tr '\000' '\001' | WL_P="$2" LC_ALL=C awk -v BINMODE=3 '
     BEGIN { need = -1 }
     need < 0 { if ($0 ~ /^[0-9a-f]+ blob [0-9]+$/) { split($0, h, " "); f = ENVIRON["WL_P"] h[1]; need = h[3] + 1; printf "" > f; next } bad = 1; next }
     { need -= length($0) + 1; if (need > 0 || $0 != "") print > f; if (need <= 0) { need = -1; close(f) } }
@@ -503,7 +504,7 @@ _wl_diff_pages() {
   _wl_limit ents wiki-record log-entry bytes
   _wl_git --no-literal-pathspecs diff "${WL_DARGS[@]}" -U0 --inter-hunk-context=0 --text --no-renames --src-prefix=a/ --dst-prefix=b/ --no-color --no-ext-diff \
     --no-textconv --ignore-submodules -- "$WL_SPEC" > "$RT/patch" || internal_error "git diff failed (the wiki's added lines)"
-  WL_W="$WIKI_TOP_REL/" WL_SUMP="$(_wl_sump)" WL_RT="$RT" WL_BR="$br" WL_TOP="$WIKI_TOP" LC_ALL=C awk -v today="$(date -u +%Y-%m-%d)" -v task="$task" -v busy="$( [ "$WL_BUSY" = false ] && [ -z "$WL_LAND" ] || echo true)" \
+  WL_W="$WIKI_TOP_REL/" WL_SUMP="$(_wl_sump)" WL_RT="$RT" WL_BR="$br" WL_TOP="$WIKI_TOP" LC_ALL=C awk -v BINMODE=3 -v today="$(date -u +%Y-%m-%d)" -v task="$task" -v busy="$( [ "$WL_BUSY" = false ] && [ -z "$WL_LAND" ] || echo true)" \
     -v xidx="$xidx" -v xact="$xact" -v xlog="$xlog" -v xpag="$xpag" -v ents="$ents" \
     "$_WIKI_AWK_LOOKUP$_WIKI_AWK_DOC$_WIKI_AWK_ENTRY$_WIKI_AWK_PERART$_WL_AWK$_WL_AWK_TEXT$_WL_AWK_DIFF" "$RT/tab" "$RT/patch" >> "$RT/rows" ||
     internal_error "awk failed reading the wiki's added lines"
@@ -604,8 +605,8 @@ _wl_diff_records() {
   words="$(wiki_git config --get sumela.looseningWords)" || words=""
   # the archives a stub names: this side's (the index, or the working tree) and the old side's
   : > "$RT/arch"
-  WL_RT="$RT" LC_ALL=C awk -F '\t' '$1 == "rec" { if ($3 != "-") print "o\t" ENVIRON["WL_RT"] "/b." $3; if ($5 != "-") print "n\t" $5 }' "$RT/tab" > "$RT/recf"
-  LC_ALL=C awk -F '\t' '{ while ((getline s < $2) > 0) if (s ~ /^- ~~[RDQN][0-9]+~~ .*archive\/tasks\/[0-9a-z-]+\.md\r?$/) { sub(/\r$/, "", s); sub(/^.*archive\/tasks\//, "", s); if (!(($1, s) in S)) { S[$1, s] = 1; print $1 "\t" s } } close($2) }' "$RT/recf" > "$RT/stubs" ||
+  WL_RT="$RT" LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "rec" { if ($3 != "-") print "o\t" ENVIRON["WL_RT"] "/b." $3; if ($5 != "-") print "n\t" $5 }' "$RT/tab" > "$RT/recf"
+  LC_ALL=C awk -v BINMODE=3 -F '\t' '{ while ((getline s < $2) > 0) if (s ~ /^- ~~[RDQN][0-9]+~~ .*archive\/tasks\/[0-9a-z-]+\.md\r?$/) { sub(/\r$/, "", s); sub(/^.*archive\/tasks\//, "", s); if (!(($1, s) in S)) { S[$1, s] = 1; print $1 "\t" s } } close($2) }' "$RT/recf" > "$RT/stubs" ||
     internal_error "reading the task records' stubs failed"
   [ ! -s "$RT/stubs" ] || _wl_archives
   if [ "$WL_MODE" = branch ] && [ -n "$WT_ME" ] && [ -z "$WL_LAND" ]; then
@@ -614,11 +615,11 @@ _wl_diff_records() {
     { _wl_git log --first-parent --no-merges --format='@%ae' --name-only "$WL_FROM..HEAD" -- "$WIKI_TOP_REL/_tasks/" "$WIKI_TOP_REL/_team/" &&
         echo "@$email" && _wl_git diff --name-only --no-renames --no-ext-diff HEAD -- "$WIKI_TOP_REL/_tasks/" "$WIKI_TOP_REL/_team/" &&
         cat "$RT/others"; } > "$RT/log" || internal_error "git log failed (whose edits these are)"
-    WL_E="$email" LC_ALL=C awk '/^@/ { me = (substr($0, 2) == ENVIRON["WL_E"]); next } me && $0 != "" { print }' "$RT/log" > "$RT/mine"
+    WL_E="$email" LC_ALL=C awk -v BINMODE=3 '/^@/ { me = (substr($0, 2) == ENVIRON["WL_E"]); next } me && $0 != "" { print }' "$RT/log" > "$RT/mine"
     mine="$RT/mine"
   fi
   WL_W="$WIKI_TOP_REL/" WL_TOP="$WIKI_TOP" WL_RT="$RT" WL_ME="$WT_ME" WL_MINE="$mine" WL_WORDS="$words" WL_FROM="${from:0:12}" \
-    LC_ALL=C awk -v recb="$rec" -v hard="$hard" -v focb="$foc" -v land="${WL_LAND:+1}" -v staged="$( [ "$WL_MODE" = staged ] && echo 1)" \
+    LC_ALL=C awk -v BINMODE=3 -v recb="$rec" -v hard="$hard" -v focb="$foc" -v land="${WL_LAND:+1}" -v staged="$( [ "$WL_MODE" = staged ] && echo 1)" \
     "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WT_AWK_LOOSE$_WTM_AWK_LIB$_WL_AWK$_WL_AWK_REC$_WL_AWK_RECDIFF" "$RT/tab" > "$RT/rec.out" ||
     internal_error "comparing the task records failed"
   _wl_slugs "$RT/rec.out" >> "$RT/rows"
@@ -665,9 +666,9 @@ _wl_archives() {
   done < "$RT/stubs"
   [ -s "$RT/arch.q" ] || return 0
   out="$(LC_ALL=C cut -f3 "$RT/arch.q" | _wl_git cat-file --batch-check='%(objectname) %(objecttype)' 2>/dev/null)" || internal_error "git cat-file failed (the task archives)"
-  printf '%s\n' "$out" | LC_ALL=C awk '$2 == "blob" { print $1 }' | LC_ALL=C sort -u > "$RT/arch.ids"
+  printf '%s\n' "$out" | LC_ALL=C awk -v BINMODE=3 '$2 == "blob" { print $1 }' | LC_ALL=C sort -u > "$RT/arch.ids"
   if [ -s "$RT/arch.ids" ]; then _wl_blobs "$RT/arch.ids" "$RT/b." || internal_error "git cat-file failed (the task archives)"; fi
-  printf '%s\n' "$out" | WL_RT="$RT" LC_ALL=C awk 'NR == FNR { q[++n] = $0; next } { k++; if ($2 == "blob") { split(q[k], f, "\t"); print f[1] "\t" f[2] "\t" ENVIRON["WL_RT"] "/b." $1 } }' "$RT/arch.q" - >> "$RT/arch"
+  printf '%s\n' "$out" | WL_RT="$RT" LC_ALL=C awk -v BINMODE=3 'NR == FNR { q[++n] = $0; next } { k++; if ($2 == "blob") { split(q[k], f, "\t"); print f[1] "\t" f[2] "\t" ENVIRON["WL_RT"] "/b." $1 } }' "$RT/arch.q" - >> "$RT/arch"
 }
 
 # A record or focus file read into globals: loadrec(t, way, file) (way: o the old side, n the new):
@@ -837,7 +838,7 @@ _wl_merges() {
   _wl_load task-merge
   wiki_work_tree || internal_error "$(wiki_safe "$WIKI_ROOT") is not in a git work tree"
   wiki_task_merge_main verify-merge --unrepaired "$WL_RANGE" > "$RT/merges" 2> "$RT/merges.err" || { cat "$RT/merges.err" >&2; exit 1; }
-  WL_W="$WIKI_TOP_REL/" LC_ALL=C awk "$_WL_AWK"'
+  WL_W="$WIKI_TOP_REL/" LC_ALL=C awk -v BINMODE=3 "$_WL_AWK"'
     { k = $2; t = $0; sub(/^record [^ ]+ /, "", t)
       row(10, "W", "W22", "-", ENVIRON["WL_W"] "_tasks/" k ".md", 0, "a merge left it wrong: " t, "task merge --repair " k ", then commit the record") }' "$RT/merges" >> "$RT/rows"
 }
@@ -862,16 +863,16 @@ _wl_whole_pages() {
     [ -d "$d" ] && [ ! -L "$d" ] || continue
     for p in "$d"/*; do [ -e "$p" ] && { printf '%s\n' "$n" >> "$RT/artd"; break; }; done
   done
-  WL_D="$WIKI_DIR/" WL_W="$(_wl_wrel)" WL_SUMP="$(_wl_sump)" WL_RT="$RT" LC_ALL=C awk -v today="$(date -u +%Y-%m-%d)" -v cut30="$cut30" \
+  WL_D="$WIKI_DIR/" WL_W="$(_wl_wrel)" WL_SUMP="$(_wl_sump)" WL_RT="$RT" LC_ALL=C awk -v BINMODE=3 -v today="$(date -u +%Y-%m-%d)" -v cut30="$cut30" \
     -v xidx="$xidx" -v xact="$xact" -v xlog="$xlog" -v xpag="$xpag" -v bidx="$bidx" -v bsub="$bsub" -v bact="$bact" -v bsrc="$bsrc" \
     -v bpag="$bpag" -v breg="$breg" -v lidx="$lidx" -v lact="$lact" \
     "$_WIKI_AWK_LOOKUP$_WIKI_AWK_DOC$_WIKI_AWK_ENTRY$_WIKI_AWK_PERART$_WL_AWK$_WL_AWK_TEXT$_WL_AWK_WHOLE" < "$RT/files" >> "$RT/rows" ||
     internal_error "awk failed reading the wiki's pages"
   [ -f "$RT/links" ] || : > "$RT/links"
   # a relative link that leaves the wiki, or names no page of it, is looked up on disk
-  LC_ALL=C awk -F '\t' '$7 == "check" && !s[$6]++ { print $6 }' "$RT/links" > "$RT/check"
+  LC_ALL=C awk -v BINMODE=3 -F '\t' '$7 == "check" && !s[$6]++ { print $6 }' "$RT/links" > "$RT/check"
   while IFS= read -r p; do [ -e "$WIKI_DIR/$p" ] || printf '%s\n' "$p"; done < "$RT/check" > "$RT/gone"
-  WL_W="$(_wl_wrel)" WL_SEL="$WL_SEL" LC_ALL=C awk -F '\t' "$_WL_AWK$_WL_AWK_LINKS" "$RT/gone" "$RT/links" >> "$RT/rows" ||
+  WL_W="$(_wl_wrel)" WL_SEL="$WL_SEL" LC_ALL=C awk -v BINMODE=3 -F '\t' "$_WL_AWK$_WL_AWK_LINKS" "$RT/gone" "$RT/links" >> "$RT/rows" ||
     internal_error "awk failed resolving the wiki's links"
   # W07: current state not revised for 30 days while the base moved on
   upd=""; [ -f "$RT/upd" ] && IFS= read -r upd < "$RT/upd"
@@ -1032,7 +1033,7 @@ _wl_whole_records() {
   for f in "$WIKI_DIR"/_team/*/*.md; do wiki_regular_file "$f" && printf '%s\n' "$f" >> "$RT/focs"; done
   : > "$RT/zombies"
   if [ "$WL_MODE" = whole ] && [ -n "$WIKI_TOP_REL" ] && wiki_head_base_find && [ -n "$FIRST_BASE" ]; then _wl_zombies "$FIRST_BASE" "$cut7"; fi
-  WL_W="$(_wl_wrel)" WL_D="$WIKI_DIR/" WL_RT="$RT" WL_SEL="$WL_SEL" WL_ME="${WT_ME:-}" LC_ALL=C awk -v recb="$rec" -v hard="$hard" -v inf="$info" -v focb="$foc" -v cut30="$cut30" \
+  WL_W="$(_wl_wrel)" WL_D="$WIKI_DIR/" WL_RT="$RT" WL_SEL="$WL_SEL" WL_ME="${WT_ME:-}" LC_ALL=C awk -v BINMODE=3 -v recb="$rec" -v hard="$hard" -v inf="$info" -v focb="$foc" -v cut30="$cut30" \
     "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB$_WL_AWK$_WL_AWK_REC$_WL_AWK_RECWHOLE" < /dev/null > "$RT/rec.out" ||
     internal_error "reading the task records failed"
   _wl_slugs "$RT/rec.out" >> "$RT/rows"
@@ -1041,14 +1042,14 @@ _wl_whole_records() {
 # _wl_zombies <base> <cutoff date>: into $RT/zombies "<owner><TAB><key>" for each record of W25
 _wl_zombies() {
   local base="$1" cut="$2" now
-  wiki_git ls-tree -r --full-tree "$base" -- "$WIKI_TOP_REL/_tasks/" | LC_ALL=C awk '
+  wiki_git ls-tree -r --full-tree "$base" -- "$WIKI_TOP_REL/_tasks/" | LC_ALL=C awk -v BINMODE=3 '
     { t = index($0, "\t"); p = substr($0, t + 1); split(substr($0, 1, t - 1), m, " "); sub(/^.*\//, "", p)
       if (m[2] == "blob" && m[1] ~ /^100/ && p ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[a-z0-9][a-z0-9-]*\.md$/) { sub(/\.md$/, "", p); print p "\tblob:" m[3] } }' > "$RT/z.list"
   [ -s "$RT/z.list" ] || return 0
   LC_ALL=C sed 's/^.*blob://' "$RT/z.list" | LC_ALL=C sort -u | wiki_git cat-file --batch | LC_ALL=C tr '\000' '\001' > "$RT/z.batch"
   _wt_fields "$RT/z.list" "$RT/z.batch" > "$RT/z.rows" ||          # a partial clone: the other checks go on
     { wiki_err "lint: W25 was not checked: this clone cannot read every task record of the base"; return 0; }
-  LC_ALL=C awk -F '\t' -v cut="$cut" '$3 == "active" && $5 != "-" && $6 != "-" && $6 < cut' "$RT/z.rows" > "$RT/z.old"
+  LC_ALL=C awk -v BINMODE=3 -F '\t' -v cut="$cut" '$3 == "active" && $5 != "-" && $6 != "-" && $6 < cut' "$RT/z.rows" > "$RT/z.old"
   [ -s "$RT/z.old" ] || return 0
   { wiki_git for-each-ref --format='%(refname)' --no-merged="$base" refs/heads refs/remotes && wiki_git worktree list --porcelain | LC_ALL=C sed -n 's/^branch //p'; } > "$RT/z.alive" ||
     internal_error "git for-each-ref failed (the unmerged branches)"
@@ -1056,7 +1057,7 @@ _wl_zombies() {
   now="$(date +%s)" || internal_error "date failed"
   # alive: a ref whose name ends in the branch, unmerged or checked out; landed: the record's newest
   # first-parent commit on the base; a copy closed here waits only for its own merge
-  LC_ALL=C awk -F '\t' -v old=$((now - 7 * 86400)) '
+  LC_ALL=C awk -v BINMODE=3 -F '\t' -v old=$((now - 7 * 86400)) '
     FILENAME == ARGV[1] { s = $0; sub(/^refs\/(heads|remotes)\//, "", s); while (1) { AL[s] = 1; if (!sub(/^[^\/]*\//, "", s)) break }; next }
     FILENAME == ARGV[2] { if ($0 ~ /^@[0-9]+$/) { ct = substr($0, 2) + 0; next } p = $0; sub(/^.*\//, "", p); sub(/\.md$/, "", p); if (p != "" && !(p in L)) L[p] = ct; next }
     FILENAME == ARGV[3] { k = $1; sub(/^[a-z]*:/, "", k); if ($3 == "done" || $3 == "abandoned") CL[k] = 1; next }
@@ -1102,7 +1103,7 @@ function loadsize(file,   s, fm, sec) { SZ = 0; RB_ = 0; sec = 0
 # summary or (--record-rows) the rows. Returns 10 when --strict finds what it stops at.
 _wl_print() {
   local cap=60 more strict n
-  WL_NB="$WL_NOBUDGET" WL_ONLY="$( [ "$WL_MODE" = file ] && printf '%s%s' "$(_wl_wrel)" "$WL_SEL")" LC_ALL=C awk -F '\t' "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT"'
+  WL_NB="$WL_NOBUDGET" WL_ONLY="$( [ "$WL_MODE" = file ] && printf '%s%s' "$(_wl_wrel)" "$WL_SEL")" LC_ALL=C awk -v BINMODE=3 -F '\t' "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT"'
     function c(s, w,   t) { s = san(u8fix(s)); t = wiki_cut(s, w); return t == s ? s : t "..." }
     BEGIN { nb = (ENVIRON["WL_NB"] == "true"); only = ENVIRON["WL_ONLY"] }
     nb && $4 == "B" { next }
@@ -1119,13 +1120,13 @@ _wl_print() {
       staged) more="lint --staged --all lists them before the commit, lint --branch --all after it" ;;
       *) more="the same command with --all lists them" ;;
     esac
-    WL_MORE="$more" WL_HOW="$(_wl_how)" LC_ALL=C awk -F '\t' -v cap="$cap" '$2 == "N" { next }
+    WL_MORE="$more" WL_HOW="$(_wl_how)" LC_ALL=C awk -v BINMODE=3 -F '\t' -v cap="$cap" '$2 == "N" { next }
       { n++; if (n <= cap) print $3 ($2 == "I" ? " (info)" : "") " " $5 ($6 + 0 > 0 ? ":" $6 : "") ": " $7 " \342\200\224 fix: " $8 }
       END { if (n > cap) print "+" (n - cap) " more \342\200\224 " ENVIRON["WL_MORE"]; if (n) print ENVIRON["WL_HOW"] }' "$RT/sorted" || internal_error "printing the findings failed"
   fi
   if [ "$WL_MODE" = whole ] && [ "$WL_NOBUDGET" = false ] && [ "$WL_FAILED" = false ]; then _wl_record_run; fi
   [ "$WL_STRICT" = true ] || return 0
-  strict="$(LC_ALL=C awk -F '\t' -v w="$( [ "$WL_MODE" = whole ] || [ "$WL_MODE" = file ] && echo 1)" '
+  strict="$(LC_ALL=C awk -v BINMODE=3 -F '\t' -v w="$( [ "$WL_MODE" = whole ] || [ "$WL_MODE" = file ] && echo 1)" '
     $2 == "N" { next } w ? ($3 ~ /^W0[1-5]$/ || $3 == "W15") : $4 != "A" { n++ } END { print n + 0 }' "$RT/sorted")"
   [ "$strict" = 0 ] || return 10
   return 0
@@ -1143,7 +1144,7 @@ _wl_how() {
 # _wl_summary: THE SUMMARY (header), then the codes with their counts, by number, "-" when none, then
 # the number of findings
 _wl_summary() {
-  WL_M="$WL_MODE" LC_ALL=C awk -F '\t' '
+  WL_M="$WL_MODE" LC_ALL=C awk -v BINMODE=3 -F '\t' '
     $2 == "N" { nokey = 1; next }
     { n++; c[$3]++ }
     END { m = ENVIRON["WL_M"]; o = "lint" ((m == "whole") ? "" : " --" m) ": "; all = ""; k = 0

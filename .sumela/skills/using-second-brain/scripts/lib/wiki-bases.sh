@@ -511,7 +511,7 @@ wiki_candidate_refs_load() {  # [--all]
   out="$(wiki_git for-each-ref --sort=-committerdate --format='%(refname)%09%(committerdate:unix)%09%(symref)%09%(tree)' $nm refs/heads refs/remotes)" ||
     { wiki_err "git for-each-ref failed (listing the refs merged into no base)"; return 1; }
   # "<ref>\t<tree>" rows: the bases first, then the refs (with --all: every one, no date cut, no cap).
-  rows="$(WIKI_CB="$BASE_REFS" WIKI_CT="$WIKI_BASES_TREES" LC_ALL=C awk -F '\t' -v cut="$cut" -v all="$all" '
+  rows="$(WIKI_CB="$BASE_REFS" WIKI_CT="$WIKI_BASES_TREES" LC_ALL=C awk -v BINMODE=3 -F '\t' -v cut="$cut" -v all="$all" '
     BEGIN { n = split(ENVIRON["WIKI_CB"], b, " "); split(ENVIRON["WIKI_CT"], t, " ")
             for (i = 1; i <= n; i++) if (!(b[i] in seen)) { seen[b[i]] = 1; print b[i] "\t" t[i] } }
     $1 == "" || $3 != "" || ($1 in seen) { next }
@@ -596,9 +596,9 @@ _wiki_ref_copies() {  # <path> <"<ref>\t<tree>" rows>
   # The rows, a "--" line, then git's output: one stream (a long row list never travels in the
   # environment, where one value is limited).
   res="$( { printf '%s\n--\n' "$rows"
-            printf '%s\n' "$rows" | LC_ALL=C awk -F '\t' -v e="$e" '$2 != "" && !seen[$2]++ { print e " " $2 }' |
+            printf '%s\n' "$rows" | LC_ALL=C awk -v BINMODE=3 -F '\t' -v e="$e" '$2 != "" && !seen[$2]++ { print e " " $2 }' |
               wiki_git diff-tree --stdin -r --raw --no-relative -- "$want"; } |
-    WIKI_W="$want" LC_ALL=C awk '
+    WIKI_W="$want" LC_ALL=C awk -v BINMODE=3 '
       BEGIN { w = ENVIRON["WIKI_W"]; rows = 1 }
       rows { if ($0 == "--") rows = 0; else r[++n] = $0; next }
       /^[0-9a-f]+ [0-9a-f]+$/ { t = $2; hdr[t] = 1; next }
@@ -654,7 +654,7 @@ EOF
   done <<EOF
 $w
 EOF
-  out="$( { cat -- "$@" || exit 1; printf x; } | LC_ALL=C tr '\000' '\001' | WIKI_SZ="$sizes" WIKI_FN="$list" LC_ALL=C awk "$_WIKI_AWK_COPY_LINE"'
+  out="$( { cat -- "$@" || exit 1; printf x; } | LC_ALL=C tr '\000' '\001' | WIKI_SZ="$sizes" WIKI_FN="$list" LC_ALL=C awk -v BINMODE=3 "$_WIKI_AWK_COPY_LINE"'
     function adv() {                     # the current copy ends: its last line without LF, then the next frame
       if (cur != "") emit(cur)
       cur = ""
@@ -696,9 +696,9 @@ _wiki_frame_blobs() {
   # The plan ("<ref>\t<blob>" lines), a "--" line, then cat-file's output over the distinct blobs
   # in the plan's order: one stream, never the environment.
   out="$( { printf '%s\n--\n' "$1"
-            printf '%s\n' "$1" | LC_ALL=C awk -F '\t' '$2 != "" && !s[$2]++ { print $2 }' |
+            printf '%s\n' "$1" | LC_ALL=C awk -v BINMODE=3 -F '\t' '$2 != "" && !s[$2]++ { print $2 }' |
               wiki_git cat-file --batch='%(objecttype) %(objectsize)'; } | LC_ALL=C tr '\000' '\001' |
-    LC_ALL=C awk -v distinct="${2:+1}" "$_WIKI_AWK_COPY_LINE"'
+    LC_ALL=C awk -v BINMODE=3 -v distinct="${2:+1}" "$_WIKI_AWK_COPY_LINE"'
     BEGIN { need = -1; k = 0; plan = 1 }
     plan {
       if ($0 == "--") { plan = 0; next }
@@ -813,7 +813,7 @@ wiki_all_copies() {  # [--distinct] [--all] <path>
   wiki_candidate_refs_load $all || return 1
   out="$(_wiki_copies_framed "$all" "$distinct" "${1:-}")" || return 1
   [ -n "$out" ] || return 0
-  printf '%s\n' "$out" | LC_ALL=C awk 'substr($0, 1, 1) == "|" { print substr($0, 2) }'
+  printf '%s\n' "$out" | LC_ALL=C awk -v BINMODE=3 'substr($0, 1, 1) == "|" { print substr($0, 2) }'
 }
 
 # --- The subcommand -------------------------------------------------------------------------------------
@@ -884,15 +884,15 @@ _wiki_bases_detect() {
   wiki_git for-each-ref --sort=-committerdate --format='%(refname)%09%(objectname)%09%(committerdate:unix)%09%(symref)' \
     refs/heads refs/remotes > "$RT/bases.refs" || internal_error "git for-each-ref failed (listing the remote refs)"
   # Its date cut, then one walk over the window from every candidate tip.
-  LC_ALL=C awk -F '\t' -v cut="$cut" 'index($1, "refs/remotes/") == 1 && $4 == "" && $3 + 0 >= cut { print $2 }' \
+  LC_ALL=C awk -v BINMODE=3 -F '\t' -v cut="$cut" 'index($1, "refs/remotes/") == 1 && $4 == "" && $3 + 0 >= cut { print $2 }' \
     < "$RT/bases.refs" | LC_ALL=C sort -u > "$RT/bases.tips" || internal_error "reading the remote refs failed"
   : > "$RT/bases.graph"
   if [ -s "$RT/bases.tips" ]; then
     wiki_git rev-list --parents --timestamp --max-age="$cut" --stdin < "$RT/bases.tips" > "$RT/bases.graph" ||
       internal_error "git rev-list failed (walking the last 90 days)"
   fi
-  case "$RT" in /*) dir="$RT" ;; *) dir="./$RT" ;; esac      # never an awk assignment operand
-  line="$(LC_ALL=C awk -v cut="$cut" '
+  dir="$RT"; _wiki_abs "$dir" || dir="./$dir"      # never an awk assignment operand
+  line="$(LC_ALL=C awk -v BINMODE=3 -v cut="$cut" '
     FILENAME == ARGV[1] {
       split($0, f, "\t")
       if (index(f[1], "refs/heads/") == 1) { head[substr(f[1], 12)] = 1; next }

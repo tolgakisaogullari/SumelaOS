@@ -62,6 +62,7 @@ function Hasnt([string]$label, [string]$text, [string]$want) {
     if ($text.IndexOf($want, [StringComparison]::Ordinal) -lt 0) { Ok $label } else { Bad "$label ('$want' found)" }
 }
 function Le([string]$label, [long]$got, [long]$max) { if ($got -le $max) { Ok "$label ($got <= $max)" } else { Bad "$label ($got > $max)" } }
+. (Join-Path $PSScriptRoot 'lib/wiki-twin-diff.ps1')
 $utf8 = New-Object System.Text.UTF8Encoding $false
 $onWindows = ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT)
 $LF = [string][char]10
@@ -151,7 +152,7 @@ function Compare-Twins([string]$label, [string[]]$argList, [hashtable]$envs) {
     if ([string]::Equals($s.Out, $po, [StringComparison]::Ordinal) -and [string]::Equals($s.Err, $pe, [StringComparison]::Ordinal) -and ($s.Code -eq $p.Code)) {
         Ok "$label (exit $($s.Code))"
     } else {
-        Bad "$label`n    bash exit $($s.Code):`n$($s.Out)$($s.Err)    pwsh exit $($p.Code):`n$($p.Out)$($p.Err)"
+        Bad ($label + (Format-TwinDiff $s $p))
     }
     return $p
 }

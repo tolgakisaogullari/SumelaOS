@@ -707,7 +707,7 @@ BEGIN { entinit(); NAME["A"] = ENVIRON["WTM_NA"]; NAME["B"] = ENVIRON["WTM_NB"];
 # entry_core: stdin, a record's lines -> each entry's identity (header); R1-19's parse(), so
 # the strike, the renumbering suffix, the ID, <by> and a decision's home are no part of it
 entry_core() {
-  LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT"'BEGIN { entinit() }
+  LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT"'BEGIN { entinit() }
     { s = $0; sub(/\r$/, "", s) }
     s ~ /^## / { lt = letter(s); next }
     isentry(s, lt) { parse(s, lt)
@@ -719,12 +719,12 @@ entry_core() {
 # <a> and <b> (header); else prints each loss ("lost: ...") and returns 1. <b> may be an empty file.
 merge_postcheck() {
   WTM_A="$1" WTM_B="$2" WTM_M="$3" WTM_X="${4:-}" WTM_NA="${WTM_NA:-$1}" WTM_NB="${WTM_NB:-$2}" \
-    LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB$_WTM_AWK_POST" < /dev/null
+    LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB$_WTM_AWK_POST" < /dev/null
 }
 
 # --- Helpers -----------------------------------------------------------------------------------
 
-_wtm_abs() { case "$1" in /*) printf '%s' "$1" ;; *) printf './%s' "$1" ;; esac; }
+_wtm_abs() { if _wiki_abs "$1"; then printf '%s' "$1"; else printf './%s' "$1"; fi; }
 _wtm_arch_dir() { printf '%s/archive/tasks' "$WIKI_DIR"; }               # this checkout's archives
 _wtm_arch_top() {  # the archive directory as git names it from the top of the work tree ("" outside one)
   if [ -n "$WIKI_TOP_REL" ]; then printf '%s/archive/tasks' "$WIKI_TOP_REL"; fi
@@ -745,12 +745,12 @@ _wtm_order() {
   local ra rb ha hb h
   printf 'a\t%s\nb\t%s\n' "$(_wtm_abs "$1")" "$(_wtm_abs "$2")" > "$RT/m.list"
   _wt_fields "$RT/m.list" > "$RT/m.rank" || internal_error "ranking the two copies failed"
-  ra="$(LC_ALL=C awk -F '\t' '$1 == "a" { print $11 }' "$RT/m.rank")"
-  rb="$(LC_ALL=C awk -F '\t' '$1 == "b" { print $11 }' "$RT/m.rank")"
+  ra="$(LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "a" { print $11 }' "$RT/m.rank")"
+  rb="$(LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "b" { print $11 }' "$RT/m.rank")"
   WTM_TIE=0; [ "$ra" = "$rb" ] && WTM_TIE=1
   h="$(git hash-object --no-filters -- "$1" "$2")" || internal_error "git hash-object failed"
   ha="${h%%"$WIKI_NL"*}"; hb="${h#*"$WIKI_NL"}"
-  if WIKI_A="$ra$WIKI_TAB$ha" WIKI_B="$rb$WIKI_TAB$hb" LC_ALL=C awk 'BEGIN { exit !((ENVIRON["WIKI_A"] "") >= (ENVIRON["WIKI_B"] "")) }'; then
+  if WIKI_A="$ra$WIKI_TAB$ha" WIKI_B="$rb$WIKI_TAB$hb" LC_ALL=C awk -v BINMODE=3 'BEGIN { exit !((ENVIRON["WIKI_A"] "") >= (ENVIRON["WIKI_B"] "")) }'; then
     WTM_NEWER="$1" WTM_OLDER="$2"
   else
     WTM_NEWER="$2" WTM_OLDER="$1"
@@ -761,7 +761,7 @@ _wtm_order() {
 # entry line of the files (stubs and a renumbering's "from" ID too), the IDs R1-19 allocates past
 _wtm_maxids() {
   local out
-  out="$(LC_ALL=C awk '
+  out="$(LC_ALL=C awk -v BINMODE=3 '
     { s = $0; sub(/^\|/, "", s) }
     match(s, /^- (~~)?[RDQN][0-9]+([ ~]|$)/) { t = substr(s, RSTART, RLENGTH); sub(/^- (~~)?/, "", t); sub(/[ ~]$/, "", t)
       l = substr(t, 1, 1); n = substr(t, 2) + 0; if (n > m[l]) m[l] = n
@@ -794,17 +794,17 @@ _wtm_merge() {
   WTM_N="$WTM_NEWER" WTM_O="$WTM_OLDER" WTM_X="$x" WTM_B0="$b0" WTM_LOC="$WTM_LOCAL_SIDE" WTM_TIE="$WTM_TIE" WTM_REPAIR="${WTM_REPAIR:-0}" WTM_HOMEFIX="${WTM_HOMEFIX:-}" \
     WTM_TODAY="$WT_TODAY" WTM_NOW="$WT_NOW" WTM_REPORT="$WTM_REPORT_F" \
     WTM_MAX_R="${WTM_MAX_R:-0}" WTM_MAX_D="${WTM_MAX_D:-0}" WTM_MAX_Q="${WTM_MAX_Q:-0}" WTM_MAX_N="${WTM_MAX_N:-0}" \
-    LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB$_WTM_AWK_MERGE" < /dev/null > "$out"
+    LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB$_WTM_AWK_MERGE" < /dev/null > "$out"
   rc=$?
   if [ "$rc" -eq 4 ]; then
-    w="$(LC_ALL=C awk -F '\t' -v me="$WTM_LOCAL_SIDE" '$1 == "fmdup" { print ($2 == me ? "A" : "B") "\t" $3; exit }' "$WTM_REPORT_F")"
+    w="$(LC_ALL=C awk -v BINMODE=3 -F '\t' -v me="$WTM_LOCAL_SIDE" '$1 == "fmdup" { print ($2 == me ? "A" : "B") "\t" $3; exit }' "$WTM_REPORT_F")"
     if [ -n "$w" ]; then
       if [ "${w%%"$WIKI_TAB"*}" = A ]; then who="${WTM_NAME_A:-}"; [ -n "$who" ] || who="this checkout's copy"; else who="${WTM_NAME_B:-the other copy}"; fi
       refuse "task merge: $who holds the frontmatter key $(_wt_san_str "${w#*"$WIKI_TAB"}") more than once; which one counts is unclear. Keep one of each there, then run again. Nothing was written."
     fi
-    w="$(LC_ALL=C awk -F '\t' '$1 == "archclash" { print $3 "\t" $4; exit }' "$WTM_REPORT_F")"
+    w="$(LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "archclash" { print $3 "\t" $4; exit }' "$WTM_REPORT_F")"
     [ -z "$w" ] || refuse "task merge: archive/tasks/$(_wt_san_str "${w#*"$WIKI_TAB"}") holds another entry under ${w%%"$WIKI_TAB"*} here than in the other copy, and a stub names it; the two archives cannot be joined. Rename one of them (and its stubs) by hand. Nothing was written."
-    lost="$(LC_ALL=C awk -F '\t' '$1 == "stubunknown" || $1 == "stubclash" { o = o (o == "" ? "" : ", ") $3 } END { print o }' "$WTM_REPORT_F")"
+    lost="$(LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "stubunknown" || $1 == "stubclash" { o = o (o == "" ? "" : ", ") $3 } END { print o }' "$WTM_REPORT_F")"
     if LC_ALL=C grep -q '^stubclash' "$WTM_REPORT_F"; then
       refuse "task merge: $lost is compacted in both copies with different archived entries; which one the ID names cannot be told. Nothing was written."
     fi
@@ -824,7 +824,7 @@ _wtm_merge() {
 # _wtm_same <a> <b>: 0 when both hold the same non-blank lines, section by section and Continue
 # Point block by block, order aside (a merge that only reorders writes nothing)
 _wtm_same() {
-  LC_ALL=C awk 'FNR == 1 { f++; sec = ""; blk = "" } { sub(/\r$/, "") }
+  LC_ALL=C awk -v BINMODE=3 'FNR == 1 { f++; sec = ""; blk = "" } { sub(/\r$/, "") }
     /^## / { sec = $0; blk = "" } /^### / { blk = $0 }
     $0 !~ /^[ \t]*$/ { c[sec SUBSEP blk SUBSEP $0] += (f == 1) ? 1 : -1 }
     END { for (k in c) if (c[k] != 0) exit 1; exit 0 }' "$(_wtm_abs "$1")" "$(_wtm_abs "$2")"
@@ -837,7 +837,7 @@ _wtm_text_ok() {
   local cmd="$1" where="$2" f="$3" bad n what why a args=()
   shift 3
   for a in "$@"; do [ -n "$a" ] && args[${#args[@]}]="$(_wtm_abs "$a")"; done
-  bad="$(LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB"'
+  bad="$(LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB"'
     BEGIN { entinit() }
     FILENAME != ARGV[ARGC - 1] { s = $0; sub(/\r$/, "", s); have[s] = 1; next }
     { s = $0; sub(/\r$/, "", s); if (FNR == 1) sub(/^\357\273\277/, "", s) }
@@ -859,7 +859,7 @@ _wtm_text_ok() {
 _wtm_put_record() {
   local new="$1" l
   _wt_step _wtm_x_put "$new"
-  LC_ALL=C awk 'FILENAME == ARGV[1] { if ($0 !~ /^[ \t]*$/) c[$0]++; next }
+  LC_ALL=C awk -v BINMODE=3 'FILENAME == ARGV[1] { if ($0 !~ /^[ \t]*$/) c[$0]++; next }
     { sub(/\r$/, "") }
     $0 !~ /^[ \t]*$/ { o[$0]++; if (!($0 in seen)) { seen[$0] = 1; ord[++n] = $0 } }
     END { for (i = 1; i <= n; i++) { s = ord[i]; for (k = c[s] + 0; k < o[s]; k++) print s } }' "$(_wtm_abs "$new")" "$(_wtm_abs "$RT/w.0")" > "$RT/m.allow" ||
@@ -871,7 +871,7 @@ _wtm_put_record() {
 
 # _wtm_report <report> <local side N|O>: what came into this checkout's copy
 _wtm_report() {
-  LC_ALL=C awk -F '\t' -v me="$2" -v arw="$_WT_ARROW" '
+  LC_ALL=C awk -v BINMODE=3 -F '\t' -v me="$2" -v arw="$_WT_ARROW" '
     $1 == "ren" { ren = ren (ren == "" ? "" : ", ") $3 arw $4; next }
     $1 == "also" { al = al (al == "" ? "" : ", ") $2; next }
     $1 == "keptfull" { kf = kf (kf == "" ? "" : ", ") $3 " (its stub named " $4 ")"; next }
@@ -897,7 +897,7 @@ _wtm_report() {
           if (kf != "") print "  kept in full (the other copy compacted it, and its archive is not readable here): " kf
           if (fo != "") print "  one entry under two IDs, now one (a Close-out line records each; the ID is never handed out again): " fo
           if (go != "") print "  IDs this record no longer holds: " go
-          for (i = 1; i <= nf; i++) print fm[i] }' "$1" | LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN"'{ print san(u8fix($0)) }'
+          for (i = 1; i <= nf; i++) print fm[i] }' "$1" | LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN"'{ print san(u8fix($0)) }'
 }
 
 _wtm_commit_line() {  # <message> <path>...: the memory commit, printed (never run)
@@ -941,14 +941,14 @@ _wtm_archives_of() {
       *)
         [ -n "$top" ] || continue
         wiki_git ls-tree -r --full-tree "$a" -- "$top/" > "$RT/m.lst" 2>/dev/null || continue
-        LC_ALL=C awk -v k="$key" '{ t = index($0, "\t"); p = substr($0, t + 1); n = p; sub(/^.*\//, "", n)
+        LC_ALL=C awk -v BINMODE=3 -v k="$key" '{ t = index($0, "\t"); p = substr($0, t + 1); n = p; sub(/^.*\//, "", n)
           if (substr(n, 1, length(k) + 1) == k "-" && substr(n, length(k) + 2) ~ /^[0-9]+\.md$/) { split(substr($0, 1, t - 1), m, " "); if (m[2] == "blob") print m[3] " " n } }' "$RT/m.lst" >> "$RT/m.ablobs" ;;
     esac
   done
   [ -s "$RT/m.ablobs" ] || return 0
-  LC_ALL=C awk '!s[$1]++' "$RT/m.ablobs" > "$RT/m.ablobs1"
-  LC_ALL=C awk '{ print $1 }' "$RT/m.ablobs1" | wiki_git cat-file --batch | LC_ALL=C tr '\000' '\001' |
-    WTM_MAP="$RT/m.ablobs1" WTM_FILES="$out.files" WTM_D="$RT" LC_ALL=C awk '
+  LC_ALL=C awk -v BINMODE=3 '!s[$1]++' "$RT/m.ablobs" > "$RT/m.ablobs1"
+  LC_ALL=C awk -v BINMODE=3 '{ print $1 }' "$RT/m.ablobs1" | wiki_git cat-file --batch | LC_ALL=C tr '\000' '\001' |
+    WTM_MAP="$RT/m.ablobs1" WTM_FILES="$out.files" WTM_D="$RT" LC_ALL=C awk -v BINMODE=3 '
     BEGIN { while ((getline l < ENVIRON["WTM_MAP"]) > 0) { split(l, a, " "); NM[a[1]] = a[2] }; need = -1 }
     need < 0 { if ($0 ~ /^[0-9a-f]+ blob [0-9]+$/) { split($0, h, " "); id = h[1]; need = h[3] + 1; f = ENVIRON["WTM_D"] "/ab." id; printf "" > f
                  print "\001F " NM[id] " there"; print NM[id] "\t" f > ENVIRON["WTM_FILES"]; first = 1 }
@@ -961,7 +961,7 @@ _wtm_archives_of() {
 # _wtm_insert_lines <pending> <in> <out>: <in> with each pending line ("<heading><TAB><line>") at
 # the end of its section (a section <in> lacks comes last, with its lines)
 _wtm_insert_lines() {
-  LC_ALL=C awk 'function flush() { if ((cur in P) && !(cur in DONE)) { printf "%s", P[cur]; DONE[cur] = 1 }; while (nb > 0) { print ""; nb-- } }
+  LC_ALL=C awk -v BINMODE=3 'function flush() { if ((cur in P) && !(cur in DONE)) { printf "%s", P[cur]; DONE[cur] = 1 }; while (nb > 0) { print ""; nb-- } }
     FILENAME == ARGV[1] { t = index($0, "\t"); h = substr($0, 1, t - 1); if (!(h in P)) ord[++no] = h; P[h] = P[h] substr($0, t + 1) "\n"; next }
     { sub(/\r$/, "") }
     /^## / { flush(); cur = $0; print; next }
@@ -974,7 +974,7 @@ _wtm_insert_lines() {
 # _wtm_union <a> <b> <out>: an archive's two texts as one: <a>, with each line of <b> it lacks at the
 # end of that line's section (b's frontmatter and title aside)
 _wtm_union() {
-  LC_ALL=C awk 'FILENAME == ARGV[1] { sub(/\r$/, ""); h[$0] = 1; next }
+  LC_ALL=C awk -v BINMODE=3 'FILENAME == ARGV[1] { sub(/\r$/, ""); h[$0] = 1; next }
     { sub(/\r$/, "") } /^## / { sec = $0; next }
     sec != "" && $0 !~ /^[ \t]*$/ && !($0 in h) { h[$0] = 1; print sec "\t" $0 }' "$(_wtm_abs "$1")" "$(_wtm_abs "$2")" > "$3.pend" ||
     internal_error "joining an archive's two sides failed"
@@ -989,20 +989,20 @@ _wtm_union() {
 _wtm_arch_bring() {
   local name src here k out why
   : > "$3"; k=0
-  LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT"'BEGIN { entinit() }
+  LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT"'BEGIN { entinit() }
     /^## / { lt = letter($0); next }
     isentry($0, lt) && $0 ~ /^- ~~[RDQN][0-9]+~~ / { s = $0; sub(/^.*archive\/tasks\//, "", s); print s "\t" lt "\t" idof($0) }' "$1" > "$RT/m.anames" ||
     internal_error "reading the merged stubs failed"
-  LC_ALL=C awk -F '\t' '!s[$1]++ { print $1 }' "$RT/m.anames" > "$RT/m.afiles"
+  LC_ALL=C awk -v BINMODE=3 -F '\t' '!s[$1]++ { print $1 }' "$RT/m.anames" > "$RT/m.afiles"
   while IFS= read -r name; do
-    src="$(LC_ALL=C awk -F '\t' -v n="$name" '$1 == n { print $2; exit }' "$2")"
+    src="$(LC_ALL=C awk -v BINMODE=3 -F '\t' -v n="$name" '$1 == n { print $2; exit }' "$2")"
     [ -n "$src" ] || continue
     here="$(_wtm_arch_dir)/$name"
     if [ -e "$here" ] || [ -L "$here" ]; then
       wiki_regular_file "$here" || refuse "task merge: $(wiki_safe "$(_wtm_arch_rel "$name")") is not a regular file (a link?); nothing was written"
     else here=""; fi
     k=$((k + 1)); out="$RT/m.apiece.$k"
-    why="$(WTM_NAME="$name" WTM_IDS="$RT/m.anames" WTM_HERE="$here" WTM_OUT="$out" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT"'
+    why="$(WTM_NAME="$name" WTM_IDS="$RT/m.anames" WTM_HERE="$here" WTM_OUT="$out" LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT"'
       function rd(f, w,   s, fm, ln, lt, sec) { ln = 0; fm = 0; lt = ""; sec = ""
         while ((getline s < f) > 0) { sub(/\r$/, "", s); ln++
           if (w == "S") SL[++SN] = s
@@ -1088,7 +1088,7 @@ _wtm_arch_rels_args() {  # prints WTM_ARCH_RELS as one line each (for a loop)
 _wtm_pick() {
   local rel="" hits n
   [ -n "$WIKI_TOP_REL" ] && rel="$WIKI_TOP_REL/_tasks/$2.md"
-  hits="$(WIKI_P="$3" WT_REL="$rel" WTM_OUT="$4" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT"'
+  hits="$(WIKI_P="$3" WT_REL="$rel" WTM_OUT="$4" LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT"'
     BEGIN { entinit(); REL = ENVIRON["WT_REL"]; want = ENVIRON["WIKI_P"]; out = ENVIRON["WTM_OUT"] }
     /^@\t/ { nc++; x = substr($0, 3); KIND[nc] = x; sub(/\t.*$/, "", KIND[nc]); WHERE[nc] = x; sub(/^[^\t]*\t/, "", WHERE[nc])
              nm[nc] = san(u8fix(label(nc))); if (nm[nc] == want) { hit++; if (hit == 1) pick = nc }; next }
@@ -1277,7 +1277,7 @@ _wtm_cmd_from() {
   _wtm_report "$WTM_REPORT_F" "$WTM_LOCAL_SIDE"
   [ "$changed" = false ] || paths="$rel$WIKI_NL"
   if [ -n "$WTM_ARCH_RELS" ]; then
-    echo "  archives that came with its stubs: $(printf '%s' "$WTM_ARCH_RELS" | LC_ALL=C awk 'NF { o = o (o == "" ? "" : ", ") $0 } END { print o }')"
+    echo "  archives that came with its stubs: $(printf '%s' "$WTM_ARCH_RELS" | LC_ALL=C awk -v BINMODE=3 'NF { o = o (o == "" ? "" : ", ") $0 } END { print o }')"
     paths="$paths$WTM_ARCH_RELS"
   fi
   echo "memory commit:"
@@ -1296,11 +1296,11 @@ EOF
 # and archive/tasks/ (git ls-files -u -z)
 _wtm_resolve_list() {
   wiki_git ls-files -u -z -- "$WIKI_TOP_REL/_tasks/" "$(_wtm_arch_top)/" | LC_ALL=C tr '\000' '\n' |
-    LC_ALL=C awk '{ t = index($0, "\t"); if (!t) next; split(substr($0, 1, t - 1), m, " "); print substr($0, t + 1) "\t" m[3] "\t" m[2] }' > "$1" ||
+    LC_ALL=C awk -v BINMODE=3 '{ t = index($0, "\t"); if (!t) next; split(substr($0, 1, t - 1), m, " "); print substr($0, t + 1) "\t" m[3] "\t" m[2] }' > "$1" ||
     internal_error "git ls-files -u failed"
 }
 _wtm_stage_file() {  # <path> <stage>: the file holding that stage's text ("" when it has none)
-  LC_ALL=C awk -F '\t' -v w="$1:$2" '$1 == w { print $2; exit }' "$RT/r.files"
+  LC_ALL=C awk -v BINMODE=3 -F '\t' -v w="$1:$2" '$1 == w { print $2; exit }' "$RT/r.files"
 }
 _wtm_cur_file() {  # <path from the top> <out>: the work tree's file, CRs dropped; a link or no file: exit 3
   local f="$WIKI_TOP/$1"
@@ -1314,7 +1314,7 @@ _wtm_hand_lines() {
   local f="$1" out="$2" a args=()
   shift 2
   for a in "$@"; do [ -n "$a" ] && [ "$a" != - ] && args[${#args[@]}]="$(_wtm_abs "$a")"; done
-  WTM_LAST="$(_wtm_abs "$f")" LC_ALL=C awk 'FILENAME != ENVIRON["WTM_LAST"] { sub(/\r$/, ""); h[$0] = 1; next }
+  WTM_LAST="$(_wtm_abs "$f")" LC_ALL=C awk -v BINMODE=3 'FILENAME != ENVIRON["WTM_LAST"] { sub(/\r$/, ""); h[$0] = 1; next }
     { sub(/\r$/, "") }
     /^## / { sec = $0 }
     /^(<<<<<<<|>>>>>>>|\|\|\|\|\|\|\|)( |$)/ || $0 == "=======" || /^[ \t]*$/ { next }
@@ -1332,7 +1332,7 @@ _wtm_hand_check() {
   local hand="$1" third="$2" list="$3" x="$4" st=""
   shift 4
   for a in "$@"; do [ -n "$a" ] && [ "$a" != - ] && st="$st$a$WIKI_NL"; done
-  WTM_THIRD="$third" WTM_HLIST="$list" WTM_X="$x" WTM_ST="$st" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WT_AWK_TEXT$_WTM_AWK_LIB"'
+  WTM_THIRD="$third" WTM_HLIST="$list" WTM_X="$x" WTM_ST="$st" LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WT_AWK_TEXT$_WTM_AWK_LIB"'
     function ids_(s,   q, z, k) { for (q = 1; q <= 4; q++) { split("", z); idsof(s, substr("RDQN", q, 1), z); for (k in z) RETIRED[substr(k, 1, 1), k] = 1 } }
     function seen_(lt, s) { parse(s, lt); KID[lt, P_ID] = 1
       if (!((lt, P_IDENT) in KI)) KI[lt, P_IDENT] = P_ID
@@ -1377,7 +1377,7 @@ _wtm_cmd_resolve() {
   wiki_budgets_load; wiki_rt; _wt_clock
   _wtm_resolve_list "$RT/r.u"
   # the records and archives in conflict (with --task, that key's only)
-  LC_ALL=C awk -F '\t' -v top="$WIKI_TOP_REL" -v k="$key" '
+  LC_ALL=C awk -v BINMODE=3 -F '\t' -v top="$WIKI_TOP_REL" -v k="$key" '
     { p = $1; n = p; sub(/^.*\//, "", n); d = substr(p, 1, length(p) - length(n) - 1)
       if (d == top "/_tasks" && n ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[a-z0-9][a-z0-9-]*\.md$/) { kk = n; sub(/\.md$/, "", kk); kind = "rec" }
       else if (d == top "/archive/tasks" && n ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[a-z0-9][a-z0-9-]*-[0-9]+\.md$/) { kk = n; sub(/-[0-9]+\.md$/, "", kk); kind = "arch" }
@@ -1392,10 +1392,10 @@ _wtm_cmd_resolve() {
     return 0
   fi
   # every stage's text, one cat-file
-  LC_ALL=C awk -F '\t' '{ for (i = 4; i <= 6; i++) if ($i != "-") print $3 ":" (i - 3) "\t" $i }' "$RT/r.list" > "$RT/r.plan"
+  LC_ALL=C awk -v BINMODE=3 -F '\t' '{ for (i = 4; i <= 6; i++) if ($i != "-") print $3 ":" (i - 3) "\t" $i }' "$RT/r.list" > "$RT/r.plan"
   _wiki_frame_blobs "$(cat "$RT/r.plan")" > "$RT/r.framed" || internal_error "cannot read the conflict stages (git's message is above)"
   : > "$RT/r.files"
-  WIKI_RT="$RT" LC_ALL=C awk '/^@\tref\t/ { if (f != "") close(f); n++; f = ENVIRON["WIKI_RT"] "/r.s." n; printf "" > f; print substr($0, 7) "\t" f > (ENVIRON["WIKI_RT"] "/r.files"); next }
+  WIKI_RT="$RT" LC_ALL=C awk -v BINMODE=3 '/^@\tref\t/ { if (f != "") close(f); n++; f = ENVIRON["WIKI_RT"] "/r.s." n; printf "" > f; print substr($0, 7) "\t" f > (ENVIRON["WIKI_RT"] "/r.files"); next }
     /^\|/ { print substr($0, 2) > f }' < "$RT/r.framed" || internal_error "reading the conflict stages failed"
   # 1. every check and every merge, before anything is written [D6]: the archives first (a merge
   # reads them; a conflicted one is the union of its two stages), then the records
@@ -1409,7 +1409,7 @@ _wtm_cmd_resolve() {
     _wtm_text_ok "merge --resolve" "stage :2: (ours) of $nm" "$s2" ${s1:+"$s1"}
     _wtm_text_ok "merge --resolve" "stage :3: (theirs) of $nm" "$s3" ${s1:+"$s1"}
     _wtm_hand_lines "$RT/r.cur.$i" "$RT/r.hand.$i" "$s1" "$s2" "$s3"
-    [ ! -s "$RT/r.hand.$i" ] || refuse "task merge --resolve: $nm holds a line in neither side (its line $(LC_ALL=C awk -F '\t' 'NR == 1 { print $1 }' "$RT/r.hand.$i")); an archive is never written by hand, so --resolve would drop it. Finish the file by hand (remove the conflict markers, keep the lines you want, git add), then run again. Nothing was written."
+    [ ! -s "$RT/r.hand.$i" ] || refuse "task merge --resolve: $nm holds a line in neither side (its line $(LC_ALL=C awk -v BINMODE=3 -F '\t' 'NR == 1 { print $1 }' "$RT/r.hand.$i")); an archive is never written by hand, so --resolve would drop it. Finish the file by hand (remove the conflict markers, keep the lines you want, git add), then run again. Nothing was written."
     _wtm_union "$s2" "$s3" "$RT/r.au.$i"
     { printf '\001F %s here\n' "${p##*/}"; cat "$RT/r.au.$i"; } >> "$RT/r.archx"
     printf 'arch\t%s\t%s\t%s\t%s\t-\t-\n' "$k" "$p" "$RT/r.au.$i" "$RT/r.cur.$i" >> "$RT/r.todo"
@@ -1427,7 +1427,7 @@ _wtm_cmd_resolve() {
     _wtm_hand_lines "$RT/r.cur.$i" "$RT/r.hand.$i" "$s1" "$s2" "$s3"
     created2="$(_wt_fm_get "$s2" created)"; created3="$(_wt_fm_get "$s3" created)"
     if [ "$created2" != "$created3" ]; then
-      [ ! -s "$RT/r.hand.$i" ] || refuse "task merge --resolve: $nm holds two tasks (their created differ) and a line in neither side (its line $(LC_ALL=C awk -F '\t' 'NR == 1 { print $1 }' "$RT/r.hand.$i")) that belongs to neither for sure; finish the file by hand, then run again. Nothing was written."
+      [ ! -s "$RT/r.hand.$i" ] || refuse "task merge --resolve: $nm holds two tasks (their created differ) and a line in neither side (its line $(LC_ALL=C awk -v BINMODE=3 -F '\t' 'NR == 1 { print $1 }' "$RT/r.hand.$i")) that belongs to neither for sure; finish the file by hand, then run again. Nothing was written."
       # theirs becomes a record of its own: every line of it is checked, and its key is chosen
       # now (locked, and found free again under that lock, before the first write)
       _wtm_text_ok "merge --resolve" "stage :3: (theirs) of $nm" "$s3"
@@ -1461,7 +1461,7 @@ _wtm_cmd_resolve() {
   # 2. the lock of every key this run writes (an add/add's new key too), in key order, before the
   # first write; under them, every new key is still free and every conflicted file still holds
   # what was read: else exit 3, and nothing was written [D6]
-  LC_ALL=C awk -F '\t' '{ print $2; if ($1 == "addadd") print $7 }' "$RT/r.todo" > "$RT/r.keys" ||
+  LC_ALL=C awk -v BINMODE=3 -F '\t' '{ print $2; if ($1 == "addadd") print $7 }' "$RT/r.todo" > "$RT/r.keys" ||
     internal_error "listing the keys to lock failed"
   trap '_wtm_held_exit' EXIT
   _wtm_lock_all "$RT/r.keys" "task merge --resolve: record"
@@ -1498,7 +1498,7 @@ _wtm_cmd_resolve() {
         WTM_RESOLVED="$WTM_RESOLVED$p$WIKI_NL"
         if [ "$f7" != - ]; then
           echo "resolved $nm: both sides merged, with the entry lines written by hand into the conflicted file; staged"
-          echo "  written by hand, now entries: $(LC_ALL=C awk -F '\t' '{ o = o (o == "" ? "" : ", ") $2 " (its line " $1 ")" } END { print o }' "$f7")"
+          echo "  written by hand, now entries: $(LC_ALL=C awk -v BINMODE=3 -F '\t' '{ o = o (o == "" ? "" : ", ") $2 " (its line " $1 ")" } END { print o }' "$f7")"
           while IFS="$WIKI_TAB" read -r l id x; do case "$id" in R*) _wt_w24 "$id" "$x" ;; esac; done < "$f7"
         else echo "resolved $nm: both sides merged; staged"; fi
         _wtm_report "${f6#*:}" "${f6%%:*}" ;;
@@ -1718,11 +1718,11 @@ _wtm_scan() {
     wiki_task_merges '%H %h %P' < "$RT/v.range" > "$RT/v.log" || internal_error "git log failed (the merges in the range)"
   fi
   [ -s "$RT/v.log" ] || return 0
-  LC_ALL=C awk '{ for (i = 3; i <= NF; i++) print $1 " " $i }' "$RT/v.log" > "$RT/v.pairs"
+  LC_ALL=C awk -v BINMODE=3 '{ for (i = 3; i <= NF; i++) print $1 " " $i }' "$RT/v.log" > "$RT/v.pairs"
   wiki_git diff-tree --stdin --always -r --raw --no-abbrev --no-renames -- "$dir" "$adir" < "$RT/v.pairs" > "$RT/v.dt" ||
     internal_error "git diff-tree failed (the merges' records)"
   # per (merge, record or archive): the merge's blob and each parent's
-  WIKI_D="$dir" WIKI_AD="$adir" LC_ALL=C awk '
+  WIKI_D="$dir" WIKI_AD="$adir" LC_ALL=C awk -v BINMODE=3 '
     FILENAME == ARGV[1] { M[++nm] = $1; S[$1] = $2; np[$1] = NF - 2; PC[$1] = ""; for (i = 3; i <= NF; i++) PC[$1] = PC[$1] (i > 3 ? " " : "") $i; next }
     /^[0-9a-f]+$/ { cur = $0; pi[cur]++; k = pi[cur]; next }
     substr($0, 1, 1) == ":" { t = index($0, "\t"); p = substr($0, t + 1); n = p; sub(/^.*\//, "", n); d = substr(p, 1, length(p) - length(n))
@@ -1737,18 +1737,18 @@ _wtm_scan() {
           print K[c, p] "\t" S[c] "\t" p "\t" MB[c, p] "\t" o "\t" c "\t" PC[c] } } }' "$RT/v.log" "$RT/v.dt" > "$RT/v.tab" ||
     internal_error "reading the merges' records failed"
   LC_ALL=C grep -q '^rec' "$RT/v.tab" || return 0
-  LC_ALL=C awk -F '\t' '{ print $4; n = split($5, b, " "); for (i = 1; i <= n; i++) print b[i] }' "$RT/v.tab" |
-    LC_ALL=C awk '$0 !~ /^0+$/ && !s[$0]++' > "$RT/v.blobs"
+  LC_ALL=C awk -v BINMODE=3 -F '\t' '{ print $4; n = split($5, b, " "); for (i = 1; i <= n; i++) print b[i] }' "$RT/v.tab" |
+    LC_ALL=C awk -v BINMODE=3 '$0 !~ /^0+$/ && !s[$0]++' > "$RT/v.blobs"
   wiki_git cat-file --batch < "$RT/v.blobs" | LC_ALL=C tr '\000' '\001' > "$RT/v.raw" ||
     internal_error "git cat-file failed (the merges' records)"
   WTM_RAW="$RT/v.raw" WTM_TAB="$RT/v.tab" WTM_RAW2="" \
-    LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB$_WTM_AWK_SCAN" < /dev/null > "$RT/v.items" || return $?
+    LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB$_WTM_AWK_SCAN" < /dev/null > "$RT/v.items" || return $?
   # the second read [N5, F2], only when a row needs it: the archives no diff-tree line named and
   # the merge base of a home in question (one git merge-base per such merge, one cat-file in all)
   if LC_ALL=C grep -q '^need' "$RT/v.items"; then
     : > "$RT/v.q2"; : > "$RT/v.map2"
-    LC_ALL=C awk -F '\t' '$1 == "need"' "$RT/v.items" | LC_ALL=C sort > "$RT/v.need"
-    WTM_MAP2="$RT/v.map2" LC_ALL=C awk -F '\t' -v ad="$adir" '$2 == "arch" { print $5 ":" ad $6; print "arch\t" $3 "\t" $4 "\t" $6 > ENVIRON["WTM_MAP2"] }' "$RT/v.need" > "$RT/v.q2" ||
+    LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "need"' "$RT/v.items" | LC_ALL=C sort > "$RT/v.need"
+    WTM_MAP2="$RT/v.map2" LC_ALL=C awk -v BINMODE=3 -F '\t' -v ad="$adir" '$2 == "arch" { print $5 ":" ad $6; print "arch\t" $3 "\t" $4 "\t" $6 > ENVIRON["WTM_MAP2"] }' "$RT/v.need" > "$RT/v.q2" ||
       internal_error "reading what the second read needs failed"
     while IFS="$WIKI_TAB" read -r k kind mc path pcs; do
       [ "$kind" = base ] || continue
@@ -1762,7 +1762,7 @@ _wtm_scan() {
       wiki_git cat-file --batch < "$RT/v.q2" | LC_ALL=C tr '\000' '\001' > "$RT/v.raw2" ||
         internal_error "git cat-file failed (the archives and merge bases a row needs)"
       WTM_RAW="$RT/v.raw" WTM_TAB="$RT/v.tab" WTM_RAW2="$RT/v.raw2" WTM_MAP2="$RT/v.map2" \
-        LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB$_WTM_AWK_SCAN" < /dev/null > "$RT/v.items" || return $?
+        LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB$_WTM_AWK_SCAN" < /dev/null > "$RT/v.items" || return $?
     else
       LC_ALL=C grep -v '^need' "$RT/v.items" > "$RT/v.items2"; mv -f -- "$RT/v.items2" "$RT/v.items"
     fi
@@ -1776,7 +1776,7 @@ _wtm_scan() {
 _wtm_judge() {
   local k
   : > "$RT/v.cur"
-  LC_ALL=C awk -F '\t' '$1 == "item" && !s[$3]++ { print $3 }' "$1" > "$RT/v.keys"
+  LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "item" && !s[$3]++ { print $3 }' "$1" > "$RT/v.keys"
   while IFS= read -r k; do
     [ -n "$k" ] || continue
     printf '\001K %s\n' "$k" >> "$RT/v.cur"
@@ -1785,7 +1785,7 @@ _wtm_judge() {
     printf '\001R\n' >> "$RT/v.cur"
     if wiki_regular_file "$WIKI_DIR/_tasks/$k.md"; then strip_cr "$WIKI_DIR/_tasks/$k.md" >> "$RT/v.cur"; fi
   done < "$RT/v.keys"
-  WTM_CUR="$RT/v.cur" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB$_WTM_AWK_REPAIRED" < "$1" > "$2" ||
+  WTM_CUR="$RT/v.cur" LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB$_WTM_AWK_REPAIRED" < "$1" > "$2" ||
     internal_error "comparing the findings with this checkout's records failed"
 }
 
@@ -1799,7 +1799,7 @@ _wtm_scan_run() {
 # _wtm_findings <find file> <all|unrepaired>: the lines verify-merge prints (header), one per
 # merge, record, kind and repaired state, in the order found
 _wtm_findings() {
-  LC_ALL=C awk -F '\t' -v only="$2" '
+  LC_ALL=C awk -v BINMODE=3 -F '\t' -v only="$2" '
     $1 != "item" { next }
     only == "unrepaired" && $9 == 1 { next }
     { g = $2 SUBSEP $3 SUBSEP $4 SUBSEP $9; if (!(g in ids)) { ord[++n] = g; G2[g] = $2; G3[g] = $3; G4[g] = $4; G9[g] = $9 }
@@ -1830,9 +1830,9 @@ _wtm_cmd_verify() {
   _wtm_scan_run "$mode" "$@"
   _wtm_findings "$RT/v.find" "$only" > "$RT/v.out"
   cat "$RT/v.out"
-  n="$(_wtm_findings "$RT/v.find" all | LC_ALL=C awk 'END { print NR }')"
-  r="$(_wtm_findings "$RT/v.find" all | LC_ALL=C awk '/ \(repaired\)$/ { n++ } END { print n + 0 }')"
-  m="$(LC_ALL=C awk 'END { print NR }' "$RT/v.log" 2>/dev/null)"
+  n="$(_wtm_findings "$RT/v.find" all | LC_ALL=C awk -v BINMODE=3 'END { print NR }')"
+  r="$(_wtm_findings "$RT/v.find" all | LC_ALL=C awk -v BINMODE=3 '/ \(repaired\)$/ { n++ } END { print n + 0 }')"
+  m="$(LC_ALL=C awk -v BINMODE=3 'END { print NR }' "$RT/v.log" 2>/dev/null)"
   if [ "$n" -gt "$r" ]; then
     wiki_err "task verify-merge: ${m:-0} merge(s) touching task records checked; $((n - r)) finding(s) this checkout has not repaired$( [ "$r" -gt 0 ] && printf ' (and %s repaired)' "$r"). Repair: task merge --repair <key> (it joins back what the merges lost and dedupes an ID held twice), then commit the record."
   elif [ "$n" -gt 0 ]; then
@@ -1847,7 +1847,7 @@ _wtm_cmd_verify() {
 
 # _wtm_self_dups <file>: the IDs the record holds twice, and the entries in force under two IDs
 _wtm_self_dups() {
-  LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT"'BEGIN { entinit() }
+  LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT"'BEGIN { entinit() }
     { s = $0; sub(/\r$/, "", s) } s ~ /^## / { lt = letter(s); next }
     isentry(s, lt) { parse(s, lt); if (c[lt P_ID]++ == 1) o = o (o == "" ? "" : ", ") P_ID
       if (!P_STUB && !P_ST) { k = lt SUBSEP P_IDENT; if (k in live) o = o (o == "" ? "" : ", ") live[k] " and " P_ID; else live[k] = P_ID } }
@@ -1869,10 +1869,10 @@ _wtm_cmd_repair() {
   _wt_lock "$key"
   _wt_begin_write
   # every merge with a loss this copy still lacks, newest first [D5]
-  merges="$(LC_ALL=C awk -F '\t' -v k="$key" '$1 == "item" && $3 == k && $9 == 0 && ($4 == "lost" || $4 == "strike" || $4 == "by" || $4 == "home") && !s[$2]++ { print $2 }' "$RT/v.find")"
+  merges="$(LC_ALL=C awk -v BINMODE=3 -F '\t' -v k="$key" '$1 == "item" && $3 == k && $9 == 0 && ($4 == "lost" || $4 == "strike" || $4 == "by" || $4 == "home") && !s[$2]++ { print $2 }' "$RT/v.find")"
   dups="$(_wtm_self_dups "$RT/w.0")"
   # the homes the reported losses name, restored as such (any other home stays as this copy has it) [M2]
-  WTM_HOMEFIX="$(LC_ALL=C awk -F '\t' -v k="$key" '$1 == "item" && $3 == k && $9 == 0 && $4 == "home" { split($8, h, ":"); print $6 "=" h[2] }' "$RT/v.find")"
+  WTM_HOMEFIX="$(LC_ALL=C awk -v BINMODE=3 -F '\t' -v k="$key" '$1 == "item" && $3 == k && $9 == 0 && $4 == "home" { split($8, h, ":"); print $6 "=" h[2] }' "$RT/v.find")"
   if [ -z "$merges" ] && [ -z "$dups" ]; then
     echo "task merge --repair: no merge in this branch's history lost an entry of $key that $rel lacks, and it holds no ID twice; nothing to repair"
     return 0
@@ -1881,13 +1881,13 @@ _wtm_cmd_repair() {
   cr="$(_wt_fm_get "$RT/w.0" created)"
   acc="$RT/w.0"; i=0
   for m in $merges; do
-    row="$(LC_ALL=C awk -F '\t' -v m="$m" -v k="$key" '$1 == "par" && $2 == m && $3 == k { print; exit }' "$RT/v.find")"
+    row="$(LC_ALL=C awk -v BINMODE=3 -F '\t' -v m="$m" -v k="$key" '$1 == "par" && $2 == m && $3 == k { print; exit }' "$RT/v.find")"
     pbl="$(printf '%s' "$row" | cut -f5)"; pcl="$(printf '%s' "$row" | cut -f7)"; mbl="$(printf '%s' "$row" | cut -f8)"
     # the lossy merge's own copy is the base: what this checkout changed since then stands [N4, F2]
     : > "$RT/p.base.$m"
     case "$mbl" in *[!0]*)
       _wiki_frame_blobs "b$WIKI_TAB$mbl" > "$RT/p.framed" || internal_error "cannot read the copy of $key in $m"
-      LC_ALL=C awk -v f="$RT/p.base.$m" '/^@\t/ { printf "" > f; next } /^\|/ { print substr($0, 2) > f }' < "$RT/p.framed" || internal_error "reading the copy of $key in $m failed" ;;
+      LC_ALL=C awk -v BINMODE=3 -v f="$RT/p.base.$m" '/^@\t/ { printf "" > f; next } /^\|/ { print substr($0, 2) > f }' < "$RT/p.framed" || internal_error "reading the copy of $key in $m failed" ;;
     esac
     n=0
     set -- $pcl
@@ -1896,7 +1896,7 @@ _wtm_cmd_repair() {
       case "$b" in *[!0]*) ;; *) continue ;; esac
       i=$((i + 1))
       _wiki_frame_blobs "p$WIKI_TAB$b" > "$RT/p.framed" || internal_error "cannot read parent $n's copy of $key in $m"
-      LC_ALL=C awk -v f="$RT/p.$i" '/^@\t/ { printf "" > f; next } /^\|/ { print substr($0, 2) > f }' < "$RT/p.framed" || internal_error "reading parent $n's copy failed"
+      LC_ALL=C awk -v BINMODE=3 -v f="$RT/p.$i" '/^@\t/ { printf "" > f; next } /^\|/ { print substr($0, 2) > f }' < "$RT/p.framed" || internal_error "reading parent $n's copy failed"
       if [ "$(_wt_fm_get "$RT/p.$i" created)" != "$cr" ]; then
         skipped="$skipped${skipped:+, }parent $n of $m (another task under this key)"; continue
       fi
@@ -1905,7 +1905,7 @@ _wtm_cmd_repair() {
       _wtm_maxids "$RT/s.framed" "$acc" "$RT/p.$i" "$RT/p.arch.$i"
       WTM_REPAIR=1 WTM_NAME_A="this checkout's copy" WTM_NAME_B="parent $n's copy in $m" _wtm_merge "$acc" "$RT/p.$i" "$RT/p.out.$i" "$RT/p.arch.$i" "$( [ -s "$RT/p.base.$m" ] && printf '%s' "$RT/p.base.$m")"
       acc="$RT/p.out.$i"; cat "$RT/p.arch.$i" >> "$RT/p.archall"
-      LC_ALL=C awk -F '\t' '$1 == "ren" || $1 == "also" || $1 == "keptfull" || $1 == "fold"' "$WTM_REPORT_F" >> "$RT/p.ren"
+      LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "ren" || $1 == "also" || $1 == "keptfull" || $1 == "fold"' "$WTM_REPORT_F" >> "$RT/p.ren"
     done
     did="$did${did:+, }$m"
   done
@@ -1955,7 +1955,7 @@ _wtm_reuse() {
 $(LC_ALL=C grep "^@$WIKI_TAB" "$RT/s.framed")
 EOF
   _wtm_archives_of "$key" "$RT/c.oarch" ${args[@]+"${args[@]}"}
-  WTM_X="$RT/c.oarch" WTM_FR="$RT/s.framed" LC_ALL=C awk -F '\t' "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB"'
+  WTM_X="$RT/c.oarch" WTM_FR="$RT/s.framed" LC_ALL=C awk -v BINMODE=3 -F '\t' "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT$_WTM_AWK_LIB"'
     BEGIN { entinit(); load("X", ENVIRON["WTM_X"]); archives("X")
       f = ENVIRON["WTM_FR"]
       while ((getline s < f) > 0) { if (s ~ /^@\t/) { lt = ""; continue }; s = substr(s, 2)
@@ -1981,7 +1981,7 @@ _wtm_cmd_compact() {
   cut="$(_wt_days_ago 7)"
   _wt_lock "$key"
   _wt_begin_write
-  dups="$(LC_ALL=C awk '/^## / { s = $0; next } match($0, /^- (~~)?[RDQN][0-9]+([ ~]|$)/) { t = substr($0, RSTART, RLENGTH); sub(/^- (~~)?/, "", t); sub(/[ ~]$/, "", t)
+  dups="$(LC_ALL=C awk -v BINMODE=3 '/^## / { s = $0; next } match($0, /^- (~~)?[RDQN][0-9]+([ ~]|$)/) { t = substr($0, RSTART, RLENGTH); sub(/^- (~~)?/, "", t); sub(/[ ~]$/, "", t)
       l = substr(t, 1, 1); if ((l == "R" && s == "## Task Ground Rules") || (l == "D" && s == "## Task Decisions") || (l == "Q" && s == "## Open Questions") || (l == "N" && s == "## Agent Notes")) if (c[t]++ == 1) o = o (o == "" ? "" : ", ") t }
       END { print o }' "$RT/w.0")"
   [ -z "$dups" ] || refuse "task compact: $dups appear more than once in $rel; run task merge --repair $key first. Nothing was written."
@@ -1989,7 +1989,7 @@ _wtm_cmd_compact() {
   # what moves (header), and the record with its stubs (the archive's name is set below)
   : > "$RT/c.rec"; : > "$RT/c.mov"
   WTM_CUT="$cut" WTM_STUB=" $_WT_ARROW archive/tasks/@ARCHIVE@" WTM_REC="$RT/c.rec" WTM_MOV="$RT/c.mov" \
-    LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT"'
+    LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN$_WIKI_AWK_CUT$_WT_AWK_ENT"'
     function sdate(s,   v) {
       if (match(s, /~~ \342\200\224 (lifted|resolved|pruned) [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/)) return substr(s, RSTART + RLENGTH - 10, 10)
       if (match(s, /~~ \342\200\224 superseded by D[0-9]+ \([0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\)/)) return substr(s, RSTART + RLENGTH - 11, 10)
@@ -2013,7 +2013,7 @@ _wtm_cmd_compact() {
         print MOVE[i] "\t" s > ENVIRON["WTM_MOV"]
         if (MOVE[i] != "S") print "- ~~" idof(s) "~~" stub > ENVIRON["WTM_REC"] }
     }' < "$RT/w.0" || internal_error "choosing what to move failed"
-  moved="$(LC_ALL=C awk 'END { print NR }' "$RT/c.mov")"
+  moved="$(LC_ALL=C awk -v BINMODE=3 'END { print NR }' "$RT/c.mov")"
   if [ "$moved" -eq 0 ]; then
     echo "task compact: nothing to move in $rel (no entry struck before $cut, at most 10 Sessions lines)"
     return 0
@@ -2026,14 +2026,14 @@ _wtm_cmd_compact() {
     n="${reuse#"$key"-}"; n="${n%.md}"
   else
     n="$( { for f in "$(_wtm_arch_dir)/$key"-*.md; do [ -e "$f" ] && printf '%s\n' "${f##*/}"; done
-            LC_ALL=C awk '{ s = $0; sub(/^\|/, "", s) } s ~ /^- ~~[RDQN][0-9]+~~ / { sub(/^.* archive\/tasks\//, "", s); print s }' "$RT/s.framed" "$RT/w.0"; } |
-          LC_ALL=C awk -v k="$key" 'substr($0, 1, length(k) + 1) == k "-" { t = substr($0, length(k) + 2); if (t ~ /^[0-9]+\.md$/) { t += 0; if (t > m) m = t } } END { print m + 1 }')"
+            LC_ALL=C awk -v BINMODE=3 '{ s = $0; sub(/^\|/, "", s) } s ~ /^- ~~[RDQN][0-9]+~~ / { sub(/^.* archive\/tasks\//, "", s); print s }' "$RT/s.framed" "$RT/w.0"; } |
+          LC_ALL=C awk -v BINMODE=3 -v k="$key" 'substr($0, 1, length(k) + 1) == k "-" { t = substr($0, length(k) + 2); if (t ~ /^[0-9]+\.md$/) { t += 0; if (t > m) m = t } } END { print m + 1 }')"
   fi
   afile="$key-$n.md"; arel="$(_wtm_arch_rel "$afile")"
-  WTM_AF="$afile" LC_ALL=C awk '{ s = $0; i = index(s, "@ARCHIVE@"); if (i && s ~ /^- ~~[RDQN][0-9]+~~ /) s = substr(s, 1, i - 1) ENVIRON["WTM_AF"] substr(s, i + 9); print s }' "$RT/c.rec" > "$RT/c.rec1" &&
+  WTM_AF="$afile" LC_ALL=C awk -v BINMODE=3 '{ s = $0; i = index(s, "@ARCHIVE@"); if (i && s ~ /^- ~~[RDQN][0-9]+~~ /) s = substr(s, 1, i - 1) ENVIRON["WTM_AF"] substr(s, i + 9); print s }' "$RT/c.rec" > "$RT/c.rec1" &&
     mv -f -- "$RT/c.rec1" "$RT/c.rec" || internal_error "naming the archive in the stubs failed"
   # the archive: a new file, its sections in the record's order, each moved line verbatim
-  WTM_KEY="$key" WTM_N="$n" WTM_NOW="$WT_NOW" WTM_RELP="$rel" WTM_AF="archive/tasks/$afile" LC_ALL=C awk -F '\t' '
+  WTM_KEY="$key" WTM_N="$n" WTM_NOW="$WT_NOW" WTM_RELP="$rel" WTM_AF="archive/tasks/$afile" LC_ALL=C awk -v BINMODE=3 -F '\t' '
     { c = $1; s = substr($0, length(c) + 2); L[c, ++n_[c]] = s }
     END { print "---"; print "type: task-archive"; print "task: " ENVIRON["WTM_KEY"]; print "archive: " ENVIRON["WTM_N"]
       print "archived: " ENVIRON["WTM_NOW"]; print "record: " ENVIRON["WTM_RELP"]; print "---"; print ""
@@ -2044,7 +2044,7 @@ _wtm_cmd_compact() {
     internal_error "building the archive failed"
   _wtm_text_ok compact "this checkout's copy" "$RT/c.arc" "$RT/w.0"
   # every moved line is in the archive, and every moved entry has its stub in the record
-  LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { a[$0] = 1; next } FILENAME == ARGV[2] { r[$0] = 1; next }
+  LC_ALL=C awk -v BINMODE=3 -F '\t' 'FILENAME == ARGV[1] { a[$0] = 1; next } FILENAME == ARGV[2] { r[$0] = 1; next }
     { s = substr($0, length($1) + 2); if (!(s in a)) { print "not archived: " s; bad = 1 }
       if ($1 != "S") { id = s; sub(/^- ~~/, "", id); sub(/[ ~].*$/, "", id); found = 0; for (x in r) if (index(x, "- ~~" id "~~ ") == 1) found = 1; if (!found) { print "no stub: " id; bad = 1 } } }
     END { exit bad }' "$(_wtm_abs "$RT/c.arc")" "$(_wtm_abs "$RT/c.rec")" "$(_wtm_abs "$RT/c.mov")" > "$RT/c.chk" ||
@@ -2072,7 +2072,7 @@ _wtm_cmd_compact() {
   WTM_ARCH_NEW=""
   trap '_wt_on_exit' EXIT
   size1="$(strip_cr "$WT_FILE" | wc -c | tr -d ' ')"
-  echo "task compact: moved $(LC_ALL=C awk -F '\t' '$1 != "S" { n++ } END { print n + 0 }' "$RT/c.mov") struck entries ($(LC_ALL=C awk -F '\t' '$1 != "S" { s = substr($0, 3); sub(/^- ~~/, "", s); sub(/[ ~].*$/, "", s); o = o (o == "" ? "" : ", ") s } END { print (o == "" ? "none" : o) }' "$RT/c.mov")) and $(LC_ALL=C awk -F '\t' '$1 == "S" { n++ } END { print n + 0 }' "$RT/c.mov") Sessions lines from $rel to $arel, verbatim; each entry left a stub ($size0 B -> $size1 B)"
+  echo "task compact: moved $(LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 != "S" { n++ } END { print n + 0 }' "$RT/c.mov") struck entries ($(LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 != "S" { s = substr($0, 3); sub(/^- ~~/, "", s); sub(/[ ~].*$/, "", s); o = o (o == "" ? "" : ", ") s } END { print (o == "" ? "none" : o) }' "$RT/c.mov")) and $(LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "S" { n++ } END { print n + 0 }' "$RT/c.mov") Sessions lines from $rel to $arel, verbatim; each entry left a stub ($size0 B -> $size1 B)"
   [ -z "$reuse" ] || [ "$afile" != "$reuse" ] || echo "  $afile is the archive another copy already stubbed these entries into: a merge joins the two files"
   echo "memory commit:"
   _wtm_commit_line "docs(memory): compact $key" "$rel" "$arel"

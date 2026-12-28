@@ -221,7 +221,7 @@ function Read-WlDiff {
     if (-not $script:WikiTopRel) { return $false }
     $rel = $script:WikiTopRel + '/'
     # the wiki's .md files, at any depth: no check reads anything else, and git diffs no large asset
-    $script:WlSpec = ':(glob)' + $script:WikiTopRel.Replace('\', '\\').Replace('*', '\*').Replace('?', '\?').Replace('[', '\[') + '/**/*.md'
+    $script:WlSpec = ':(glob)' + $script:WikiTopRel.Replace('[', '[[]').Replace('\', '[\\]').Replace('*', '[*]').Replace('?', '[?]') + '/**/*.md'      # in brackets: git for Windows takes a backslash for a slash
     $others = [string[]]@()
     if (Test-WlEq $script:WlMode 'staged') { $script:WlDiffArgs = @('--cached') }
     else {

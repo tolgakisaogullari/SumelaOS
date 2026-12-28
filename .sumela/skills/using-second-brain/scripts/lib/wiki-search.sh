@@ -129,15 +129,15 @@ wiki_search_main() {
   case "$types" in *" plans "*) wiki_lookup_collection plans plans "$art" "$art/plans" ;; esac
   case "$types" in *" reviews "*) rv="$(wiki_lookup_reviews)"; wiki_lookup_collection reviews reviews "${rv%%"$WIKI_TAB"*}" "${rv#*"$WIKI_TAB"}" ;; esac
   {
-    wiki_lookup_md_files "$WIKI_DIR" deep | LC_ALL=C awk '{ print "w\t" $0 }'
-    [ -z "$sdir" ] || wiki_lookup_md_files "$sdir" deep | LC_ALL=C awk '{ print "summaries\t" $0 }'
-    [ -z "$specs" ] || wiki_lookup_md_files "$specs" | LC_ALL=C awk '{ print "specs\t" $0 }'
-    [ -z "$plans" ] || wiki_lookup_md_files "$plans" | LC_ALL=C awk '{ print "plans\t" $0 }'
-    [ -z "$reviews" ] || wiki_lookup_md_files "$reviews" | LC_ALL=C awk '{ print "reviews\t" $0 }'
+    wiki_lookup_md_files "$WIKI_DIR" deep | LC_ALL=C awk -v BINMODE=3 '{ print "w\t" $0 }'
+    [ -z "$sdir" ] || wiki_lookup_md_files "$sdir" deep | LC_ALL=C awk -v BINMODE=3 '{ print "summaries\t" $0 }'
+    [ -z "$specs" ] || wiki_lookup_md_files "$specs" | LC_ALL=C awk -v BINMODE=3 '{ print "specs\t" $0 }'
+    [ -z "$plans" ] || wiki_lookup_md_files "$plans" | LC_ALL=C awk -v BINMODE=3 '{ print "plans\t" $0 }'
+    [ -z "$reviews" ] || wiki_lookup_md_files "$reviews" | LC_ALL=C awk -v BINMODE=3 '{ print "reviews\t" $0 }'
   } > "$RT/search.files" || internal_error "cannot list the documents to search"
   wikikey="$(wiki_lookup_key "$WIKI_DIR")"
   wiki_lookup_fold_file
-  WIKI_TERMS="$terms" WIKI_A_fold_file="$WIKI_FOLD_FILE" WIKI_A_list="$RT/search.files" WIKI_A_root="$WIKI_ROOT/" WIKI_A_wikidir="$WIKI_DIR/" WIKI_A_sumdir="$sumd/" WIKI_A_wikikey="$wikikey" LC_ALL=C awk \
+  WIKI_TERMS="$terms" WIKI_A_fold_file="$WIKI_FOLD_FILE" WIKI_A_list="$RT/search.files" WIKI_A_root="$WIKI_ROOT/" WIKI_A_wikidir="$WIKI_DIR/" WIKI_A_sumdir="$sumd/" WIKI_A_wikikey="$wikikey" LC_ALL=C awk -v BINMODE=3 \
     -v types="$types" -v deep="$deep" \
     'BEGIN { fold_file = ENVIRON["WIKI_A_fold_file"]; list = ENVIRON["WIKI_A_list"]; root = ENVIRON["WIKI_A_root"]; wikidir = ENVIRON["WIKI_A_wikidir"]; sumdir = ENVIRON["WIKI_A_sumdir"]; wikikey = ENVIRON["WIKI_A_wikikey"] }'"$_WIKI_AWK_LOOKUP$_WIKI_AWK_DOC"'
     function key(p) { return (index(p, root) == 1) ? substr(p, length(root) + 1) : p }
@@ -261,7 +261,7 @@ wiki_search_main() {
   LC_ALL=C sort -t "$WIKI_TAB" -k1,1nr -k2,2r -k3,3 "$RT/search.rows" > "$RT/search.sorted" || internal_error "sort failed"
   typed=no
   case "$seen" in *" --type "*) typed=yes ;; esac
-  WIKI_Q="$(printf '%s' "$terms" | LC_ALL=C tr '\n' ' ')" LC_ALL=C awk -F '\t' -v cap="$cap" -v limit="$limit" -v lines="$lines" -v deep="$deep" \
+  WIKI_Q="$(printf '%s' "$terms" | LC_ALL=C tr '\n' ' ')" LC_ALL=C awk -v BINMODE=3 -F '\t' -v cap="$cap" -v limit="$limit" -v lines="$lines" -v deep="$deep" \
     -v types="$types" -v typed="$typed" "$_WIKI_AWK_LOOKUP"'
     function mark(r) { return "[cut: +" r " more \342\200\224 narrow the terms or add --type]\n" }
     { L[++n] = sprintf("%d.%02d", int($1 / 100), $1 % 100) " \302\267 " $3 " \302\267 " $4 " \302\267 " $5 "\n" }

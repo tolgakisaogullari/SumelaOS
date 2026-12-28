@@ -125,7 +125,7 @@ wiki_catalog_main() {
     case "$kind" in specs|plans) shown="$(wiki_lookup_artifacts)/$kind" ;; summaries) shown="$WIKI_SUMMARIES_DIR" ;; tasks) shown="$WIKI_DIR/_tasks" ;; esac
   fi
   wiki_lookup_fold_file
-  WIKI_TERMS="$terms" WIKI_A_fold_file="$WIKI_FOLD_FILE" WIKI_A_root="$WIKI_ROOT/" WIKI_A_list="$RT/catalog.files" LC_ALL=C awk -v kind="$kind" -v since="$since" -v before="$before" \
+  WIKI_TERMS="$terms" WIKI_A_fold_file="$WIKI_FOLD_FILE" WIKI_A_root="$WIKI_ROOT/" WIKI_A_list="$RT/catalog.files" LC_ALL=C awk -v BINMODE=3 -v kind="$kind" -v since="$since" -v before="$before" \
     'BEGIN { fold_file = ENVIRON["WIKI_A_fold_file"]; root = ENVIRON["WIKI_A_root"]; list = ENVIRON["WIKI_A_list"] }'"$_WIKI_AWK_LOOKUP$_WIKI_AWK_DOC"'
     function key(p) { return (index(p, root) == 1) ? substr(p, length(root) + 1) : p }
     BEGIN {
@@ -172,7 +172,7 @@ wiki_catalog_main() {
     }' > "$RT/catalog.rows" || internal_error "awk failed reading the $kind"
   LC_ALL=C sort -t "$WIKI_TAB" -k1,1r -k2,2 "$RT/catalog.rows" > "$RT/catalog.sorted" || internal_error "sort failed"
   dirkey="$(wiki_lookup_key "$shown")/"
-  WIKI_Q="$(printf '%s' "$terms" | LC_ALL=C tr '\n' ' ')" WIKI_A_dir="$dirkey" LC_ALL=C awk -F '\t' -v cap="$cap" -v kind="$kind" \
+  WIKI_Q="$(printf '%s' "$terms" | LC_ALL=C tr '\n' ' ')" WIKI_A_dir="$dirkey" LC_ALL=C awk -v BINMODE=3 -F '\t' -v cap="$cap" -v kind="$kind" \
     -v since="$since" -v before="$before" 'BEGIN { dir = ENVIRON["WIKI_A_dir"] }'"$_WIKI_AWK_LOOKUP"'
     { D[++n] = $1; L[n] = (($1 == "") ? "undated" : $1) " \302\267 " $3 " \302\267 " $4 }
     END {
@@ -251,7 +251,7 @@ _wiki_catalog_index() {
   local cap="$1" f="$WIKI_DIR/_INDEX.md" sump=""
   wiki_regular_file "$f" || refuse "catalog index: no _INDEX.md in $(wiki_safe "$WIKI_REL") (WIKI_PATH), or it is not a regular file"
   case "$WIKI_SUMMARIES_REL" in "$WIKI_REL"/?*) sump="${WIKI_SUMMARIES_REL#"$WIKI_REL"/}/" ;; esac
-  WIKI_A_f="$f" WIKI_A_sump="$sump" WIKI_A_out="$RT/index.out" LC_ALL=C awk 'BEGIN { f = ENVIRON["WIKI_A_f"]; sump = ENVIRON["WIKI_A_sump"]; out = ENVIRON["WIKI_A_out"] }'"$_WIKI_AWK_LOOKUP$_WIKI_AWK_DOC$_WIKI_AWK_PERART"'
+  WIKI_A_f="$f" WIKI_A_sump="$sump" WIKI_A_out="$RT/index.out" LC_ALL=C awk -v BINMODE=3 'BEGIN { f = ENVIRON["WIKI_A_f"]; sump = ENVIRON["WIKI_A_sump"]; out = ENVIRON["WIKI_A_out"] }'"$_WIKI_AWK_LOOKUP$_WIKI_AWK_DOC$_WIKI_AWK_PERART"'
     BEGIN {
       n = rd_all(f)
       if (RD_ERR) exit 2

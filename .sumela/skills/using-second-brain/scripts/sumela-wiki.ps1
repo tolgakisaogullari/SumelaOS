@@ -164,9 +164,9 @@ try {
     }
     . $sumelaWikiCommon
     # Physical, as bash's `pwd -P`: both twins name the same files [R1-16 review].
-    $script:WikiToolDir = Resolve-WikiPhysical $PSScriptRoot
-    $script:WikiTool = [IO.Path]::Combine($script:WikiToolDir, [IO.Path]::GetFileName($PSCommandPath))
-    $script:WikiToolRoot = (Resolve-WikiPhysical ([IO.Path]::Combine($script:WikiToolDir, '../../../..'))).TrimEnd('\', '/')
+    $script:WikiToolDir = ConvertTo-WikiFwd (Resolve-WikiPhysical $PSScriptRoot)
+    $script:WikiTool = $script:WikiToolDir + '/' + [IO.Path]::GetFileName($PSCommandPath)
+    $script:WikiToolRoot = (ConvertTo-WikiFwd (Resolve-WikiPhysical ([IO.Path]::Combine($script:WikiToolDir, '../../../..')))).TrimEnd('/')
 
     $sumelaWikiPs = [IO.Path]::Combine($PSScriptRoot, 'lib/wiki-' + $sumelaWikiModule + '.ps1')
     $sumelaWikiSh = [IO.Path]::Combine($PSScriptRoot, 'lib/wiki-' + $sumelaWikiModule + '.sh')

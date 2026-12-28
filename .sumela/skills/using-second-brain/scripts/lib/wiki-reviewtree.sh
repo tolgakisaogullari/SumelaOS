@@ -153,8 +153,8 @@ _rt_guard() {
   RT_WIKI="$WIKI_TOP_REL"
   if [ -z "$RT_WIKI" ]; then
     [ -z "$WIKI_DIR_TOP" ] || [ "$WIKI_DIR_TOP" != "$WIKI_TOP" ] || _rt_stop "the wiki directory $(wiki_safe "$WIKI_REL") (WIKI_PATH) is the top of this work tree"
-    a="$(cd -P -- "$WIKI_DIR" 2>/dev/null && pwd -P)" || a=""
-    top="$(cd -P -- "$WIKI_TOP" 2>/dev/null && pwd -P)" && [ -n "$top" ] || _rt_fail "cannot enter $(wiki_safe "$WIKI_TOP")"
+    a="$(cd -P -- "$WIKI_DIR" 2>/dev/null && pwd "$WIKI_PWD")" || a=""
+    top="$(cd -P -- "$WIKI_TOP" 2>/dev/null && pwd "$WIKI_PWD")" && [ -n "$top" ] || _rt_fail "cannot enter $(wiki_safe "$WIKI_TOP")"
     case "$a" in "$top"/*) _rt_stop "the wiki directory $(wiki_safe "$WIKI_REL") (WIKI_PATH) is a repository of its own inside this work tree" ;; esac
     RT_WHY="is outside this repository"; return 0
   fi
@@ -278,7 +278,7 @@ _rt_links() {
   _rt_git "$RT/rt.none" ls-tree -r -z --full-tree "$RT_TREE" > "$RT/rt.all" || _rt_fail "git ls-tree failed"
   tr '\n\000' '\001\n' < "$RT/rt.all" | sed -n '/^120000 /p' > "$RT/rt.links" || _rt_fail "cannot read the links"
   [ -s "$RT/rt.links" ] || return 0
-  LC_ALL=C awk '{ print $3 }' < "$RT/rt.links" | cut -f1 > "$RT/rt.ids" || _rt_fail "cannot read the links"
+  LC_ALL=C awk -v BINMODE=3 '{ print $3 }' < "$RT/rt.links" | cut -f1 > "$RT/rt.ids" || _rt_fail "cannot read the links"
   _rt_git "$RT/rt.none" cat-file --batch < "$RT/rt.ids" > "$RT/rt.targets" || _rt_fail "git cat-file failed"
   : > "$RT/rt.map" || _rt_fail "cannot write under $RT"
   while IFS= read -r r <&3; do
@@ -292,7 +292,7 @@ _rt_links() {
     printf '%s\t%s\t%s\t%s\t%s\n' "$who" "$path" "$r" "$tgt" "$RT_F" >> "$RT/rt.map" || _rt_fail "cannot write under $RT"
   done 3< "$RT/rt.links" 4< "$RT/rt.targets"
   _rt_fold "$RT_WIKI"
-  r="$(RT_W="$RT_F" LC_ALL=C awk -F '\t' '
+  r="$(RT_W="$RT_F" LC_ALL=C awk -v BINMODE=3 -F '\t' '
     # Where link i leads: the folded path from the top, or "?" when the tree cannot say. Every path is
     # carried as spelled (d) and folded (fd). A step that only matches a link once folded may or may not
     # be that link on the disk: "?".

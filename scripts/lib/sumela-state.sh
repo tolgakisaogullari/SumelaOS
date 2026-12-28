@@ -64,7 +64,7 @@ _sumela_state_root() {  # [<root>] -> the install root: <root> as given, else th
 
 _sumela_state_refused() {  # <root> <rev-parse args>... : says why git cannot read <root>, git's whole message on that one line
   local root="$1" why; shift
-  why="$(_sumela_state_git "$root" rev-parse "$@" 2>&1 >/dev/null | LC_ALL=C awk '
+  why="$(_sumela_state_git "$root" rev-parse "$@" 2>&1 >/dev/null | LC_ALL=C awk -v BINMODE=3 '
     { gsub(/[ \t\r]+/, " "); sub(/^ /, ""); sub(/ $/, ""); if ($0 != "") o = o (o == "" ? "" : " ") $0 } END { print o }')"
   echo "sumela state directory: git cannot read the repository at $root: ${why:-git gave no reason}" >&2
 }
@@ -96,7 +96,7 @@ sumela_state_dir() {  # [--create] [--root <install-root>] -> one directory per 
     *) echo "sumela state directory: git printed no absolute path for --git-common-dir ('$common'; git 2.31 or later is required)" >&2; return 1 ;;
   esac
   key="$(printf '%s/%s' "${common%/.git}" "${prefix%/}" | sumela_sha256 | cut -c1-16)" || key=""
-  if ! k="$key" LC_ALL=C awk 'BEGIN { k = ENVIRON["k"]; exit !(length(k) == 16 && k ~ /^[0-9a-f]+$/) }'; then
+  if ! k="$key" LC_ALL=C awk -v BINMODE=3 'BEGIN { k = ENVIRON["k"]; exit !(length(k) == 16 && k ~ /^[0-9a-f]+$/) }'; then
     echo "sumela state directory: no sha256 tool (sha256sum, shasum or openssl)" >&2; return 1
   fi
   case "$(uname -s 2>/dev/null)" in
@@ -138,7 +138,7 @@ sumela_state_write() {  # [--root <install-root>] [--append] <name>  (stdin) -> 
     shift
   done
   # Checked in the C locale: under a UTF-8 locale bash's [A-Za-z] also matches letters such as "ö".
-  if ! n="$name" LC_ALL=C awk 'BEGIN { n = ENVIRON["n"]; exit !(n ~ /^[A-Za-z0-9._-]+$/ && n != "." && n != "..") }'; then
+  if ! n="$name" LC_ALL=C awk -v BINMODE=3 'BEGIN { n = ENVIRON["n"]; exit !(n ~ /^[A-Za-z0-9._-]+$/ && n != "." && n != "..") }'; then
     echo "sumela_state_write: invalid name '$name'" >&2; return 2
   fi
   if [ -n "$root" ]; then d="$(sumela_state_dir --create --root "$root")" || return 1

@@ -286,7 +286,7 @@ _wtl_branch_files() {
   [ -n "$WTL_SUMG" ] && set -- "$@" "$WTL_SUMG/"
   TZ=UTC wiki_git log --diff-filter=A --name-only --format='@%ct %cd %H' --date=format-local:%Y-%m-%d --end-of-options "$range" -- "$@" > "$RT/l.log" ||
     internal_error "git log failed (the files added on $b)"
-  WIKI_PRE="$pre" WIKI_S="$WTL_SUMG/" WIKI_P="$WTL_PLANG/" WIKI_H="$RT/l.hash" LC_ALL=C awk '
+  WIKI_PRE="$pre" WIKI_S="$WTL_SUMG/" WIKI_P="$WTL_PLANG/" WIKI_H="$RT/l.hash" LC_ALL=C awk -v BINMODE=3 '
     /^@/ { split(substr($0, 2), h, " "); t = h[1]; d = h[2]; c = h[3]; next }
     $0 == "" { next }
     { p = $0; if (p in seen) next; seen[p] = 1; print substr(p, length(ENVIRON["WIKI_PRE"]) + 1) "\t" c >> ENVIRON["WIKI_H"]
@@ -324,7 +324,7 @@ _wtl_time_of() {
 # of the record era (header: SOURCES) is left out, its path in $RT/l.era
 _wtl_read() {
   _wtl_read_all "$RT/l.all"
-  WTL_ERA="$RT/l.era" LC_ALL=C awk "$_WT_AWK_FMTASK"'
+  WTL_ERA="$RT/l.era" LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_FMTASK"'
     function out(   i) { if (era) print p > ENVIRON["WTL_ERA"]; else for (i = 0; i <= n; i++) print B[i]; n = -1 }
     BEGIN { n = -1; printf "" > ENVIRON["WTL_ERA"] }
     /^@\t/ { out(); split(substr($0, 3), f, "\t"); p = f[3]; n = 0; B[0] = $0; era = 0; fm = (f[1] == "summary"); next }
@@ -334,7 +334,7 @@ _wtl_read() {
 }
 _wtl_not_era() {  # <file of "<epoch><TAB><date><TAB><kind><TAB><path>">: without the summaries _wtl_read left out
   [ -s "$RT/l.era" ] || return 0
-  LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { e[$0] = 1; next } !($3 == "summary" && ($4 in e))' "$RT/l.era" "$1" > "$1.era" && mv -f -- "$1.era" "$1" || internal_error "reading the legacy sources failed"
+  LC_ALL=C awk -v BINMODE=3 -F '\t' 'FILENAME == ARGV[1] { e[$0] = 1; next } !($3 == "summary" && ($4 in e))' "$RT/l.era" "$1" > "$1.era" && mv -f -- "$1.era" "$1" || internal_error "reading the legacy sources failed"
 }
 _wtl_read_all() {  # <out framed>: every one of them
   local out="$1" t d k p
@@ -348,9 +348,9 @@ _wtl_read_all() {  # <out framed>: every one of them
     done < "$RT/l.sel" > "$out" || internal_error "reading the legacy sources failed"
     return 0
   fi
-  LC_ALL=C awk -F '\t' -v r="$WTL_REV" -v pre="$WIKI_PREFIX" '{ print r ":" pre $4 }' "$RT/l.sel" > "$RT/l.q"
+  LC_ALL=C awk -v BINMODE=3 -F '\t' -v r="$WTL_REV" -v pre="$WIKI_PREFIX" '{ print r ":" pre $4 }' "$RT/l.sel" > "$RT/l.q"
   wiki_git cat-file --batch < "$RT/l.q" | LC_ALL=C tr '\000' '\001' > "$RT/l.raw" || internal_error "git cat-file failed (the legacy sources)"
-  WTL_MISS="$RT/l.missing" LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { K[++n] = $3; D[n] = $2; P[n] = $4; next }
+  WTL_MISS="$RT/l.missing" LC_ALL=C awk -v BINMODE=3 -F '\t' 'FILENAME == ARGV[1] { K[++n] = $3; D[n] = $2; P[n] = $4; next }
     need < 1 { if ($0 ~ / missing$/) { k++; print P[k] > ENVIRON["WTL_MISS"]; next }
                if ($0 ~ /^[0-9a-f]+ blob [0-9]+$/) { k++; split($0, h, " "); need = h[3] + 1; first = 1; print "@\t" K[k] "\t" D[k] "\t" P[k] }; next }
     { s = $0; need -= length(s) + 1
@@ -396,18 +396,18 @@ _wtl_branch_rules() {
   for f in "$top/$WIKI_TOP_REL/_tasks/"*.md; do
     wiki_regular_file "$f" && WT_CUR="$br" _wt_has_block "$f" && return 0
   done
-  WIKI_PRE="$WIKI_PREFIX" WIKI_S="${WTL_SUMG:+$WTL_SUMG/}" WIKI_P="$WTL_PLANG/" LC_ALL=C awk '
+  WIKI_PRE="$WIKI_PREFIX" WIKI_S="${WTL_SUMG:+$WTL_SUMG/}" WIKI_P="$WTL_PLANG/" LC_ALL=C awk -v BINMODE=3 '
     function direct(d) { return d != "" && index($0, d) == 1 && !index(substr($0, length(d) + 1), "/") }
     !/\.md$/ || s[$0]++ { next }
     { k = direct(ENVIRON["WIKI_S"]) ? "summary" : direct(ENVIRON["WIKI_P"]) ? "plan" : ""
       if (k != "") print "0\t-\t" k "\t" substr($0, length(ENVIRON["WIKI_PRE"]) + 1) }' "$RT/lg.in" |
     LC_ALL=C sort -t "$WIKI_TAB" -k3,3r -k4,4r | while IFS="$WIKI_TAB" read -r n b k p; do
       ! wiki_regular_file "$top/$WIKI_PREFIX$p" || printf '%s\t%s\t%s\t%s\n' "$n" "$b" "$k" "$p"; done |
-    LC_ALL=C awk -F '\t' '++n[$3] <= 20' > "$RT/l.sel" || internal_error "ordering the summaries and plans failed"
+    LC_ALL=C awk -v BINMODE=3 -F '\t' '++n[$3] <= 20' > "$RT/l.sel" || internal_error "ordering the summaries and plans failed"
   [ -s "$RT/l.sel" ] || return 0
   WTL_ROOT="$top"; _wtl_read "$RT/lg.src"
   # "<summary | plan><TAB><path>", then the rules, one a line; "?<TAB><path>": the summary's list is none, and a plan has rules
-  WIKI_B="$br" WTL_LGR="$RT/lg.rules" LC_ALL=C awk '
+  WIKI_B="$br" WTL_LGR="$RT/lg.rules" LC_ALL=C awk -v BINMODE=3 '
     function trim(s) { gsub(/[ \t]+/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s); return s }
     function put() { if (item != "") { x = tolower(item); if (x !~ /^~~/ && x !~ /^[-* ]*(none|n\/a|-)?[ .]*$/) T[++m] = item }; item = "" }
     function done_(   i) { if (path == "") return
@@ -435,14 +435,14 @@ _wtl_branch_rules() {
   if [ "$k" = "?" ]; then
     k=plan
     if ( WTL_BRANCH="$br" WTL_PLAN="$p" WTL_SUMS=""; _wtl_gather ) > /dev/null 2>&1; then
-      LC_ALL=C awk -F '\t' '$1 == "R" && $3 == "in" { print $4 }' "$RT/l.ent" > "$RT/lg.rules"
+      LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "R" && $3 == "in" { print $4 }' "$RT/l.ent" > "$RT/lg.rules"
       [ -s "$RT/lg.rules" ] || return 0
     fi
   fi
   if [ -n "$own" ] && printf '%s\n' "$own" > "$RT/lg.recs" && _wtl_held; then return 0; fi
   # any record the reader can see (its struck entries included), and the archives here
   : > "$RT/lg.recs"
-  ( _wt_visible ) > /dev/null 2>&1 && LC_ALL=C awk -F '\t' '$2 !~ /^blob:/ { print $2 }' "$RT/vis.list" >> "$RT/lg.recs"
+  ( _wt_visible ) > /dev/null 2>&1 && LC_ALL=C awk -v BINMODE=3 -F '\t' '$2 !~ /^blob:/ { print $2 }' "$RT/vis.list" >> "$RT/lg.recs"
   [ ! -s "$RT/vis.raw" ] || printf '%s\n' "$RT/vis.raw" >> "$RT/lg.recs"
   if _wtl_held; then b=held; else b=open; fi
   printf '%s\t%s\t%s\n' "$b" "$k" "$p"
@@ -453,7 +453,7 @@ _wtl_held() {
   local f
   for f in "$top/$WIKI_TOP_REL/archive/tasks/"*.md "$WIKI_DIR/archive/tasks/"*.md; do wiki_regular_file "$f" && printf '%s\n' "$f"; done > "$RT/lg.arch"
   cat "$RT/lg.recs" "$RT/lg.arch" | while IFS= read -r f; do LC_ALL=C grep -a '^- \(~~\)\{0,1\}R[0-9]' "$f"; done > "$RT/lg.lines"
-  LC_ALL=C awk '
+  LC_ALL=C awk -v BINMODE=3 '
     function core(s) { gsub(/[ \t\r]+/, " ", s); sub(/ $/, "", s); return s }
     FILENAME == ARGV[1] { s = core($0); sub(/^- (~~)?/, "", s); for (i = 0; i < 3; i++) { p = index(s, " \302\267 "); if (!p) next; s = substr(s, p + 4) }
       if ((p = index(s, "~~")) > 0) s = substr(s, 1, p - 1)
@@ -475,7 +475,7 @@ _wtl_gather() {
       refuse "task import-legacy: no local branch $(_wt_san_str "$b") (a remote one: git branch $(_wt_san_str "$b") <remote>/$(_wt_san_str "$b") first). Nothing was written."
     _wt_is_base_branch "$b" && refuse "task import-legacy: $(_wt_san_str "$b") is a base (bases --show); a legacy import goes into a task branch. Nothing was written."
     _wt_worktrees
-    WTL_WT="$(LC_ALL=C awk -F '\t' -v b="refs/heads/$b" '$2 == b { print $1; exit }' < "$RT/wt.tsv")"
+    WTL_WT="$(LC_ALL=C awk -v BINMODE=3 -F '\t' -v b="refs/heads/$b" '$2 == b { print $1; exit }' < "$RT/wt.tsv")"
     WTL_REV="refs/heads/$b"
     if [ -n "$WTL_WT" ]; then WTL_ROOT="$WTL_WT" WTL_TARGET="$WTL_WT"; else WTL_TEMP=true; fi
     _wtl_branch_files "$b"
@@ -488,7 +488,7 @@ _wtl_gather() {
       while IFS= read -r p; do
         wiki_regular_file "$p" || continue
         k="${p#"$WIKI_TOP/"}"; k="${k#"$WIKI_PREFIX"}"
-        pa="$(WIKI_D="${k%/*}" LC_ALL=C awk '{ sub(/\r$/, "") } NR == 1 && $0 != "---" { exit } NR > 1 && $0 == "---" { exit }
+        pa="$(WIKI_D="${k%/*}" LC_ALL=C awk -v BINMODE=3 '{ sub(/\r$/, "") } NR == 1 && $0 != "---" { exit } NR > 1 && $0 == "---" { exit }
           /^plan_artifact:/ { v = $0; sub(/^plan_artifact:[ \t]*/, "", v); sub(/[ \t]+$/, "", v); gsub(/^["'"'"']|["'"'"']$/, "", v)
             n = split(ENVIRON["WIKI_D"] "/" v, a, "/"); m = 0; for (i = 1; i <= n; i++) { if (a[i] == "" || a[i] == ".") continue; if (a[i] == "..") { if (m > 0) m--; continue }; o[++m] = a[i] }
             r = ""; for (i = 1; i <= m; i++) r = r (i > 1 ? "/" : "") o[i]; print r; exit }' < "$p")"
@@ -499,7 +499,7 @@ _wtl_gather() {
     fi
   fi
   # the plan: --plan, else the one added on the branch with a ground-rules block, else plan_artifact:
-  printf '%s\n' "$WTL_SUMS" | LC_ALL=C awk 'NF' > "$RT/l.given"
+  printf '%s\n' "$WTL_SUMS" | LC_ALL=C awk -v BINMODE=3 'NF' > "$RT/l.given"
   while IFS= read -r p; do
     t="$(_wtl_time_of "$WTL_REV" "$p" "$WTL_ROOT")"
     [ -n "$t" ] || refuse "task import-legacy: --summary $(_wt_san_str "$p"): no such file on $(_wt_san_str "${b:-this checkout}"). Nothing was written."
@@ -507,7 +507,7 @@ _wtl_gather() {
     WTL_MUST="$WTL_MUST$p$WIKI_NL"
   done < "$RT/l.given"
   # the summaries keep only what they hold; plans are chosen below
-  LC_ALL=C awk -F '\t' '$3 == "summary" && !s[$4]++' "$RT/l.files" > "$RT/l.sums"
+  LC_ALL=C awk -v BINMODE=3 -F '\t' '$3 == "summary" && !s[$4]++' "$RT/l.files" > "$RT/l.sums"
   # a summary of the record era is no source
   cp -- "$RT/l.sums" "$RT/l.sel"; _wtl_read "$RT/l.sm"; _wtl_not_era "$RT/l.sums"
   while IFS= read -r p; do
@@ -516,7 +516,7 @@ _wtl_gather() {
     era=" (a summary that names a task record is none)"
   done < "$RT/l.era"
   # the printed command names only the summaries read
-  [ -z "$era" ] || WTL_SUMS="$(printf '%s' "$WTL_SUMS" | LC_ALL=C awk 'FILENAME == ARGV[1] { e[$0] = 1; next } !($0 in e)' "$RT/l.era" -)$WIKI_NL"
+  [ -z "$era" ] || WTL_SUMS="$(printf '%s' "$WTL_SUMS" | LC_ALL=C awk -v BINMODE=3 'FILENAME == ARGV[1] { e[$0] = 1; next } !($0 in e)' "$RT/l.era" -)$WIKI_NL"
   # a plan added here and moved since (git mv): read at its path now, named so [I1]
   : > "$RT/l.files2"
   while IFS="$WIKI_TAB" read -r t d k p; do
@@ -528,15 +528,15 @@ _wtl_gather() {
     printf '%s\t%s\t%s\t%s\n' "$t" "$d" "$k" "$p" >> "$RT/l.files2"
   done < "$RT/l.files"
   mv -f -- "$RT/l.files2" "$RT/l.files" || internal_error "reading the sources failed"
-  plans="$(LC_ALL=C awk -F '\t' '$3 == "plan" && !s[$4]++ { print $4 }' "$RT/l.files")"
+  plans="$(LC_ALL=C awk -v BINMODE=3 -F '\t' '$3 == "plan" && !s[$4]++ { print $4 }' "$RT/l.files")"
   WTL_PLANUSED=""
   if [ -n "$WTL_PLAN" ]; then
     WTL_PLANUSED="$WTL_PLAN"; WTL_MUST="$WTL_MUST$WTL_PLAN$WIKI_NL"
   elif [ -n "$plans" ]; then
     # the plans added here that hold a ground-rules block
-    LC_ALL=C awk -F '\t' '$3 == "plan"' "$RT/l.files" | LC_ALL=C sort -t "$WIKI_TAB" -k4,4 -u > "$RT/l.sel"
+    LC_ALL=C awk -v BINMODE=3 -F '\t' '$3 == "plan"' "$RT/l.files" | LC_ALL=C sort -t "$WIKI_TAB" -k4,4 -u > "$RT/l.sel"
     _wtl_read "$RT/l.pl"
-    n="$(LC_ALL=C awk '/^@\t/ { p = $0; sub(/^@\t[^\t]*\t[^\t]*\t/, "", p); next } /^\|(##|###) Task Ground Rules/ && !s[p]++ { print p }' "$RT/l.pl")"
+    n="$(LC_ALL=C awk -v BINMODE=3 '/^@\t/ { p = $0; sub(/^@\t[^\t]*\t[^\t]*\t/, "", p); next } /^\|(##|###) Task Ground Rules/ && !s[p]++ { print p }' "$RT/l.pl")"
     case "$n" in
       *"$WIKI_NL"*) refuse "task import-legacy: more than one plan added on $(_wt_san_str "$b") holds a ground-rules block ($(_wt_san_str "$(printf '%s' "$n" | tr '\n' ' ')")); name one with --plan <path>. Nothing was written." ;;
       ?*) WTL_PLANUSED="$n" ;;
@@ -545,7 +545,7 @@ _wtl_gather() {
   if [ -z "$WTL_PLANUSED" ] && [ -s "$RT/l.sums" ]; then
     # the plan the summaries name (plan_artifact:, relative to the summary's directory)
     cp -- "$RT/l.sums" "$RT/l.sel"; _wtl_read "$RT/l.sm"
-    pa="$(LC_ALL=C awk '/^@\t/ { split(substr($0, 3), f, "\t"); p = f[3]; d = p; sub(/\/[^\/]*$/, "", d); fm = 0; ln = 0; next }
+    pa="$(LC_ALL=C awk -v BINMODE=3 '/^@\t/ { split(substr($0, 3), f, "\t"); p = f[3]; d = p; sub(/\/[^\/]*$/, "", d); fm = 0; ln = 0; next }
       { s = substr($0, 2); ln++ } ln == 1 && s == "---" { fm = 1; next } fm && s == "---" { fm = 0; next }
       fm && s ~ /^plan_artifact:/ { v = s; sub(/^plan_artifact:[ \t]*/, "", v); sub(/[ \t]+$/, "", v); gsub(/^["'"'"']|["'"'"']$/, "", v); if (v == "") next
         n = split(d "/" v, a, "/"); m = 0; for (i = 1; i <= n; i++) { if (a[i] == "" || a[i] == ".") continue; if (a[i] == "..") { if (m > 0) m--; continue }; o[++m] = a[i] }
@@ -587,17 +587,17 @@ _wtl_gather() {
     while IFS= read -r p; do
       [ -n "$p" ] && wiki_err "notice: $(_wt_san_str "$p") is not on $(_wt_san_str "${b:-this checkout}") (removed since it was added?); it is not read$( [ "$p" = "$WTL_PLANUSED" ] && printf ' (name the plan with --plan <path>)')"
     done < "$RT/l.missing"
-    LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { m[$0] = 1; next } !($4 in m)' "$RT/l.missing" "$RT/l.sel" > "$RT/l.sel2" && mv -f -- "$RT/l.sel2" "$RT/l.sel" || internal_error "ordering the sources failed"
+    LC_ALL=C awk -v BINMODE=3 -F '\t' 'FILENAME == ARGV[1] { m[$0] = 1; next } !($4 in m)' "$RT/l.missing" "$RT/l.sel" > "$RT/l.sel2" && mv -f -- "$RT/l.sel2" "$RT/l.sel" || internal_error "ordering the sources failed"
     [ -s "$RT/l.sel" ] || refuse "task import-legacy: no legacy source is left on $(_wt_san_str "${b:-this checkout}"). Nothing was written."
   fi
-  WTL_TODAY="$WT_TODAY" WTL_TIMES="$RT/l.sel" WTL_PLANOLD="" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WTL_AWK_PARSE" < "$RT/l.src" > "$RT/l.ent" || internal_error "reading the legacy sources failed"
+  WTL_TODAY="$WT_TODAY" WTL_TIMES="$RT/l.sel" WTL_PLANOLD="" LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN$_WTL_AWK_PARSE" < "$RT/l.src" > "$RT/l.ent" || internal_error "reading the legacy sources failed"
   _wtl_plan_before
   if [ -n "$WTL_PLANOLD" ]; then
-    cat "$RT/l.old" "$RT/l.src" | WTL_TODAY="$WT_TODAY" WTL_TIMES="$RT/l.sel" WTL_PLANOLD="$WTL_PLANOLD" LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN$_WTL_AWK_PARSE" > "$RT/l.ent" ||
+    cat "$RT/l.old" "$RT/l.src" | WTL_TODAY="$WT_TODAY" WTL_TIMES="$RT/l.sel" WTL_PLANOLD="$WTL_PLANOLD" LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN$_WTL_AWK_PARSE" > "$RT/l.ent" ||
       internal_error "reading the legacy sources failed"
   fi
   if LC_ALL=C grep -q '^X	' "$RT/l.ent"; then
-    p="$(LC_ALL=C awk -F '\t' '$1 == "X" { print $2 " (" $3 ")"; n++ } END { }' "$RT/l.ent" | head -5 | LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN"'{ print san(u8fix($0)) }' | tr '\n' ';')"
+    p="$(LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "X" { print $2 " (" $3 ")"; n++ } END { }' "$RT/l.ent" | head -5 | LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN"'{ print san(u8fix($0)) }' | tr '\n' ';')"
     refuse "task import-legacy: R1-19's text checks refuse these lines, which are not imported: ${p%;} (the text is not printed). Fix them in the source (it is the user's file; reference a secret by name and location, never its value), then run again. Nothing was written."
   fi
 }
@@ -610,7 +610,7 @@ _wtl_plan_where() {
   WTL_PLANAT=""
   if { [ -n "$WTL_ROOT" ] && wiki_regular_file "$WTL_ROOT/$WIKI_PREFIX$p"; } || wiki_git cat-file -e "$WTL_REV:$WIKI_PREFIX$p" 2>/dev/null; then WTL_PLANAT="$p"; return 0; fi
   q="$(wiki_git log -M --diff-filter=R --name-status --format= --reverse --end-of-options "$WTL_REV" -- "$WTL_PLANG/" 2>/dev/null |
-    WIKI_P="$WIKI_PREFIX$p" LC_ALL=C awk -F '\t' 'BEGIN { p = ENVIRON["WIKI_P"] } $1 ~ /^R[0-9]*$/ && $2 == p { p = $3 } END { print p }')" || q=""
+    WIKI_P="$WIKI_PREFIX$p" LC_ALL=C awk -v BINMODE=3 -F '\t' 'BEGIN { p = ENVIRON["WIKI_P"] } $1 ~ /^R[0-9]*$/ && $2 == p { p = $3 } END { print p }')" || q=""
   q="${q#"$WIKI_PREFIX"}"
   [ -n "$q" ] && [ "$q" != "$p" ] || return 0
   if { [ -n "$WTL_ROOT" ] && wiki_regular_file "$WTL_ROOT/$WIKI_PREFIX$q"; } || wiki_git cat-file -e "$WTL_REV:$WIKI_PREFIX$q" 2>/dev/null; then WTL_PLANAT="$q"; fi
@@ -625,27 +625,27 @@ _wtl_plan_before() {
   local w c path t n
   WTL_PLANOLD=""; : > "$RT/l.old"
   [ -n "$WTL_PLANUSED" ] || return 0
-  w="$(LC_ALL=C awk -F '\t' '$1 == "W" { print $2; exit }' "$RT/l.ent")"
+  w="$(LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "W" { print $2; exit }' "$RT/l.ent")"
   [ -n "$w" ] || return 0
-  LC_ALL=C awk -F '\t' -v p="$w" '$3 == "summary" && $4 == p { f = 1 } END { exit !f }' "$RT/l.sel" || return 0
+  LC_ALL=C awk -v BINMODE=3 -F '\t' -v p="$w" '$3 == "summary" && $4 == p { f = 1 } END { exit !f }' "$RT/l.sel" || return 0
   # the plan's paths through its history (git log --follow): "<time><TAB><path after that commit>"
   wiki_git log --follow --name-status --format='@%ct' --end-of-options "$WTL_REV" -- "$WIKI_PREFIX$WTL_PLANUSED" 2>/dev/null |
-    LC_ALL=C awk -F '\t' '/^@/ { t = substr($0, 2); next } $1 ~ /^R[0-9]*$/ { print t "\t" $3; next } NF >= 2 && $1 != "D" { print t "\t" $2 }' > "$RT/l.phist" || : > "$RT/l.phist"
+    LC_ALL=C awk -v BINMODE=3 -F '\t' '/^@/ { t = substr($0, 2); next } $1 ~ /^R[0-9]*$/ { print t "\t" $3; next } NF >= 2 && $1 != "D" { print t "\t" $2 }' > "$RT/l.phist" || : > "$RT/l.phist"
   # each summary's commit (an uncommitted newest summary: the branch as committed), the plan's
   # path then: the newest by time; the newest summary's -> planold, every other one -> planearly
   : > "$RT/l.pq"; : > "$RT/l.pk"
   while IFS="$WIKI_TAB" read -r t d k p; do
     [ "$k" = summary ] || continue
-    c="$(LC_ALL=C awk -F '\t' -v p="$p" '$1 == p { print $2; exit }' "$RT/l.hash" 2>/dev/null)"
+    c="$(LC_ALL=C awk -v BINMODE=3 -F '\t' -v p="$p" '$1 == p { print $2; exit }' "$RT/l.hash" 2>/dev/null)"
     if [ -z "$c" ]; then [ "$p" = "$w" ] || continue; c="$WTL_REV"; t=9999999999; fi
-    path="$(LC_ALL=C awk -F '\t' -v t="$t" '$1 + 0 <= t + 0 { print $2; exit }' "$RT/l.phist")"
+    path="$(LC_ALL=C awk -v BINMODE=3 -F '\t' -v t="$t" '$1 + 0 <= t + 0 { print $2; exit }' "$RT/l.phist")"
     [ -n "$path" ] || continue
     printf '%s:%s\n' "$c" "$path" >> "$RT/l.pq"; printf '%s\n' "$( [ "$p" = "$w" ] && echo planold || echo planearly)" >> "$RT/l.pk"
   done < "$RT/l.sel"
   WTL_PLANOLD=absent
   [ -s "$RT/l.pq" ] || return 0
   : > "$RT/l.given"
-  wiki_git cat-file --batch < "$RT/l.pq" | LC_ALL=C tr '\000' '\001' | WTL_PK="$RT/l.pk" WTL_PLAN="$WTL_PLANUSED" WTL_G="$RT/l.given" LC_ALL=C awk '
+  wiki_git cat-file --batch < "$RT/l.pq" | LC_ALL=C tr '\000' '\001' | WTL_PK="$RT/l.pk" WTL_PLAN="$WTL_PLANUSED" WTL_G="$RT/l.given" LC_ALL=C awk -v BINMODE=3 '
     BEGIN { while ((getline k < ENVIRON["WTL_PK"]) > 0) K[++nk] = k; need = -1 }
     need < 0 { if ($0 ~ /^[0-9a-f]+ blob [0-9]+$/) { i++; split($0, h, " "); need = h[3] + 1; printf "@\t%s\t-\t%s\n", K[i], ENVIRON["WTL_PLAN"]; if (K[i] == "planold") print "GIVEN" > ENVIRON["WTL_G"] } else if ($0 ~ / missing$/) i++; next }
     { need -= length($0) + 1; s = $0; sub(/\r$/, "", s); if (need > 0 || $0 != "") print "|" s; if (need <= 0) need = -1 }' > "$RT/l.old" ||
@@ -660,8 +660,8 @@ _wtl_target() {
   local b="$WTL_BRANCH" t slug f n hit=""
   WTL_KEY="" WTL_TITLE="$WTL_TITLE_OPT"
   if [ -z "$WTL_TITLE" ]; then
-    t="$(LC_ALL=C awk -F '\t' '$1 == "T" { print $2; exit }' "$RT/l.ent")"
-    [ -n "$t" ] || t="${b:-$(LC_ALL=C awk -F '\t' '$1 == "S" { p = $3 } END { sub(/^.*\//, "", p); sub(/\.md$/, "", p); print p }' "$RT/l.ent")}"
+    t="$(LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "T" { print $2; exit }' "$RT/l.ent")"
+    [ -n "$t" ] || t="${b:-$(LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "S" { p = $3 } END { sub(/^.*\//, "", p); sub(/\.md$/, "", p); print p }' "$RT/l.ent")}"
     WTL_TITLE="$(utf8_cut_str 200 "$t")"
   fi
   _wt_text WTL_TITLE title "$WTL_TITLE" 200
@@ -677,13 +677,13 @@ _wtl_target() {
       done
     else
       wiki_git ls-tree --name-only "refs/heads/$b" -- "$WIKI_TOP_REL/_tasks/" > "$RT/l.lst" 2>/dev/null || : > "$RT/l.lst"
-      LC_ALL=C awk -v r="refs/heads/$b" '/\.md$/ { print r ":" $0 }' "$RT/l.lst" > "$RT/l.q2"
+      LC_ALL=C awk -v BINMODE=3 -v r="refs/heads/$b" '/\.md$/ { print r ":" $0 }' "$RT/l.lst" > "$RT/l.q2"
       if [ -s "$RT/l.q2" ]; then
-        hit="$(wiki_git cat-file --batch < "$RT/l.q2" | LC_ALL=C tr '\000' '\001' | WIKI_B="### $b" LC_ALL=C awk 'FILENAME == ARGV[1] { q[++n] = $0; next }
+        hit="$(wiki_git cat-file --batch < "$RT/l.q2" | LC_ALL=C tr '\000' '\001' | WIKI_B="### $b" LC_ALL=C awk -v BINMODE=3 'FILENAME == ARGV[1] { q[++n] = $0; next }
           /^[0-9a-f]+ blob [0-9]+$/ { k++; cp = 0; next } { sub(/\r$/, "") } /^## / { cp = ($0 == "## Continue Point") } cp && $0 == ENVIRON["WIKI_B"] { p = q[k]; sub(/^.*\//, "", p); print p }' "$RT/l.q2" -)"
       fi
     fi
-    hit="$(printf '%s' "$hit" | LC_ALL=C awk 'NF && !s[$0]++')"
+    hit="$(printf '%s' "$hit" | LC_ALL=C awk -v BINMODE=3 'NF && !s[$0]++')"
     case "$hit" in
       *"$WIKI_NL"*) refuse "task import-legacy: more than one record continues $(_wt_san_str "$b") ($(printf '%s' "$hit" | tr '\n' ' ')); name one with --key <key>. Nothing was written." ;;
       ?*) WTL_KEY="${hit%.md}" ;;
@@ -728,9 +728,9 @@ _wtl_lines() {
     done
   elif [ -n "$WTL_BRANCH" ]; then
     wiki_git ls-tree --name-only "refs/heads/$WTL_BRANCH" -- "$WIKI_TOP_REL/archive/tasks/" > "$RT/l.alst" 2>/dev/null || : > "$RT/l.alst"
-    LC_ALL=C awk -v r="refs/heads/$WTL_BRANCH" -v k="$WTL_KEY" '{ n = $0; sub(/^.*\//, "", n); if (substr(n, 1, length(k) + 1) == k "-" && substr(n, length(k) + 2) ~ /^[0-9]+\.md$/) print r ":" $0 }' "$RT/l.alst" > "$RT/l.aq"
+    LC_ALL=C awk -v BINMODE=3 -v r="refs/heads/$WTL_BRANCH" -v k="$WTL_KEY" '{ n = $0; sub(/^.*\//, "", n); if (substr(n, 1, length(k) + 1) == k "-" && substr(n, length(k) + 2) ~ /^[0-9]+\.md$/) print r ":" $0 }' "$RT/l.alst" > "$RT/l.aq"
     if [ -s "$RT/l.aq" ]; then
-      wiki_git cat-file --batch < "$RT/l.aq" | LC_ALL=C tr '\000' '\001' | LC_ALL=C awk '/^[0-9a-f]+ blob [0-9]+$/ { print "## (archive)"; next } { print }' | entry_core >> "$RT/l.have" ||
+      wiki_git cat-file --batch < "$RT/l.aq" | LC_ALL=C tr '\000' '\001' | LC_ALL=C awk -v BINMODE=3 '/^[0-9a-f]+ blob [0-9]+$/ { print "## (archive)"; next } { print }' | entry_core >> "$RT/l.have" ||
         internal_error "reading the archives on $(_wt_san_str "$WTL_BRANCH") failed"
     fi
   fi
@@ -738,7 +738,7 @@ _wtl_lines() {
   if [ -n "$WTL_EXISTS" ]; then _wt_write_scope "$WTL_KEY" "$WTL_EXISTS"; else : > "$RT/s.framed"; fi
   _wtm_maxids "$RT/s.framed" ${WTL_EXISTS:+"$WTL_EXISTS"}
   WTL_PICKS="$WTL_PICK" WTM_MAX_R="$WTM_MAX_R" WTM_MAX_D="$WTM_MAX_D" WIKI_BR="${WTL_BRANCH:-${WT_BRANCH:-detached}}" WTL_TODAY="$WT_TODAY" \
-    LC_ALL=C awk -F '\t' -v dot="$_WT_DOT" -v mdash="$_WT_MDASH" -v arw="$_WT_ARROW" '
+    LC_ALL=C awk -v BINMODE=3 -F '\t' -v dot="$_WT_DOT" -v mdash="$_WT_MDASH" -v arw="$_WT_ARROW" '
     FILENAME == ARGV[1] { have[$1 "\t" $2] = 1; next }
     FILENAME == ARGV[2] { old[$0] = 1; next }
     FNR == 1 { r = ENVIRON["WTM_MAX_R"] + 0; d = ENVIRON["WTM_MAX_D"] + 0; pk = ENVIRON["WTL_PICKS"]; if (pk == "") pk = "newest"
@@ -756,11 +756,11 @@ _wtl_lines() {
     internal_error "numbering the imported entries failed"
   # a pick that names no decision is a usage error
   if [ -n "$WTL_PICK" ]; then
-    LC_ALL=C awk -F '\t' -v pk="$WTL_PICK" 'FILENAME == ARGV[1] { if ($1 == "D") n++; next } END { m = split(pk, a, /[ ,]+/); for (i = 1; i <= m; i++) { x = a[i]; if (x == "" || x == "newest" || x == "all" || x == "none") continue; if (x !~ /^d[0-9]+$/ || substr(x, 2) + 0 < 1 || substr(x, 2) + 0 > n) { print x; exit 1 } } }' "$RT/l.ent" /dev/null > "$RT/l.badpick" ||
+    LC_ALL=C awk -v BINMODE=3 -F '\t' -v pk="$WTL_PICK" 'FILENAME == ARGV[1] { if ($1 == "D") n++; next } END { m = split(pk, a, /[ ,]+/); for (i = 1; i <= m; i++) { x = a[i]; if (x == "" || x == "newest" || x == "all" || x == "none") continue; if (x !~ /^d[0-9]+$/ || substr(x, 2) + 0 < 1 || substr(x, 2) + 0 > n) { print x; exit 1 } } }' "$RT/l.ent" /dev/null > "$RT/l.badpick" ||
       usage_error "task import-legacy: --pick takes d<n> from --decisions (or newest, all, none); $(_wt_san_str "$(cat "$RT/l.badpick")") is none of them"
   fi
   WTL_SET="$( { printf '%s\n%s\n%s\n' "$WTL_KEY" "$WTL_TARGET_LABEL" "$WTL_TITLE"
-               LC_ALL=C awk -F '\t' '{ s = substr($0, length($1) + 2); if (match(s, /^- (~~)?[RD][0-9]+ /)) { p = substr(s, 1, RLENGTH); sub(/[RD][0-9]+ $/, "@ ", p); s = p substr(s, RLENGTH + 1) }; print $1 "\t" s }' "$RT/l.lines"; } | git hash-object --stdin)" ||
+               LC_ALL=C awk -v BINMODE=3 -F '\t' '{ s = substr($0, length($1) + 2); if (match(s, /^- (~~)?[RD][0-9]+ /)) { p = substr(s, 1, RLENGTH); sub(/[RD][0-9]+ $/, "@ ", p); s = p substr(s, RLENGTH + 1) }; print $1 "\t" s }' "$RT/l.lines"; } | git hash-object --stdin)" ||
     internal_error "git hash-object failed"
   WTL_SET="$(printf '%s' "$WTL_SET" | cut -c1-12)"
 }
@@ -784,15 +784,15 @@ _wtl_proposal() {
   if [ -n "$WTL_EXISTS" ]; then echo "  record: $rel (key $WTL_KEY, existing: what it holds is not imported again) in $WTL_TARGET_LABEL"
   else echo "  record: $rel (key $WTL_KEY, new; title: $WTL_TITLE) in $WTL_TARGET_LABEL"; fi
   echo "  sources, oldest first:"
-  WTL_FROM="$WTL_PLANFROM" LC_ALL=C awk -F '\t' '{ print "    " $3 " " $4 " (" $2 ")" ($3 == "plan" && ENVIRON["WTL_FROM"] != "" ? ", moved from " ENVIRON["WTL_FROM"] " (git mv): read at its path now" : "") }' "$RT/l.sel" | LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN"'{ print san(u8fix($0)) }'
-  n="$(LC_ALL=C awk -F '\t' '$1 == "W" { print $2 ($3 + 0 > 0 ? ", and " $3 " line(s) of the plan'"'"'s block added after it" : ""); exit }' "$RT/l.ent")"
+  WTL_FROM="$WTL_PLANFROM" LC_ALL=C awk -v BINMODE=3 -F '\t' '{ print "    " $3 " " $4 " (" $2 ")" ($3 == "plan" && ENVIRON["WTL_FROM"] != "" ? ", moved from " ENVIRON["WTL_FROM"] " (git mv): read at its path now" : "") }' "$RT/l.sel" | LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN"'{ print san(u8fix($0)) }'
+  n="$(LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "W" { print $2 ($3 + 0 > 0 ? ", and " $3 " line(s) of the plan'"'"'s block added after it" : ""); exit }' "$RT/l.ent")"
   echo "  the set in force: the newest ground-rules list, $(_wt_san_str "${n:-none (no source has a ground-rules block)}")"
   echo "  rules, as they would be written:"
-  LC_ALL=C awk -F '\t' '$1 == "R" { print "    " substr($0, 3); n++ } END { if (!n) print "    (none to add)" }' "$RT/l.lines"
-  echo "  decisions picked ($(LC_ALL=C awk -F '\t' '$1 == "D" { n++ } END { print n + 0 }' "$RT/l.ent") in the summaries; task import-legacy ... --decisions lists them by session):"
-  LC_ALL=C awk -F '\t' '$1 == "D" { print "    " substr($0, 3); n++ } END { if (!n) print "    (none to add)" }' "$RT/l.lines"
+  LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "R" { print "    " substr($0, 3); n++ } END { if (!n) print "    (none to add)" }' "$RT/l.lines"
+  echo "  decisions picked ($(LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "D" { n++ } END { print n + 0 }' "$RT/l.ent") in the summaries; task import-legacy ... --decisions lists them by session):"
+  LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "D" { print "    " substr($0, 3); n++ } END { if (!n) print "    (none to add)" }' "$RT/l.lines"
   echo "  sessions:"
-  LC_ALL=C awk -F '\t' '$1 == "S" { print "    " substr($0, 3); n++ } END { if (!n) print "    (none)" }' "$RT/l.lines"
+  LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "S" { print "    " substr($0, 3); n++ } END { if (!n) print "    (none)" }' "$RT/l.lines"
   echo "  set: $WTL_SET"
   echo "Show this to the user; on their confirmation of this exact set:"
   echo "  $(_wtl_cmdline) --apply $WTL_SET$( [ "$WTL_TEMP" = true ] && echo " --commit")"
@@ -803,11 +803,11 @@ _wtl_proposal() {
 
 _wtl_decisions() {
   echo "task import-legacy: the decisions of the summaries, by session (x: picked; always: imported whatever is picked; stays: session-scoped, it stays in its summary):"
-  _wtl_decisions_list | LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN"'{ print san(u8fix($0)) }'
+  _wtl_decisions_list | LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN"'{ print san(u8fix($0)) }'
   echo "pick with --pick d1,d3 (or newest, all, none), then show the proposal again: $(_wtl_cmdline)"
 }
 _wtl_decisions_list() {  # the listing itself (every line through san() by the caller) [D9]
-  WTL_PICKS="${WTL_PICK:-newest}" LC_ALL=C awk -F '\t' -v arw="$_WT_ARROW" '
+  WTL_PICKS="${WTL_PICK:-newest}" LC_ALL=C awk -v BINMODE=3 -F '\t' -v arw="$_WT_ARROW" '
     BEGIN { n = split(ENVIRON["WTL_PICKS"], a, /[ ,]+/); for (i = 1; i <= n; i++) if (a[i] != "") want[a[i]] = 1 }
     $1 == "S" { s++; sd[s] = $2; sp[s] = $3; next }
     $1 == "D" { k++; if ($2 != last) { last = $2; print "## session " $3 " (" sp[$2 + 0] ")" }
@@ -872,7 +872,7 @@ _wtl_apply() {
   WT_KEY="$WTL_KEY" WT_FILE="$tfile"
   [ "$tdir" != "$WIKI_TOP" ] && WT_FILE_TOP="$tdir"
   _wt_no_links_here "$WTL_KEY"
-  ckp="$(LC_ALL=C awk -F '\t' '$1 == "C" { print $2; exit }' "$RT/l.ent")"
+  ckp="$(LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "C" { print $2; exit }' "$RT/l.ent")"
   # under the key's lock: the set again, from the record as it is now, its IDs given past every
   # copy's IDs as they are now; another set than the one confirmed: exit 3 [D11]
   if [ -e "$tfile" ]; then WTL_EXISTS="$tfile"; elif [ "$WTL_TEMP" = true ]; then WTL_EXISTS=""; fi
@@ -915,7 +915,7 @@ _wtl_apply() {
   mkdir -p -- "${tfile%/*}" || internal_error "cannot create $(_wt_san_str "${tfile%/*}")"
   _wt_no_links_here "$WTL_KEY"
   _wt_finish
-  echo "task import-legacy: wrote $(LC_ALL=C awk -F '\t' '$1 == "R" { r++ } $1 == "D" { d++ } END { print r + 0 " rules and " d + 0 " decisions" }' "$RT/l.lines") into $(_wt_san_str "$tfile") (set $WTL_SET)"
+  echo "task import-legacy: wrote $(LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "R" { r++ } $1 == "D" { d++ } END { print r + 0 " rules and " d + 0 " decisions" }' "$RT/l.lines") into $(_wt_san_str "$tfile") (set $WTL_SET)"
   # visible from that worktree [RU-I4]
   out="$("${BASH:-bash}" "$WIKI_TOOL" -C "$tdir" task show --task "$WTL_KEY" 2> "$RT/l.show.err")" ||
     { cat "$RT/l.show.err" >&2; internal_error "the record was written to $(_wt_san_str "$tfile"), but sumela-wiki.sh -C $(_wt_san_str "$tdir") task show --task $WTL_KEY does not find it"; }
@@ -1027,25 +1027,25 @@ _wtl_scan() {
     [ -n "$b" ] || continue
     _wt_is_base_branch "$b" && continue
     printf '%s\n' "$dec" | LC_ALL=C grep -qxF -- "$b" && continue
-    WTL_WT="$(LC_ALL=C awk -F '\t' -v r="refs/heads/$b" '$2 == r { print $1; exit }' < "$RT/wt.tsv")"
+    WTL_WT="$(LC_ALL=C awk -v BINMODE=3 -F '\t' -v r="refs/heads/$b" '$2 == r { print $1; exit }' < "$RT/wt.tsv")"
     _wtl_branch_files "$b"
     [ -s "$RT/l.files" ] || continue
     LC_ALL=C sort -t "$WIKI_TAB" -k1,1n "$RT/l.files" > "$RT/l.sel"
     if [ -n "$WTL_WT" ]; then WTL_ROOT="$WTL_WT"; else WTL_ROOT=""; WTL_REV="refs/heads/$b"; fi
     _wtl_read "$RT/sc.src"; _wtl_not_era "$RT/l.files"
-    n="$(LC_ALL=C awk '/^@\t/ { r = 0; next } /^\|(##|###) Task Ground Rules/ { r = 1; next } /^\|(#|##|###) / { r = 0; next } r && /^\|[-*] / && tolower($0) !~ /^\|[-*] none\.?[ \t]*$/ { n++ } END { print n + 0 }' "$RT/sc.src")"
+    n="$(LC_ALL=C awk -v BINMODE=3 '/^@\t/ { r = 0; next } /^\|(##|###) Task Ground Rules/ { r = 1; next } /^\|(#|##|###) / { r = 0; next } r && /^\|[-*] / && tolower($0) !~ /^\|[-*] none\.?[ \t]*$/ { n++ } END { print n + 0 }' "$RT/sc.src")"
     [ "$n" -gt 0 ] || continue
     # a record continues it already?
     if [ -n "$WTL_WT" ] && [ -d "$WTL_WT/$WIKI_TOP_REL/_tasks" ]; then
       f=""; for m in "$WTL_WT/$WIKI_TOP_REL/_tasks/"*.md; do wiki_regular_file "$m" && WT_CUR="$b" _wt_has_block "$m" && f=1; done
       [ -z "$f" ] || continue
     fi
-    if wiki_git ls-tree --name-only "refs/heads/$b" -- "$WIKI_TOP_REL/_tasks/" 2>/dev/null | LC_ALL=C awk -v r="refs/heads/$b" '/\.md$/ { print r ":" $0 }' > "$RT/sc.q" && [ -s "$RT/sc.q" ]; then
-      wiki_git cat-file --batch < "$RT/sc.q" | LC_ALL=C tr '\000' '\001' | WIKI_B="### $b" LC_ALL=C awk '{ sub(/\r$/, "") } /^## / { cp = ($0 == "## Continue Point") } cp && $0 == ENVIRON["WIKI_B"] { f = 1 } END { exit !f }' && continue
+    if wiki_git ls-tree --name-only "refs/heads/$b" -- "$WIKI_TOP_REL/_tasks/" 2>/dev/null | LC_ALL=C awk -v BINMODE=3 -v r="refs/heads/$b" '/\.md$/ { print r ":" $0 }' > "$RT/sc.q" && [ -s "$RT/sc.q" ]; then
+      wiki_git cat-file --batch < "$RT/sc.q" | LC_ALL=C tr '\000' '\001' | WIKI_B="### $b" LC_ALL=C awk -v BINMODE=3 '{ sub(/\r$/, "") } /^## / { cp = ($0 == "## Continue Point") } cp && $0 == ENVIRON["WIKI_B"] { f = 1 } END { exit !f }' && continue
     fi
     d="$(LC_ALL=C sort -t "$WIKI_TAB" -k1,1n "$RT/l.files" | tail -1 | cut -f2)"
     listed="$listed$b$WIKI_NL"
-    printf 'branch %s %s %s legacy source(s) with %s rule line(s), newest %s %s task import-legacy --branch %s\n' "$b" "$_WT_DOT" "$(LC_ALL=C awk 'END { print NR }' "$RT/l.files")" "$n" "$d" "$_WT_DOT" "$(_wt_q "$b")" >> "$RT/sc.out"
+    printf 'branch %s %s %s legacy source(s) with %s rule line(s), newest %s %s task import-legacy --branch %s\n' "$b" "$_WT_DOT" "$(LC_ALL=C awk -v BINMODE=3 'END { print NR }' "$RT/l.files")" "$n" "$d" "$_WT_DOT" "$(_wt_q "$b")" >> "$RT/sc.out"
   done < "$RT/sc.br"
   # 2. untracked summaries in other worktrees
   if [ -n "$WTL_SUMG" ]; then
@@ -1055,10 +1055,10 @@ _wtl_scan() {
       _wt_git_in "$wt" ls-files -o --exclude-standard -- "$WTL_SUMG/" 2>/dev/null | while IFS= read -r f; do
         case "$f" in *.md) ;; *) continue ;; esac
         wiki_regular_file "$wt/$f" || continue
-        LC_ALL=C awk "$_WT_AWK_FMTASK"'{ sub(/\r$/, "") } NR == 1 { if ($0 != "---") exit; next } $0 == "---" { exit } /^task:/ { e = (fmtask($0) != ""); exit } END { exit !e }' < "$wt/$f" && continue
+        LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_FMTASK"'{ sub(/\r$/, "") } NR == 1 { if ($0 != "---") exit; next } $0 == "---" { exit } /^task:/ { e = (fmtask($0) != ""); exit } END { exit !e }' < "$wt/$f" && continue
         m="$(_wtl_mtime "$wt/$f")" || continue
         [ "$m" -ge "$cut" ] || continue
-        n="$(LC_ALL=C awk '{ sub(/\r$/, "") } /^(##|###) Task Ground Rules/ { r = 1; next } /^(#|##|###) / { r = 0; next } r && /^[-*] / && tolower($0) !~ /^[-*] none\.?[ \t]*$/ { n++ } END { print n + 0 }' < "$wt/$f")"
+        n="$(LC_ALL=C awk -v BINMODE=3 '{ sub(/\r$/, "") } /^(##|###) Task Ground Rules/ { r = 1; next } /^(#|##|###) / { r = 0; next } r && /^[-*] / && tolower($0) !~ /^[-*] none\.?[ \t]*$/ { n++ } END { print n + 0 }' < "$wt/$f")"
         [ "$n" -gt 0 ] || continue
         if [ "$mine" = true ]; then LC_ALL=C grep -qxF -- "developer: $me" "$wt/$f" || continue; fi
         printf 'worktree summary %s (worktree %s) %s %s rule line(s) %s task import-legacy %s --summary %s\n' "${f#"$WIKI_PREFIX"}" "$wt" "$_WT_DOT" "$n" "$_WT_DOT" "$( [ "$b" != - ] && printf -- '--branch %s' "$(_wt_q "${b#refs/heads/}")")" "$(_wt_q "${f#"$WIKI_PREFIX"}")"
@@ -1074,13 +1074,13 @@ _wtl_scan() {
     set -- "$WTL_PLANG/"
     [ -n "$WTL_SUMG" ] && set -- "$@" "$WTL_SUMG/"
     wiki_git ls-tree -r --name-only "$FIRST_BASE" -- "$@" > "$RT/sc.base" 2>/dev/null || : > "$RT/sc.base"
-    WIKI_CUT="$cutd" WIKI_S="$WTL_SUMG/" WIKI_P="$WTL_PLANG/" LC_ALL=C awk '{ n = $0; sub(/^.*\//, "", n); d = substr(n, 1, 10)
+    WIKI_CUT="$cutd" WIKI_S="$WTL_SUMG/" WIKI_P="$WTL_PLANG/" LC_ALL=C awk -v BINMODE=3 '{ n = $0; sub(/^.*\//, "", n); d = substr(n, 1, 10)
         if (n !~ /\.md$/ || d !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ || d < ENVIRON["WIKI_CUT"]) next
         k = (index($0, ENVIRON["WIKI_P"]) == 1 && !index(substr($0, length(ENVIRON["WIKI_P"]) + 1), "/")) ? "plan" : (ENVIRON["WIKI_S"] != "/" && index($0, ENVIRON["WIKI_S"]) == 1) ? "summary" : ""
         if (k != "") print k "\t" $0 }' "$RT/sc.base" > "$RT/sc.bf"
     if [ -s "$RT/sc.bf" ]; then
-      LC_ALL=C awk -F '\t' -v r="$FIRST_BASE" '{ print r ":" $2 }' "$RT/sc.bf" > "$RT/sc.bq"
-      wiki_git cat-file --batch < "$RT/sc.bq" | LC_ALL=C tr '\000' '\001' | WIKI_ME="$me" WIKI_MINE="$mine" WIKI_PRE="$WIKI_PREFIX" WIKI_DOT="$_WT_DOT" LC_ALL=C awk -F '\t' "$_WT_AWK_FMTASK"'
+      LC_ALL=C awk -v BINMODE=3 -F '\t' -v r="$FIRST_BASE" '{ print r ":" $2 }' "$RT/sc.bf" > "$RT/sc.bq"
+      wiki_git cat-file --batch < "$RT/sc.bq" | LC_ALL=C tr '\000' '\001' | WIKI_ME="$me" WIKI_MINE="$mine" WIKI_PRE="$WIKI_PREFIX" WIKI_DOT="$_WT_DOT" LC_ALL=C awk -v BINMODE=3 -F '\t' "$_WT_AWK_FMTASK"'
         FILENAME == ARGV[1] { named[$0] = 1; next }
         FILENAME == ARGV[2] { K[++nf] = $1; P[nf] = substr($2, length(ENVIRON["WIKI_PRE"]) + 1); next }
         function out(   ok, line) { if (k < 1) return; ok = (rules > 0)
@@ -1099,7 +1099,7 @@ _wtl_scan() {
         END { out() }' "$RT/sc.named" "$RT/sc.bf" - >> "$RT/sc.out"
     fi
   fi
-  if [ -s "$RT/sc.out" ]; then LC_ALL=C awk "$_WT_AWK_U8$_WT_AWK_SAN"'{ print san(u8fix($0)) }' "$RT/sc.out"; else echo "(none)"; fi
+  if [ -s "$RT/sc.out" ]; then LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_U8$_WT_AWK_SAN"'{ print san(u8fix($0)) }' "$RT/sc.out"; else echo "(none)"; fi
 }
 
 wiki_task_legacy_pending() {  # [--mine]: task list --legacy-pending (lib/wiki-task.sh routes it here)

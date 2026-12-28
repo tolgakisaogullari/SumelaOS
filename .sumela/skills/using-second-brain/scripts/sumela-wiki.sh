@@ -134,8 +134,16 @@ WIKI_MODULE="${WIKI_SPEC#*:}"; WIKI_MODULE="${WIKI_MODULE%%:*}"
 WIKI_SHIPS="${WIKI_SPEC##*:}"
 
 wiki_start_fail() { printf 'sumela-wiki: %s failed to run (%s)\n' "$WIKI_SUB" "$1" >&2; WIKI_EXITING=true; exit 1; }
+# On Windows a path is spelled as the PowerShell twin and git spell it, D:/a/b: Git Bash's own `pwd -W`
+# prints that form (no process), it works in both shells, and the twins' output stays the same. TMPDIR can
+# arrive with backslashes there, which awk -v would read as escapes.
+WIKI_PWD=-P
+case "${OSTYPE:-}" in msys*)
+  pwd -W > /dev/null 2>&1 && WIKI_PWD=-W
+  case "${TMPDIR:-}" in *\\*) TMPDIR="${TMPDIR//\\//}"; export TMPDIR ;; esac ;;
+esac
 case "${BASH_SOURCE[0]}" in */*) WIKI_TOOL_DIR="${BASH_SOURCE[0]%/*}" ;; *) WIKI_TOOL_DIR=. ;; esac
-WIKI_TOOL_DIR="$(cd -P -- "${WIKI_TOOL_DIR:-/}" && pwd -P)" && [ -n "$WIKI_TOOL_DIR" ] ||
+WIKI_TOOL_DIR="$(cd -P -- "${WIKI_TOOL_DIR:-/}" && pwd "$WIKI_PWD")" && [ -n "$WIKI_TOOL_DIR" ] ||
   wiki_start_fail "cannot find the directory of ${BASH_SOURCE[0]}"
 WIKI_TOOL="$WIKI_TOOL_DIR/sumela-wiki.sh"
 WIKI_TOOL_ROOT="${WIKI_TOOL_DIR%/*/*/*/*}"            # .sumela/skills/using-second-brain/scripts
@@ -153,7 +161,7 @@ if [ ! -f "$WIKI_MODULE_FILE" ]; then
     IFS= read -r have < "$WIKI_TOOL_ROOT/.sumela/VERSION" || [ -n "$have" ] || have=""
     have="${have%$'\r'}"; have="${have#$'\357\273\277'}"      # as PowerShell reads it: a BOM dropped [R1-16 review]
   fi
-  if [ -n "$have" ] && WIKI_HAVE="$have" WIKI_SHIPS="$WIKI_SHIPS" LC_ALL=C awk 'BEGIN {
+  if [ -n "$have" ] && WIKI_HAVE="$have" WIKI_SHIPS="$WIKI_SHIPS" LC_ALL=C awk -v BINMODE=3 'BEGIN {
        a = ENVIRON["WIKI_HAVE"]; b = ENVIRON["WIKI_SHIPS"]
        if (a !~ /^[0-9]+\.[0-9]+\.[0-9]+/) exit 1
        split(a, x, "."); split(b, y, ".")

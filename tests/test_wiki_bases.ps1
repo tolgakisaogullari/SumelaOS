@@ -57,6 +57,7 @@ function Same([string]$label, $expected, $got) {
 function Has([string]$label, [string]$text, [string]$want) {
     if ($text.IndexOf($want, [StringComparison]::Ordinal) -ge 0) { Ok $label } else { Bad "$label (wanted '$want' in '$text')" }
 }
+. (Join-Path $PSScriptRoot 'lib/wiki-twin-diff.ps1')
 $utf8 = New-Object System.Text.UTF8Encoding $false
 $onWindows = ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT)
 $LF = [string][char]10
@@ -139,7 +140,7 @@ function Invoke-PsText([string]$text) {
     Write-Text $f ($head + $text + $LF)
     return Invoke-Child $hostExe @('-NoProfile', '-File', $f) $work $null
 }
-function Show-Diff($s, $p) { return "`n    bash exit $($s.Code):`n$($s.Out)$($s.Err)    pwsh exit $($p.Code):`n$($p.Out)$($p.Err)" }
+function Show-Diff($s, $p) { return (Format-TwinDiff $s $p) }
 # Both twins with the same arguments: the same stdout, stderr and exit code.
 function Compare-Twins([string]$label, [string[]]$argList, [hashtable]$envs) {
     $s = Invoke-Sh $argList $envs

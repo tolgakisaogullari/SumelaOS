@@ -307,7 +307,7 @@ function parse(f,   i, j, k, C, H, hk, hn, s, bt, id, v, kd, tab, hdr, sepl, sco
 
 # _wiki_entry_rx <text> <ERE>: 0 when the whole text matches (one test on the whole string, never
 # line by line: "AD\nX" is no prefix) [R1-18 review]
-_wiki_entry_rx() { WIKI_V="$1" WIKI_RX="$2" LC_ALL=C awk 'BEGIN { exit !(ENVIRON["WIKI_V"] ~ ENVIRON["WIKI_RX"]) }'; }
+_wiki_entry_rx() { WIKI_V="$1" WIKI_RX="$2" LC_ALL=C awk -v BINMODE=3 'BEGIN { exit !(ENVIRON["WIKI_V"] ~ ENVIRON["WIKI_RX"]) }'; }
 
 wiki_entry_main() {
   local page="" mode="" id="" grep="" have_grep=false open=false prefix="" rel f d wd p pd terms=""
@@ -351,12 +351,12 @@ wiki_entry_main() {
   # The page: inside the wiki, a regular file.
   rel="${page//\\//}"
   case "$rel" in *[[:cntrl:]]*) refuse "entry: '$(wiki_safe "$page")' does not name a page inside the wiki" ;; esac
-  wd="$(cd -P -- "$WIKI_DIR" 2>/dev/null && pwd -P)" || wd=""
+  wd="$(cd -P -- "$WIKI_DIR" 2>/dev/null && pwd "$WIKI_PWD")" || wd=""
   case "$rel" in
     /*|[A-Za-z]:/*)
       # An absolute path: taken when its directory resolves inside the wiki directory.
       p="$rel"; case "$p" in *.md) ;; *) p="$p.md" ;; esac
-      pd="$(cd -P -- "${p%/*}/" 2>/dev/null && pwd -P)" || pd=""
+      pd="$(cd -P -- "${p%/*}/" 2>/dev/null && pwd "$WIKI_PWD")" || pd=""
       [ -n "$wd" ] && [ -n "$pd" ] || refuse "entry: '$(wiki_safe "$page")' does not name a page inside the wiki"
       case "$pd/" in
         "$wd"/) rel="${p##*/}" ;;
@@ -378,7 +378,7 @@ wiki_entry_main() {
   if ! wiki_regular_file "$f"; then
     refuse "entry: no page $(wiki_safe "$rel") in $(wiki_safe "$WIKI_REL") (WIKI_PATH), or it is not a regular file"
   fi
-  [ -n "$wd" ] && d="$(cd -P -- "${f%/*}" && pwd -P)" || internal_error "cannot resolve the directory of $(wiki_safe "$rel")"
+  [ -n "$wd" ] && d="$(cd -P -- "${f%/*}" && pwd "$WIKI_PWD")" || internal_error "cannot resolve the directory of $(wiki_safe "$rel")"
   case "$d/" in "$wd"/*) ;; *) refuse "entry: '$(wiki_safe "$page")' leads out of the wiki through a link" ;; esac
   wiki_rt
   wiki_lookup_fold_file
@@ -392,7 +392,7 @@ wiki_entry_main() {
 _wiki_entry_list() {  # <file> <rel> <page as given> <terms> <open> <grep as given>
   local cap hint g gc
   wiki_budget cap wiki-output entry-list
-  WIKI_TERMS="$4" WIKI_A_f="$1" WIKI_A_rel="$2" WIKI_A_fold_file="$WIKI_FOLD_FILE" LC_ALL=C awk -v open="$5" \
+  WIKI_TERMS="$4" WIKI_A_f="$1" WIKI_A_rel="$2" WIKI_A_fold_file="$WIKI_FOLD_FILE" LC_ALL=C awk -v BINMODE=3 -v open="$5" \
     'BEGIN { f = ENVIRON["WIKI_A_f"]; rel = ENVIRON["WIKI_A_rel"]; fold_file = ENVIRON["WIKI_A_fold_file"] }'"$_WIKI_AWK_LOOKUP$_WIKI_AWK_DOC$_WIKI_AWK_ENTRY"'
     function closed(s) {
       s = tolower(s)
@@ -433,7 +433,7 @@ _wiki_entry_list() {  # <file> <rel> <page as given> <terms> <open> <grep as giv
 _wiki_entry_id() {  # <file> <rel> <ID as given>
   local cap out n
   wiki_budget cap wiki-output entry-id
-  out="$(WIKI_ID="$3" WIKI_A_f="$1" WIKI_A_out="$RT/entry.out" LC_ALL=C awk 'BEGIN { f = ENVIRON["WIKI_A_f"]; out = ENVIRON["WIKI_A_out"] }'"$_WIKI_AWK_LOOKUP$_WIKI_AWK_DOC$_WIKI_AWK_ENTRY"'
+  out="$(WIKI_ID="$3" WIKI_A_f="$1" WIKI_A_out="$RT/entry.out" LC_ALL=C awk -v BINMODE=3 'BEGIN { f = ENVIRON["WIKI_A_f"]; out = ENVIRON["WIKI_A_out"] }'"$_WIKI_AWK_LOOKUP$_WIKI_AWK_DOC$_WIKI_AWK_ENTRY"'
     BEGIN {
       if (!parse(f)) exit 2
       want = idnorm(ENVIRON["WIKI_ID"]); m = 0; lines = ""
@@ -485,7 +485,7 @@ _wiki_entry_next() {  # <file> <rel> <prefix or "">
     wiki_err "notice: $(wiki_safe "$WIKI_ROOT") is in no git repository: only this checkout's $(wiki_safe "$2") was read"
     strip_cr "$1" > "$RT/entry.copies" || internal_error "cannot read $(wiki_safe "$2")"
   fi
-  res="$(WIKI_A_f="$RT/entry.copies" LC_ALL=C awk -v want="$3" 'BEGIN { f = ENVIRON["WIKI_A_f"] }'"$_WIKI_AWK_LOOKUP$_WIKI_AWK_ENTRY"'
+  res="$(WIKI_A_f="$RT/entry.copies" LC_ALL=C awk -v BINMODE=3 -v want="$3" 'BEGIN { f = ENVIRON["WIKI_A_f"] }'"$_WIKI_AWK_LOOKUP$_WIKI_AWK_ENTRY"'
     function take(id,   p) {
       if (!match(id, /-[0-9]/)) return
       p = substr(id, 1, RSTART - 1)

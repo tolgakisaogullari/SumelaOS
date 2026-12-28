@@ -517,6 +517,9 @@ try {
     Write-Host '== t_twin_review_fixes'
     # [R1-16 review] The fixes of the review, in the PowerShell twin and against bash where both run.
     $notWin = -not $onWindows
+    # One spelling of a path for both twins on Windows: git's, D:/a/b; elsewhere a backslash is a letter.
+    Same 'a Windows path is spelled as git and Git Bash''s pwd -W spell it' 'D:/a/b c|C:/|//host/share/x' ((ConvertTo-WikiFwd 'D:\a\b c' $true) + '|' + (ConvertTo-WikiFwd 'C:\' $true) + '|' + (ConvertTo-WikiFwd '\\host\share\x' $true))
+    Same '...and a backslash elsewhere stays' '/a\b' (ConvertTo-WikiFwd '/a\b' $false)
     # A nested linked worktree without .sumela/ (item 3).
     $treeId = ((Invoke-Child 'git' @('-C', $B, 'mktree') $work $null).Out).Trim()     # stdin closed: the empty tree
     $env:GIT_AUTHOR_NAME = 'F'; $env:GIT_AUTHOR_EMAIL = 'f@example.com'; $env:GIT_COMMITTER_NAME = 'F'; $env:GIT_COMMITTER_EMAIL = 'f@example.com'
@@ -526,7 +529,7 @@ try {
     tgit -C $B worktree add -q --detach $nested $bareC
     $p = Invoke-Ps @('-C', $nested, 'eol', '--check') $work $null
     Same 'a nested linked worktree without .sumela/: exit 3' 3 $p.Code
-    Has '...not the main checkout''s install' $p.Err ('no SumelaOS install (.sumela/) in this linked worktree (' + $nested + ')')
+    Has '...not the main checkout''s install' $p.Err ('no SumelaOS install (.sumela/) in this linked worktree (' + $nested.Replace('\', '/') + ')')
     if ($bash) { $s = Invoke-Sh @('-C', $nested, 'eol', '--check') $work $null; Same '...bash says the same' $s.Err $p.Err }
     tgit -C $B worktree remove --force $nested
     # Backslashes (item 9).

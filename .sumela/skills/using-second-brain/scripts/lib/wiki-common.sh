@@ -144,6 +144,7 @@
 # -----------------------------------------------------------------------------
 
 WIKI_TAB="$(printf '\t')"
+WIKI_PWD="${WIKI_PWD:--P}"      # how a physical directory is spelled: the dispatcher sets -W on Git Bash (D:/a/b)
 WIKI_EXITING=false     # true once an exit below runs: the dispatcher's trap adds no line then
 WIKI_TMP=""            # the write primitives' temporary file while it exists
 RT=""
@@ -236,7 +237,7 @@ wiki_anchor() {
   [ -n "$d" ] || d="$PWD"
   [ -d "$d" ] || refuse "no such directory: $(wiki_safe "$d")"
   cd -P -- "$d" || refuse "cannot enter $(wiki_safe "$d")"
-  start="$PWD"
+  start="$PWD"; [ "$WIKI_PWD" = -P ] || start="$(pwd "$WIKI_PWD")" && [ -n "$start" ] || internal_error "cannot name the directory $(wiki_safe "$d")"
   cd -- "$here" || internal_error "cannot go back to $(wiki_safe "$here")"
   p="$start"
   while [ ! -d "$p/.sumela" ]; do
@@ -283,9 +284,9 @@ _WIKI_AWK_LINES='NR == 1 && sub(/^\357\273\277/, "") && /^\r?$/ { next } { sub(/
 
 strip_cr() {  # strip_cr [<file>]: every line without a trailing CR (and the BOM rule above); LF ends
   if [ $# -gt 0 ]; then
-    LC_ALL=C awk "$_WIKI_AWK_LINES"' { print }' < "$1"
+    LC_ALL=C awk -v BINMODE=3 "$_WIKI_AWK_LINES"' { print }' < "$1"
   else
-    LC_ALL=C awk "$_WIKI_AWK_LINES"' { print }'
+    LC_ALL=C awk -v BINMODE=3 "$_WIKI_AWK_LINES"' { print }'
   fi
 }
 
@@ -304,19 +305,19 @@ _WIKI_AWK_CUT='function wiki_cut(s, lim,   i, c, need, t) {
 # input is read as lines here, with a sentinel byte appended so that whether it ended in a newline
 # is known [R1-16 review]. That costs two processes; utf8_cut_str needs one.
 utf8_cut() {  # utf8_cut <max-bytes>: stdin -> at most max bytes, never splitting a UTF-8 sequence
-  { cat; printf x; } | LC_ALL=C awk -v max="$1" "$_WIKI_AWK_CUT"'
+  { cat; printf x; } | LC_ALL=C awk -v BINMODE=3 -v max="$1" "$_WIKI_AWK_CUT"'
     BEGIN { ORS = "" } { s = s $0 "\n" }
     END { s = substr(s, 1, length(s) - 2); printf "%s", wiki_cut(s, max) }'
 }
 utf8_cut_str() {  # utf8_cut_str <max-bytes> <string>: the same for a short string (an environment value), one process
-  WIKI_CUT_S="$2" LC_ALL=C awk -v max="$1" "$_WIKI_AWK_CUT"' BEGIN { printf "%s", wiki_cut(ENVIRON["WIKI_CUT_S"], max) }'
+  WIKI_CUT_S="$2" LC_ALL=C awk -v BINMODE=3 -v max="$1" "$_WIKI_AWK_CUT"' BEGIN { printf "%s", wiki_cut(ENVIRON["WIKI_CUT_S"], max) }'
 }
 
 # One awk pass [R1-16 review]: the plan's loop spawned about eight processes per line. Its two
 # fixes stay: a file that fits whole is printed whole, and a last line without a final newline
 # counts as a line.
 cap_section() {  # cap_section <file> <cap> <hint>: whole lines that fit, then "[cut: +N lines — <hint>]", all within <cap> BYTES
-  WIKI_CAP_HINT="$3" LC_ALL=C awk -v cap="$2" "$_WIKI_AWK_CUT"'
+  WIKI_CAP_HINT="$3" LC_ALL=C awk -v BINMODE=3 -v cap="$2" "$_WIKI_AWK_CUT"'
     function mark(n) { return "[cut: +" n " lines \342\200\224 " hint "]\n" }
     BEGIN { hint = ENVIRON["WIKI_CAP_HINT"] }
     '"$_WIKI_AWK_LINES"'
@@ -360,7 +361,7 @@ _wiki_write_tmp() {  # <file>: stdin -> WIKI_TMP, a new file beside <file>, LF l
     um="$(umask)"
     chmod "$(printf '%o' $((0666 & ~um)))" "$WIKI_TMP" || { rm -f -- "$WIKI_TMP"; WIKI_TMP=""; wiki_err "cannot write $(wiki_safe "$f"): chmod failed"; return 1; }
   fi
-  if LC_ALL=C awk '{ sub(/\r$/, ""); print }' > "$WIKI_TMP"; then return 0; fi
+  if LC_ALL=C awk -v BINMODE=3 '{ sub(/\r$/, ""); print }' > "$WIKI_TMP"; then return 0; fi
   rm -f -- "$WIKI_TMP"; WIKI_TMP=""
   wiki_err "cannot write $(wiki_safe "$f"): writing its temporary file failed"; return 1
 }
@@ -387,8 +388,8 @@ write_lf() {  # write_lf <file>: stdin -> <file>, LF only, through an exclusive 
 _wiki_missing_lines() {
   local f="$1"
   shift
-  case "$f" in /*) ;; *) f="./$f" ;; esac       # never an awk assignment
-  printf '%s\n' "$@" | LC_ALL=C awk '
+  _wiki_abs "$f" || f="./$f"                    # never an awk assignment; C:/x is absolute too
+  printf '%s\n' "$@" | LC_ALL=C awk -v BINMODE=3 '
     NR == FNR { sub(/\r$/, ""); if (!($0 in w)) { w[$0] = 1; order[++n] = $0 }; next }
     FNR == 1 && sub(/^\357\273\277/, "") && /^\r?$/ { next }
     { sub(/\r$/, ""); if ($0 in w) got[$0] = 1 }
@@ -443,10 +444,10 @@ wiki_budgets_load() {
     local_tsv=""
   fi
   [ -n "$local_tsv" ] && [ -f "$local_tsv" ] || local_tsv=/dev/null
-  case "$tsv" in /*) ;; *) tsv="./$tsv" ;; esac; case "$local_tsv" in /*) ;; *) local_tsv="./$local_tsv" ;; esac
+  _wiki_abs "$tsv" || tsv="./$tsv"; _wiki_abs "$local_tsv" || local_tsv="./$local_tsv"
   # One pass: rows "R<TAB>kind<TAB>key<TAB>bytes<TAB>lines<TAB>max_line", notices "N<TAB>code<TAB>text",
   # a defect of the framework's own table "E<TAB>reason".
-  out="$(LC_ALL=C awk -F '\t' -v local_name="$local_name" '
+  out="$(LC_ALL=C awk -v BINMODE=3 -F '\t' -v local_name="$local_name" '
     function num(v) { return v ~ /^(0|[1-9][0-9]*)$/ }
     function pin(v) { return v == "-" || num(v) }
     FNR == 1 { file++; skip = 0

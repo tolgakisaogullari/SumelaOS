@@ -65,6 +65,7 @@ PASS=0 FAIL=0
 ok()   { echo "  PASS  $1"; PASS=$((PASS + 1)); }
 bad()  { echo "  FAIL  $1"; FAIL=$((FAIL + 1)); }
 skip() { echo "  SKIP  $1"; }
+gp() { if [ "$ON_WINDOWS" = true ]; then cygpath -m "$1"; else printf '%s' "$1"; fi; }      # as the tool and git spell a path
 same() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (expected '$2', got '$3')"; fi; }
 has()  { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 (wanted '$3' in '$2')" ;; esac; }
 hasnt() { case "$2" in *"$3"*) bad "$1 ('$3' found in '$2')" ;; *) ok "$1" ;; esac; }
@@ -388,7 +389,7 @@ same "-C naming no directory: exit 3" 3 "$(cd "$WORK" && bash "$TOOL" -C "$WORK/
 same "…said so" "sumela-wiki: no such directory: $WORK/none" "$(cat "$WORK/d.err")"
 mkdir -p "$WORK/bare-dir"
 same "no .sumela/ at or above: exit 3" 3 "$(cd "$WORK/bare-dir" && bash "$TOOL" eol --check > /dev/null 2> "$WORK/d.err"; echo $?)"
-has "…said so" "$(cat "$WORK/d.err")" "sumela-wiki: no SumelaOS install (.sumela/) at or above $WORK/bare-dir"
+has "…said so" "$(cat "$WORK/d.err")" "sumela-wiki: no SumelaOS install (.sumela/) at or above $(gp "$WORK/bare-dir")"
 mv "$TC/.sumela/skills/using-second-brain/scripts/lib/wiki-common.sh" "$TC/.sumela/skills/using-second-brain/scripts/lib/wiki-common.off"
 same "lib/wiki-common.sh missing: exit 1" 1 "$(run_tc eol --check)"
 has "…one line naming it" "$(cat "$WORK/d.err")" "sumela-wiki: eol failed to run (lib/wiki-common.sh is missing beside"
@@ -422,7 +423,7 @@ tree="$(printf '100644 blob %s\tREADME\n' "$blob" | git -C "$B" mktree)"
 bare_commit="$(GIT_AUTHOR_NAME=F GIT_AUTHOR_EMAIL=f@example.com GIT_COMMITTER_NAME=F GIT_COMMITTER_EMAIL=f@example.com git -C "$B" commit-tree -m "no install" "$tree")"
 git -C "$B" worktree add -q --detach "$B/.claude/worktrees/wt" "$bare_commit" > /dev/null 2>&1
 same "a nested linked worktree without .sumela/: exit 3, not the main checkout's install" 3 "$(cd "$WORK" && bash "$TOOL" -C "$B/.claude/worktrees/wt" eol --check > "$WORK/a.out" 2> "$WORK/a.err"; echo $?)"
-has "…saying so, and how to name a checkout" "$(cat "$WORK/a.err")" "sumela-wiki: no SumelaOS install (.sumela/) in this linked worktree ($B/.claude/worktrees/wt), at or above $B/.claude/worktrees/wt: a worktree of a branch without one never reads the main checkout's install. Run with -C <a checkout that has one>"
+has "…saying so, and how to name a checkout" "$(cat "$WORK/a.err")" "sumela-wiki: no SumelaOS install (.sumela/) in this linked worktree ($(gp "$B/.claude/worktrees/wt")), at or above $(gp "$B/.claude/worktrees/wt"): a worktree of a branch without one never reads the main checkout's install. Run with -C <a checkout that has one>"
 same "…and prints nothing on stdout" "" "$(cat "$WORK/a.out")"
 git -C "$B" worktree remove --force "$B/.claude/worktrees/wt"
 # The work tree and the wiki's path in it, for an install in a subdirectory of the repository.
@@ -441,14 +442,14 @@ cat > "$TC/.sumela/skills/using-second-brain/scripts/lib/wiki-legacy.sh" <<'MOD'
 wiki_legacy_main() { printf 'root=%s\n' "$WIKI_ROOT"; return 0; }
 MOD
 if ln -s "$B" "$WORK/link-to-install" 2>/dev/null && [ -L "$WORK/link-to-install" ]; then
-  same "-C through a symbolic link anchors at the physical install" "root=$B" "$(cd "$WORK" && bash "$TCT" -C "$WORK/link-to-install/sub" resolve-legacy 2>&1)"
+  same "-C through a symbolic link anchors at the physical install" "root=$(gp "$B")" "$(cd "$WORK" && bash "$TCT" -C "$WORK/link-to-install/sub" resolve-legacy 2>&1)"
   same "…and so does a working directory reached through it" "$B" "$(lib "$WORK/link-to-install/sub" topvars | cut -d'|' -f1)"
 else skip "-C through a symbolic link (no symlinks here)"; fi
 # The walk is bounded by the file system, not by git [R1-16 review, second pass]: a broken
 # linked-worktree link still stops it; a nested clone or a submodule under the install does not.
 mkdir -p "$B/broken-wt/deeper"; printf 'gitdir: %s/.git/worktrees/gone\n' "$B" > "$B/broken-wt/.git"
 same "a broken linked-worktree link (.git file into worktrees/ that is gone): exit 3" 3 "$(bash "$TOOL" -C "$B/broken-wt/deeper" eol --check > /dev/null 2> "$WORK/a.err"; echo $?)"
-has "…in the worktree wording" "$(cat "$WORK/a.err")" "in this linked worktree ($B/broken-wt)"
+has "…in the worktree wording" "$(cat "$WORK/a.err")" "in this linked worktree ($(gp "$B/broken-wt"))"
 mkdir -p "$B/vendor"; git init -q "$B/vendor/lib"
 out="$(bash "$TOOL" -C "$B/vendor/lib" eol --check 2>&1)"; rc=$?
 same "inside a nested clone (a .git directory) under the install: the install's wiki" "0|crlf=0" "$rc|$out"
@@ -836,7 +837,7 @@ same "a wiki directory that is a repository of its own: refused (exit 3)" 3 "$(c
 has "…naming it" "$(cat "$WORK/e.err")" "but in $NEST/docs/second-brain/wiki"
 NGE="$WORK/nogit-eol"; mkdir -p "$NGE/.sumela" "$NGE/docs/second-brain/wiki"
 same "not a git work tree: exit 3" 3 "$( (cd "$NGE" && GIT_CEILING_DIRECTORIES="$WORK" bash "$TOOL" eol --check) > /dev/null 2> "$WORK/e.err"; echo $?)"
-has "…said" "$(cat "$WORK/e.err")" "sumela-wiki: eol: $NGE is not in a git work tree"
+has "…said" "$(cat "$WORK/e.err")" "sumela-wiki: eol: $(gp "$NGE") is not in a git work tree"
 same "no wiki directory: exit 3" 3 "$( (cd "$E" && WIKI_PATH=docs/none bash "$TOOL" eol --check) > /dev/null 2> "$WORK/e.err"; echo $?)"
 same "…said" "sumela-wiki: eol: no wiki directory at docs/none (WIKI_PATH)" "$(cat "$WORK/e.err")"
 

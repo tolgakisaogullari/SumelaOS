@@ -177,7 +177,7 @@ whole "a tool path over 150 B" 8000
 has "...shortened in the header, --fallback named" "$OUT" "(digest --fallback: whole)"
 le "...the header within its 300 B" "$(printf '%s\n' "$OUT" | sed 2q | LC_ALL=C wc -c | tr -d ' ')" 300
 DG "$LONG/r/main" --fallback
-has "...--fallback prints it whole" "$OUT" "tool: $LONG/r/main/.sumela/skills/using-second-brain/scripts/sumela-wiki.sh$NL"
+has "...--fallback prints it whole" "$OUT" "tool: $(if [ "$ON_WINDOWS" = true ]; then cygpath -m "$LONG"; else printf '%s' "$LONG"; fi)/r/main/.sumela/skills/using-second-brain/scripts/sumela-wiki.sh$NL"
 rm -rf "$LONG"
 
 # ---------------------------------------------------------------------------------------------
