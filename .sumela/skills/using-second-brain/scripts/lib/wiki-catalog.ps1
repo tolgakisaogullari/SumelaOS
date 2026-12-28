@@ -14,7 +14,7 @@ function Invoke-WikiCatalog([string[]]$Arguments) {
     }
     [string[]]$terms = @()
     $query = ''; $since = ''; $before = ''
-    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $k = 1
     while ($k -lt $a.Count) {
         $o = [string]$a[$k]
@@ -132,10 +132,10 @@ function Invoke-WikiCatalog([string[]]$Arguments) {
     if ($since.Length -gt 0) { $head += ' (since ' + $since + ')' }
     if ($before.Length -gt 0) { $head += ' (before ' + $before + ')' }
     $head = [WikiLookup]::Cut($head, $cap - 1)
-    $sb = New-Object System.Text.StringBuilder
+    $sb = [System.Text.StringBuilder]::new()
     [void]$sb.Append($head).Append([char]10)
     $used = [WikiLookup]::Bytes($head) + 1
-    $lines = New-Object 'string[]' $n
+    $lines = [string[]]::new($n)
     for ($i = 0; $i -lt $n; $i++) {
         $dd = $arr[$i].D
         if ($dd.Length -eq 0) { $dd = 'undated' }
@@ -239,7 +239,7 @@ function Show-WikiCatalogIndex([int]$Cap) {
     $r = [WikiLookup]::ReadLines($f)
     if (-not $r.Ok) { Exit-WikiInternal ('cannot read ' + (ConvertTo-WikiSafe $script:WikiRel) + '/_INDEX.md') }
     $pp = [WikiParse]::Parse($r.L)
-    $keep = New-Object System.Collections.Generic.List[string]
+    $keep = [System.Collections.Generic.List[string]]::new()
     $cut = 0
     $skip = $false
     for ($i = 0; $i -lt $r.L.Length; $i++) {
@@ -252,7 +252,7 @@ function Show-WikiCatalogIndex([int]$Cap) {
         }
         $keep.Add($line)
     }
-    $sb = New-Object System.Text.StringBuilder
+    $sb = [System.Text.StringBuilder]::new()
     if ($cut -gt 0) {
         $s = ''
         if ($cut -ne 1) { $s = 's' }

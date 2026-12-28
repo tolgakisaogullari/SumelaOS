@@ -79,7 +79,7 @@ foreach ($sumelaArg in [Environment]::GetCommandLineArgs()) {
         continue
     }
     $sumelaNamed = $null
-    if (-not [string]::Equals((Get-Location -PSProvider FileSystem).ProviderPath.TrimEnd('\', '/'), $sumelaStartDir.TrimEnd('\', '/'), $sumelaCase)) {
+    if (-not [string]::Equals($ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath.TrimEnd('\', '/'), $sumelaStartDir.TrimEnd('\', '/'), $sumelaCase)) {
         try { Set-Location -LiteralPath $sumelaStartDir -ErrorAction Stop }
         catch { [Console]::Error.WriteLine([IO.Path]::GetFileName($PSCommandPath) + ': cannot go back to ' + $sumelaStartDir + ', the directory it was started in: ' + $_.Exception.Message); exit 1 }
     }
@@ -103,7 +103,7 @@ $sumelaWikiTable = @('digest:digest:0.20.1', 'bases:bases:0.20.1', 'catalog:cata
 $sumelaWikiUsage = "usage: sumela-wiki [-C <dir>] <subcommand> [<argument>...]`n" +
     "subcommands: digest bases catalog search entry lint task team eol review-tree compact resolve-legacy`n" +
     "the header of sumela-wiki.sh documents them, their exit codes and the environment`n"
-$sumelaWikiUtf8 = New-Object System.Text.UTF8Encoding $false
+$sumelaWikiUtf8 = [System.Text.UTF8Encoding]::new($false)
 
 function Write-SumelaWikiStart([string]$Text, [switch]$Err) {
     # Before lib/wiki-common.ps1 is loaded: UTF-8 bytes, LF, straight to the stream.
@@ -112,7 +112,7 @@ function Write-SumelaWikiStart([string]$Text, [switch]$Err) {
     $s.Write($b, 0, $b.Length); $s.Flush()
 }
 function Stop-SumelaWikiUsage([string]$Text) {
-    $safe = New-Object System.Text.StringBuilder
+    $safe = [System.Text.StringBuilder]::new()
     foreach ($ch in $Text.ToCharArray()) { if (([int]$ch -lt 32) -or ([int]$ch -eq 127)) { [void]$safe.Append('?') } else { [void]$safe.Append($ch) } }
     Write-SumelaWikiStart ('sumela-wiki: ' + $safe.ToString() + "`n" + $sumelaWikiUsage) -Err
     exit 2
@@ -215,10 +215,10 @@ try {
 } finally {
     # Also when the run is cut short (Ctrl+C runs this block): the write primitives' temporary file
     # and the run's directory go.
-    if ((Get-Variable -Name WikiTmp -Scope Script -ErrorAction SilentlyContinue) -and $script:WikiTmp -and [IO.File]::Exists($script:WikiTmp)) {
+    if (($null -ne $ExecutionContext.SessionState.PSVariable.Get('script:WikiTmp')) -and $script:WikiTmp -and [IO.File]::Exists($script:WikiTmp)) {
         try { [IO.File]::Delete($script:WikiTmp) } catch { }
     }
-    if ((Get-Variable -Name WikiRT -Scope Script -ErrorAction SilentlyContinue) -and $script:WikiRT -and [IO.Directory]::Exists($script:WikiRT)) {
+    if (($null -ne $ExecutionContext.SessionState.PSVariable.Get('script:WikiRT')) -and $script:WikiRT -and [IO.Directory]::Exists($script:WikiRT)) {
         try { [IO.Directory]::Delete($script:WikiRT, $true) } catch { }
     }
     if ($null -ne $sumelaWikiEncoding) { try { [Console]::OutputEncoding = $sumelaWikiEncoding } catch { } }

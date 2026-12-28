@@ -113,7 +113,7 @@ function Show-WikiEntryList([string]$Path, [string]$Rel, [string[]]$Terms, [bool
     $cap = [int](Get-WikiBudget 'wiki-output' 'entry-list')
     $e = Get-WikiEntryParse $Path $Rel
     $mid = ' ' + [char]0x00B7 + ' '
-    $sb = New-Object System.Text.StringBuilder
+    $sb = [System.Text.StringBuilder]::new()
     $ne = $e.ES.Count
     if ($ne -eq 0) {
         [void]$sb.Append('no entries in ' + [WikiLookup]::Clean($Rel) + ': an entry is a heading "## <ID>: <title>" (an ID such as AD-12 or TD-3), a bullet line "- <ID>: <title>" or a table row whose first cell is an ID').Append([char]10)
@@ -155,8 +155,8 @@ function Show-WikiEntryId([string]$Path, [string]$Rel, [string]$Id) {
     $cap = [int](Get-WikiBudget 'wiki-output' 'entry-id')
     $e = Get-WikiEntryParse $Path $Rel
     $want = [WikiEntryParse]::IdNorm($Id)
-    $sb = New-Object System.Text.StringBuilder
-    $m = 0; $lines = New-Object System.Collections.Generic.List[string]; $found = ''
+    $sb = [System.Text.StringBuilder]::new()
+    $m = 0; $lines = [System.Collections.Generic.List[string]]::new(); $found = ''
     for ($j = 0; $j -lt $e.ES.Count; $j++) {
         if (-not [string]::Equals([WikiEntryParse]::IdNorm($e.EID[$j]), $want, [StringComparison]::Ordinal)) { continue }
         if ($m -gt 0) { [void]$sb.Append([char]10) }
@@ -224,8 +224,8 @@ function Show-WikiEntryNext([string]$Path, [string]$Rel, [string]$Prefix) {
         # The prefix comes from entries (ID headings, ID list items, ID table cells, decision_id
         # lines) or placeholders only, never from prose (UTF-8, ISO-8601) [R1-18 review 2]: the
         # prefix most of them carry (ties: the first seen), else the first placeholder.
-        $cnt = New-Object 'System.Collections.Generic.Dictionary[string,int]' ([StringComparer]::Ordinal)
-        $ord = New-Object System.Collections.Generic.List[string]
+        $cnt = [System.Collections.Generic.Dictionary[string,int]]::new([StringComparer]::Ordinal)
+        $ord = [System.Collections.Generic.List[string]]::new()
         $ph = ''
         $pv = ''; $icol = 0
         foreach ($s in $copy) {

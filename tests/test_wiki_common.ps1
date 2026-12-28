@@ -642,9 +642,10 @@ try {
     Same 'Invoke-WikiBash: an argument with a NUL character: usage, exit 2' 2 $r.Code
     Has '...saying why' $r.Err 'an argument holds a NUL character, which cannot reach bash intact: a?b'
     if ($notWin) {
-        # The run directory and the argument file belong to the user alone, as bash's mktemp -d.
+        # The run directory and the argument file belong to the user alone, as bash's mktemp -d. (GNU stat
+        # first: it takes -f for the file system and prints that on stdout before it fails.)
         $fake = Join-Path $work 'fake-bash.sh'
-        Write-Text $fake ('#!/bin/sh' + $LF + 'stat -f %Lp "$3" 2>/dev/null || stat -c %a "$3"; d=$(dirname "$3"); stat -f %Lp "$d" 2>/dev/null || stat -c %a "$d"' + $LF)
+        Write-Text $fake ('#!/bin/sh' + $LF + 'stat -c %a "$3" 2>/dev/null || stat -f %Lp "$3"; d=$(dirname "$3"); stat -c %a "$d" 2>/dev/null || stat -f %Lp "$d"' + $LF)
         Set-WikiUnixMode $fake 493
         $r = Invoke-PsScript ('$script:WikiRoot = ''' + $B + '''; $script:WikiSub = ''resolve-legacy''' + $LF + 'function Get-GitBash { return ''' + $fake + ''' }' + $LF + 'exit (Invoke-WikiBash @(''resolve-legacy''))') $work
         Same 'the argument file is 0600 and the run directory 0700' ('600' + $LF + '700' + $LF) $r.Out

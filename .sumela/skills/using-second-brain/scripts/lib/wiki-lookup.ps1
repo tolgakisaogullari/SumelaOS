@@ -813,16 +813,16 @@ function Get-WikiLookupMdFiles([string]$Dir, [switch]$Deep) {
     # wiki_lookup_md_files: the *.md regular files in $Dir (-Deep: at any depth); names starting with
     # "." (files or directories), links and anything but a regular file left out; $Dir itself read
     # through its physical path, the paths printed under $Dir as given, with /, sorted by UTF-8 bytes.
-    $out = New-Object System.Collections.Generic.List[string]
+    $out = [System.Collections.Generic.List[string]]::new()
     $d0 = (Get-WikiLookupSlash $Dir).TrimEnd('/')
     if (-not [IO.Directory]::Exists($d0)) { return ,($out.ToArray()) }
     $phys = (Get-WikiLookupSlash (Resolve-WikiPhysical $d0)).TrimEnd('/')
-    $todo = New-Object System.Collections.Generic.Stack[string]
+    $todo = [System.Collections.Generic.Stack[string]]::new()
     $todo.Push($phys)
     $link = [int][IO.FileAttributes]::ReparsePoint
     while ($todo.Count -gt 0) {
         $d = $todo.Pop()
-        try { $items = (New-Object IO.DirectoryInfo $d).GetFileSystemInfos() } catch { continue }
+        try { $items = ([IO.DirectoryInfo]::new($d)).GetFileSystemInfos() } catch { continue }
         foreach ($it in $items) {
             if ($it.Name.StartsWith('.', [StringComparison]::Ordinal)) { continue }
             if (([int]$it.Attributes -band $link) -ne 0) { continue }

@@ -19,31 +19,31 @@
 
 # The shared helpers end a run with Exit-WikiInternal, which exits 1: here it throws, so that
 # Invoke-WikiLint turns it into the one line and the exit code of this subcommand.
-function Exit-WikiInternal([string]$Reason) { throw (New-Object InvalidOperationException $Reason) }
+function Exit-WikiInternal([string]$Reason) { throw ([InvalidOperationException]::new($Reason)) }
 
 $script:WlL1 = [Text.Encoding]::GetEncoding(28591)
 $script:WlDash = ' ' + [string][char]0x2014 + ' fix: '
 $script:WlInv = [Text.RegularExpressions.RegexOptions]::CultureInvariant
 $script:WlUsage = 'lint takes at most one of --staged, --changed, --branch, --merges <rev-range>, --file <path>; and --summary, --strict [--new-only], --no-budget, --all'
-$script:WlRxCode = New-Object Regex '`[^`]*`'
-$script:WlRxDone = New-Object Regex '\A[ \t]*[-*+][ \t]+\[[xX]\]'
-$script:WlRxTil = New-Object Regex '~~[^~]+~~'
-$script:WlRxAt = New-Object Regex '\A[ \t]*[-*+][ \t]+(\*\*|__)?@[A-Za-z0-9_][A-Za-z0-9_.-]*([^A-Za-z0-9_./-]|\z)'
-$script:WlRxDate = New-Object Regex '\A[ \t]*([-*+]|#+|[0-9]+[.)])[ \t]+[*_\[(]*([0-9]{4}-[0-9]{2}-[0-9]{2})(?![0-9])'
-$script:WlRxRowSep = New-Object Regex '\A[ \t|:-]+\z'
-$script:WlRxPipeRow = New-Object Regex '\A[ \t]*\|'
-$script:WlRxAlias = New-Object Regex '\[\[[^\]|]*\|'
-$script:WlRxLog = New-Object Regex '\A## \[([0-9]{4}-[0-9]{2}-[0-9]{2})\] ([a-z-]+) \| [^ ]'
-$script:WlRxLogDate = New-Object Regex '\A## \[([0-9]{4}-[0-9]{2}-[0-9]{2})\] '
-$script:WlRxExample = New-Object Regex '[<>{}]|YYYY|XX|NN|\.\.\.|\u00E2\u0080\u00A6'
-$script:WlRxHead = New-Object Regex '\A(Focus|Next|Risks & Blockers|Pointers|Active Sprint|Active Work.*|Next Steps|Latest Maintenance|Last Completed Sprint|Infrastructure Updates|Open Tech Debt)\z'
+$script:WlRxCode = [Regex]::new('`[^`]*`')
+$script:WlRxDone = [Regex]::new('\A[ \t]*[-*+][ \t]+\[[xX]\]')
+$script:WlRxTil = [Regex]::new('~~[^~]+~~')
+$script:WlRxAt = [Regex]::new('\A[ \t]*[-*+][ \t]+(\*\*|__)?@[A-Za-z0-9_][A-Za-z0-9_.-]*([^A-Za-z0-9_./-]|\z)')
+$script:WlRxDate = [Regex]::new('\A[ \t]*([-*+]|#+|[0-9]+[.)])[ \t]+[*_\[(]*([0-9]{4}-[0-9]{2}-[0-9]{2})(?![0-9])')
+$script:WlRxRowSep = [Regex]::new('\A[ \t|:-]+\z')
+$script:WlRxPipeRow = [Regex]::new('\A[ \t]*\|')
+$script:WlRxAlias = [Regex]::new('\[\[[^\]|]*\|')
+$script:WlRxLog = [Regex]::new('\A## \[([0-9]{4}-[0-9]{2}-[0-9]{2})\] ([a-z-]+) \| [^ ]')
+$script:WlRxLogDate = [Regex]::new('\A## \[([0-9]{4}-[0-9]{2}-[0-9]{2})\] ')
+$script:WlRxExample = [Regex]::new('[<>{}]|YYYY|XX|NN|\.\.\.|\u00E2\u0080\u00A6')
+$script:WlRxHead = [Regex]::new('\A(Focus|Next|Risks & Blockers|Pointers|Active Sprint|Active Work.*|Next Steps|Latest Maintenance|Last Completed Sprint|Infrastructure Updates|Open Tech Debt)\z')
 $script:WlOnDemand = @('domain-entities', 'tech-debt-and-known-issues', 'api-registry')
 $script:WlTypes = @('code-commit', 'decision', 'evolve', 'ingest', 'lint', 'migration', 'query')
 
 function Get-WlText([string]$B) { return $script:WikiUtf8.GetString($script:WlL1.GetBytes($B)) }
 function Get-WlBytes([string]$U) { return $script:WlL1.GetString($script:WikiUtf8.GetBytes($U)) }
-function New-WlMap { return ,(New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)) }
-function New-WlSet { return ,(New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)) }
+function New-WlMap { return ,([System.Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)) }
+function New-WlSet { return ,([System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)) }
 function Add-WlCount($Map, [string]$Key) { if ($Map.ContainsKey($Key)) { $Map[$Key] = [int]$Map[$Key] + 1 } else { $Map[$Key] = 1 }; return }
 function Get-WlCount($Map, [string]$Key) { if ($Map.ContainsKey($Key)) { return [int]$Map[$Key] }; return 0 }
 function Test-WlEq([string]$A, [string]$B) { return [string]::Equals($A, $B, $script:WikiOrd) }
@@ -58,7 +58,7 @@ function Get-WlLines([byte[]]$Data, [switch]$Blob) {
     $parts = $t.Split([char]10)
     $n = $parts.Length
     if ($t.EndsWith([string][char]10, $script:WikiOrd)) { $n-- }
-    $out = New-Object System.Collections.Generic.List[string]
+    $out = [System.Collections.Generic.List[string]]::new()
     $off = 0
     $bom = [string][char]0xEF + [string][char]0xBB + [string][char]0xBF
     for ($i = 0; $i -lt $n; $i++) {
@@ -88,7 +88,7 @@ function Get-WlBound([string]$S, [int]$Lim) { $t = Get-WlCut $S $Lim; if ($t.Len
 function Get-WlUnq([string]$S) {
     # unq: a path as git prints it, its quoting undone
     if (-not $S.StartsWith('"', $script:WikiOrd)) { return $S }
-    $o = New-Object Text.StringBuilder
+    $o = [Text.StringBuilder]::new()
     $i = 1; $n = $S.Length - 1
     while ($i -lt $n) {
         $c = $S[$i]
@@ -131,7 +131,7 @@ function Get-WlLimit([string]$Kind, [string]$Key, [string]$Column) {
 function Get-WlNoCode([string]$S) { return $script:WlRxCode.Replace($S, ' ') }
 function Get-WlArts([string]$S) {
     # arts: the artifact and session-summary targets a line links
-    $o = New-Object System.Collections.Generic.List[string]
+    $o = [System.Collections.Generic.List[string]]::new()
     $u = $S
     while (($i = $u.IndexOf('](', $script:WikiOrd)) -ge 0) {
         $u = $u.Substring($i + 2); $j = $u.IndexOf([char]41); if ($j -lt 0) { break }
@@ -272,7 +272,7 @@ function Add-WlFile([string]$W, [string]$St, [string]$Ob, [string]$Nb, [string]$
     $k = Get-WlKind $p.Substring($W.Length)
     if (($k.Length -eq 0) -or (Test-WlEq $k 'sum')) { return }
     if ($Ob -cmatch '\A0+\z') { $Ob = '' }
-    $script:WlTab.Add([pscustomobject]@{ Kind = $k; St = $St; Ob = $Ob; Nb = $Nb; P = $p; New = $New; Added = (New-Object System.Collections.Generic.List[object]); Rem = (New-WlMap); Nd = 0; Hc = (New-WlMap); OldT = (New-WlSet) })
+    $script:WlTab.Add([pscustomobject]@{ Kind = $k; St = $St; Ob = $Ob; Nb = $Nb; P = $p; New = $New; Added = ([System.Collections.Generic.List[object]]::new()); Rem = (New-WlMap); Nd = 0; Hc = (New-WlMap); OldT = (New-WlSet) })
 }
 function Read-WlBlobs([string[]]$Ids) {
     # the blobs as byte arrays, by id
@@ -285,7 +285,7 @@ function Read-WlBlobs([string[]]$Ids) {
         $e = [Array]::IndexOf($d, [byte]10, $p); if ($e -lt 0) { break }
         $h = $script:WlL1.GetString($d, $p, $e - $p).Split([char]32)
         if (($h.Length -ne 3) -or -not (Test-WlEq $h[1] 'blob')) { Exit-WikiInternal 'git cat-file failed (the changed wiki files)' }
-        $n = [int]$h[2]; $b = New-Object byte[] $n; [Array]::Copy($d, $e + 1, $b, 0, $n); $map[$h[0]] = $b; $p = $e + 2 + $n
+        $n = [int]$h[2]; $b = [byte[]]::new($n); [Array]::Copy($d, $e + 1, $b, 0, $n); $map[$h[0]] = $b; $p = $e + 2 + $n
     }
     return ,$map
 }
@@ -330,7 +330,7 @@ function Get-WlIds([WikiLines]$R) {
     for ($j = 0; $j -lt $e.EID.Count; $j++) {
         if (-not ($e.EID[$j] -cmatch '\A(AD|ADR|TD)-')) { continue }
         $u = [WikiEntryParse]::IdNorm($e.EID[$j])
-        if (-not $c.ContainsKey($u)) { $c[$u] = New-Object System.Collections.Generic.List[string] }
+        if (-not $c.ContainsKey($u)) { $c[$u] = [System.Collections.Generic.List[string]]::new() }
         $c[$u].Add([string]($e.ES[$j] + $R.Off))
     }
     return ,$c
@@ -352,7 +352,7 @@ function Test-WlFile($F, [bool]$Quiet, [bool]$Task) {
     if (-not $isPage) { $r = Get-WlNewLines $F; $p = [WikiParse]::Parse($r.L) }
     if ((Test-WlEq $F.St 'A') -and -not $isPage -and -not (Test-WlEq $k 'reg')) { return }
     $lim = Get-WlMaxLine $k
-    $fresh = New-Object 'System.Collections.Generic.HashSet[int]'
+    $fresh = [System.Collections.Generic.HashSet[int]]::new()
     foreach ($a in $F.Added) {
         $s = [string]$a[1]; $ln = [int]$a[0]; $h = [int]$a[2]
         $n = Get-WlCount $F.Rem $s
@@ -466,7 +466,7 @@ function Set-WlLimits {
 # --- The whole wiki (the bash twin's _wl_whole_pages, _WL_AWK_WHOLE, _WL_AWK_LINKS) --------------------
 
 function Get-WlNorm([string]$P) {
-    $b = New-Object System.Collections.Generic.List[string]
+    $b = [System.Collections.Generic.List[string]]::new()
     foreach ($a in $P.Split([char]47)) {
         if (($a.Length -eq 0) -or (Test-WlEq $a '.')) { continue }
         if ((Test-WlEq $a '..') -and ($b.Count -gt 0) -and -not (Test-WlEq $b[$b.Count - 1] '..')) { $b.RemoveAt($b.Count - 1); continue }
@@ -610,19 +610,19 @@ function Invoke-WlWholePages {
         Search = (Get-WlLimit 'wiki-page' '_SEARCH_INDEX.md' 'bytes'); Page = (Get-WlLimit 'wiki-page' '*' 'bytes'); Reg = (Get-WlLimit 'wiki-page' 'registers' 'bytes')
         IdxLines = (Get-WlLimit 'wiki-page' '_INDEX.md' 'lines'); ActLines = (Get-WlLimit 'wiki-page' 'active-project-context.md' 'lines') }
     $script:WlCut30 = [DateTime]::UtcNow.AddDays(-30).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
-    $script:WlLinks = New-Object System.Collections.Generic.List[object]; $script:WlFirst = New-WlMap; $script:WlEntryLines = New-WlSet
+    $script:WlLinks = [System.Collections.Generic.List[object]]::new(); $script:WlFirst = New-WlMap; $script:WlEntryLines = New-WlSet
     $script:WlSuf = New-WlMap; $script:WlKnown = New-WlSet; $script:WlArtSeen = New-WlSet; $script:WlUpd = ''
-    $dirs = New-Object System.Collections.Generic.List[string]
+    $dirs = [System.Collections.Generic.List[string]]::new()
     $ad = Get-WikiLookupArtifacts
     if ([IO.Directory]::Exists($ad)) {
-        foreach ($d in (New-Object IO.DirectoryInfo $ad).GetDirectories()) {
+        foreach ($d in ([IO.DirectoryInfo]::new($ad)).GetDirectories()) {
             if ($d.Name.StartsWith('.', $script:WikiOrd) -or (([int]$d.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0)) { continue }
             if (@($d.GetFileSystemInfos() | Where-Object { -not $_.Name.StartsWith('.', $script:WikiOrd) }).Count -gt 0) { $dirs.Add((Get-WlBytes $d.Name)) }
         }
     }
     $script:WlArtDirs = $dirs.ToArray()
     $dir = (Get-WikiLookupSlash $script:WikiDir).TrimEnd('/') + '/'
-    $files = New-Object System.Collections.Generic.List[object]; $hasIndex = $false
+    $files = [System.Collections.Generic.List[object]]::new(); $hasIndex = $false
     foreach ($f in (Get-WikiLookupMdFiles $script:WikiDir -Deep)) {
         $rel = Get-WlBytes $f.Substring($dir.Length)
         $files.Add([pscustomobject]@{ Full = $f; Rel = $rel; Kind = (Get-WlKind $rel) }); [void]$script:WlKnown.Add($rel)
@@ -632,7 +632,7 @@ function Invoke-WlWholePages {
     }
     foreach ($f in $files) { if (@('index', 'active', 'search', 'log', 'reg', 'page') -ccontains $f.Kind) { Test-WlPage $f $b } }
     # the links: what is on disk, then W08, W11 and W12
-    $disk = New-WlMap; $listed = New-WlSet; $inb = New-WlSet; $broken = New-Object System.Collections.Generic.List[object]; $bix = New-WlMap
+    $disk = New-WlMap; $listed = New-WlSet; $inb = New-WlSet; $broken = [System.Collections.Generic.List[object]]::new(); $bix = New-WlMap
     foreach ($l in $script:WlLinks) {
         $st = $l.State
         if (Test-WlEq $st 'check') {
@@ -677,12 +677,12 @@ function Read-WlRecordRows {
     # lint --record-rows of the bash twin, its stdout read; its rows are sanitized already
     $bash = Get-GitBash
     if (-not $bash) { $script:WlFailed = $true; $script:WlErr.Add('sumela-wiki: lint failed to run (the task-record checks: they run through Git Bash, and there is none here: ' + $script:WikiGitBashWhy + ')'); return }
-    $list = New-Object System.Collections.Generic.List[string]
+    $list = [System.Collections.Generic.List[string]]::new()
     $list.Add([IO.Path]::Combine($script:WikiToolDir, 'sumela-wiki.sh').Replace('\', '/')); $list.Add('-C'); $list.Add((Get-WikiLookupSlash $script:WikiRoot)); $list.Add('lint'); $list.Add('--record-rows')
     if (Test-WlEq $script:WlMode 'file') { $list.Add('--file'); $list.Add((Get-WikiLookupSlash $script:WikiDir).TrimEnd('/') + '/' + (Get-WlText $script:WlSel)) } elseif (-not (Test-WlEq $script:WlMode 'whole')) { $list.Add('--' + $script:WlMode) }
     if ($script:WlNoBudget) { $list.Add('--no-budget') }
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $bash; $psi.UseShellExecute = $false; $psi.WorkingDirectory = (Get-Location -PSProvider FileSystem).ProviderPath
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $bash; $psi.UseShellExecute = $false; $psi.WorkingDirectory = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath
     $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
     $psi.StandardOutputEncoding = $script:WikiUtf8; $psi.StandardErrorEncoding = $script:WikiUtf8
     # Windows: every argument in double quotes (a path cannot hold one), as Invoke-WikiBash does
@@ -737,10 +737,10 @@ function Write-WlFindings {
         if ($only -and -not (Test-WlEq $r[4] $only)) { continue }
         $script:WlSafe.Add([object[]]@($r[0], $r[1], $r[2], $r[3], (Get-WlSafe $r[4] 200), $r[5], (Get-WlSafe $r[6] 300), (Get-WlSafe $r[7] 700)))
     }
-    $rows = $script:WlSafe.ToArray(); $keys = New-Object string[] $rows.Length
+    $rows = $script:WlSafe.ToArray(); $keys = [string[]]::new($rows.Length)
     for ($i = 0; $i -lt $rows.Length; $i++) { $keys[$i] = Get-WlRowKey $rows[$i] }
     [Array]::Sort([Array]$keys, [Array]$rows, [Collections.IComparer][StringComparer]::Ordinal)
-    $nokey = $false; $n = 0; $cnt = New-WlMap; $sb = New-Object Text.StringBuilder; $strict = 0
+    $nokey = $false; $n = 0; $cnt = New-WlMap; $sb = [Text.StringBuilder]::new(); $strict = 0
     $cap = 60; if (Test-WlEq $script:WlMode 'staged') { $cap = 10 }; if ($script:WlAll) { $cap = 999999 }
     $whole = ((Test-WlEq $script:WlMode 'whole') -or (Test-WlEq $script:WlMode 'file'))
     foreach ($r in $rows) {
@@ -795,7 +795,7 @@ function Set-WlFileArg([string]$F) {
     $wd = ''; if ([IO.Directory]::Exists($script:WikiDir)) { $wd = (Get-WikiLookupSlash (Resolve-WikiPhysical $script:WikiDir)).TrimEnd('/') }
     if (-not $wd) { Exit-WikiRefuse ('lint --file: no wiki directory (' + (ConvertTo-WikiSafe $script:WikiRel) + ')') }
     $p = $F.Replace('\', '/')
-    foreach ($b in @((Get-Location -PSProvider FileSystem).ProviderPath, $script:WikiRoot, $script:WikiDir)) {
+    foreach ($b in @($ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath, $script:WikiRoot, $script:WikiDir)) {
         $c = $p; if (-not (Test-WikiAbsolute $p)) { $c = (Get-WikiLookupSlash $b).TrimEnd('/') + '/' + $p }
         if (-not (Test-WikiRegularFile $c)) { continue }
         $i = $c.LastIndexOf([char]47)
@@ -837,8 +837,8 @@ function Invoke-WikiLint([string[]]$Arguments) {
     }
     if (-not $script:WlMode) { $script:WlMode = 'whole' }
     if (Test-WlEq $script:WlMode 'file') { Set-WlFileArg $file }
-    $script:WlErr = New-Object System.Collections.Generic.List[string]; $script:WlRows = New-Object System.Collections.Generic.List[object]; $script:WlSafe = New-Object System.Collections.Generic.List[object]
-    $script:WlTab = New-Object System.Collections.Generic.List[object]; $script:WlHits = New-WlMap; $script:WlHitList = New-Object System.Collections.Generic.List[object]
+    $script:WlErr = [System.Collections.Generic.List[string]]::new(); $script:WlRows = [System.Collections.Generic.List[object]]::new(); $script:WlSafe = [System.Collections.Generic.List[object]]::new()
+    $script:WlTab = [System.Collections.Generic.List[object]]::new(); $script:WlHits = New-WlMap; $script:WlHitList = [System.Collections.Generic.List[object]]::new()
     $script:WlBusy = $false; $script:WlLand = ''; $script:WlBlind = $false; $script:WlFailed = $false; $script:WlGone = New-WlMap; $script:WlBranch = ''
     $script:WlToday = [DateTime]::UtcNow.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
     $script:WlSump = ''

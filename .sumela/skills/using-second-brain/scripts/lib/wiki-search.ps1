@@ -11,9 +11,9 @@ function Invoke-WikiSearch([string[]]$Arguments) {
     $known = @('wiki', 'tasks', 'summaries', 'specs', 'plans', 'archive', 'reviews')
     $query = ''
     $deep = $false; $limit = 0; $hasLimit = $false
-    $types = New-Object System.Collections.Generic.List[string]
+    $types = [System.Collections.Generic.List[string]]::new()
     $typed = $false
-    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $k = 0
     while ($k -lt $a.Count) {
         $o = [string]$a[$k]
@@ -75,7 +75,7 @@ function Invoke-WikiSearch([string[]]$Arguments) {
     if ($types.Contains('specs')) { $specs = Get-WikiLookupCollection 'specs' $art ($art + '/specs') }
     if ($types.Contains('plans')) { $plans = Get-WikiLookupCollection 'plans' $art ($art + '/plans') }
     if ($types.Contains('reviews')) { $rv = Get-WikiLookupReviews; $reviews = Get-WikiLookupCollection 'reviews' $rv[0] $rv[1] }
-    $list = New-Object System.Collections.Generic.List[object]
+    $list = [System.Collections.Generic.List[object]]::new()
     foreach ($p in (Get-WikiLookupMdFiles $wikiDir -Deep)) { $list.Add(@('w', $p)) }
     if ($sdir.Length -gt 0) { foreach ($p in (Get-WikiLookupMdFiles $sdir -Deep)) { $list.Add(@('summaries', $p)) } }
     if ($specs.Length -gt 0) { foreach ($p in (Get-WikiLookupMdFiles $specs)) { $list.Add(@('specs', $p)) } }
@@ -153,9 +153,9 @@ function Invoke-WikiSearch([string[]]$Arguments) {
     }
     $nt = $terms.Length
     $nf = $files.Count
-    $df = New-Object 'int[]' $nt
+    $df = [int[]]::new($nt)
     foreach ($b in $st.Best.Values) { for ($i = 0; $i -lt $nt; $i++) { if ($b[$i] -gt 0) { $df[$i]++ } } }
-    $w = New-Object 'long[]' $nt
+    $w = [long[]]::new($nt)
     for ($i = 0; $i -lt $nt; $i++) {
         $w[$i] = [long][Math]::Truncate(100.0 * [Math]::Log(([double]($nf + 1)) / ([double]$df[$i] + 0.5)) + 0.5)
         if ($w[$i] -lt 1) { $w[$i] = 1 }
@@ -165,7 +165,7 @@ function Invoke-WikiSearch([string[]]$Arguments) {
     foreach ($u in $st.Best.Keys) {
         $b = $st.Best[$u]
         [long]$s = 0
-        $tl = New-Object System.Collections.Generic.List[string]
+        $tl = [System.Collections.Generic.List[string]]::new()
         for ($i = 0; $i -lt $nt; $i++) { if ($b[$i] -gt 0) { $s += $w[$i] * $b[$i]; $tl.Add($terms[$i]) } }
         if ($st.Own.ContainsKey($u)) { $line = $st.Own[$u] } elseif ($st.Idx.ContainsKey($u)) { $line = $st.Idx[$u] } else { $line = $st.Strk[$u] }
         $line = $line.TrimStart($blank)
@@ -183,7 +183,7 @@ function Invoke-WikiSearch([string[]]$Arguments) {
     $em = [string][char]0x2014
     $mid = ' ' + [char]0x00B7 + ' '
     $q = [WikiLookup]::Bound([WikiLookup]::Clean([string]::Join(' ', $terms)), 200)
-    $sb = New-Object System.Text.StringBuilder
+    $sb = [System.Text.StringBuilder]::new()
     $n = $arr.Length
     if ($n -eq 0) {
         if ($deep) { $where = 'any line' } else { $where = 'frontmatter, headings, index lines and task decisions' }
@@ -195,7 +195,7 @@ function Invoke-WikiSearch([string[]]$Arguments) {
         Write-WikiOut ([WikiLookup]::Cut($sb.ToString(), $cap))
         return 0
     }
-    $lines = New-Object 'string[]' $n
+    $lines = [string[]]::new($n)
     for ($i = 0; $i -lt $n; $i++) {
         $r = $arr[$i]
         $lines[$i] = [string][Math]::Truncate($r.S / 100) + '.' + ($r.S % 100).ToString('00', [Globalization.CultureInfo]::InvariantCulture) + $mid + $r.Key + $mid + $r.Terms + $mid + $r.Line + [char]10
