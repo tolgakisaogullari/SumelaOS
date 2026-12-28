@@ -1336,8 +1336,13 @@ rm -f "$AM/.sumela/.wiki/digest.md"; mkdir "$AM/.sumela/.wiki/digest.md"; DG "$A
 same "...nothing is left in it or beside it" "" "$(ls -A "$AM/.sumela/.wiki/digest.md"; ls -A "$AM/.sumela/.wiki" | grep sumela-tmp)"; has "...and the reason is said" "$ERR" "digest.md: it is a directory"
 # what runs killed outright left in the temporary directory: gone after two days; nothing else goes
 mkdir -p "$TMPDIR/sumela-wiki.OLDold/x" "$TMPDIR/sumela-wiki.NEWnew" "$TMPDIR/sumela-wiki.old-notes" "$TMPDIR/sumela-import.OLDold" "$WORK/keepme"; echo k > "$WORK/keepme/k"; ln -s "$WORK/keepme" "$TMPDIR/sumela-wiki.LNKlnk" 2> /dev/null
+# the mark a run leaves in its directory, taken from a real run; a person's directory with a name of the same shape has none
+MARK="$( . "$TOOL_DIR/lib/wiki-common.sh"; WIKI_SUB=test RT=""; wiki_rt; cat "$RT/.sumela-wiki-run"; rm -rf "$RT")"
+for x in OLDold NEWnew; do printf '%s\n' "$MARK" > "$TMPDIR/sumela-wiki.$x/.sumela-wiki-run"; done; printf '%s\n' "$MARK" > "$WORK/keepme/.sumela-wiki-run"
+mkdir "$TMPDIR/sumela-wiki.backup" "$TMPDIR/sumela-wiki.notes1"; echo mine > "$TMPDIR/sumela-wiki.backup/plan.md"; echo mine > "$TMPDIR/sumela-wiki.notes1/.sumela-wiki-run"; touch -t 202601010000 "$TMPDIR/sumela-wiki.backup" "$TMPDIR/sumela-wiki.notes1"
+[ -n "$MARK" ] && ok "a run marks its temporary directory" || bad "a run marks its temporary directory"
 touch -t 202601010000 "$TMPDIR/sumela-wiki.OLDold" "$TMPDIR/sumela-wiki.old-notes" "$TMPDIR/sumela-import.OLDold" "$WORK/keepme"; DG "$AM"; whole "with a killed run's directory left behind" 8000
-same "...it goes; a recent one, another name and a link's target stay" "sumela-import.OLDold sumela-wiki.NEWnew sumela-wiki.old-notes|k" "$(ls -A "$TMPDIR" | grep '^sumela-' | grep -v LNKlnk | tr '\n' ' ' | sed 's/ $//')|$(cat "$WORK/keepme/k")"
+same "...it goes; a recent one, a directory without the mark, another name and a link's target stay" "sumela-import.OLDold sumela-wiki.NEWnew sumela-wiki.backup sumela-wiki.notes1 sumela-wiki.old-notes|k" "$(ls -A "$TMPDIR" | grep '^sumela-' | grep -v LNKlnk | tr '\n' ' ' | sed 's/ $//')|$(cat "$WORK/keepme/k")"
 rm -rf "$TMPDIR"/sumela-*
 rm -rf "$AM/.sumela/.wiki"; mkdir -p "$WORK/away"; ln -s "$WORK/away" "$AM/.sumela/.wiki" 2> /dev/null
 DG "$AM"; whole "a link where the runtime state goes: the page still prints" 8000

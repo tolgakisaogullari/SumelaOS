@@ -180,7 +180,9 @@ wiki_rt() {  # sets RT: this run's temporary directory (an explicit template: ma
   [ -n "$RT" ] && [ -d "$RT" ] && return 0
   RT="$(mktemp -d "${TMPDIR:-/tmp}/sumela-wiki.XXXXXX")" && [ -n "$RT" ] && [ -d "$RT" ] ||
     internal_error "cannot create a temporary directory under ${TMPDIR:-/tmp}"
+  echo "$WIKI_RT_MARK" > "$RT/.sumela-wiki-run" || internal_error "cannot write in $(wiki_safe "$RT")"
 }
+WIKI_RT_MARK="a temporary directory of sumela-wiki; safe to delete"      # what proves it (the digest's _wdg_sweep)
 
 # _wiki_plain_git <args>...: git with a hook's GIT_* variables cleared (for discovery from -C)
 _wiki_plain_git() { ( unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_PREFIX GIT_CONFIG; GIT_NO_LAZY_FETCH=1 exec git "$@" ); }

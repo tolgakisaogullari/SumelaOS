@@ -309,10 +309,10 @@ wdf_shapes "$W0/fx" || die shapes
     if ($r.Code -ne 0) { Bad ('the tie fixture: ' + $r.Out + $r.Err) }
     else { $p = Compare-Digest 'a full tie of two local copies' $m @() $null; Has '...the live copy speaks' $p.Out 'in the worktree'; Has '...the other one named, no command' $p.Out ('(copies: another one differs, on main and 1 more)' + $LF) }
     # what a run killed outright left in the temporary directory: gone after two days, a recent one stays
-    $td = Join-Path $work 'sweep'; foreach ($n in @('sumela-wiki.abcdefgh.old', 'sumela-wiki.abcdefgh.new', 'sumela-wiki.old-notes')) { [void][IO.Directory]::CreateDirectory((Join-Path $td $n)); if ($n -cne 'sumela-wiki.abcdefgh.new') { [IO.Directory]::SetLastWriteTimeUtc((Join-Path $td $n), [DateTime]::UtcNow.AddDays(-3)) } }
+    $td = Join-Path $work 'sweep'; foreach ($n in @('sumela-wiki.abcdefgh.old', 'sumela-wiki.abcdefgh.new', 'sumela-wiki.projects.old', 'sumela-wiki.old-notes')) { [void][IO.Directory]::CreateDirectory((Join-Path $td $n)); if ($n -clike '*abcdefgh*') { Write-Text (Join-Path $td ($n + '/.sumela-wiki-run')) ($script:WikiRTMark + $LF) }; if ($n -cne 'sumela-wiki.abcdefgh.new') { [IO.Directory]::SetLastWriteTimeUtc((Join-Path $td $n), [DateTime]::UtcNow.AddDays(-3)) } }
     $p = Invoke-Child $hostExe @('-NoProfile', '-File', $toolPs, '-C', (Join-Path $work 'fx/fin/main'), 'digest') $work @{ TMPDIR = $td; TEMP = $td; TMP = $td }
     $left = @([IO.Directory]::GetDirectories($td, 'sumela-*') | ForEach-Object { [IO.Path]::GetFileName($_) }); [Array]::Sort($left, [StringComparer]::Ordinal)
-    Same 'a killed run''s temporary directory goes, a recent one and another name stay' '0|sumela-wiki.abcdefgh.new sumela-wiki.old-notes' ([string]$p.Code + '|' + [string]::Join(' ', $left))
+    Same 'a killed run''s temporary directory goes; a recent one, one without a run''s mark and another name stay' '0|sumela-wiki.abcdefgh.new sumela-wiki.old-notes sumela-wiki.projects.old' ([string]$p.Code + '|' + [string]::Join(' ', $left))
     # a Windows-only step ("#@ platform: windows"): counted on Windows alone, by both twins
     $x = Join-Path $work 'fx/fin/main'; [void][IO.Directory]::CreateDirectory((Join-Path $x 'scripts/sumela-migrations')); Write-Text (Join-Path $x '.sumela/VERSION') ('0.20.1' + $LF)
     $s = ''; foreach ($n in @('1', '2')) { $s += '```sumela-step' + $LF + 'id: 0.20.1-0' + $n + $LF; if ($n -ceq '1') { $s += '#@ platform: windows' + $LF }; $s += 'scope: developer' + $LF + '```' + $LF }

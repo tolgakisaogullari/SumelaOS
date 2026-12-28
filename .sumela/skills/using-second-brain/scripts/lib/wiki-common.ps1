@@ -74,6 +74,7 @@ $script:WikiGitBashWhy = ''
 $script:WikiGitBashExtraPath = ''
 $script:WikiBudgets = $null
 $script:WikiRT = $null
+$script:WikiRTMark = 'a temporary directory of sumela-wiki; safe to delete'      # what proves it (the digest's Remove-WdgStaleRT)
 $script:WikiTmp = $null
 $script:WikiStateDir = $null
 
@@ -116,7 +117,7 @@ function Get-WikiRT {
     # there); the dispatcher removes it.
     if ($script:WikiRT -and [IO.Directory]::Exists($script:WikiRT)) { return $script:WikiRT }
     $d = [IO.Path]::Combine([IO.Path]::GetTempPath(), 'sumela-wiki.' + [IO.Path]::GetRandomFileName())
-    try { [void][IO.Directory]::CreateDirectory($d); Set-WikiUnixMode $d 448 } catch { Exit-WikiInternal ('cannot create a temporary directory: ' + $_.Exception.Message) }
+    try { [void][IO.Directory]::CreateDirectory($d); Set-WikiUnixMode $d 448; [IO.File]::WriteAllText($d + '/.sumela-wiki-run', $script:WikiRTMark + $script:WikiLf, $script:WikiUtf8) } catch { Exit-WikiInternal ('cannot create a temporary directory: ' + $_.Exception.Message) }
     $script:WikiRT = $d
     return $d
 }

@@ -1652,12 +1652,13 @@ _wdg_copy() {  # .sumela/.wiki/digest.md; a copy that cannot be written is said 
 }
 
 # _wdg_sweep: the temporary directories of runs killed outright (SIGKILL, a power cut: no trap runs), once
-# they are over a day old; by their name (wiki_rt's), this user's own, never a link. After the page is
-# out, and with no process while there is none
+# they are over a day old; this user's own, never a link, and only with wiki_rt's mark in it: a name alone
+# (sumela-wiki.backup) proves nothing. After the page is out, and with no process while there is none
 _wdg_sweep() {
-  local d
+  local d l
   for d in "${TMPDIR:-/tmp}"/sumela-wiki.??????; do
-    if [ "$d" = "$RT" ] || [ -L "$d" ] || [ ! -d "$d" ] || [ ! -O "$d" ]; then continue; fi
+    if [ "$d" = "$RT" ] || [ -L "$d" ] || [ ! -d "$d" ] || [ ! -O "$d" ] || ! wiki_regular_file "$d/.sumela-wiki-run"; then continue; fi
+    IFS= read -r l < "$d/.sumela-wiki-run" && [ "$l" = "$WIKI_RT_MARK" ] || continue
     find "$d" -prune -type d -mtime +1 -exec rm -rf -- {} + 2> /dev/null
   done
   return 0

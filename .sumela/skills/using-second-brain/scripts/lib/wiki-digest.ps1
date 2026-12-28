@@ -1491,13 +1491,16 @@ function Get-WdgHealth {
 # --- Section 2: notices ------------------------------------------------------------------------------------------------------------
 
 function Remove-WdgStaleRT {
-    # _wdg_sweep: the temporary directories (Get-WikiRT's name) of runs killed outright, over a day old, never a link
+    # _wdg_sweep: the temporary directories (Get-WikiRT's name) of runs killed outright, over a day old, never a link,
+    # and only with Get-WikiRT's mark in it: a name alone (sumela-wiki.projects.old) proves nothing
     try {
         $old = [DateTime]::UtcNow.AddDays(-2)
         foreach ($d in [IO.Directory]::GetDirectories([IO.Path]::GetTempPath(), 'sumela-wiki.*')) {
             if (-not ([IO.Path]::GetFileName($d) -cmatch '\Asumela-wiki\.[a-z0-9]{8}\.[a-z0-9]{3}\z')) { continue }
             $i = [IO.DirectoryInfo]::new($d)
             if ((([int]$i.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) -or ($i.LastWriteTimeUtc -gt $old)) { continue }
+            $m = $d + '/.sumela-wiki-run'; if (-not (Test-WikiRegularFile $m)) { continue }
+            $l = @(Read-WikiLines $m); if (($l.Count -lt 1) -or -not [string]::Equals([string]$l[0], $script:WikiRTMark, $script:WikiOrd)) { continue }
             try { [IO.Directory]::Delete($d, $true) } catch { }
         }
     } catch { }
