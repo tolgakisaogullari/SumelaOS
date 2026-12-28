@@ -226,6 +226,22 @@ LEGACY_SUITES=" test_get_repo_root.py test_decision_heading_parity.py test_sessi
 test_extra_ingest_dirs.py test_embedding_bounds.py test_ingest_delete_guard.py test_skill_structure.py \
 test_code_review_invariants.py test_secure_coding_standard.py test_graph_viz_not_forced.py \
 test_setup_memory_graph_gate.sh test_setup_without_python.sh test_post_checkout_worktree.sh "
+# suite_excerpt <log>: each failure line before the last 25 lines with the 3 lines after it (the first
+# 160 lines of those), then the last 25: a suite can fail long before its end.
+suite_excerpt() {
+  LC_ALL=C awk '
+    { L[NR] = $0 }
+    END {
+      t = NR - 25; if (t < 0) t = 0
+      for (i = 1; i <= t; i++) {
+        if (L[i] ~ /^[ \t]*(FAIL|not ok)/) { k = 4; f++ }
+        if (k-- > 0) { if (++n <= 160) print "    " substr(L[i], 1, 600); else if (L[i] ~ /^[ \t]*(FAIL|not ok)/) more++ }
+      }
+      if (more) print "    [" more " more failure lines not shown]"
+      if (f) print "    [the last 25 lines]"
+      for (i = t + 1; i <= NR; i++) print "    " L[i]
+    }' "$1"
+}
 echo ""; echo "Discovered suites"
 for t in "$REPO_ROOT"/tests/test_*; do
   [ -f "$t" ] || continue
@@ -237,7 +253,7 @@ for t in "$REPO_ROOT"/tests/test_*; do
     *.ps1) command -v pwsh >/dev/null 2>&1 || { echo "  SKIP  $n (pwsh unavailable)"; continue; }; runner="pwsh -NoProfile -File" ;;
     *) continue ;;
   esac
-  if $runner "$t" >"$WORK/$n.log" 2>&1; then ok "$n"; else bad "$n"; sed 's/^/    /' "$WORK/$n.log" | tail -25; fi
+  if $runner "$t" >"$WORK/$n.log" 2>&1; then ok "$n"; else bad "$n"; suite_excerpt "$WORK/$n.log"; fi
 done
 
 echo ""

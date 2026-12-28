@@ -332,6 +332,8 @@ else
   gp() { if [ "$ON_WINDOWS" = true ]; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
   fresh; printf 'x\n' >> "$R/src/a.txt"; printf 'i\n' > "$R/src/$(printf '\304\260\305\237 INDEX.txt')"; printf 'x\n' > "$R/$W/$(printf '\304\261I.md')"; printf 'x\n' > "$R/$W/gemini.md"
   for loc in en_US.UTF-8 tr_TR.UTF-8; do
+    # A locale this machine lacks makes every bash the twin starts warn about it. Windows has no list to ask.
+    if [ "$ON_WINDOWS" != true ] && ! locale -a 2>/dev/null | LC_ALL=C grep -i "^${loc%%.*}\.utf-*8\$" > /dev/null; then skip "$loc is not installed here"; continue; fi
     for m in --index --worktree --head --bogus; do
       "$SH" "$TOOL" -C "$R" review-tree $m > "$WORK/b.out" 2> "$WORK/b.err"; brc=$?
       LANG=$loc LC_ALL=$loc "$PWSH" -NoProfile -File "$(gp "${TOOL%.sh}.ps1")" -C "$(gp "$R")" review-tree $m > "$WORK/p.out" 2> "$WORK/p.err"; prc=$?
