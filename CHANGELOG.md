@@ -95,6 +95,16 @@ check can detect a newer upstream via `git ls-remote --tags`.
   typed yes (`scripts/sumela-claude-settings.sh`). `status` counts a memory plugin as set up by
   what is on this machine, not by its vendored files.
 
+- **The upgrade procedure catches more of what an older updater or a merge can lose (v0.20.1).**
+  When an older updater's commit raised a v0.20.x install without the procedure, `plan` plans that
+  version's steps again and names each changed file it overwrote, with the `--recover-forks`
+  command. `plan` run once in the main checkout after the merge names files the merge itself lost.
+  A release candidate merged by mistake upgrades from the right base. upgrade-07's rollback is safe
+  under later commits and refuses under a later merge. The pull notice no longer suggests a merge
+  that would change nothing, `--plan` in the main checkout points to the procedure, and
+  `update.ps1 -Help` works. Not detected: a squash merge or cherry-pick of an older updater's
+  commit after the branch reached the release.
+
 - **An agent can now upgrade SumelaOS without overwriting your changes (v0.20.0).** The v0.19
   updater compared only your copy with upstream's and took an unanswered prompt as "apply all".
   An agent's shell has no terminal, so a consumer's agent overwrote all 11 of its forked CORE

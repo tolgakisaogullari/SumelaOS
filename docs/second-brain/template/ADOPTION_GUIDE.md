@@ -553,12 +553,18 @@ the agent's procedure covers each case (step 8 of the release's
   changed it shows you to combine. Bring your base into the upgrade branch only by a merge: once
   the branch has reached the release, a squash merge or a cherry-pick of such a commit is not
   detected.
-- **Committed, at an older version than this release.** This pass is not detected, so tell the
-  agent about it. Before the plan, the agent runs
+- **Committed, at an older version than this release.** From v0.20.0 on, the agent's
+  `plan --source` notices it, plans that version's steps again, and names each file of yours the
+  commit overwrote with the command that brings it back. Below v0.20.0 it is not detected, so
+  tell the agent about it. When files are named and you want them back, or
+  the version was below v0.20.0, the agent runs, before the upgrade's plan is applied,
   `bash <tmp>/scripts/update.sh --source <tmp> --recover-forks` (PowerShell: `-RecoverForks`),
-  which plans bringing your changed files back from before that commit. It shows you that plan,
-  applies it with `--apply-plan` once you agree (a file that waits is settled with
-  `--resolve`), and commits.
+  adding the `--from <parent>` that `plan` printed, if it printed one. This plans bringing your
+  changed files back from before that commit. It shows you that plan, applies it with
+  `--apply-plan` once you agree (a file that waits is settled with `--resolve`), and commits.
+
+After the upgrade's pull request is merged, the agent runs `plan` once in the main checkout. It
+says so if the merge itself lost one of your changed files.
 
 ### Wiki Hygiene Rules
 
