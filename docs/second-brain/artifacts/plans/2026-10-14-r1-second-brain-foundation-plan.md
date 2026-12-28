@@ -2271,7 +2271,7 @@ fi
   - The notes format gained `#@ platform: windows`: the runners, `status` and both digests offer such a step on Windows only. v0.20.0's runner reads the line as a comment.
   - `scripts/lib/sumela-eol.{sh,ps1}` pin the framework's `.tsv` tables to LF, for setup and the upgrade alike.
   - The updater, the runner and `--recover-forks` name and bring back files an older updater's commit or a merge overwrote, the live `_SCHEMA.md` included.
-  - CI's Windows jobs are split into 18 lanes; on the first push three single lanes hit the 120-minute limit.
+  - CI's Windows jobs are split into 20 lanes with a limit of 180 minutes each; three lanes had hit the 120-minute limit. A failed job names its failed checks on the run's page (`tests/ci-failure-notes.sh`).
   - Three independent reviews (data loss, upgrade path, portability) ran on the combined tree.
 - **Acceptance:** the full suite, validate, mirrors, parity 0, the notes lint and end-to-end run, the release gates.
 - **Depends:** R1-16 to R1-30. **Wave:** 6.
