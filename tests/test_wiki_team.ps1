@@ -279,7 +279,8 @@ NB="$W/nobase"; git init -q -b trunk "$NB" && mkdir -p "$NB/.sumela" "$NB/$WK" &
 # a branch that tracks a forged cache and a dangling .gitignore link under .sumela/.wiki/
 git -C "$B" checkout -q -b review-me origin/main && mkdir -p "$B/.sumela/.wiki" &&
   printf 'sumela-wiki team cache\t2\t0.20.1\tdocs/second-brain/wiki\trefs/remotes/origin/main=%s\t1\nF\tbase\trefs/remotes/origin/main\tdev-q/x\t0000000000000000000000000000000000000001\t0\t2\tdev-q\tx\t%s\tTRACKED CACHE ROW\t\t-\n' "$(git -C "$B" rev-parse 'origin/main^{tree}')" "$(ago 0)" > "$B/.sumela/.wiki/team-cache.tsv" &&
-  ln -s "$W/outside/planted" "$B/.sumela/.wiki/.gitignore" && git -C "$B" add -f .sumela/.wiki && git -C "$B" commit -qm notes && git -C "$B" push -q origin review-me 2> /dev/null || exit 1
+  { ln -s "$W/outside/planted" "$B/.sumela/.wiki/.gitignore" 2> /dev/null || :; } &&      # Git Bash makes no dangling link: the cache alone
+  git -C "$B" add -f .sumela/.wiki && git -C "$B" commit -qm notes && git -C "$B" push -q origin review-me 2> /dev/null || exit 1
 mkdir -p "$W/outside"
 fetchat "$A" && git -C "$A" worktree add -q --detach "$F/rv" origin/review-me || exit 1
 # combining marks right after a colon: focus files (this module's parse) and records (R1-19's)

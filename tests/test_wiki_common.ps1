@@ -424,7 +424,7 @@ try {
     [void][IO.Directory]::CreateDirectory((Join-Path $B 'sub/deeper'))
     $p = Invoke-PsTool $tcPs @('-C', (Join-Path $B 'sub/deeper'), 'resolve-legacy', '--scan', 'two words') $work
     Same 'a twin module''s return value is the exit code' 7 $p.Code
-    Same '...it gets the arguments as given and the anchor from -C' ('root=' + $B + $LF + 'wiki=docs/second-brain/wiki' + $LF + 'sub=resolve-legacy' + $LF + 'argc=2' + $LF + 'arg=--scan' + $LF + 'arg=two words' + $LF) $p.Out
+    Same '...it gets the arguments as given and the anchor from -C' ('root=' + $B.Replace('\', '/') + $LF + 'wiki=docs/second-brain/wiki' + $LF + 'sub=resolve-legacy' + $LF + 'argc=2' + $LF + 'arg=--scan' + $LF + 'arg=two words' + $LF) $p.Out
     Same '...nothing on stderr' '' $p.Err
     Write-Text (Join-Path $tcDir 'lib/wiki-legacy.ps1') ('function Invoke-WikiLegacy([string[]]$Arguments) { 1; return 0 }' + $LF)
     $p = Invoke-PsTool $tcPs @('resolve-legacy') $B
@@ -542,7 +542,7 @@ try {
     $other = Join-Path $work 'other'; New-Install $other
     $p = Invoke-Ps @('eol', '--check') $B @{ 'WIKI_PATH' = (Join-Path $other 'docs/second-brain/wiki') }
     Same 'WIKI_PATH naming another checkout''s wiki: --check refuses (exit 3)' 3 $p.Code
-    Has '...naming both work trees' $p.Err ('is not in this install''s work tree (' + $B + ') but in ' + $other)
+    Has '...naming both work trees' $p.Err ('is not in this install''s work tree (' + $B.Replace('\', '/') + ') but in ' + $other.Replace('\', '/'))
     if ($bash) { $s = Invoke-Sh @('eol', '--check') $B @{ 'WIKI_PATH' = (Join-Path $other 'docs/second-brain/wiki') }; Same '...as in bash' $s.Err $p.Err }
     # Links: both twins anchor at the physical install, also when PowerShell hands the run to bash (item 8).
     if ($notWin) {
@@ -663,11 +663,11 @@ try {
     # A BOM-only file and a missing empty line read as in bash.
     $bo = Join-Path $work 'bom-only.md'; Write-Bytes $bo ([byte[]]@(0xEF, 0xBB, 0xBF))
     Same 'Read-WikiLines: a file holding only a BOM has no line' 0 (Read-WikiLines $bo).Length
-    $bh = Join-Path $work 'bom-h.md'; Write-Bytes $bh ([byte[]]@(0xEF, 0xBB, 0xBF) + $utf8.GetBytes('## H' + $CR + $LF + 'body' + $CR + $LF))
+    $bh = (Join-Path $work 'bom-h.md').Replace('\', '/'); Write-Bytes $bh ([byte[]]@(0xEF, 0xBB, 0xBF) + $utf8.GetBytes('## H' + $CR + $LF + 'body' + $CR + $LF))
     $r = Invoke-PsScript ('if (Test-WikiReread ''' + $bh + ''' @(''## H'', '''')) { exit 0 } else { exit 1 }') $work
     Same 'a BOM''d CRLF file: the heading is found, a missing empty line is reported' ('1|sumela-wiki: ' + $bh + ': a line is missing: ' + $LF) ([string]$r.Code + '|' + $r.Err)
     if ($bash) {
-        $s = Invoke-ShScript ('wiki_reread_check ''' + $bh.Replace('\', '/') + ''' ''## H'' ''''') $work
+        $s = Invoke-ShScript ('wiki_reread_check ''' + $bh + ''' ''## H'' ''''') $work
         Same '...as bash reports it' $r.Err $s.Err
     }
     # A BOM'd VERSION reads as its version in both twins.
