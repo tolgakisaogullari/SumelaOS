@@ -31,7 +31,8 @@
 # a regular file, is refused.
 #
 # Exit: 0 done; 1 --check found something to do, or an internal error; 2 usage; 3 refused, or --apply
-# left an edited item. bash 3.2 compatible, POSIX awk.
+# left an edited item. bash 3.2 compatible, POSIX awk. BINMODE=3 on every awk that rewrites a file:
+# without it Git for Windows' awk drops the CR of each CRLF (sumela-registry.sh says why).
 # -----------------------------------------------------------------------------
 set -u
 export LC_ALL=C
@@ -84,13 +85,13 @@ if [ "$GROUP" = wiki-eol ]; then
     --apply)
       if eol_ok; then echo "wiki-eol ok"; exit 0; fi
       if [ -f "$FILE" ]; then cat "$FILE" > "$TMP"; [ -z "$(tail -c 1 "$FILE")" ] || echo >> "$TMP"; fi
-      if grep -q "$(printf '\r')\$" "$TMP"; then printf '%s\r\n' "$LINE" >> "$TMP"; else printf '%s\n' "$LINE" >> "$TMP"; fi
+      if [ -n "$(tr -cd '\r' < "$TMP")" ]; then printf '%s\r\n' "$LINE" >> "$TMP"; else printf '%s\n' "$LINE" >> "$TMP"; fi
       replace_file "$TMP"
       eol_ok || { err "the line is in .gitattributes, but another rule (a .gitattributes under the wiki, or .git/info/attributes) still decides"; exit 1; }
       printf 'added to .gitattributes: %s\nwiki-eol ok\n' "$LINE"; exit 0 ;;
     --revert)
       if [ ! -f "$FILE" ] || ! has_line < "$FILE" || git show "HEAD:./$FILE" 2>/dev/null | has_line; then echo "wiki-eol: nothing to put back"; exit 0; fi
-      L="$LINE" awk '{ l = $0; sub(/\r$/, "", l) } l != ENVIRON["L"] { print }' "$FILE" > "$TMP"
+      L="$LINE" awk -v BINMODE=3 '{ l = $0; sub(/\r$/, "", l) } l != ENVIRON["L"] { print }' "$FILE" > "$TMP"
       if [ ! -s "$TMP" ] && ! git cat-file -e "HEAD:./$FILE" 2>/dev/null; then rm -f "$FILE"; else replace_file "$TMP"; fi
       echo "wiki-eol: the line was taken out"; exit 0 ;;
   esac
@@ -104,7 +105,7 @@ if [ "$MODE" = --revert ]; then
   git show "HEAD:./$FILE" > "$TMP" 2>/dev/null || { err "HEAD has no $FILE to compare with. Nothing was changed."; exit 3; }
   HEADF="$TMP"
 fi
-REPORT="$(awk -v group="$GROUP" -v mode="$MODE" -v out="$TMP.new" -v headf="$HEADF" '
+REPORT="$(awk -v BINMODE=3 -v group="$GROUP" -v mode="$MODE" -v out="$TMP.new" -v headf="$HEADF" '
   # n lines of block b starting at line i of the array a (of length m)?
   function at(a, m, i, b, n,   j) { if (i + n - 1 > m) return 0; for (j = 1; j <= n; j++) if (a[i + j - 1] != T[b, j]) return 0; return 1 }
   function count(a, m, b, n,   i, c) { for (i = 1; i <= m; i++) if (at(a, m, i, b, n)) { c++; i += n - 1 } return c + 0 }

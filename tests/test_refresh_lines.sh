@@ -93,6 +93,32 @@ for eol in LF CRLF; do
   same "no temporary file is left" "" "$(find "$D" -name '.sumela-refresh.*' -not -path '*/.git/*')"
 done
 
+echo "== CRLF files under an awk that reads text mode unless BINMODE=3 (Git for Windows)"
+mkdir -p "$WORK/shim"; REAL_AWK="$(command -v awk)"
+cat > "$WORK/shim/awk" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" BINMODE=3 "*) exec "$REAL_AWK" "\$@" ;; esac
+a=() n=0 files=0
+for x in "\$@"; do
+  if [ -f "\$x" ]; then n=\$((n + 1)) files=1; tr -d '\\r' < "\$x" > "$WORK/shim/f\$n"; x="$WORK/shim/f\$n"; fi
+  a+=("\$x")
+done
+if [ "\$files" = 1 ]; then exec "$REAL_AWK" "\${a[@]}"; else tr -d '\\r' | "$REAL_AWK" "\${a[@]}"; fi
+EOF
+chmod +x "$WORK/shim/awk"
+printf 'a\r\n' > "$WORK/x"; same "the stand-in drops a CR without BINMODE" "1 2" "$("$WORK/shim/awk" '{ print length($0) }' "$WORK/x") $("$WORK/shim/awk" -v BINMODE=3 '{ print length($0) }' "$WORK/x")"
+D="$WORK/a CRLF"; g -C "$D" checkout -q -- .
+for grp in agents-lookup agents-upgrade ci-parse wiki-eol; do
+  OUT="$(PATH="$WORK/shim:$PATH" bash "$D/scripts/lib/sumela-refresh.sh" "$grp" --apply 2>&1)"; same "$grp --apply: exit 0" 0 "$?"
+done
+for f in AGENTS.md .github/workflows/sumela-validate.yml .gitattributes; do
+  same "$f: every line still ends in CRLF" "$(wc -l < "$D/$f" | tr -d ' ')" "$(tr -cd '\r' < "$D/$f" | wc -c | tr -d ' ')"
+done
+g -C "$D" show HEAD:AGENTS.md > "$WORK/x"
+if [ "$(sum "$D/AGENTS.md")" = "$(sum "$WORK/x")" ]; then bad "AGENTS.md was refreshed"; else ok "AGENTS.md was refreshed"; fi
+for grp in agents-lookup agents-upgrade ci-parse wiki-eol; do PATH="$WORK/shim:$PATH" bash "$D/scripts/lib/sumela-refresh.sh" "$grp" --revert >/dev/null 2>&1; done
+same "--revert gives HEAD's bytes back" "" "$(g -C "$D" diff --stat HEAD)"
+
 echo "== text the project edited is kept"
 D="$WORK/edited"; fixture "$D"
 sed 's/Human-readable catalog/Our own catalog/; s/^- \*\*Upgrade:\*\* run/- **Upgrade (ask Ops first):** run/' "$D/AGENTS.md" > "$WORK/x" && cat "$WORK/x" > "$D/AGENTS.md"
