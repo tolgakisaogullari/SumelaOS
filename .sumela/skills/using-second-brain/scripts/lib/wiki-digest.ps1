@@ -1454,7 +1454,7 @@ function Update-WdgIntegrity {
 function Get-WdgMdCount([string]$Dir) {
     if (-not [IO.Directory]::Exists($Dir)) { return 0 }
     $n = 0
-    foreach ($f in [IO.Directory]::GetFiles($Dir, '*.md')) { $x = [IO.Path]::GetFileName($f); if ($x.EndsWith('.md', $script:WikiOrd) -and -not $x.StartsWith('.', $script:WikiOrd)) { $n++ } }
+    foreach ($f in [IO.Directory]::GetFiles($Dir, '*.md')) { $x = [IO.Path]::GetFileName($f); if ($x.EndsWith('.md', $script:WikiOrd) -and -not $x.StartsWith('.', $script:WikiOrd) -and ((([IO.FileInfo]::new($f)).Length -gt 0) -or (Test-WikiRegularFile $f))) { $n++ } }
     return $n
 }
 function Get-WdgHealth {
