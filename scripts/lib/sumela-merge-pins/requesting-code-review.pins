@@ -1,0 +1,6 @@
+# path: .sumela/skills/requesting-code-review/SKILL.md
+# since: 0.20.1
+require	Never `HEAD~1` by habit
+require	is not a review: say so and STOP
+require	review `git diff` plus the untracked files
+forbid	`BASE_SHA=$(git rev-parse HEAD~1)`

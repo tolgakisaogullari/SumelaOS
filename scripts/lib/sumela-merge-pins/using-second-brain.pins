@@ -1,0 +1,8 @@
+# path: .sumela/skills/using-second-brain/SKILL.md
+# since: 0.20.1
+require	Rules and decisions are never deleted: `task lift`, `task supersede`.
+require	is unconfirmed until the user confirms it (`task confirm`)
+require	Never stage them with code.
+require	Never hand-merge a record: `task merge --resolve`.
+forbid	Read this FIRST every session for navigation
+forbid	Read `_INDEX.md` to locate relevant wiki pages

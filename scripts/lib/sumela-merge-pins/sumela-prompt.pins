@@ -1,0 +1,10 @@
+# path: .sumela/sumela-prompt.md
+# since: 0.20.1
+require	`bash .sumela/skills/using-second-brain/scripts/sumela-wiki.sh digest`
+require	NEVER `Read` a whole wiki file at bootstrap
+require	are IN FORCE
+require	binds only once the user agrees
+require	NEVER auto-ingest, auto-compact, fetch or run a migration step
+require	SUPERSEDED — in each of `brainstorming/SKILL.md` and `writing-plans/SKILL.md`
+forbid	☐ Read `docs/second-brain/wiki/_INDEX.md`
+forbid	☐ Read `docs/second-brain/wiki/active-project-context.md`

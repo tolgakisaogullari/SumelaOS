@@ -1,0 +1,6 @@
+# path: .sumela/skills/requesting-code-review/review-report.md
+# since: 0.20.1
+require	**No hash printed (non-zero exit) means STALE**
+require	recompute with `review-tree --index` before the commit, `review-tree --head` after it, never
+forbid	recompute the tree
+forbid	`git write-tree` — CONTENT

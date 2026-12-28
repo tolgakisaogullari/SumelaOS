@@ -1,0 +1,4 @@
+# path: .sumela/skills/using-git-worktrees/SKILL.md
+# since: 0.20.1
+require	run `sumela-wiki.sh task attach --task <key> --worktree <path>` NOW
+require	apply the Task Ground Rules it prints

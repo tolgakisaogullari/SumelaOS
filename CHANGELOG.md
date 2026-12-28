@@ -11,6 +11,90 @@ check can detect a newer upstream via `git ls-remote --tags`.
 
 ### Changed
 
+- **A session starts from one bounded digest instead of index files it could not read (v0.20.1).**
+  The contract's STEP 2 had every session read `_INDEX.md` and `active-project-context.md` whole.
+  In a measured project those had grown to 604 KB and 777 KB: 79 of 114 reads failed, and the
+  rest saw 0.3 to 0.4% of a file. `sumela-wiki.sh digest` (and its `.ps1` twin) prints at most
+  8,000 bytes: this branch's task with its rules and decisions, what needs attention, the current
+  state, and where the rest is. When it cannot run (a Restricted PowerShell policy, a missing
+  script), the contract gives one bounded line per shell instead. The wiki is then read at query
+  time: `catalog` lists pages and documents, `search` finds them in any case or accent, and
+  `entry <page> <ID>` reads one decision or tech-debt item of a register without loading it.
+
+- **A task's rules and decisions reach every session of the task (v0.20.1).** They lived in
+  handoff prompts and session summaries, so a session that got neither never saw them, and copying
+  them by hand lost some. A task now has one record, `wiki/_tasks/<key>.md`, written only by
+  `sumela-wiki.sh task`: a rule or decision is recorded when it is agreed, ended only by a
+  strike that keeps its text and reason, and never deleted. An agent's own rule binds only once the
+  user confirms it, and a rule that loosens a control needs a fresh yes. The digest shows the
+  record on a base checkout too, the checkout hook prints it after a branch switch or
+  `git worktree add`, and `executing-plans` and every implementer payload read it again before each
+  plan task. Work already in flight is imported on your yes, branch by branch
+  (`task import-legacy`): nothing pruned earlier is brought back as a rule.
+
+- **Bookkeeping no longer makes a code review stale (v0.20.1).** Records are committed only in
+  `docs(memory)` commits that name their paths (after `task attach`, at a handoff, at close-out),
+  and the review gate hashes the tree without the live wiki's plain pages (`sumela-wiki.sh
+  review-tree`), so recording a decision needs no new review while any other change still does.
+  `_SCHEMA.md`, agent instruction files, scripts and links stay in the hash, and when no hash can
+  be computed the review counts as stale. A report also records `changed_lines:` and `rule_refs:`.
+  `requesting-code-review` passes its volume pin for this (64,310 to 66,181 characters): the gate's
+  rules must stand where the reviewer reads them. A report written before this release reads as
+  stale once, so open work needs one new review; a project with a tracked link into its wiki keeps
+  the old behaviour.
+
+- **Finishing a branch closes its task before anything is merged, pushed or deleted (v0.20.1).**
+  The wiki was updated after the merge, so its commit missed the pull request or stayed behind on
+  a deleted branch. `finishing-a-development-branch` Step 4b now asks once whether the task is
+  complete or continues, promotes or retires each open rule and decision, updates the wiki, and
+  makes one memory commit, for each of the four options.
+
+- **Who works on what is derived, not edited by hand (v0.20.1).** The "Active Work" lines of
+  `active-project-context.md` conflicted and went stale. `sumela-wiki.sh team show` builds the
+  view from task records and one small focus file per developer and branch, so two developers, or
+  two branches of one developer, never write the same file. It shows what has been pushed and
+  fetched: a teammate's unpushed work is not in it. Page templates and `_SCHEMA.md` follow: current
+  state holds team-level lines only, revised in place.
+
+- **A merge that loses a rule or decision is reported (v0.20.1).** Two branches of one task can
+  still conflict: `task merge --resolve` joins them entry by entry. The post-merge hook, the digest
+  and `lint --merges` name any entry present in a parent and missing from the merge, also for a
+  merge made on the git host. It is reported after the fact, not prevented. `entry --next-id` takes
+  the next AD number across every ref it can see, so two branches rarely pick the same one.
+
+- **The wiki has a lint (v0.20.1).** `sumela-wiki.sh lint` checks sizes, links, duplicates,
+  registers, task records and focus files (codes W01 to W25, `_SCHEMA.md` Section 18). On a commit
+  that touches the wiki it warns and never blocks; `SUMELA_DISABLE_BUDGET_WARN=1` silences the size
+  checks. `status` gains a "Second brain" section with what to do about each finding.
+
+- **What sessions load at start, and why it grew (v0.20.1).** The eager budget is raised to
+  143,125 B (from 134,641 B): the digest counts at its 8,000 B cap in place of 3,752 B of page
+  templates and log tail, and the contract grows by 4,161 B for the rules that bind only under a
+  condition, the re-read before each plan task and the memory commits. What a session really reads
+  at start falls, because the digest replaces about 11.3K characters of measured slices that mostly
+  failed. `using-second-brain`'s description now names the requests that need it (who works on
+  what, a task's rules, a lint) and no longer "starting a session", which the digest covers.
+
+- **Instruction text retired in this release (v0.20.1).** Every removed line of an instruction file
+  has a row with its reason and its replacement under `tests/normative/` (lines that held a binding
+  word, out of all removed lines):
+  normative: agents-md-template 1/4; normative: context-handoff 35/74; normative:
+  executing-plans 7/9; normative: finishing-a-development-branch 10/18; normative:
+  qdrant-session-memory 0/1; normative: receiving-code-review 1/1; normative:
+  requesting-code-review 7/14; normative: self-improvement-curator 0/1; normative: sumela-prompt
+  9/23; normative: systematic-debugging 1/1; normative: using-git-worktrees 1/1; normative:
+  using-second-brain 12/29; normative: wiki-schema 13/58.
+
+- **Upgrading from 0.19 or 0.20.0 (v0.20.1).** `scripts/sumela-migrations/0.20.1.md` holds the
+  steps your agent follows. `scripts/lib/sumela-refresh.sh` brings the framework text setup once
+  wrote into your own files (`AGENTS.md`, the CI workflow, `.gitattributes`) up to date, replacing
+  only text that is still exactly as setup wrote it. Merge pins now guard eleven instruction files:
+  a clean merge that would drop one of this release's rules, or keep a sentence it retired, waits
+  for your decision. A developer step only Windows needs is no longer listed on macOS and Linux.
+  The digest can run without an approval prompt in Claude Code: the rule is added only on your
+  typed yes (`scripts/sumela-claude-settings.sh`). `status` counts a memory plugin as set up by
+  what is on this machine, not by its vendored files.
+
 - **An agent can now upgrade SumelaOS without overwriting your changes (v0.20.0).** The v0.19
   updater compared only your copy with upstream's and took an unanswered prompt as "apply all".
   An agent's shell has no terminal, so a consumer's agent overwrote all 11 of its forked CORE

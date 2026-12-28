@@ -139,7 +139,7 @@ SumelaOS started as a single-developer tool; these layers make the same setup sa
 | Capability | How it works |
 |---|---|
 | **Shared session memory** | Session summaries are committed to git (the shared source of truth). `post-merge`/`post-checkout` git hooks re-ingest changed summaries into each developer's **local** Qdrant on `git pull`, so a teammate's recorded decisions become searchable on your machine. |
-| **Conflict-free wiki** | The append-only `_LOG.md` uses git's `union` merge; the self-improvement queue is a directory (one `IMP-YYYYMMDD-<short>.md` per signal, no shared counter) so concurrent captures never collide; `active-project-context.md` has a per-developer "Active Work" convention. |
+| **Conflict-free wiki** | The append-only `_LOG.md` uses git's `union` merge; the self-improvement queue is a directory (one `IMP-YYYYMMDD-<short>.md` per signal, no shared counter) so concurrent captures never collide. A task's rules and decisions live in one task record that every session of the task sees; each developer has one small focus file per branch, and who works on what is derived from both (`sumela-wiki.sh team show`), stored nowhere. |
 | **Governed self-improvement** | `governance: solo \| team` in `AGENTS.md`. In **team** mode, `/evolve` routes changes to the agent-control surface (rules, skills, prompt, schema) through a **pull request** reviewed by `CODEOWNERS` — one developer's learning can't become everyone's standard without review. Lower-stakes wiki/context changes still apply directly. |
 | **Enforcement** | A `pre-commit` hook runs the structure validation (and an IDE-mirror drift check) before commits touching the agent surface; an **opt-in** GitHub Actions workflow (`setup.sh --ci`) runs the same on push/PR. Bypass a commit with `git commit --no-verify`. |
 | **Per-developer config** | Each developer overrides **only** their interaction language and active business **domain(s)** via a gitignored `.sumela/local.md` (copy `.sumela/local.md.example`) — set fastest by running `/onboardSumela` on a fresh clone. Code naming/documentation languages and the domain **taxonomy** stay team-wide for consistency. |
@@ -233,6 +233,7 @@ All pointer files are ≤15 lines (the shipped ones are ~9) and redirect to `AGE
 │   ├── sumela-migrate.sh / .ps1    # Run a release's upgrade notes step by step (consent, verify, ledger, rollback)
 │   ├── sumela-migrations/          # Upgrade notes: README.md (the agent procedure), upgrade.md, <X.Y.Z>.md
 │   ├── sumela-registry-parity.sh / .ps1 # Registry descriptions = skill frontmatter (--check, --sync)
+│   ├── sumela-claude-settings.sh / .ps1 # Opt-in Claude Code rule: the session digest without a prompt
 │   ├── sumela-token-report.sh / .ps1 / .py # Privacy-safe context and quality report from local transcripts
 │   ├── setup-memory.sh / .ps1      # Bring up Qdrant/Ollama/graphify (auto-safe + confirm-invasive)
 │   ├── reconcile-registry.py       # Auto-register on-disk skills into SKILL_REGISTRY.md
@@ -241,7 +242,8 @@ All pointer files are ≤15 lines (the shipped ones are ~9) and redirect to `AGE
 │   ├── auto-update-memory.py       # Memory-stack maintenance orchestrator
 │   └── lib/                        # Shared libraries and lists (upgrade record, state dir, registry,
 │       │                           #   gitignore entries, sumela-gitattributes.list: the LF pins,
-│       │                           #   sumela-eol: the Windows LF re-checkout of pinned files)
+│       │                           #   sumela-eol: the Windows LF re-checkout of pinned files,
+│       │                           #   sumela-refresh: text setup wrote into your own files)
 │       └── sumela-merge-pins/      # Text a merged CORE instruction file must or must not contain
 ├── tests/
 │   ├── smoke.sh                    # End-to-end setup test (run + idempotency); CI runs it
@@ -253,6 +255,7 @@ All pointer files are ≤15 lines (the shipped ones are ~9) and redirect to `AGE
 │   ├── SKILL_REGISTRY.md           # Skill catalog
 │   ├── RULE_REGISTRY.md.template   # Rule catalog template
 │   ├── skills/                     # 22 workflows · 27 loadable skill files
+│   │   └── using-second-brain/scripts/ # sumela-wiki.sh / .ps1: digest, catalog, search, entry, lint, task, team
 │   ├── rules/                      # Universal + stack-specific rules
 │   ├── git-hooks/                  # pre-commit validation + memory-sync hooks
 │   ├── local.md.example            # Per-developer override template (gitignored when copied)

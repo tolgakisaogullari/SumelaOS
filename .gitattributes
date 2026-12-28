@@ -22,6 +22,7 @@ docs/second-brain/wiki/_LOG.md merge=union
 # The managed-.gitignore single source is matched line-for-line by setup/update on
 # both shells — pin it to LF so a Windows checkout can't introduce CRLF mismatches.
 scripts/lib/sumela-gitignore.list text eol=lf
+scripts/lib/sumela-refresh.list text eol=lf
 
 # Line endings for this repository's scripts, hooks and templates. Git for Windows
 # defaults to core.autocrlf=true, which checks text out with CRLF. Git Bash still runs

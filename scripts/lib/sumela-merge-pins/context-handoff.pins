@@ -1,0 +1,9 @@
+# path: .sumela/skills/context-handoff/SKILL.md
+# since: 0.20.1
+require	**Lift, never drop.**
+require	Never copy rules from the previous prompt and never drop one
+require	A rule that loosens a control (tests, review, security) needs the user's fresh confirmation
+require	promotion NEVER reads summary copies of a task that has a
+require	`task show --task <key> --handoff-block`, right after the Continue Point.
+forbid	Carry forward and PRUNE
+forbid	Copy every rule from the

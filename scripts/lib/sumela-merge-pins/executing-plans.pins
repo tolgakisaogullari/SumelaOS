@@ -1,0 +1,6 @@
+# path: .sumela/skills/executing-plans/SKILL.md
+# since: 0.20.1
+require	Run `sumela-wiki.sh task show --task <key> --rules` and apply what it prints, before EACH task
+require	**Read the task's ground rules and decisions BEFORE writing any code.**
+require	You are strictly forbidden from running `git commit` during execution. The code reviewer MUST see the uncommitted changes (the only exceptions
+forbid	**Read `## Task Ground Rules` if the plan has one

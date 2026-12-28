@@ -1,0 +1,7 @@
+# path: .sumela/skills/finishing-a-development-branch/SKILL.md
+# since: 0.20.1
+require	4b. CLOSE-OUT (after the user picks an option, BEFORE any merge, push, branch deletion or worktree removal)
+require	Right after it run `review-tree --head` and compare it with the report
+require	ask ONCE: "Is task <key> complete, or does it continue on another branch?"
+require	Make ONE memory commit by pathspec
+forbid	7. MEMORY PERSISTENCE (SECOND BRAIN - CODE-COMMIT INGEST CHECKLIST)

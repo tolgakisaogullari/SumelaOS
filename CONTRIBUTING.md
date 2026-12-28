@@ -116,6 +116,12 @@ These hold for every change to the framework itself:
   replacement, under `tests/normative/`.
   `python3 -I tests/test_normative_floor.py --suggest <slug>` prints the skeleton rows for a
   unit (`context-handoff`, `sumela-prompt`, ...).
+- **The wiki tool.** `sumela-wiki` lives in `.sumela/skills/using-second-brain/scripts/`: a
+  dispatcher and one module per subcommand in `lib/wiki-<name>.sh`, whose header is the contract of
+  record. A read-only subcommand has a PowerShell twin that prints the same bytes
+  (`tests/test_wiki_twins.sh`); one that writes runs its bash module through Git Bash, so there is
+  one write path. Every reader accepts CRLF; every write goes through a temporary file, a check, a
+  rename and a read-back. bash 3.2, POSIX awk under `LC_ALL=C`, Windows PowerShell 5.1.
 - **Releases.** A release adds merge pins (`scripts/lib/sumela-merge-pins/`, see its README)
   for every CORE instruction file whose behavior it changes, and ships its upgrade notes in
   `scripts/sumela-migrations/` through the notes lint and the end-to-end run

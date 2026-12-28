@@ -1,0 +1,5 @@
+# path: .sumela/skills/subagent-driven-development/implementer-prompt.md
+# since: 0.20.1
+require	TASK_GROUND_RULES:
+require	TASK_DECISIONS:
+require	mark is binding and every in-force decision stands
