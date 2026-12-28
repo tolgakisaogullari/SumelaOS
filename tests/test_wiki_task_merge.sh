@@ -349,6 +349,25 @@ has "...a second --repair: nothing to repair (the loss is held: verify-merge mar
 git -C "$SM" commit -qam "docs(memory): repair $SK"
 
 # ---------------------------------------------------------------------------------------------
+echo "== t_resolve_stopped_midway_says_how_far"
+mkfx "$WORK/md" || { echo "FAIL: building a fixture"; exit 1; }
+MD="$WORK/md/main"; mkdir -p "$MD/$TASKS"
+for x in a b c; do { REC_HEAD 2026-01-01T00:00:00Z | sed "s/2026-01-01-mem/2026-01-01-$x/"; printf '## Task Ground Rules\n- R1 %s 2026-01-02 %s user %s base\n\n## Task Decisions\n\n## Close-out\n' "$DOT" "$DOT" "$DOT"; } > "$(recf "$MD" "2026-01-01-$x")"; done
+commitall "$MD" r; git -C "$MD" checkout -q -b side
+for s in side main; do git -C "$MD" checkout -q "$s"; for x in a b c; do ins "$(recf "$MD" "2026-01-01-$x")" "## Task Ground Rules" "- R2 $DOT 2026-01-03 $DOT user $DOT of $s"; done; commitall "$MD" "$s"; done
+git -C "$MD" merge -q side > /dev/null 2>&1
+same "three records in conflict" 3 "$(git -C "$MD" diff --name-only --diff-filter=U | wc -l | tr -d ' ')"
+# git, but `git add` of the second record fails
+mkdir -p "$WORK/addfail"; printf '#!/bin/sh\ncase " $* " in *" add "*2026-01-01-b.md*) echo "fatal: no index lock" >&2; exit 128 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$WORK/addfail/git"; chmod +x "$WORK/addfail/git"
+OUT="$(PATH="$WORK/addfail:$PATH" "$SH" "$TOOL" -C "$MD" task merge --resolve 2> "$WORK/run.err")"; RC=$?; ERR="$(cat "$WORK/run.err")"
+same "a git add that fails midway: exit 1" 1 "$RC"
+has "...the file it failed on is named" "$ERR" "git add $TASKS/2026-01-01-b.md failed"
+has "...and the record resolved and staged before it, that one alone" "$ERR" "already resolved and staged (they stay so):
+sumela-wiki:   $TASKS/2026-01-01-a.md
+sumela-wiki: the rest is still in conflict"
+same "...as git has it" "$TASKS/2026-01-01-b.md $TASKS/2026-01-01-c.md" "$(git -C "$MD" diff --name-only --diff-filter=U | tr '\n' ' ' | sed 's/ $//')"
+
+# ---------------------------------------------------------------------------------------------
 echo "== t_add_add_two_developers_both_kept"
 mkfx "$WORK/aa" || { echo "FAIL: building a fixture"; exit 1; }
 AM="$WORK/aa/main"

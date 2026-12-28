@@ -500,6 +500,13 @@ T "$WORK/fx1/wt" show --rules
 same "in the worktree, rule 1 finds it" 0 "$RC"
 T "$M1" attach --task "$K3" --worktree "$WORK/fx1/wt"
 has "attach again: nothing written" "$OUT" "already attached"
+# a branch and a worktree path with a bidi control in the name: printed as "?", never raw
+BIDI="$(printf '\342\200\256')"; git -C "$M1" worktree add -q -b "task/b${BIDI}x" "$WORK/fx1/b${BIDI}x" main
+T "$M1" attach --task "$K3" --branch "task/b${BIDI}x"; same "attach to a branch with a bidi control in its name: exit 0" 0 "$RC"
+has "...the success line names it, made safe" "$(printf '%s\n' "$OUT" | sed 1q)" "$K3: attached to task/b?x in "
+hasnt "...with no raw bidi control in that line" "$(printf '%s\n' "$OUT" | sed 1q)" "$BIDI"
+T "$M1" attach --task "$K3" --branch "task/b${BIDI}x"; hasnt "...nor in the one for a second attach" "$(printf '%s\n' "$OUT" | sed 1q)" "$BIDI"
+git -C "$M1" worktree remove --force "$WORK/fx1/b${BIDI}x"; git -C "$M1" branch -q -D "task/b${BIDI}x"
 T "$M1" attach --task "$K3" --branch main
 same "attach to a base: exit 3" 3 "$RC"
 T "$M1" attach --task "$K3" --branch task/nowhere

@@ -981,7 +981,7 @@ function Get-WtOtherPreBranch([string]$Me) {
         $wt = $dirs[$i]
         if ($res[$i].ExitCode -ne 0) { Write-WikiGitErr $res[$i]; Exit-WikiInternal ('git ls-files failed in ' + (ConvertTo-WikiSafe $wt)) }
         foreach ($f in (Get-WikiTextLines $res[$i].Out)) {
-            $n = $f.Substring($f.LastIndexOf('/') + 1)
+            $n = $f.Substring($f.LastIndexOf([char]'/') + 1)
             if (-not $n.EndsWith('.md', $script:WikiOrd)) { continue }
             $n = $n.Substring(0, $n.Length - 3)
             if (-not ($f -ceq ($script:WikiTopRel + '/_tasks/' + $n + '.md'))) { continue }

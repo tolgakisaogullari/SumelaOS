@@ -140,7 +140,13 @@
 #       key while --resolve runs makes it exit 3 before anything is written ("run it again"). A
 #       conflicted archive file (archive/tasks/<key>-<n>.md, two compactions) is resolved to the
 #       union of its two stages. It commits nothing: git merge --continue (or git commit) is the
-#       user's.
+#       user's. A run that stops after its first write (exit 1: a git add that failed, say) lists
+#       the files it resolved and staged already; running it again takes the rest.
+#       A documented limit: the IDs a renumbering gives are chosen while the merge is computed,
+#       before the locks are taken (only an add/add's new key is checked again under its lock). A
+#       write in another worktree at that moment can take the same ID, so one ID means two
+#       entries across the copies; the merge that joins them renumbers one, with its Close-out
+#       line, and nothing is lost.
 #   merge --repair <key>
 #       Joins into this checkout's copy, newest first, the parents' copies of every merge in
 #       HEAD's history that verify-merge reports for <key> and that this copy has not repaired
@@ -1155,9 +1161,16 @@ $WTM_HELD
 EOF
   WTM_HELD="" WT_LOCK="" WT_LOCK_ME=""
 }
-_wtm_held_exit() {  # the EXIT trap while the locks are held
-  local rc=$?
+_wtm_held_exit() {  # the EXIT trap while the locks are held; --resolve cut short after its first write says how far it came
+  local rc=$? p
   _wtm_unlock_held
+  if [ "$rc" -ne 0 ] && [ -n "${WTM_RESOLVED:-}" ]; then
+    wiki_err "task merge --resolve stopped partway; already resolved and staged (they stay so):"
+    while IFS= read -r p; do [ -z "$p" ] || wiki_err "  $(_wt_san_str "$p")"; done <<EOF
+$WTM_RESOLVED
+EOF
+    wiki_err "the rest is still in conflict or not staged (git status): remove what stopped it (above), then run task merge --resolve again"
+  fi
   (exit "$rc"); _wt_on_exit
 }
 
@@ -1357,7 +1370,8 @@ _wtm_hand_check() {
 }
 
 _wtm_cmd_resolve() {
-  local key="$1" kind k p b1 b2 b3 s1 s2 s3 i=0 created2 created3 f4 f5 f6 f7 done_list="" l bad ours nm nks=""
+  local key="$1" kind k p b1 b2 b3 s1 s2 s3 i=0 created2 created3 f4 f5 f6 f7 l bad ours nm nks=""
+  WTM_RESOLVED=""
   _wt_need_git
   [ -n "$WIKI_TOP_REL" ] || refuse "task merge --resolve: the wiki is not inside this work tree, so git holds no conflict in it. Nothing was written."
   wiki_budgets_load; wiki_rt; _wt_clock
@@ -1466,22 +1480,22 @@ _wtm_cmd_resolve() {
       arch)
         _wtm_held_use "$k"
         _wt_no_links "$WIKI_TOP" "$p"
-        strip_cr "$WT_FILE" | cmp -s - "$f5" || internal_error "$nm changed while --resolve ran; resolved so far: $(printf '%s' "$done_list" | tr '\n' ' ')"
+        strip_cr "$WT_FILE" | cmp -s - "$f5" || internal_error "$nm changed while --resolve ran"
         _wiki_write_tmp "$WT_FILE" < "$f4" && _wiki_rename_tmp "$WT_FILE" || internal_error "writing $nm failed"
         set --; while IFS= read -r l; do [ -n "$l" ] && set -- "$@" "$l"; done < "$f4"
         wiki_reread_check "$WT_FILE" "$@" || internal_error "$nm was written, but reading it back misses a line (above)"
         wiki_git add -- "$p" || internal_error "git add $nm failed"
         WT_LOCK="" WT_LOCK_ME=""
-        done_list="$done_list$p$WIKI_NL"
+        WTM_RESOLVED="$WTM_RESOLVED$p$WIKI_NL"
         echo "resolved $nm: the archive holds both sides' lines; staged" ;;
       rec)
         _wtm_held_use "$k"
         WTM_CONFLICTED=1 _wt_begin_write
-        cmp -s -- "$RT/w.0" "$f5" || internal_error "$nm changed while --resolve ran; resolved so far: $(printf '%s' "$done_list" | tr '\n' ' ')"
+        cmp -s -- "$RT/w.0" "$f5" || internal_error "$nm changed while --resolve ran"
         _wtm_put_record "$f4"
         wiki_git add -- "$p" || internal_error "git add $nm failed"
         WT_LOCK="" WT_LOCK_ME=""
-        done_list="$done_list$p$WIKI_NL"
+        WTM_RESOLVED="$WTM_RESOLVED$p$WIKI_NL"
         if [ "$f7" != - ]; then
           echo "resolved $nm: both sides merged, with the entry lines written by hand into the conflicted file; staged"
           echo "  written by hand, now entries: $(LC_ALL=C awk -F '\t' '{ o = o (o == "" ? "" : ", ") $2 " (its line " $1 ")" } END { print o }' "$f7")"
@@ -1491,19 +1505,19 @@ _wtm_cmd_resolve() {
       addadd)
         _wtm_held_use "$k"
         WTM_CONFLICTED=1 _wt_begin_write
-        cmp -s -- "$RT/w.0" "$f5" || internal_error "$nm changed while --resolve ran; resolved so far: $(printf '%s' "$done_list" | tr '\n' ' ')"
+        cmp -s -- "$RT/w.0" "$f5" || internal_error "$nm changed while --resolve ran"
         _wtm_put_record "$f4"
         wiki_git add -- "$p" || internal_error "git add $nm failed"
         WT_LOCK="" WT_LOCK_ME=""
         _wtm_save_other "$f6" "$k" "stage :3: (theirs) of $nm" "merge --resolve" "$f7"
         wiki_git add -- "$(_wt_rel "$WTM_SAVED")" || internal_error "git add $(wiki_safe "$(_wt_rel "$WTM_SAVED")") failed"
-        done_list="$done_list$p$WIKI_NL"
+        WTM_RESOLVED="$WTM_RESOLVED$p$WIKI_NL"
         echo "resolved $nm: two tasks share the key (their created differ): ours stays, theirs is $(_wt_rel "$WTM_SAVED") (task: $WTM_SAVED); both staged" ;;
     esac
   done < "$RT/r.todo"
   _wtm_unlock_held
   trap '_wt_on_exit' EXIT
-  printf '%s' "$done_list" > "$RT/r.done"
+  printf '%s' "$WTM_RESOLVED" > "$RT/r.done"
   while IFS= read -r p; do
     [ -n "$p" ] || continue
     [ -z "$(wiki_git ls-files -u -- "$p")" ] || internal_error "$(wiki_safe "$p") is still in conflict after --resolve (git ls-files -u)"

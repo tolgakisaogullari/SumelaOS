@@ -2176,7 +2176,7 @@ _wt_report() {
   local rel
   rel="$(_wt_rel "$WT_KEY")"
   if [ "${WT_DID_ATTACH:-}" = true ]; then
-    echo "attached $WT_KEY to branch $(wiki_safe "$WT_BRANCH") (the first write on this branch); setup memory commit:"
+    echo "attached $WT_KEY to branch $(_wt_san_str "$WT_BRANCH") (the first write on this branch); setup memory commit:"
     echo "  git -C $(_wt_q "$WIKI_TOP") add -- $(_wt_q "$rel") && git -C $(_wt_q "$WIKI_TOP") commit -m $(_wt_q "docs(memory): attach $WT_KEY") -- $(_wt_q "$rel")"
   fi
   [ -n "${WT_DID_REOPEN:-}" ] && echo "reopened $WT_KEY (it was ${WT_DID_REOPEN}): status active, a Close-out \"reopened\" line"
@@ -2598,7 +2598,7 @@ _wt_continue_locked() {
   # stops the write at the guard
   [ -n "$old" ] && _wt_allow "${old%%"$WIKI_NL"*}"
   _wt_finish
-  echo "continue point for $(wiki_safe "$WT_BRANCH") set in $(_wt_rel "$WT_KEY") (checkpoint: $cp)"
+  echo "continue point for $(_wt_san_str "$WT_BRANCH") set in $(_wt_rel "$WT_KEY") (checkpoint: $cp)"
   _wt_report
   return 0
 }
@@ -2910,7 +2910,7 @@ _wt_cmd_new() {
   _wt_finish
   echo "created $rel (task $key, owner_key $WT_ME)"
   if [ "$WT_TASKBR" = true ]; then
-    echo "on branch $(wiki_safe "$WT_BRANCH"): setup memory commit:"
+    echo "on branch $(_wt_san_str "$WT_BRANCH"): setup memory commit:"
     echo "  git -C $(_wt_q "$WIKI_TOP") add -- $(_wt_q "$rel") && git -C $(_wt_q "$WIKI_TOP") commit -m $(_wt_q "docs(memory): attach $key") -- $(_wt_q "$rel")"
   else
     echo "untracked until the task has a branch: before you cd into its worktree, run task attach --task $key --worktree <path> (it moves the record there)"
@@ -3069,11 +3069,11 @@ _wt_cmd_attach() {
   fi
   tdir="${want%%"$WIKI_TAB"*}"; tbr="${want#*"$WIKI_TAB"}"
   if [ -n "$brn" ] && [ "$tbr" != "refs/heads/$brn" ]; then
-    refuse "task attach: the worktree $(wiki_safe "$tdir") has $(wiki_safe "${tbr#refs/heads/}") checked out, not the branch given. Nothing was written."
+    refuse "task attach: the worktree $(_wt_san_str "$tdir") has $(_wt_san_str "${tbr#refs/heads/}") checked out, not the branch given. Nothing was written."
   fi
-  [ "$tbr" != - ] || refuse "task attach: the worktree $(wiki_safe "$tdir") has a detached HEAD; a record attaches to a task branch. Nothing was written."
+  [ "$tbr" != - ] || refuse "task attach: the worktree $(_wt_san_str "$tdir") has a detached HEAD; a record attaches to a task branch. Nothing was written."
   tbr="${tbr#refs/heads/}"
-  _wt_is_base_branch "$tbr" && refuse "task attach: $(wiki_safe "$tbr") is a base (bases --show); a record attaches to a task branch. Create one (git worktree add <path> -b <branch>) and attach there. Nothing was written."
+  _wt_is_base_branch "$tbr" && refuse "task attach: $(_wt_san_str "$tbr") is a base (bases --show); a record attaches to a task branch. Create one (git worktree add <path> -b <branch>) and attach there. Nothing was written."
   # The record, and from here on its key's lock: every copy is read and written under it.
   if [ -n "$WT_TASK" ]; then key="$WT_TASK"; else _wt_resolve yes; key="$WT_KEY"; fi
   WT_KEY="$key"
@@ -3089,13 +3089,13 @@ _wt_cmd_attach() {
     WT_BRANCH="$tbr"
     _wt_begin_write
     if WT_CUR="$tbr" _wt_has_block "$RT/w.0"; then
-      echo "$key: already attached to $(wiki_safe "$tbr") in $(wiki_safe "$tdir"); nothing written. Setup memory commit, if it is not committed yet:"
+      echo "$key: already attached to $(_wt_san_str "$tbr") in $(_wt_san_str "$tdir"); nothing written. Setup memory commit, if it is not committed yet:"
     else
       [ "$nolegacy" = true ] || _wt_legacy_gate "task attach" "$tdir" "$tbr" "$RT/w.0" "task attach --task $key" "$key"
       _wt_step _wt_x_cp "$tbr" "$line"
       _wt_check "### $tbr"; _wt_check "$line"
       _wt_finish
-      echo "$key: attached to $(wiki_safe "$tbr") in $(wiki_safe "$tdir") (its own copy kept). Setup memory commit:"
+      echo "$key: attached to $(_wt_san_str "$tbr") in $(_wt_san_str "$tdir") (its own copy kept). Setup memory commit:"
     fi
   else
     # ONE copy goes there, never a union: this checkout's when it has one, else the newest of R-2's
@@ -3150,7 +3150,7 @@ _wt_cmd_attach() {
       rm -f -- "$src" && [ ! -e "$src" ] ||
         internal_error "$(wiki_safe "$tfile") is written, but $(wiki_safe "$src") could not be removed; remove it by hand (the record is now in the worktree)"
     fi
-    echo "$key: attached to $(wiki_safe "$tbr") in $(wiki_safe "$tdir") ($(wiki_safe "$how")). Setup memory commit:"
+    echo "$key: attached to $(_wt_san_str "$tbr") in $(_wt_san_str "$tdir") ($(_wt_san_str "$how")). Setup memory commit:"
   fi
   echo "  git -C $(_wt_q "$tdir") add -- $(_wt_q "$rel") && git -C $(_wt_q "$tdir") commit -m $(_wt_q "docs(memory): attach $key") -- $(_wt_q "$rel")"
   # EARLY VISIBILITY (lib/wiki-team.sh, R1-20): with git config sumela.pushOnAttach offer, printed
