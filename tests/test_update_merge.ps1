@@ -220,6 +220,11 @@ function t01_parameter_map {
     Same 't01: update.sh runs in the install root' 'install root' (Get-Stub $rel 'cwd.txt')
 
     Clear-Stub $rel
+    Invoke-Wrapper -Dir $con -Script $stub -WArgs @('-Help')
+    RcIs 't01: -Help: exit 0' 0
+    Same 't01: ... is --help' '--help' (Get-Argv $rel)
+
+    Clear-Stub $rel
     Invoke-Wrapper -Dir $con -Script $stub
     RcIs 't01: no parameter: exit 0' 0
     Same 't01: ... and no option' '' (Get-Argv $rel)

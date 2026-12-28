@@ -171,6 +171,12 @@
 #   t89  a decision of an earlier build of the same version (theirs, local, drop on rc.1) never fails
 #        --verify-applied after a later build (rc.2) wrote, kept or added that file: the file is
 #        checked as the later plan's row
+# v0.20.1 (R1-32):
+#   t90  the plan's Memory line shows only where the Qdrant plugin ran (.sumela/_migration/)
+#   t91  a release file the project gitignores and never committed is not called one the user deleted
+#   t92  --plan in the main checkout, for a release with a migration procedure, names that procedure
+#   t93  a candidate's conflict markers name its tag; an install a merged canary left upgrades from
+#        the candidate's commit (its committed ledger), unless it was brought to the release since
 # The pty cases need python3 and a Unix pty: skipped otherwise. t28b's shallow part and t32 are
 # skipped on Windows (file:// to an MSYS path), and so is t37's run without Python (a PATH of links).
 #
@@ -2868,6 +2874,7 @@ t62_apply_plan_never_migrates_qdrant() {
     printf 'open("QDRANT-MIGRATED", "w").write("x")\n' > "$c/$Q"; fx_commit "$c" "the qdrant plugin"
   done
   mkdir -p "$shim"; printf '#!/bin/sh\nexit 0\n' > "$shim/curl"; chmod 755 "$shim/curl"   # a Qdrant that answers
+  mkdir -p "$d/c1/.sumela/_migration"   # the plugin ran on this machine
   (cd "$d/c1" && PATH="$shim:$PATH" fx_env "${BASH:-bash}" "$UPDATER" --source "$up" --plan) < /dev/null > "$d/l1" 2>&1
   log_has "t62: --plan says no step is needed" "$d/l1" "no step: each developer's next pull or checkout"
   log_has "t62: ... and names the command for this machine" "$d/l1" "python3 $Q (--dry-run first)"
@@ -3633,6 +3640,77 @@ t89_decisions_of_an_earlier_build_never_fail_verify() {
   log_has "t89 (l): ... as rc.2's kept fork" "$d/l.l8" "changed since the upgrade: $B (kept: fork)"
 }
 
+# --- t90 ---------------------------------------------------------------------------------
+t90_memory_line_only_where_the_plugin_ran() {
+  local d="$WORK/t90" m=.sumela/memory-plugins/qdrant-session-memory/scripts/migrate-collections.py; local up="$d/up" c="$d/c"
+  fx_upstream "$up"; mkdir -p "$up/${m%/*}"; echo 'print("stub")' > "$up/$m"; fx_release "$up" 0.19.0
+  fx_set_line "$up/$A" 25 "alpha upstream"; fx_release "$up" 0.20.0; fx_consumer "$c" "$up" v0.19.0
+  fx_update "$c" "$up" "$d/l1" --plan; log_lacks "t90: vendored, never set up here: no Memory line" "$d/l1" "Memory:"
+  git -C "$c" worktree add -q -b topic "$c-wt" HEAD
+  echo ".sumela/_migration/" >> "$c/.git/info/exclude"; mkdir -p "$c/.sumela/_migration"
+  fx_update "$c" "$up" "$d/l2" --plan; log_has "t90: once it ran on this machine: the line" "$d/l2" "Memory:   no step"
+  fx_update "$c-wt" "$up" "$d/l3" --plan; log_has "t90: ... in a linked worktree too (the main checkout holds the sign)" "$d/l3" "Memory:   no step"
+}
+
+# --- t91 ---------------------------------------------------------------------------------
+t91_ignored_file_is_not_called_deleted() {
+  local d="$WORK/t91" rc K=docs/second-brain/template/artifacts/.gitkeep; local up="$d/up" c="$d/c"
+  fx_upstream "$up"; mkdir -p "$up/${K%/*}"; : > "$up/$K"; fx_release "$up" 0.19.0
+  fx_set_line "$up/$A" 25 "alpha upstream"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0
+  # The project never committed it: it ignores artifacts/. Its history is rewritten without the file.
+  echo "artifacts/" >> "$c/.gitignore"; git -C "$c" rm -q -f "$K"; git -C "$c" rm -q -f "$B"; git -C "$c" add -A
+  git -C "$c" commit -q --amend -m "install, artifacts/ ignored"; cp "$up/$B" "$c/$B" 2>/dev/null || { mkdir -p "$(dirname "$c/$B")"; cp "$up/$B" "$c/$B"; }
+  fx_commit "$c" "beta back"; git -C "$c" rm -q "$B"; fx_commit "$c" "beta deleted"
+  fx_update "$c" "$up" "$d/l1" --plan; rc=$?
+  expect_rc "t91: --plan exits 0" 0 "$rc" "$d/l1"
+  log_has "t91: only the file the project deleted is called deleted" "$d/l1" "1 file(s) you deleted come back"
+  log_has "t91: ... the ignored one is named as such" "$d/l1" "1 file(s) your .gitignore ignores, never committed here"
+  log_has "t91: ... on its row" "$d/l1" "$K  (gitignored in this project, never committed)"
+  fx_update "$c" "$up" "$d/l2" --apply-plan --without readd; rc=$?
+  expect_rc "t91: --without readd leaves it out" 0 "$rc" "$d/l2"; absent "t91: ... it is not written" "$c/$K"
+}
+
+# --- t92 ---------------------------------------------------------------------------------
+t92_plan_in_the_main_checkout_names_the_procedure() {
+  local d="$WORK/t92" rc; local up="$d/up" c="$d/c"
+  base_upstream "$up"; mkdir -p "$up/scripts/sumela-migrations"; printf '```sumela-step\nid: upgrade-01\n```\n' > "$up/scripts/sumela-migrations/upgrade.md"
+  fx_set_line "$up/$A" 25 "alpha upstream"; fx_release "$up" 0.20.0; fx_consumer "$c" "$up" v0.19.0
+  git -C "$c" worktree add -q -b topic "$c-wt" HEAD
+  fx_update "$c" "$up" "$d/l1" --plan; rc=$?
+  expect_rc "t92: --plan in the main checkout exits 0" 0 "$rc" "$d/l1"
+  log_has "t92: ... names the release's procedure" "$d/l1" "upgrade by $(npath "$up")/scripts/sumela-migrations/README.md"
+  log_lacks "t92: ... never --apply-plan here" "$d/l1" "Apply it:"
+  fx_update "$c-wt" "$up" "$d/l2" --plan; log_has "t92: in a linked worktree, where the procedure applies: the command" "$d/l2" "Apply it:"
+}
+
+# --- t93 ---------------------------------------------------------------------------------
+t93_candidate_labels_its_markers_and_stays_the_base() {
+  local d="$WORK/t93" rc sha rel; local up="$d/up" src="$d/src" c="$d/c" m="$d/merged" clean="$d/clean"
+  rc_fixture "$up" "$src" || { bad "t93: (setup) the candidate fixture"; return 0; }
+  sha="$(git -C "$up" rev-parse 'v0.20.0-rc.1^{commit}')"
+  fx_consumer "$c" "$up" v0.19.0; fx_set_line "$c/$A" 25 "alpha local"; fx_commit "$c" "fork"
+  fx_update "$c" "$src" "$d/l1" --plan
+  has_line "t93: a canary's conflict markers name the candidate" "$(upg "$c" "$A.merge")" ">>>>>>> upstream v0.20.0-rc.1"
+  # A canary merged by mistake: v0.20.0 in name, the candidate's files, its ledger, no record. The
+  # release then changed A again, and 0.20.1 more.
+  fx_consumer "$m" "$up" "$sha"; mkdir -p "$m/.sumela/migrations-applied"
+  printf 'status: done\nat: x\nversion: 0.20.0\nsource: v0.20.0-rc.1 %s\n' "$sha" > "$m/.sumela/migrations-applied/upgrade-03@0.20.0"; fx_commit "$m" "the canary, merged"
+  fx_set_line "$up/$A" 25 "alpha release twenty-five"; fx_release "$up" 0.20.0; rel="$(git -C "$up" rev-parse HEAD)"
+  fx_consumer "$clean" "$up" v0.20.0; mkdir -p "$clean/.sumela/migrations-applied"
+  cp "$m/.sumela/migrations-applied/upgrade-03@0.20.0" "$clean/.sumela/migrations-applied/"; fx_commit "$clean" "brought to the release since"
+  fx_update "$m" "$up" "$d/l2" --plan; log_has "t93: the release over a merged canary: a later build, with the command" "$d/l2" "a later build of v0.20.0: --plan --force"
+  fx_set_line "$up/$A" 25 "alpha 0.20.1 twenty-five"; fx_release "$up" 0.20.1
+  fx_update "$m" "$up" "$d/l3" --plan; rc=$?
+  expect_rc "t93: the next release over a merged canary plans" 0 "$rc" "$d/l3"
+  log_has "t93: ... from the candidate's commit" "$d/l3" "Base:     a release candidate of v0.20.0, as the committed ledger says (${sha:0:12})"
+  same "t93: ... so its file is an update, no conflict" apply "$(plan_action "$m" "$A")"
+  fx_update "$m" "$up" "$d/l4" --plan-check; rc=$?; expect_rc "t93: ... and the plan checks" 0 "$rc" "$d/l4"
+  fx_update "$clean" "$up" "$d/l5" --plan
+  log_has "t93: an install brought to the release since keeps the release as its base" "$d/l5" "Base:     v0.20.0 (${rel:0:12})"
+  same "t93: ... its file is an update" apply "$(plan_action "$clean" "$A")"
+}
+
 CASES="t01_unmodified_applies t02_fork_kept_when_upstream_unchanged t02b_deleted_file_is_readd_and_yes_never_readds
 t03_clean_merge_keeps_local_lines t04_conflict_keeps_local t04b_rerun_after_partial_keeps_merging
 t04c_no_terminal_never_overwrites t04d_edited_merge_survives_a_rerun t04e_unanswered_gitignore_prompt_adds_nothing
@@ -3679,7 +3757,9 @@ t80_relative_source_from_a_subdirectory t81_commands_in_powershell_form_through_
 t82_msys_argument_conversion_changes_nothing t83_rc_tag_at_head_is_a_canary_source t84_rc_tag_refusals
 t85_shallow_source_never_installs_a_candidate t86_partial_apply_names_resolve_first
 t87_verify_applied_names_and_checks_decided_rows t88_help_lists_the_options
-t89_decisions_of_an_earlier_build_never_fail_verify"
+t89_decisions_of_an_earlier_build_never_fail_verify t90_memory_line_only_where_the_plugin_ran
+t91_ignored_file_is_not_called_deleted t92_plan_in_the_main_checkout_names_the_procedure
+t93_candidate_labels_its_markers_and_stays_the_base"
 
 echo "scripts/update.sh three-way merge (R1-04), agent mode, undo and rollback (R1-05)"
 for t in $CASES; do

@@ -114,7 +114,7 @@
 # --apply-plan writes nothing outside the install: it never migrates the Qdrant memory collections
 # (an interactive or --yes run does). No step is needed for them: each developer's next pull or
 # checkout (the post-merge and post-checkout hooks) migrates that developer's local collections once;
-# when that plugin is installed, the plan says so and names the command for this machine.
+# when that plugin ran on this machine (.sumela/_migration/), the plan says so and names the command.
 #
 # Exit: 0 updated, already current, --dry-run, or a check that passed;
 #       1 error (usage, no install, bad, dirty, untagged or older source, clone failure, a tree
@@ -1343,6 +1343,36 @@ migrate_qdrant_collections() {
 # and Qdrant's collections live outside the install. The plan names the command instead [M9].
 [ -n "$MODE" ] || migrate_qdrant_collections
 
+# candidate_build <version>: a canary merged by mistake leaves an install of v<version> whose files are
+# a release candidate's, on machines without the (gitignored) record too. The committed ledger of
+# upgrade-03 names the source: prints that candidate's commit when the source holds it and, where it
+# differs from the tag v<version>, more of the install's files, as committed (a run half done changes
+# none of those), are its copies than the release's (an install brought to the release since keeps
+# the old ledger); exit 1 otherwise.
+candidate_build() {
+  local l t c r f d="$WORK/cb" nc=0 nr=0
+  [ "$IN_GIT" = true ] || return 1
+  l="$(git -C "$ROOT" show "HEAD:./.sumela/migrations-applied/upgrade-03@$1" 2>/dev/null | tr -d '\r' | sed -n 's/^source: //p' | head -1)"
+  t="${l%% *}"; c="${l##* }"
+  case "$t" in "v$1-rc."*) ;; *) return 1 ;; esac
+  [ -n "$c" ] && [ -z "$(printf '%s' "$c" | tr -d '0-9a-f')" ] && have_rev "$c" || return 1
+  c="$(rev_of "$c")"
+  if have_rev "refs/tags/v$1"; then
+    r="$(rev_of "refs/tags/v$1")"
+    [ "$r" != "$c" ] || return 1
+    mkdir -p "$d" || return 1
+    # shellcheck disable=SC2086
+    git -C "$SRC" -c core.quotepath=off diff --no-renames --name-only "$c" "$r" -- $CORE_PATHS > "$d/paths" || return 1
+    while IFS= read -r f; do
+      git -C "$ROOT" show "HEAD:./$f" > "$d/h" 2>/dev/null || continue
+      if git -C "$SRC" show "$c:$f" > "$d/a" 2>/dev/null && same_text "$d/h" "$d/a"; then nc=$((nc + 1)); fi
+      if git -C "$SRC" show "$r:$f" > "$d/b" 2>/dev/null && same_text "$d/h" "$d/b"; then nr=$((nr + 1)); fi
+    done < "$d/paths"
+    [ "$nc" -gt "$nr" ] || return 1
+  fi
+  printf '%s' "$c"
+}
+
 # --- Version gate ------------------------------------------------------------
 # A partial record passes it: a plain re-run resumes the upgrade. --apply-plan and --plan-check
 # follow the plan, and --resolve and --recover-forks need no newer release. --plan on a current
@@ -1359,15 +1389,17 @@ case "$MODE" in ''|plan)
       info "  .gitignore lacks $(LC_ALL=C awk 'END { print NR }' "$WORK/gi.missing") SumelaOS pattern(s): --plan --force plans them."
     fi
     # The same version, another build (a release candidate and a later one): say which, never silently.
-    _uc="$(rec_get upstream_commit)"
-    if [ "$REC_SCHEMA" = 2 ] && [ -n "$_uc" ] && [ "$_uc" != "$SRC_REF" ]; then
+    _uc="" _by="the record"
+    if [ "$REC_SCHEMA" = 2 ]; then _uc="$(rec_get upstream_commit)"
+    else _by="the committed ledger names this release candidate"; _uc="$(candidate_build "$LOCAL_VER")" || _uc=""; fi
+    if [ -n "$_uc" ] && [ "$_uc" != "$SRC_REF" ]; then
       if [ -z "$(printf '%s' "$_uc" | tr -d '0-9a-f')" ] && have_rev "$_uc" && git -C "$SRC" merge-base --is-ancestor "$_uc" "$SRC_REF" 2>/dev/null; then
-        info "  This install's v${LOCAL_VER} is build ${_uc:0:12} (the record); the source's $SRC_LABEL is build ${SRC_REF:0:12}, a later build of v${LOCAL_VER}: --plan --force, then --apply-plan, updates this install to it, merging from the recorded build."
+        info "  This install's v${LOCAL_VER} is build ${_uc:0:12} ($_by); the source's $SRC_LABEL is build ${SRC_REF:0:12}, a later build of v${LOCAL_VER}: --plan --force, then --apply-plan, updates this install to it, merging from the recorded build."
       # Older or unrelated only where the source can show it: a full clone that holds the recorded build.
       elif [ "$SRC_SHALLOW" = false ] && [ -z "$(printf '%s' "$_uc" | tr -d '0-9a-f')" ] && have_rev "$_uc"; then
-        info "  This install's v${LOCAL_VER} is build ${_uc:0:12} (the record); the source's $SRC_LABEL is build ${SRC_REF:0:12}, which is older than, or unrelated to, the installed one: nothing to do with this source."
+        info "  This install's v${LOCAL_VER} is build ${_uc:0:12} ($_by); the source's $SRC_LABEL is build ${SRC_REF:0:12}, which is older than, or unrelated to, the installed one: nothing to do with this source."
       else
-        info "  This install's v${LOCAL_VER} is build ${_uc:0:12} (the record); the source's $SRC_LABEL is build ${SRC_REF:0:12}. This source cannot tell whether that is a later build: it does not hold the recorded build in full history (a shallow clone, such as the one a run without --source makes, holds only its own commit). To check, clone the release in full (git clone <url> <dir>, no --depth, then git -C <dir> checkout $SRC_LABEL) and run --plan again with --source <dir>."
+        info "  This install's v${LOCAL_VER} is build ${_uc:0:12} ($_by); the source's $SRC_LABEL is build ${SRC_REF:0:12}. This source cannot tell whether that is a later build: it does not hold the recorded build in full history (a shallow clone, such as the one a run without --source makes, holds only its own commit). To check, clone the release in full (git clone <url> <dir>, no --depth, then git -C <dir> checkout $SRC_LABEL) and run --plan again with --source <dir>."
       fi
     fi
     [ "$MODE" = plan ] || exit 0
@@ -1474,7 +1506,7 @@ outside_install() {  # <rel>: under a directory symlinked out of the install
 
 # --- BASE: selection and validation [RU-C1] ---------------------------------------------------
 BASE_REF="" BASE_LABEL="" BASE_COMMIT="" BASE_NOTE="" BASE_FROM="" HAVE_BASE=false
-select_base() {  # the record's upstream_commit for this version, else the tag v<BASE_VER>, else none
+select_base() {  # the record's upstream_commit for this version, else the candidate its ledger names, else the tag v<BASE_VER>, else none
   local uc
   uc="$(rec_get upstream_commit)"
   if [ "$REC_VER" = "$BASE_VER" ] && [ -n "$uc" ] && [ -z "$(printf '%s' "$uc" | tr -d '0-9a-f')" ]; then
@@ -1483,6 +1515,9 @@ select_base() {  # the record's upstream_commit for this version, else the tag v
     warn "The record's base commit ${uc:0:12} is not in the source: using the tag v$BASE_VER instead."
   fi
   [ "$BASE_VER" != unknown ] || return 0
+  if uc="$(candidate_build "$BASE_VER")"; then
+    BASE_REF="$uc"; BASE_LABEL="a release candidate of v$BASE_VER, as the committed ledger says"; BASE_FROM=ledger; return 0
+  fi
   have_rev "refs/tags/v$BASE_VER" || fetch_into_src "tag v$BASE_VER" "refs/tags/v$BASE_VER:refs/tags/v$BASE_VER" || true
   if have_rev "refs/tags/v$BASE_VER"; then BASE_REF="$(rev_of "refs/tags/v$BASE_VER")"; BASE_LABEL="v$BASE_VER"; BASE_FROM=tag; fi
 }
@@ -1528,6 +1563,10 @@ is_upstream_version() {  # <tree-rel> <file>: the file, as is or with its CRs dr
     $1 == p && ($2 == a || $2 == b) { f = 1; exit } END { exit !f }' "$WORK/upstream.blobs"
 }
 ignored_path() { git -C "$ROOT" check-ignore -q -- "$1" 2>/dev/null; }    # <rel>: gitignored (a probe: 1 = no)
+IGNORED_NOTE="gitignored in this project, never committed"
+never_committed() {  # <rel>: absent because this project ignores it, not because you deleted it
+  [ "$IN_GIT" = true ] && ignored_path "$1" && [ -z "$(git -C "$ROOT" log -1 --format=%H HEAD -- "$1" 2>/dev/null)" ]
+}
 deleted_before() { [ -n "$(git -C "$ROOT" log -1 --format=%H --diff-filter=D HEAD -- "$1")" ]; }   # <rel>: HEAD's history deleted it
 heal_class() {  # <rel> <tree-rel> -> the class above (cached)
   local f="$1" tf="${2:-$1}" W="$ROOT/$1" c
@@ -1636,7 +1675,12 @@ classify() {  # classify <rel> [<tree-rel>] -> "<action>[<TAB><note>]" on stdout
   if waits_for_you "$f" "$tf"; then
     printf 'review\tchanged after an older updater wrote it; HEAD'"'"'s copy (your fork) is .head\n'; return
   fi
-  if [ ! -e "$L" ] && [ ! -L "$L" ]; then if [ "$HAVE_BASE" = true ] && [ -f "$B" ]; then echo readd; else echo add; fi; return; fi
+  if [ ! -e "$L" ] && [ ! -L "$L" ]; then
+    if [ "$HAVE_BASE" = true ] && [ -f "$B" ]; then
+      if never_committed "$f"; then printf 'readd\t%s\n' "$IGNORED_NOTE"; else echo readd; fi
+    else echo add; fi
+    return
+  fi
   if [ -L "$L" ] || [ ! -f "$L" ]; then printf 'review\tnot a regular file\n'; return; fi
   same_text "$L" "$T" && { echo same; return; }
   [ "$HAVE_BASE" = true ] || { printf 'review\tmerging disabled\n'; return; }   # no valid BASE: never guess
@@ -1678,7 +1722,7 @@ try_merge() {  # try_merge <rel> [<tree-rel>] -> merge | conflict[<TAB>pin: ...]
          tr -d '\r' < "$THEIRS_DIR/$tf" > "$d/theirs"; }; then
     printf 'review\tcannot read the three versions\n'; return
   fi
-  git merge-file -L local -L "base v$BASE_VER" -L "upstream v$SRC_VER" "$d/local" "$d/base" "$d/theirs" >&2; rc=$?
+  git merge-file -L local -L "base v$BASE_VER" -L "upstream ${SRC_RC_TAG:-v$SRC_VER}" "$d/local" "$d/base" "$d/theirs" >&2; rc=$?
   if [ "$rc" -eq 0 ]; then
     if v="$(pins_ok "$f" "$d/local")"; then mv -f "$d/local" "$out.merged"; echo merge
     else mv -f "$d/local" "$out.merge"; printf '%s\n' "$v" > "$out.pin"; printf 'conflict\t%s\n' "$v"; fi   # clean, but it breaks a merge pin [RQ-21]
@@ -2104,6 +2148,13 @@ cap_list() {  # <cap> < lines -> "a, b, c" within about <cap> bytes, then "(+N m
   LC_ALL=C awk -v cap="$1" '{ if (length(s) + length($0) + 2 <= cap) s = s (s != "" ? ", " : "") $0; else more++ }
     END { printf "%s%s\n", s, (more ? (s != "" ? " " : "") "(+" more " more)" : "") }'
 }
+memory_in_use() {  # the Qdrant plugin ran on this machine, here or in the main checkout, which every worktree shares
+  local c
+  [ ! -d "$ROOT/.sumela/_migration" ] || return 0
+  [ "$IN_GIT" = true ] || return 1
+  c="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null | tr -d '\r')"
+  case "$c" in */.git) [ -d "${c%/.git}/${PREFIX}.sumela/_migration" ] ;; *) return 1 ;; esac
+}
 plan_sections() {  # <list cap>: the summary's lines after the rows (each list within about <cap> bytes)
   local a n l
   LC_ALL=C awk -F '\t' '$1 == "merge" && $2 ~ /\.md(\.template)?$/ { print $2 }' "$WORK/rows" > "$WORK/sum.instr"
@@ -2116,12 +2167,14 @@ plan_sections() {  # <list cap>: the summary's lines after the rows (each list w
   fi
   a="$(p="$SCHEMA_LIVE" LC_ALL=C awk -F '\t' 'BEGIN { p = ENVIRON["p"] } $2 == p && $1 != "same" { print $1 }' "$WORK/rows")"
   [ -z "$a" ] || echo "  Schema:   $SCHEMA_LIVE is a $a row (--without schema declines it)"
-  n="$(LC_ALL=C awk -F '\t' '$1 == "readd" { n++ } END { print n + 0 }' "$WORK/rows")"
+  n="$(LC_ALL=C awk -F '\t' -v g="$IGNORED_NOTE" '$1 == "readd" && $4 != g { n++ } END { print n + 0 }' "$WORK/rows")"
   [ "$n" -eq 0 ] || echo "  $n file(s) you deleted come back (readd; --without readd keeps them deleted)"
+  n="$(LC_ALL=C awk -F '\t' -v g="$IGNORED_NOTE" '$1 == "readd" && $4 == g { n++ } END { print n + 0 }' "$WORK/rows")"
+  [ "$n" -eq 0 ] || echo "  $n file(s) your .gitignore ignores, never committed here, are written but not staged (readd; --without readd leaves them out)"
   if [ -f "$THEIRS_DIR/scripts/sumela-registry-parity.sh" ] && [ -f "$ROOT/.sumela/SKILL_REGISTRY.md" ]; then
     echo "  Registry parity now: $(parity_status "$THEIRS_DIR/scripts/sumela-registry-parity.sh"). --apply-plan never syncs: bash scripts/sumela-registry-parity.sh --sync"
   fi
-  [ ! -f "$ROOT/$QDRANT_MIG" ] ||
+  [ ! -f "$ROOT/$QDRANT_MIG" ] || ! memory_in_use ||
     echo "  Memory:   no step: each developer's next pull or checkout (the post-merge and post-checkout hooks) migrates their local Qdrant collections once; --apply-plan never does. Now, on this machine: python3 $QDRANT_MIG (--dry-run first)"
   if [ -s "$WORK/notes" ]; then
     echo "  Notes:    $(LC_ALL=C awk 'END { print NR }' "$WORK/notes") warning(s), all in .sumela/.upgrade/notes.txt: $(cap_list "$1" < "$WORK/notes")"
@@ -2141,10 +2194,20 @@ parity_status() {  # <parity script> -> its summary line ("<n> checked, <m> out 
   { LC_ALL=C grep -E '^sumela-registry-parity: [0-9]+ checked' "$WORK/parity.out" || tail -1 "$WORK/parity.out"; } |
     tail -1 | sed 's/^sumela-registry-parity: //' | cut -c1-140
 }
+# procedure_first: an upgrade planned in the main checkout, to a release that ships the migration
+# procedure (upgrade.md: its worktree, parity, mirror and version steps). In a linked worktree, where
+# that procedure plans and applies, the plan names --apply-plan as before.
+procedure_first() {
+  local gd cd
+  [ "$IN_GIT" = true ] && [ -z "$ROLLBACK_TO" ] && ver_gt "$SRC_VER" "$BASE_VER" || return 1
+  LC_ALL=C grep -q '^```sumela-step' "$THEIRS_DIR/scripts/sumela-migrations/upgrade.md" 2>/dev/null || return 1
+  gd="$(git -C "$ROOT" rev-parse --path-format=absolute --git-dir 2>/dev/null)" &&
+    cd="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && [ "$gd" = "$cd" ]
+}
 # plan_summary: about 1.4 KB at most, however many rows: with the run's other lines, under 2 KB.
 # The header, the sections and the command come first; the rows get the bytes that are left.
 plan_summary() {
-  local s="$WORK/sum" left
+  local s="$WORK/sum" left n
   { echo ""
     echo "${BOLD}=== SumelaOS core update plan: ${BASE_VER} → ${SRC_VER} ===${RESET}"
     if [ "$HAVE_BASE" = true ]; then echo "  Base:     $BASE_LABEL (${BASE_COMMIT:0:12})"; else warn "Base: $(printf '%s' "$BASE_NOTE" | cut -c1-160)"; fi
@@ -2155,6 +2218,11 @@ plan_summary() {
   # its own worktree and branch, so the plan names that procedure, not --apply-plan here.
   if [ "${SUMELA_UPDATER_HANDOFF:-}" = 1 ]; then
     echo "Plan: .sumela/.upgrade/plan.tsv (previews are read-only). Do not apply it here: ask your agent to upgrade by $SRC/scripts/sumela-migrations/README.md, which applies the plan on an upgrade branch in its own worktree." > "$s.foot"
+  elif procedure_first; then
+    # The release's repo steps go beyond the files: applied here, they would be skipped.
+    n="$SRC/scripts/sumela-migrations/README.md"
+    [ "$SRC_FROM_CLONE" != true ] || n="the release's scripts/sumela-migrations/README.md"
+    echo "Plan: .sumela/.upgrade/plan.tsv (previews are read-only). This release has migration steps beyond these files, and this is the main checkout: do not apply it here; ask your agent to upgrade by $n, on an upgrade branch in its own worktree." > "$s.foot"
   else
     echo "Plan: .sumela/.upgrade/plan.tsv (previews are read-only; edit only a .merge). Apply it: $(updater_cmd "$UPDATER_DIR/$UPDATER_NAME" --apply-plan)" > "$s.foot"
   fi
@@ -2632,9 +2700,10 @@ fi
 
 # A file you deleted comes back only on your explicit yes, in a terminal: --yes, an unanswered
 # prompt and [s]kip all keep it deleted (kept: declined).
-ask_readd() {  # <rel>
+ask_readd() {  # <rel> <note>
   local ans
-  printf 'You deleted %s; v%s still ships it. Re-add it? [y/N]: ' "$1" "$SRC_VER"
+  if [ "$2" = "$IGNORED_NOTE" ]; then printf '%s is not here (%s); v%s ships it. Write it? [y/N]: ' "$1" "$2" "$SRC_VER"
+  else printf 'You deleted %s; v%s still ships it. Re-add it? [y/N]: ' "$1" "$SRC_VER"; fi
   if ! read -r ans; then EOF_SEEN=true; echo ""; return 1; fi
   case "${ans%$'\r'}" in y|Y|yes|Yes|YES) return 0 ;; esac
   return 1
@@ -2647,7 +2716,7 @@ elif [ "$ASSUME_YES" != true ] && [ "$EOF_SEEN" != true ] && [ "${_ans:-}" != s 
   while IFS="$TAB" read -r a f tf note <&3; do
     [ "$a" = readd ] || continue
     [ "$EOF_SEEN" = true ] && break
-    if ask_readd "$f"; then decide "$f" readd; fi
+    if ask_readd "$f" "$note"; then decide "$f" readd; fi
   done 3< "$WORK/rows"
 fi
 
@@ -2693,7 +2762,7 @@ apply_row() {  # apply_row <action> <rel> <tree-rel> <note>
         cls files "$f"; ok "re-added $f (your decision)"
       else
         restore_local "$f" "$tf" || return 1
-        cls kept "$f" declined; info "not re-added $f (you deleted it; only your yes in a terminal re-adds it)"
+        cls kept "$f" declined; info "not re-added $f (${4:-you deleted it}; only your yes in a terminal re-adds it)"
       fi ;;
     add|apply|schema)
       install_file "$THEIRS_DIR/$tf" "$f" "$(theirs_mode "$tf")" || return 1

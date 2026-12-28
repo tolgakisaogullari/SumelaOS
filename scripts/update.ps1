@@ -30,6 +30,7 @@
       -Stage                         --stage
       -RecoverForks                  --recover-forks
       -From <commit>                 --from <commit>
+      -Help                          --help            (update.sh's usage; nothing else runs)
       -AllowDirtySource              --allow-dirty-source      (maintainer tests only)
       -AllowUntaggedSource           --allow-untagged-source   (maintainer tests only)
 
@@ -81,6 +82,7 @@ param(
     [switch]$Stage,
     [switch]$RecoverForks,
     [string]$From,
+    [switch]$Help,
     [switch]$AllowDirtySource,
     [switch]$AllowUntaggedSource
 )
@@ -142,6 +144,7 @@ $options = @(
     'Resolve --resolve path', 'Take --take word', 'ConfirmPath --confirm-path path', 'Status --status',
     'UndoPlan --undo-plan', 'RollbackTo --rollback-to word', 'VerifyApplied --verify-applied',
     'Stage --stage', 'RecoverForks --recover-forks', 'From --from word',
+    'Help --help',
     'AllowDirtySource --allow-dirty-source', 'AllowUntaggedSource --allow-untagged-source'
 )
 # What every update.sh from v0.20.0 on holds (its UPDATER_MARK_SH): an older one takes none of
