@@ -1,0 +1,90 @@
+# The text scripts/lib/sumela-refresh.sh replaces in files the project owns: old = what setup wrote
+# before 0.20.1 (the same bytes in every release from v0.6.0), new = what it writes now. The format:
+# @@group <group>, @@item <name>, @@about <what the item is about>, @@key <phrase that shows it is up
+# to date>, then the @@old and @@new blocks, verbatim, up to @@end.
+# tests/test_refresh_lines.sh holds each new block to AGENTS.md.template and setup's CI workflow.
+@@group agents-lookup
+@@item index-row
+@@about `wiki/_INDEX.md`
+@@key read with `sumela-wiki.sh catalog index`
+@@old
+| `wiki/_INDEX.md` | Human-readable catalog |
+@@new
+| `wiki/_INDEX.md` | Human-readable catalog, read with `sumela-wiki.sh catalog index` (never whole) |
+@@end
+@@item search-row
+@@about `wiki/_SEARCH_INDEX.md`
+@@key searched with `sumela-wiki.sh search
+@@old
+| `wiki/_SEARCH_INDEX.md` | Agent-optimized keyword search table |
+@@new
+| `wiki/_SEARCH_INDEX.md` | Agent-optimized keyword table, searched with `sumela-wiki.sh search "<terms>"` (never read whole) |
+@@end
+@@item tier-3-row
+@@about | 3 |
+@@key (`sumela-wiki.sh catalog index` →
+@@old
+| 3 | Obsidian wiki (`_SEARCH_INDEX.md` + pages) | Curated knowledge — ADRs, sprint plans, entity definitions | Architectural rationale, sprint state, domain entities |
+@@new
+| 3 | Curated wiki (`sumela-wiki.sh catalog index` → `sumela-wiki.sh search "<terms>"`, then the matched pages) | Curated knowledge — ADRs, sprint plans, entity definitions | Architectural rationale, sprint state, domain entities |
+@@end
+@@group agents-upgrade
+@@item upgrade-bullet
+@@about scripts/update.sh
+@@key scripts/sumela-migrations/README.md
+@@old
+- **Upgrade:** run `scripts/update.sh` (or `update.ps1`) to refresh this CORE layer from upstream without touching the project OVERLAY (below). It version-gates on `.sumela/VERSION`, shows a diff + asks before overwriting any locally-changed core file, and never touches AGENTS.md / registries / stack rules / wiki / governance + CI choices.
+@@new
+- **Upgrade:** never run this project's own `scripts/update.sh` or `update.ps1`. Clone the new release into a temporary directory and follow that clone's `scripts/sumela-migrations/README.md`: plan first, the user's consent before each step, one pull request. It merges local changes to this CORE layer and never overwrites the project OVERLAY (below).
+@@end
+@@group ci-parse
+@@item shell-syntax
+@@about Shell script syntax check
+@@key git ls-files -z -- 'scripts/*.sh' '.sumela/*.sh'
+@@old
+      - name: Shell script syntax check
+        run: |
+          set -e
+          for f in scripts/*.sh; do [ -f "$f" ] && bash -n "$f"; done
+          for h in .sumela/git-hooks/_lib.sh .sumela/git-hooks/pre-commit \
+                   .sumela/git-hooks/post-merge .sumela/git-hooks/post-checkout \
+                   .sumela/git-hooks/post-commit; do
+            [ -f "$h" ] && bash -n "$h"
+          done
+@@new
+      - name: Shell script syntax check
+        run: |
+          set -e
+          # Every tracked shell script of the framework, then its hooks (they have no extension).
+          git ls-files -z -- 'scripts/*.sh' '.sumela/*.sh' | xargs -0 -n1 bash -n
+          for h in .sumela/git-hooks/*; do
+            case "${h##*/}" in *.*) ;; *) bash -n "$h" ;; esac
+          done
+@@end
+@@item powershell-parse
+@@about PowerShell script parse check
+@@key ls-files -- '*.ps1'
+@@old
+      - name: PowerShell script parse check
+        shell: pwsh
+        run: |
+          $bad = 0
+          Get-ChildItem -Recurse -Filter *.ps1 -ErrorAction SilentlyContinue | ForEach-Object {
+            $tokens = $null; $errs = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errs)
+            if ($errs) { Write-Host "::error::Parse errors in $($_.FullName)"; $errs | ForEach-Object { Write-Host "  $($_.Extent.StartLineNumber): $($_.Message)" }; $bad = 1 }
+          }
+          if ($bad) { exit 1 } else { Write-Host "PowerShell scripts parse clean." }
+@@new
+      - name: PowerShell script parse check
+        shell: pwsh
+        run: |
+          # git ls-files: on Linux, Get-ChildItem -Recurse never enters a dot-directory such as .sumela/.
+          $bad = 0
+          git -c core.quotepath=off ls-files -- '*.ps1' | ForEach-Object {
+            $file = Join-Path $PWD $_; $tokens = $null; $errs = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$tokens, [ref]$errs)
+            if ($errs) { Write-Host "::error::Parse errors in $file"; $errs | ForEach-Object { Write-Host "  $($_.Extent.StartLineNumber): $($_.Message)" }; $bad = 1 }
+          }
+          if ($bad) { exit 1 } else { Write-Host "PowerShell scripts parse clean." }
+@@end

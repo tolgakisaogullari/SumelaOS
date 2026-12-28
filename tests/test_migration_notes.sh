@@ -29,6 +29,8 @@
 #   t_e2e_jump_0_19_to_latest            the same from v0.19.0 straight to the newest notes'
 #                                        version: every version's repo steps in one worktree, one
 #                                        apply and one commit [RU-I2]
+#   t_e2e_from_0_20_0                    the same on a project set up by v0.20.0's own setup.sh: only
+#                                        the steps after 0.20.0 are selected, with no undo
 #   t_e2e_rc_only_release                the same from an origin that has only the release
 #                                        candidate v<target>-rc.1, checked out (detached) in a full
 #                                        clone: the plan and the ledgers name the candidate, the
@@ -58,8 +60,8 @@
 #                                        rollback restores HEAD's .gitattributes or removes one the
 #                                        step created
 #
-# The release is built from this working tree: a throwaway upstream whose v0.19.0 is the real
-# v0.19.0 tree and whose v<target> is this tree (VERSION raised to the newest notes' version
+# The release is built from this working tree: a throwaway upstream whose v0.19.0 and v0.20.0 are the
+# real trees of those releases and whose v<target> is this tree (VERSION raised to the newest notes' version
 # while it is lower), both annotated tags.
 #
 # Tools the notes call. Before every task that implements them has landed (update.sh's agent
@@ -743,6 +745,11 @@ g init -q "$REL"
 g -C "$REPO_ROOT" -c core.autocrlf=false archive v0.19.0 | tar -x -C "$REL"
 g -C "$REL" add -A && g -C "$REL" commit -qm "SumelaOS 0.19.0" && g -C "$REL" tag -a -m v0.19.0 v0.19.0
 g -C "$REL" rm -rq . >/dev/null
+if [ "$TARGET" != 0.20.0 ]; then
+  g -C "$REPO_ROOT" -c core.autocrlf=false archive v0.20.0 | tar -x -C "$REL"
+  g -C "$REL" add -A && g -C "$REL" commit -qm "SumelaOS 0.20.0" && g -C "$REL" tag -a -m v0.20.0 v0.20.0
+  g -C "$REL" rm -rq . >/dev/null
+fi
 ( cd "$REPO_ROOT" && git -c core.quotePath=false ls-files -z --cached --others --exclude-standard |
     while IFS= read -r -d '' p; do [ -f "$p" ] && printf '%s\0' "$p"; done ) > "$WORK/release.list"
 ( cd "$REPO_ROOT" && tar -c -f - --null -T "$WORK/release.list" ) | tar -x -f - -C "$REL"
@@ -778,15 +785,18 @@ g clone -q --bare "$REL" "$REL_RC" && g -C "$REL_RC" tag -d "v$TARGET" > /dev/nu
 # archive is taken with core.autocrlf=false: v0.19.0 predates the *.sh eol=lf pin, and bash in
 # WSL, Linux or macOS would not run a CRLF setup.sh (the e2e still checks out every worktree and
 # clone with CRLF under the CI's core.autocrlf=true).
-TEMPLATE="$WORK/template"; mkdir -p "$TEMPLATE"
-g init -q "$TEMPLATE"
-g -C "$REPO_ROOT" -c core.autocrlf=false archive v0.19.0 | tar -x -C "$TEMPLATE"
-g -C "$TEMPLATE" add -A && g -C "$TEMPLATE" commit -qm "vendor SumelaOS 0.19.0"
-if ( cd "$TEMPLATE" && bash scripts/setup.sh --non-interactive --project-name Demo --project-purpose "a demo fixture" \
-      --stacks backend --ides claude --governance solo ) > "$WORK/setup.log" 2>&1; then :; else
-  bad "the v0.19.0 setup.sh builds the fixture"; tail -20 "$WORK/setup.log" | sed 's/^/        /'
-fi
 FORKS=".sumela/skills/brainstorming/SKILL.md .sumela/rules/security_protocol.md scripts/status.sh"
+# make_template <version> <dir>: the v1 record is a v0.19 project's only (v0.20.0 writes its own).
+make_template() {
+local V="$1" TEMPLATE="$2" f
+mkdir -p "$TEMPLATE"
+g init -q "$TEMPLATE"
+g -C "$REPO_ROOT" -c core.autocrlf=false archive "v$V" | tar -x -C "$TEMPLATE"
+g -C "$TEMPLATE" add -A && g -C "$TEMPLATE" commit -qm "vendor SumelaOS $V"
+if ( cd "$TEMPLATE" && bash scripts/setup.sh --non-interactive --project-name Demo --project-purpose "a demo fixture" \
+      --stacks backend --ides claude --governance solo --ci ) > "$WORK/setup-$V.log" 2>&1; then :; else
+  bad "the v$V setup.sh builds the fixture"; tail -20 "$WORK/setup-$V.log" | sed 's/^/        /'
+fi
 for f in $FORKS; do printf '\n<!-- local fork line: %s -->\n' "$f" >> "$TEMPLATE/$f"; done
 # The project's upstream is the throwaway one: the runner trusts a clone of it only.
 printf '# SumelaOS upstream for this fixture\n%s\n' "$REL" > "$TEMPLATE/.sumela/upstream.conf"
@@ -798,11 +808,13 @@ printf '# SumelaOS upstream for this fixture\n%s\n' "$REL" > "$TEMPLATE/.sumela/
 # other file still checks out with CRLF.
 printf '.sumela/git-hooks/* text eol=lf\n' > "$TEMPLATE/.git/info/attributes"
 g -C "$TEMPLATE" add -A && g -C "$TEMPLATE" commit -qm "project: configure SumelaOS and fork three files"
-{ printf '{\n  "version": "0.19.0",\n  "updated_at": "2026-09-19T10:00:00Z",\n  "pending_rerun": false,\n  "files": [\n'
+[ "$V" = 0.19.0 ] && { printf '{\n  "version": "0.19.0",\n  "updated_at": "2026-09-19T10:00:00Z",\n  "pending_rerun": false,\n  "files": [\n'
   printf '    "%s",\n' $FORKS | sed '$ s/,$//'
   printf '  ]\n}\n'; } > "$TEMPLATE/.sumela/.last-update.json"
-if git -C "$TEMPLATE" check-ignore -q .sumela/.last-update.json; then ok "the fixture's v1 record is gitignored, as setup makes it"; else bad "the fixture's v1 record is gitignored"; fi
-same "the fixture is clean after setup" "" "$(git -C "$TEMPLATE" status --porcelain)"
+if [ "$V" != 0.19.0 ]; then :; elif git -C "$TEMPLATE" check-ignore -q .sumela/.last-update.json; then ok "the fixture's v1 record is gitignored, as setup makes it"; else bad "the fixture's v1 record is gitignored"; fi
+same "the v$V fixture is clean after setup" "" "$(git -C "$TEMPLATE" status --porcelain)"
+}
+TEMPLATE="$WORK/template"; make_template 0.19.0 "$TEMPLATE"
 
 # stamp_project <dir> <target>: what an older updater (an update.ps1 before v0.20.0) leaves once it ran
 # against the release and its result was committed: the release's framework tree over the project
@@ -835,15 +847,15 @@ mig() {
   local d="$1"; shift; OUT="$(cd "$d" && "${MIG[@]}" "$@" 2>&1)"; RC=$?
   OUT="${OUT//$'\r\n'/$'\n'}"; OUT="${OUT%$'\r'}"
 }
-expected_ids() {  # <target>: the repo step ids the shipped notes select for 0.19.0 -> <target>, as a set
-  LC_ALL=C awk -v t="$(vkey "$1")" '
+expected_ids() {  # <target>: the repo step ids the shipped notes select for $FROM -> <target>, as a set
+  LC_ALL=C awk -v t="$(vkey "$1")" -v from="$(vkey "$FROM")" '
     function vk(v, a) { split(v, a, "."); return sprintf("%06d.%06d.%06d", a[1], a[2], a[3]) }
     FNR == 1 { fv = FILENAME; sub(/.*\//, "", fv); sub(/\.md$/, "", fv) }
     { sub(/\r$/, "") }
     /^```sumela-step/ { inb = 1; id = ""; sc = ""; u = ""; next }
     inb && /^```/ { inb = 0
       if (sc != "repo") next
-      if (fv != "upgrade" && !(vk(fv) > "000000.000019.000000" && vk(fv) <= t)) next
+      if (fv != "upgrade" && !(vk(fv) > from && vk(fv) <= t)) next
       if (u != "" && vk(u) <= t) next
       print id; next }
     inb && /^id: / { id = substr($0, 5) } inb && /^scope: / { sc = substr($0, 8) } inb && /^until: / { u = substr($0, 8) }' "$NOTES_DIR/upgrade.md" "$NOTES_DIR"/[0-9]*.md | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//'
@@ -853,7 +865,9 @@ expected_ids() {  # <target>: the repo step ids the shipped notes select for 0.1
 # base would push into it. With "rollback", every shipped repo rollback runs after the commit, in
 # reverse order, instead of the completion check. With "rc", the project's upstream has only the
 # release candidate (a canary), and the release is tagged on the same commit afterwards. With
-# "stamped", an older updater's committed pass (stamp_project) is on the base.
+# "stamped", an older updater's committed pass (stamp_project) is on the base. The project is
+# $TEMPLATE, at version $FROM.
+FROM=0.19.0
 e2e() {
   local label="$1" T="$2" how="$3" mode="${4:-}" P WT CL O id order log="" n runl consent mainsha b staged="" up="$REL" tag rcsha above=1
   P="$WORK/$label/project"; WT="$WORK/$label/upgrade wt"; CL="$WORK/$label/release clone"; O="$WORK/$label/origin.git"
@@ -882,7 +896,7 @@ e2e() {
   if [ "$RC" != 0 ]; then bad "[$label] plan --source exits 0 (exit $RC: $(printf '%s' "$OUT" | tail -5))"; return; fi
   [ "$mode" != stamped ] || has "[$label] plan --source names the VERSION commit that came without the procedure" "$OUT" "came from commit"
   order="$(printf '%s\n' "$OUT" | LC_ALL=C sed -n 's/^    \([^ ]*\)  .*consent=.*/\1/p' | tr '\n' ' ' | sed 's/ $//')"
-  same "[$label] the plan selects upgrade.md and every version's repo steps for v0.19.0 -> v$T" \
+  same "[$label] the plan selects upgrade.md and every version's repo steps for v$FROM -> v$T" \
     "$(expected_ids "$T")" "$(printf '%s\n' $order | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
   case "$order" in "upgrade-01 "*) ok "[$label] the worktree step comes first" ;; *) bad "[$label] the worktree step comes first ($order)" ;; esac
   for id in $order; do
@@ -926,7 +940,12 @@ EOF
         if [ "$runl" = "-" ]; then log="$log $id is run: - and this test has no scripted equivalent (add one);"; continue; fi
         if [ "$consent" = explicit ]; then mig "$P" run "$id" --confirmed-by-user; else mig "$P" run "$id"; fi
         [ "$id" != upgrade-02 ] || printf '%s\n' "$OUT" > "$WORK/$label/up02.log"
-        [ "$RC" = 0 ] || { log="$log run $id ($RC: $(printf '%s' "$OUT" | tail -3));"; continue; } ;;
+        [ "$RC" = 0 ] || { log="$log run $id ($RC: $(printf '%s' "$OUT" | tail -3));"; continue; }
+        case "$id" in  # what the agent lines have staged in the upgrade commit
+          0.20.1-01|0.20.1-08) staged="$staged AGENTS.md" ;;
+          0.20.1-02) staged="$staged .gitattributes" ;;
+          0.20.1-09) staged="$staged .github/workflows/sumela-validate.yml" ;;
+        esac ;;
     esac
     mig "$P" verify "$id"; [ "$RC" = 0 ] || { log="$log verify $id ($RC: $(printf '%s' "$OUT" | tail -4));"; continue; }
     mig "$P" record "$id" done; [ "$RC" = 0 ] || log="$log record $id ($RC);"
@@ -968,11 +987,19 @@ EOF
       same "[$label] …which pin a framework script and a hook to LF" "lf lf" \
         "$(git -C "$WT" check-attr eol -- scripts/update.sh .sumela/git-hooks/pre-commit | sed 's/.*: eol: //' | tr '\n' ' ' | sed 's/ $//')" ;;
   esac
+  case " $order " in
+    *" 0.20.1-01 "*)
+      n="$(git -C "$WT" diff --numstat origin/main HEAD -- AGENTS.md .github | LC_ALL=C sort -k3 | tr '\t\n' ' ;')"
+      same "[$label] AGENTS.md changed in its four lines, the CI workflow in its two steps" "7 7 .github/workflows/sumela-validate.yml;4 4 AGENTS.md;" "$n"
+      same "[$label] …the wiki is pinned to LF, an image in it as text=auto" "lf auto" \
+        "$(git -C "$WT" check-attr eol text -- docs/second-brain/wiki/x.png | sed 's/.*: //' | tr '\n' ' ' | sed 's/ $//')"
+      same "[$label] …and nothing the steps changed is left uncommitted" "" "$(git -C "$WT" status --porcelain -- AGENTS.md .github .gitattributes)" ;;
+  esac
   has "[$label] the ledgers are in the provenance record's files" \
     "$(sumela_record_files "$WT/.sumela/.last-update.json" 2>&1)" ".sumela/migrations-applied/upgrade-02@$T"
   same "[$label] the main checkout is untouched" "" "$(git -C "$P" status --porcelain)"
   if [ "$mode" = stamped ]; then same "[$label] …and stays at the older updater's v$T" "$T" "$(tr -d '\r\n' < "$P/.sumela/VERSION")"
-  else same "[$label] …and stays at v0.19.0" 0.19.0 "$(tr -d '\r\n' < "$P/.sumela/VERSION")"; fi
+  else same "[$label] …and stays at v$FROM" "$FROM" "$(tr -d '\r\n' < "$P/.sumela/VERSION")"; fi
   mig "$WT" plan --scope developer
   if [ "$RC" = 0 ]; then ok "[$label] the upgraded worktree reads its committed notes for developer steps"
   else bad "[$label] the upgraded worktree reads its committed notes for developer steps (exit $RC: $(printf '%s' "$OUT" | tail -3))"; fi
@@ -994,7 +1021,7 @@ EOF
       mig "$P" rollback "$id" --confirmed-by-user; [ "$RC" = 0 ] || log="$log rollback $id ($RC: $(printf '%s' "$OUT" | tail -3));"
       case "$id" in
         upgrade-07) same "[$label] upgrade-07's rollback undoes the upgrade commit" "$(git -C "$P" rev-parse origin/main)" "$(git -C "$WT" rev-parse HEAD 2>/dev/null)" ;;
-        upgrade-03) same "[$label] upgrade-03's rollback (--undo-plan) restores VERSION in the worktree" 0.19.0 "$(tr -d '\r\n' < "$WT/.sumela/VERSION" 2>/dev/null)" ;;
+        upgrade-03) same "[$label] upgrade-03's rollback (--undo-plan) restores VERSION in the worktree" "$FROM" "$(tr -d '\r\n' < "$WT/.sumela/VERSION" 2>/dev/null)" ;;
       esac
     done
     same "[$label] every shipped rollback line runs" "" "$log"
@@ -1030,6 +1057,21 @@ EOF
   mig "$P" plan --scope repo
   has "[$label] once the main checkout has the merge, plan reports the upgrade complete" "$OUT" "the upgrade to v$T is complete (the main checkout is at v$T)"
   if [ ! -e "$P/.sumela/.upgrade/migrate.state" ]; then ok "[$label] …and removes its state"; else bad "[$label] …and removes its state"; fi
+  [ "$(vkey "$T")" \< "$(vkey 0.20.1)" ] || dev_steps_0_20_1
+}
+# dev_steps_0_20_1: 0.20.1's developer steps in e2e's merged project. The run: - ones are the agent's:
+# their verify fails before, and passes after, the command the agent line names.
+dev_steps_0_20_1() {
+  local w=.sumela/skills/using-second-brain/scripts/sumela-wiki.sh id
+  mig "$P" plan --scope developer
+  for id in 03 04 06; do has "[$label] developer step 0.20.1-$id is listed" "$OUT" "0.20.1-$id "; done
+  if [ "$ON_WINDOWS" = true ]; then has "[$label] 0.20.1-07 is listed on Windows" "$OUT" "0.20.1-07 "
+  else lacks "[$label] 0.20.1-07 is not listed outside Windows" "$OUT" "0.20.1-07 "; fi
+  for id in 03 04; do mig "$P" verify "0.20.1-$id"; [ "$RC" != 0 ] && ok "[$label] 0.20.1-$id's verify fails before it" || bad "[$label] 0.20.1-$id's verify fails before it"; done
+  ( cd "$P" && bash "$w" bases --write "origin/main" && bash "$w" team key --write dev-a ) > "$WORK/$label/dev.log" 2>&1 || bad "[$label] the commands 03 and 04 name ($(tail -2 "$WORK/$label/dev.log"))"
+  for id in 03 04 05; do mig "$P" verify "0.20.1-$id"; same "[$label] 0.20.1-$id's verify passes after it" 0 "$RC"; done
+  mig "$P" run 0.20.1-06; same "[$label] 0.20.1-06 waits for the typed yes" 2 "$RC"
+  same "[$label] …and wrote no settings file" no "$([ -e "$P/.claude/settings.local.json" ] && echo yes || echo no)"
 }
 
 PS_HOW=none
@@ -1066,6 +1108,15 @@ if [ "$JUMP" = "$TARGET" ]; then
 fi
 e2e jump-bash "$JUMP" bash
 ps_pass jump-ps "$JUMP"
+
+if [ "$TARGET" != 0.20.0 ]; then
+  echo "== t_e2e_from_0_20_0 ($MODE)"
+  T19="$TEMPLATE"; FROM=0.20.0; TEMPLATE="$WORK/template-20"; make_template 0.20.0 "$TEMPLATE"
+  e2e from20-bash "$TARGET" bash
+  e2e from20-rollback "$TARGET" bash rollback
+  ps_pass from20-ps "$TARGET"
+  FROM=0.19.0; TEMPLATE="$T19"
+fi
 
 echo "== t_e2e_rc_only_release ($MODE)"
 e2e rc-bash "$TARGET" bash rc
