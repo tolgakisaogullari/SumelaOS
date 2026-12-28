@@ -27,7 +27,7 @@
 # --plan prints each pending and edited item, then that line, and exits 0.
 # --revert puts back, for each item whose new text is there, the old text, when HEAD's copy of the
 # file has that old text (wiki-eol, lf-pins: takes out the lines HEAD's copy lacks). Once the new text
-# is committed there is nothing to compare with: it says so, and the commit is undone first.
+# is committed there is nothing to compare with: it says so (exit 3), and the commit is undone first.
 #
 # Every other byte of the file stays: order, line ends, a missing newline at the end, the mode. The
 # new content goes to a file beside it and replaces it by a rename. A symbolic link, or anything but
@@ -79,7 +79,7 @@ replace_file() {
     cat "$1" > "$NEXT" && cmp -s "$1" "$NEXT" && mv -f "$NEXT" "$FILE" || { err "$FILE could not be written; it is as it was"; exit 1; }
 }
 
-committed() { echo "$GROUP: HEAD already holds the new text, so nothing was put back. If the upgrade is committed, undo that commit first (rollback upgrade-07), then run this again."; exit 0; }
+committed() { echo "$GROUP: HEAD already holds the new text, so nothing was put back. If the upgrade is committed, undo that commit first (rollback upgrade-07), then run this again."; exit 3; }
 
 # --- lf-pins: the framework's own command, with a --revert ----------------------
 if [ "$GROUP" = lf-pins ]; then
@@ -98,6 +98,12 @@ if [ "$GROUP" = lf-pins ]; then
     esac
   fi
   [ -f "$FILE" ] || { echo "lf-pins: nothing to put back"; exit 0; }
+  # an upgrade from 0.19 adds the pins in step 0.20.0-02, not in 0.20.1-10: they are that step's to undo
+  for f in .sumela/migrations-applied/0.20.0-02@*; do
+    if [ -f "$f" ] && tr -d '\r' < "$f" | grep -qx 'status: done' && ! git cat-file -e "HEAD:./$f" 2>/dev/null; then
+      echo "lf-pins: step 0.20.0-02 of this upgrade added the lines: roll that step back instead. Nothing was changed."; exit 3
+    fi
+  done
   # f=1 HEAD's copy, f=2 the list, f=3 the file: a listed line HEAD's copy lacks goes
   git show "HEAD:./$FILE" 2>/dev/null | awk -v BINMODE=3 -v out="$TMP" '
     { k = $0; sub(/\r$/, "", k) }
@@ -132,7 +138,8 @@ if [ "$GROUP" = wiki-eol ]; then
     echo "a rule of this project says eol=$(eol_is) for $WIKI/_LOG.md (.gitattributes here or under the wiki, or .git/info/attributes): left as it is"
     echo "wiki-eol pending=0 edited=1"
   }
-  has_line() { tr -d '\r' | grep -qxF -- "$LINE"; }
+  BOM="$(printf '\357\273\277')"
+  has_line() { tr -d '\r' | sed "1s/^$BOM//" | grep -qxF -- "$LINE"; }
   case "$MODE" in
     --check|--plan)
       if eol_ok; then echo "wiki-eol ok"; exit 0; fi
@@ -155,7 +162,9 @@ if [ "$GROUP" = wiki-eol ]; then
     --revert)
       if [ ! -f "$FILE" ] || ! has_line < "$FILE"; then echo "wiki-eol: nothing to put back"; exit 0; fi
       if git show "HEAD:./$FILE" 2>/dev/null | has_line; then committed; fi
-      L="$LINE" awk -v BINMODE=3 '{ l = $0; sub(/\r$/, "", l) } l != ENVIRON["L"] { print }' "$FILE" > "$TMP"
+      # a byte order mark before the line stays the file's first bytes
+      L="$LINE" B="$BOM" awk -v BINMODE=3 'NR == 1 && index($0, ENVIRON["B"]) == 1 { b = ENVIRON["B"]; $0 = substr($0, length(b) + 1) }
+        { l = $0; sub(/\r$/, "", l) } l != ENVIRON["L"] { printf "%s%s\n", b, $0; b = "" } END { printf "%s", b }' "$FILE" > "$TMP"
       if [ ! -s "$TMP" ] && ! git cat-file -e "HEAD:./$FILE" 2>/dev/null; then rm -f "$FILE"; else replace_file "$TMP"; fi
       echo "wiki-eol: the line was taken out"; exit 0 ;;
   esac

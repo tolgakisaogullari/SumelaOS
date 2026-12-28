@@ -991,7 +991,7 @@ fi
 # the wiki as it is. It goes first: git takes the last rule that matches, so a rule the project
 # already has (*.pdf binary) still wins. An existing install gets it from migration step 0.20.1-02.
 GITATTR_WIKI_LINE="docs/second-brain/wiki/** text=auto eol=lf"
-if tr -d '\r' < .gitattributes | grep -qxF -- "$GITATTR_WIKI_LINE"; then
+if tr -d '\r' < .gitattributes | LC_ALL=C sed "1s/^$(printf '\357\273\277')//" | grep -qxF -- "$GITATTR_WIKI_LINE"; then
   ok ".gitattributes already keeps the wiki on LF line ends"
 else
   _ga_new="$(mktemp)" || { echo "setup: cannot create a temporary file" >&2; exit 1; }

@@ -3734,6 +3734,16 @@ t95_recover_forks_takes_the_live_schema() {
   done
 }
 
+t95_a_record_that_does_not_list_the_schema() {  # v0.16 to v0.18 copied the template and did not record it
+  local d="$WORK/t95r" rc; local up="$d/up" c="$d/c" L=docs/second-brain/wiki/_SCHEMA.md T=docs/second-brain/template/wiki/_SCHEMA.md
+  fx_upstream "$up"; fx_release "$up" 0.17.0; fx_set_line "$up/$T" 20 "schema 0.18.0"; fx_set_line "$up/$A" 25 "alpha 0.18"; fx_release "$up" 0.18.0
+  fx_set_line "$up/$A" 15 "alpha 0.20.1"; fx_release "$up" 0.20.1
+  fx_consumer "$c" "$up" v0.17.0; mkdir -p "$c/${L%/*}"; cp "$c/$T" "$c/$L"; fx_set_line "$c/$L" 5 "schema local five"; fx_commit "$c" "the live schema"
+  fx_old_updater_pass "$c" "$up" v0.18.0 "$A" "$T"; cp "$c/$T" "$c/$L"; fx_commit "$c" "an older updater: 0.18.0"
+  fx_update "$c" "$up" "$d/l1" --recover-forks; rc=$?; expect_rc "t95: a record that does not list the live schema: a plan (exit 0)" 0 "$rc" "$d/l1"
+  same "t95: ... with the schema in it" merge "$(plan_action "$c" "$L")"
+}
+
 # --- t93 ---------------------------------------------------------------------------------
 t93_candidate_labels_its_markers_and_stays_the_base() {
   local d="$WORK/t93" rc sha rel; local up="$d/up" src="$d/src" c="$d/c" m="$d/merged" clean="$d/clean"
@@ -3810,7 +3820,8 @@ t87_verify_applied_names_and_checks_decided_rows t88_help_lists_the_options
 t89_decisions_of_an_earlier_build_never_fail_verify t90_memory_line_only_where_the_plugin_ran
 t91_ignored_file_is_not_called_deleted t92_plan_in_the_main_checkout_names_the_procedure
 t93_candidate_labels_its_markers_and_stays_the_base t94_recover_forks_of_a_stamp_below_the_release
-t95_recover_forks_takes_the_live_schema"
+t95_recover_forks_takes_the_live_schema
+t95_a_record_that_does_not_list_the_schema"
 
 echo "scripts/update.sh three-way merge (R1-04), agent mode, undo and rollback (R1-05)"
 for t in $CASES; do

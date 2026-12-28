@@ -104,7 +104,7 @@ mkdir -p "$D/.sumela/rules"; { echo '# Ops'; block parity-list old; echo '- _LOG
 r maintenance-rule --check; same "the old lines: pending" "maintenance-rule pending=2 edited=0" "$OUT"
 r maintenance-rule --apply; same "--apply: exit 0" 0 "$RC"; { echo '# Ops'; block parity-list new; echo '- _LOG.md completeness (no silent commits)'; echo; block health-check new; echo 'ours'; } > "$WORK/want"
 if cmp -s "$WORK/want" "$D/$MR"; then ok "...exactly the new lines"; else bad "...exactly the new lines"; fi
-g -C "$D" commit -qam new; r maintenance-rule --revert; has "--revert after the commit says why nothing was put back" "$OUT" "HEAD already holds the new text"
+g -C "$D" commit -qam new; r maintenance-rule --revert; has "--revert after the commit says why nothing was put back" "$OUT" "HEAD already holds the new text"; same "...exit 3, so the runner keeps the ledger entry" 3 "$RC"
 g -C "$D" reset -q --soft HEAD~1; r maintenance-rule --revert; same "...with the commit undone it puts the old text back" "$B" "$(sum "$D/$MR")"; g -C "$D" reset -q --hard
 printf '# Ops
 our own list
@@ -116,6 +116,9 @@ grep -v 'tsv' "$D/scripts/lib/sumela-gitattributes.list" | tr -d '' | sed 's/$/
 r lf-pins --check; same "a v0.20.0 block: two lines to add" "lf-pins pending=2 edited=0" "$OUT"
 r lf-pins --apply; same "--apply: exit 0" 0 "$RC"; has "...ok" "$OUT" "lf-pins ok"; r lf-pins --check; same "...--check agrees" "0 lf-pins ok" "$RC $OUT"
 r lf-pins --revert; same "--revert: HEAD's bytes" "$G1" "$(sum "$D/.gitattributes")"; r lf-pins --revert; has "...a second one: nothing" "$OUT" "nothing to put back"
+r lf-pins --apply; mkdir -p "$D/.sumela/migrations-applied"; printf 'status: done\n' > "$D/.sumela/migrations-applied/0.20.0-02@0.20.1"; G2="$(sum "$D/.gitattributes")"
+r lf-pins --revert; same "--revert when step 0.20.0-02 of this upgrade added the lines: refused, unchanged" "3 $G2" "$RC $(sum "$D/.gitattributes")"
+g -C "$D" add .sumela/migrations-applied; g -C "$D" commit -qm ledger -- .sumela/migrations-applied; r lf-pins --revert; same "...a step of an earlier upgrade does not hold it back" "0 $G1" "$RC $(sum "$D/.gitattributes")"; g -C "$D" reset -q --hard HEAD~1
 g -C "$D" reset -q --hard HEAD~2
 
 echo "== CRLF files under an awk that reads text mode unless BINMODE=3 (Git for Windows)"
@@ -172,6 +175,8 @@ W=docs/second-brain/wiki
 printf '\357\273\277*.pdf binary\r\n*.eml -text\r\n' > "$D/.gitattributes"; r wiki-eol --apply; same "a file with a byte order mark: exit 0" 0 "$RC"
 printf '\357\273\277%s text=auto eol=lf\r\n*.pdf binary\r\n*.eml -text\r\n' "$W/**" > "$WORK/want"
 if cmp -s "$WORK/want" "$D/.gitattributes"; then ok "...the line goes first, after the mark"; else bad "...the line goes first, after the mark"; fi
+cp "$D/.gitattributes" "$WORK/bom"; r wiki-eol --revert; printf '\357\273\277*.pdf binary\r\n*.eml -text\r\n' > "$WORK/want"
+if cmp -s "$WORK/want" "$D/.gitattributes"; then ok "...--revert takes it out and keeps the mark"; else bad "...--revert takes it out and keeps the mark"; fi; cp "$WORK/bom" "$D/.gitattributes"
 same "...the project's binary and -text rules still win" "unset unset auto" "$(cd "$D" && git check-attr text -- $W/b.pdf $W/m.eml $W/p.md | sed 's/.*: //' | tr '\n' ' ' | sed 's/ $//')"
 for x in 'AGENTS.md agents-lookup' '.gitattributes wiki-eol'; do
   f="${x% *}"; cp "$D/$f" "$WORK/keep"; printf 'keep\000 this\n' >> "$D/$f"; [ "$f" = AGENTS.md ] || printf 'a\000b\n' > "$D/$f"; B="$(sum "$D/$f")"

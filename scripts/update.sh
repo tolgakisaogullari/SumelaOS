@@ -2385,7 +2385,8 @@ recover_forks() {
   pv="$(git -C "$ROOT" show "$ours:./.sumela/VERSION" 2>/dev/null | tr -d '[:space:]')"
   [ -n "$pv" ] || { err "${ours:0:12} has no .sumela/VERSION: pass --from <the commit that held your forks>."; exit 1; }
   if [ "$REC_OK" = true ] && [ "$REC_SCHEMA" != 2 ] && [ "$REC_VER" = "$LOCAL_VER" ]; then
-    sumela_record_files "$REC" > "$WORK/rf.paths"; from="the paths the older updater's record lists"
+    # v0.16 to v0.18 copied the template over the live _SCHEMA.md and did not list it
+    { sumela_record_files "$REC"; printf '%s\n' "$SCHEMA_LIVE"; } > "$WORK/rf.paths"; from="the paths the older updater's record lists"
   else
     # shellcheck disable=SC2086
     git -C "$ROOT" -c core.quotepath=off diff --no-renames --name-only --relative "$ours" HEAD -- $CORE_PATHS "$SCHEMA_LIVE" > "$WORK/rf.paths" ||

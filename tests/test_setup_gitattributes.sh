@@ -145,6 +145,7 @@ own() {  # own <label> <project> <setup command...>
   same "$label: *.pdf binary and *.eml -text still win under the wiki, a page is auto and eol=lf" "unset unset auto lf" \
     "$(git -C "$P" check-attr text -- docs/second-brain/wiki/b.pdf docs/second-brain/wiki/m.eml docs/second-brain/wiki/p.md | sed 's/.*: //' | tr '\n' ' ')$(attr "$P" docs/second-brain/wiki/p.md)"
   same "$label: the byte order mark stays first" "efbbbf" "$(head -c 3 "$P/.gitattributes" | od -An -tx1 | tr -d ' \n')"
+  ( cd "$P" && "$@" ) > "$WORK/own2.log" 2>&1; same "$label: run again after a byte order mark, the wiki's line is there once" 1 "$(grep -cF "$WIKI_LINE" "$P/.gitattributes")"
 }
 own setup.sh "$WORK/own-sh" bash scripts/setup.sh --non-interactive --project-name Demo --ides claude
 if [ -n "$PWSH" ]; then own setup.ps1 "$WORK/own-ps" "$PWSH" -NoProfile -NonInteractive -File scripts/setup.ps1 -NonInteractive -ProjectName Demo -IDEs claude
