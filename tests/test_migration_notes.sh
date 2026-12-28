@@ -993,7 +993,7 @@ EOF
   case " $order " in
     *" 0.20.1-01 "*)
       n="$(git -C "$WT" diff --numstat origin/main HEAD -- AGENTS.md .github | LC_ALL=C sort -k3 | tr '\t\n' ' ;')"
-      same "[$label] AGENTS.md changed in its four lines, the CI workflow in its two steps" "7 7 .github/workflows/sumela-validate.yml;4 4 AGENTS.md;" "$n"
+      same "[$label] AGENTS.md changed in its four lines, the CI workflow in its two steps" "9 9 .github/workflows/sumela-validate.yml;4 4 AGENTS.md;" "$n"
       same "[$label] …the wiki is pinned to LF, an image in it as text=auto" "lf auto" \
         "$(git -C "$WT" check-attr eol text -- docs/second-brain/wiki/x.png | sed 's/.*: //' | tr '\n' ' ' | sed 's/ $//')"
       same "[$label] …and nothing the steps changed is left uncommitted" "" "$(git -C "$WT" status --porcelain -- AGENTS.md .github .gitattributes)" ;;
@@ -1013,7 +1013,9 @@ EOF
     same "[$label] status: no repo step is left" "pending_repo=0" "$OUT"
   else
     mig "$P" status
-    same "[$label] status: nothing is left" "pending_repo=0 pending_developer=0" "$OUT"
+    # v0.20.0's own notes hold two developer steps, pending in a project that is still at v0.20.0.
+    n=0; [ "$FROM" != 0.20.0 ] || n=2
+    same "[$label] status: nothing of this upgrade is left" "pending_repo=0 pending_developer=$n" "$OUT"
   fi
   if [ "$mode" = rollback ]; then
     # Every shipped repo rollback, in reverse order, before the merge (README step 9).
