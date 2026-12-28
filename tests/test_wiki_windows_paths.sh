@@ -156,6 +156,13 @@ same "...and so does team focus" "0|" "$RC|$ERR"
 wait; : > "$MK_HELD"; OUT="$(PATH="$W/mk:$PATH" "${BASH:-bash}" "$TOOL_DIR/sumela-wiki.sh" -C "$WORK/r/wt" task rule "never free" 2> "$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"
 same "...one that never goes: exit 1" 1 "$RC"; has "...with mkdir's own reason" "$ERR" "Permission denied"; rm -f "$MK_HELD"; unset MK_HELD
 
+# ...and where every pass is slow (a process takes 20 to 40 ms there, three times that here), a live holder is
+# still waited for 5 s, not for 50 passes
+printf '#!/bin/sh\nsleep 0.3\nexec "%s" "$@"\n' "$MKDIR" > "$W/mk/mkdir"
+LKD="$(git -C "$M" rev-parse --path-format=absolute --git-common-dir)/sumela-locks/$K.lock"; mkdir -p "$LKD"; printf '%s %s held -\n' "$$" "$(uname -n)" > "$LKD/owner"
+t0=$(date +%s); OUT="$(PATH="$W/mk:$PATH" "${BASH:-bash}" "$TOOL_DIR/sumela-wiki.sh" -C "$WORK/r/wt" task rule "while it is held" 2> "$WORK/err")"; RC=$?; n=$(( $(date +%s) - t0 )); rm -rf "$LKD"
+same "a held lock where a pass is slow: exit 3" 3 "$RC"; if [ "$n" -ge 5 ] && [ "$n" -le 12 ]; then ok "...after about 5 s ($n s)"; else bad "...after about 5 s ($n s)"; fi
+
 echo "== t_messages_name_the_drive"
 if [ "$ON_WINDOWS" = true ]; then skip "the drive form of the messages (tests/test_wiki_common.ps1 compares the twins there)"
 else

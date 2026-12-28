@@ -360,8 +360,8 @@
 # 2.31 echoes the option back, and every write is refused (exit 3, "needs git 2.31 or later")
 # before anything is created [R1-19 review 2]. The lock is held across the ID allocation and the
 # write (attach: across the source and the target) and released on every exit path (an EXIT trap
-# that then runs the dispatcher's). A busy lock is waited for up to 5 s, every pass that does not
-# take it sleeping and counting, then the write refuses (exit 3) naming it (and its .break, when
+# that then runs the dispatcher's). A busy lock is waited for up to 5 s by the clock, every pass that
+# does not take it sleeping, then the write refuses (exit 3) naming it (and its .break, when
 # one is held). A lock is broken only when stale: on this host, it records an earlier boot (two
 # boot ids that differ; two boot times more than 60 s apart), or its pid is gone (kill -0, and ps
 # -p: a pid kill -0 is not permitted to signal is alive); from another host, its directory is
@@ -1805,6 +1805,11 @@ EOF
   fi
   [ -n "$(find "$1" -maxdepth 0 -mmin +2 2>/dev/null)" ]
 }
+# _wt_lock_since <a value of $SECONDS> <n> [<passes>]: over <n> seconds ago (at most one more: $SECONDS is
+# whole seconds), and seen in 5 passes at least when their number is given: the clock of a machine that slept
+# jumps, and a holder gets a moment to write its owner file. By the clock, not by the passes: one takes
+# 0.1 s here and 0.3 s in Git Bash, where 5 s became 13
+_wt_lock_since() { [ $((SECONDS - $1)) -gt "$2" ] && [ "${3:-5}" -ge 5 ]; }
 # _wt_lock_break <lock dir> <owner line as judged>: under <lock>.break, removes the lock if it is
 # still that one: 0 when it did. 1 when it did not: the lock changed, or another run holds the
 # .break. A .break whose holder is stale (as a lock is judged) is removed, and so is one that has
@@ -1823,8 +1828,9 @@ _wt_lock_break() {
   fi
   bo="$(_wt_owner "$b")"
   if [ -z "$bo" ]; then
+    [ "$WT_BREAK_EMPTY" -gt 0 ] || WT_BREAK_T0=$SECONDS
     WT_BREAK_EMPTY=$((WT_BREAK_EMPTY + 1))
-    if [ "$WT_BREAK_EMPTY" -ge 20 ] && [ -d "$b" ]; then
+    if _wt_lock_since "$WT_BREAK_T0" 2 "$WT_BREAK_EMPTY" && [ -d "$b" ]; then
       rm -rf -- "$b"; WT_BREAK_EMPTY=0
       wiki_err "notice: removed $(wiki_safe "$b"), left without an owner for 2 s"
     fi
@@ -1836,7 +1842,7 @@ _wt_lock_break() {
 }
 # _wt_lock_absent <lock dir>: mkdir failed, and no lock is there: released in between, or Windows is still
 # removing it (another program holds a file of it open), so the caller tries again: at once a few times,
-# then every 0.1 s, counted in its waited (5 s in all) and races. What waiting cannot change ends the run
+# then every 0.1 s, for 5 s of its t0 in all (races: its tries). What waiting cannot change ends the run
 _wt_lock_absent() {
   if [ -e "$1" ] || [ -L "$1" ]; then
     [ -d "$1" ] || internal_error "cannot create the lock $(wiki_safe "$1"): something that is no directory stands in its place; remove it. Nothing was written"
@@ -1844,18 +1850,18 @@ _wt_lock_absent() {
   fi
   [ -d "$WT_LOCKS" ] && [ -w "$WT_LOCKS" ] || internal_error "cannot create the lock $(wiki_safe "$1"): its directory is gone or read-only. Nothing was written"
   races=$((races + 1)); [ "$races" -gt 5 ] || return 0
-  [ "$waited" -lt 50 ] || internal_error "cannot create the lock $(wiki_safe "$1") (waited 5 s: $(mkdir -- "$1" 2>&1)). Nothing was written"
-  if sleep 0.1 2>/dev/null; then waited=$((waited + 1)); else sleep 1; waited=$((waited + 10)); fi
+  ! _wt_lock_since "$t0" 5 || internal_error "cannot create the lock $(wiki_safe "$1") (waited 5 s: $(mkdir -- "$1" 2>&1)). Nothing was written"
+  sleep 0.1 2>/dev/null || sleep 1
 }
 _wt_lock() {  # <key> [<subject>]: the key's lock (header); exit 3 after 5 s. Every pass that does not
-  # take the lock or break a stale one sleeps and counts toward the 5 s [R1-19 review 2]. <subject>
+  # take the lock or break a stale one sleeps; the 5 s are the clock's [R1-19 review 2]. <subject>
   # opens the refusal (default "task: record <key>"), for another module that locks a key [R1-19b].
-  local key="$1" subj="${2:-}" lock o waited=0 empty=0 races=0 nonce held
+  local key="$1" subj="${2:-}" lock o t0=$SECONDS e0=0 empty=0 races=0 nonce held
   [ -n "$subj" ] || subj="task: record $key"
   _wt_lock_dir
   lock="$WT_LOCKS/$key.lock"
   nonce="$$-$RANDOM$RANDOM-$(date +%s)"
-  WT_BREAK_EMPTY=0
+  WT_BREAK_EMPTY=0 WT_BREAK_T0=0
   while :; do
     if mkdir -- "$lock" 2>/dev/null; then
       printf '%s %s %s %s\n' "$$" "$WT_HOST" "$nonce" "$WT_BOOT" > "$lock/owner" || { rm -rf -- "$lock"; internal_error "cannot write $(wiki_safe "$lock")/owner"; }
@@ -1865,18 +1871,19 @@ _wt_lock() {  # <key> [<subject>]: the key's lock (header); exit 3 after 5 s. Ev
     if [ ! -d "$lock" ]; then _wt_lock_absent "$lock"; continue; fi
     o="$(_wt_owner "$lock")"
     if [ -z "$o" ]; then
+      [ "$empty" -gt 0 ] || e0=$SECONDS
       empty=$((empty + 1))
-      if [ "$empty" -ge 20 ] && _wt_lock_break "$lock" ""; then empty=0; continue; fi
+      if _wt_lock_since "$e0" 2 "$empty" && _wt_lock_break "$lock" ""; then empty=0; continue; fi
     else
       empty=0
       if _wt_lock_stale "$lock" "$o" && _wt_lock_break "$lock" "$o"; then continue; fi
     fi
-    if [ "$waited" -ge 50 ]; then          # tenths of a second slept: 5 s
+    if _wt_lock_since "$t0" 5; then
       held=""
       [ -d "$lock.break" ] && held="; $(wiki_safe "$lock.break") is held too ($(wiki_safe "$(_wt_owner "$lock.break")"))"
       refuse "$subj is locked by another task write ($(wiki_safe "$lock"): $(wiki_safe "${o:-no owner yet}")$held); waited 5 s, nothing was written. If no task command is running, remove it: rm -r $(_wt_q "$lock")$( [ -d "$lock.break" ] && printf ' %s' "$(_wt_q "$lock.break")")"
     fi
-    if sleep 0.1 2>/dev/null; then waited=$((waited + 1)); else sleep 1; waited=$((waited + 10)); fi
+    sleep 0.1 2>/dev/null || sleep 1
   done
 }
 _wt_lock_mine() {  # 0 when the lock this run took is still this run's

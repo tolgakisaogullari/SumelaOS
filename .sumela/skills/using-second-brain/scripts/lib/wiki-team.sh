@@ -666,11 +666,11 @@ _wtm_claim_gate() {
 # rules, .break, 5 s), refusing with <what> in the message. The loop is _wt_lock's: that one names a
 # task record in its refusal.
 _wtm_lock() {
-  local name="$1" what="$2" lock o waited=0 empty=0 races=0 nonce held
+  local name="$1" what="$2" lock o t0=$SECONDS e0=0 empty=0 races=0 nonce held
   _wt_lock_dir
   lock="$WT_LOCKS/$name.lock"
   nonce="$$-$RANDOM$RANDOM-$(date +%s)"
-  WT_BREAK_EMPTY=0
+  WT_BREAK_EMPTY=0 WT_BREAK_T0=0
   while :; do
     if mkdir -- "$lock" 2>/dev/null; then
       printf '%s %s %s %s\n' "$$" "$WT_HOST" "$nonce" "$WT_BOOT" > "$lock/owner" || { rm -rf -- "$lock"; internal_error "cannot write $(_wtm_say 400 "$lock")/owner"; }
@@ -680,18 +680,19 @@ _wtm_lock() {
     if [ ! -d "$lock" ]; then _wt_lock_absent "$lock"; continue; fi
     o="$(_wt_owner "$lock")"
     if [ -z "$o" ]; then
+      [ "$empty" -gt 0 ] || e0=$SECONDS
       empty=$((empty + 1))
-      if [ "$empty" -ge 20 ] && _wt_lock_break "$lock" ""; then empty=0; continue; fi
+      if _wt_lock_since "$e0" 2 "$empty" && _wt_lock_break "$lock" ""; then empty=0; continue; fi
     else
       empty=0
       if _wt_lock_stale "$lock" "$o" && _wt_lock_break "$lock" "$o"; then continue; fi
     fi
-    if [ "$waited" -ge 50 ]; then
+    if _wt_lock_since "$t0" 5; then
       held=""
       [ -d "$lock.break" ] && held="; $(_wtm_say 400 "$lock.break") is held too ($(_wtm_say 120 "$(_wt_owner "$lock.break")"))"
       refuse "team: $what is locked by another write ($(_wtm_say 400 "$lock"): $(_wtm_say 120 "${o:-no owner yet}")$held); waited 5 s, nothing was written. If no team or task command is running, remove it: rm -r $(_wt_q "$lock")$( [ -d "$lock.break" ] && printf ' %s' "$(_wt_q "$lock.break")")"
     fi
-    if sleep 0.1 2>/dev/null; then waited=$((waited + 1)); else sleep 1; waited=$((waited + 10)); fi
+    sleep 0.1 2>/dev/null || sleep 1
   done
 }
 
