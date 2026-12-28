@@ -438,7 +438,9 @@ powershell -NoProfile -File <tmp>/scripts/update.ps1 -SourceDir <tmp> -Plan   # 
   IDE pointers, CODEOWNERS, CI workflow. With your consent, an upgrade only adds the
   framework's missing `.gitignore` lines (the updater) and copies changed skill descriptions
   into `SKILL_REGISTRY.md`; the v0.20.0 upgrade also adds LF lines for the framework's scripts
-  and hooks to `.gitattributes` (migration step 0.20.0-02, not the updater).
+  and hooks to `.gitattributes` (migration step 0.20.0-02, not the updater). The v0.20.1 upgrade
+  adds one for the wiki and refreshes the text setup once wrote into `AGENTS.md` and the CI
+  workflow, only where it is still exactly as setup wrote it (steps 0.20.1-01, -02, -08, -09).
 - `update.sh` also offers to refresh your **live** `docs/second-brain/wiki/_SCHEMA.md`
   from the updated template (diff + consent) — no manual copy needed.
 - After an update that added/removed skills or rules, reconcile the registries
@@ -480,8 +482,13 @@ before every step that changes something:
   `SKILL_REGISTRY.md` (security-related skills are named);
 - before re-syncing the IDE mirror files listed in `.sumela/mirrors.conf`;
 - for v0.20.0, before adding LF lines for the framework's scripts and hooks to
-  `.gitattributes`;
+  `.gitattributes`; for v0.20.1, before each change to `AGENTS.md`, `.gitattributes` and the CI
+  workflow, with the old and the new text;
 - before the commit and the pull request. Nothing is pushed to your base branch.
+
+After the merge, each developer's next session offers that developer's own steps. For v0.20.1:
+which branches work is merged into, the short name their task records carry, and importing the
+ground rules of work in flight into task records, branch by branch.
 
 The Qdrant memory collections are not a step of the upgrade. When the install holds the
 qdrant-session-memory plugin, the plan's `Memory:` line says so: each developer's next pull or
