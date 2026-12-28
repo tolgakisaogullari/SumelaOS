@@ -863,6 +863,7 @@ function Get-WtHereRows([string]$Cur, [string]$Me) {
         $n = $fi.Name.Substring(0, $fi.Name.Length - 3)
         if (-not (Test-WtKey $n)) { continue }
         if ($script:WtScanFew -and ($null -ne $script:WtScanNames) -and -not $script:WtScanNames.Contains($fi.Name)) { continue }
+        if (-not (Test-WikiRegularFile $fi.FullName)) { continue }          # a FIFO would never answer
         $data = [IO.File]::ReadAllBytes($fi.FullName)
         if ($script:WtScanFew -and ($null -eq $script:WtScanNames)) {
             $txt = $script:WikiUtf8.GetString($data)

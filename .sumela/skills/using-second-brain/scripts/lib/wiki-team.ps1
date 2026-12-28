@@ -741,6 +741,7 @@ function Get-WtmLocalRows([string]$Me, [string[]]$Known, [string[]]$Worktrees) {
                 $p = $dp + '/' + $n
                 if ($p.IndexOf([char]9) -ge 0) { continue }
                 $s = [long]$fi.Length
+                if (($s -eq 0) -and -not (Test-WikiRegularFile $p)) { continue }          # a FIFO would never answer
                 if ($s -gt $script:WtmMaxBlob) { $script:WtmOversize.Add('O' + $script:WtmTab + 'wt' + $script:WtmTab + $dw + $script:WtmTab + $p.Substring($dw.Length + 1) + $script:WtmTab + [string]$s); continue }
                 $m = [long][Math]::Floor(($fi.LastWriteTimeUtc - $ep).TotalSeconds)
                 $c0 = $null; $ck = $p + "`t" + $s + "`t" + $m

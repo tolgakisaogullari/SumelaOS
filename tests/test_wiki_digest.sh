@@ -426,6 +426,12 @@ LH="Task Ground Rules of this branch, from its newest session summary $W/session
 has "a record without this branch's block: none in force in it, and the old rules below" "$OUT" "Task Ground Rules: none in force in this record$NL$LH$NL- rule of the parent branch$NL"
 has "...with both ways to import them" "$OUT" "Offer the user: task import-legacy --branch feat/parent puts them into a record of their own, with --key 2026-10-02-new into this one (it proposes first)"
 DG "$WORK/l/par"; has "...in the full page too" "$(sect '# Your work')" "$LH"
+# a FIFO beside the summaries is no file of theirs: BSD grep -r would wait on it for ever
+FF="$WORK/l/par/$W/session-summaries/2026-10-20-pipe.md"
+if [ "$ON_WINDOWS" = false ] && command -v perl > /dev/null 2>&1 && mkfifo "$FF" 2> /dev/null; then
+  OUT="$(perl -e 'alarm 60; exec @ARGV' "$SH" "$TOOL" -C "$WORK/l/par" digest --branch 2> /dev/null)"; rm -f "$FF"
+  has "...with a FIFO beside the summaries too" "$OUT" "$LH"
+else skip "no FIFO or no perl here"; fi
 wdf_record "$WORK/l/par" 2026-10-02-new dev-one active "" 2026-10-02 9 30 210; DG "$WORK/l/par" --branch; whole "...beside many rules and decisions: within the cap" 2900
 has "...the record's own rules whole" "$OUT" "- R9 "; has "...the old ones as well" "$OUT" "$LH$NL- rule of the parent branch$NL"
 wdf_record "$WORK/l/par" 2026-10-02-new dev-one active "" 2026-10-02 12 5 300; wdf_summary "$WORK/l/par" 2026-10-23-long feat/parent "$(LC_ALL=C awk 'BEGIN { while (n++ < 300) printf "a long rule " }')"; DG "$WORK/l/par" --branch

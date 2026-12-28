@@ -543,6 +543,12 @@ same "a link at the target itself is replaced, never followed" "outside|regular"
 # the helpers that spare a process: the same bytes as cat, the same stamps as date
 LC_ALL=C awk 'BEGIN { for (i = 1; i < 256; i++) printf "%c", i; printf "\n\n  x \t\r\n\n" }' > "$WORK/bytes"; printf 'a\000b\n' > "$WORK/nul"; : > "$WORK/none"
 for f in bytes nul none; do lib "$D" _wiki_cat "$WORK/$f" > "$WORK/bytes.out"; if cmp -s "$WORK/$f" "$WORK/bytes.out"; then ok "_wiki_cat $f: byte for byte"; else bad "_wiki_cat $f: byte for byte"; fi; done
+# as cat: a file that cannot be read is an error, and a reader that stops early makes no message
+rm -f "$WORK/gone"; lib "$D" _wiki_cat "$WORK/gone" > "$WORK/bytes.out" 2> "$WORK/bytes.err"; rc=$?
+if [ "$rc" -ne 0 ] && [ -s "$WORK/bytes.err" ]; then ok "_wiki_cat of a file that is not there: not 0, and it says so"; else bad "_wiki_cat of a file that is not there: not 0, and it says so (exit $rc)"; fi
+LC_ALL=C awk 'BEGIN { for (i = 0; i < 20000; i++) print "worktree /a/long/enough/path/to/fill/a/pipe/" i }' > "$WORK/longlist"
+early() { trap 'echo end' EXIT; trap 'exit 143' TERM; local i; for i in 1 2 3; do _wiki_cat "$1" | { IFS= read -r x; printf '%s\n' "$x"; }; done; }
+same "_wiki_cat to a reader that stops early: nothing on stderr" "" "$( { lib "$D" early "$WORK/longlist" > /dev/null; } 2>&1)"
 isos() { local e x; for e in "$@"; do _wiki_iso x "$e"; printf '%s ' "$x"; done; }
 same "_wiki_iso: the epoch, leap days, year ends, past 2038" "1970-01-01T00:00:00Z 2000-02-29T00:00:00Z 2024-02-29T23:59:59Z 2024-12-31T23:59:59Z 2025-01-01T00:00:00Z 2100-02-28T23:59:59Z 2100-03-01T00:00:00Z " \
   "$(lib "$D" isos 0 951782400 1709251199 1735689599 1735689600 4107542399 4107542400)"

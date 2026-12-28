@@ -401,6 +401,24 @@ wdf_shapes "$W0/fx" || die shapes
         Same '...never that the digest failed' $false ($p.Err.Contains('digest failed to run'))
     }
 
+    Write-Host '== t_ps_a_fifo_is_no_file'
+    # reading one never ends: each run is ended after 60 s, and both twins must print the same
+    $d = P (Join-Path $work 'legacy/new'); $perl = Get-Command perl -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($onWindows -or -not $perl) { Skip 'no FIFO or no perl here' }
+    else {
+        $k = 'cd "' + $d + '" && w=docs/second-brain/wiki && s=$(ls -d "$w/session-summaries" docs/second-brain/artifacts/summaries 2> /dev/null | head -1) && mkdir -p $w/_team/dev-one $w/_improvement-queue docs/second-brain/raw_sources docs/second-brain/artifacts/plans && for f in $w/_tasks/2026-10-06-pipe.md $w/_team/dev-one/pipe.md $w/_improvement-queue/IMP-pipe.md docs/second-brain/raw_sources/pipe.txt docs/second-brain/artifacts/plans/2026-10-06-pipe.md ${s:+"$s/2026-10-06-pipe.md"}; do '
+        $r = Invoke-BashText ($k + 'mkfifo "$f" || exit 1; done')
+        if ($r.Code -ne 0) { Bad ('making the FIFOs: ' + $r.Err) }
+        foreach ($c in @(@('digest'), @('digest', '--branch'), @('task', 'list'), @('team', 'show'))) {
+            $script:RunN++; $a = @('-e', 'alarm 60; exec @ARGV')
+            $s = Invoke-Child $perl.Source ($a + @($bash, (P $toolSh), '-C', $d) + $c) $work (Get-StateEnv ('s' + $script:RunN))
+            $p = Invoke-Child $perl.Source ($a + @($hostExe, '-NoProfile', '-File', $toolPs, '-C', $d) + $c) $work (Get-StateEnv ('p' + $script:RunN))
+            Same ('' + [string]::Join(' ', $c) + ' beside FIFOs named like records, pages and sources: both twins answer') '0 0' ([string]$s.Code + ' ' + $p.Code)
+            if (-not ([string]::Equals($s.Out, $p.Out, [StringComparison]::Ordinal))) { Bad ('...the same bytes' + (Format-TwinDiff $s $p)) } else { Ok '...the same bytes' }
+        }
+        [void](Invoke-BashText ($k + 'rm -f "$f"; done'))
+    }
+
     Write-Host '== t_ps_copy'
     $d = Join-Path $work 'rich/wt'; $f = Join-Path $d '.sumela/.wiki/digest.md'; if ([IO.File]::Exists($f)) { [IO.File]::Delete($f) }
     $p = Invoke-Child $hostExe @('-NoProfile', '-File', $toolPs, '-C', $d, 'digest') $work $null

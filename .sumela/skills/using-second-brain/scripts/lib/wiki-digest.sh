@@ -931,7 +931,12 @@ _wdg_legacy_unheld() {
   local v k p
   : > "$RT/legacy.txt"; : > "$RT/legacy.plan"
   [ "$WDG_TASKBR" = true ] && ! WT_CUR="$WT_BRANCH" _wt_has_block "$1" || return 0
-  LC_ALL=C grep -rqsF 'Task Ground Rules' "$WIKI_SUMMARIES_DIR" "$WIKI_ROOT/docs/second-brain/artifacts/plans" 2> /dev/null || return 0
+  set --
+  for v in "$WIKI_SUMMARIES_DIR" "$WIKI_ROOT/docs/second-brain/artifacts/plans"; do [ -d "$v" ] && set -- "$@" "$v"; done
+  [ $# -gt 0 ] || return 0
+  # -D skip: BSD grep would wait on a FIFO there for ever; a grep that has no -D (above 1) skips one itself
+  LC_ALL=C grep -D skip -rqsF 'Task Ground Rules' "$@" 2> /dev/null ||
+    { [ $? -gt 1 ] && LC_ALL=C grep -rqsF 'Task Ground Rules' "$@" 2> /dev/null; } || return 0
   _wdg_legacy
   [ -s "$RT/legacy.txt" ] || [ -s "$RT/legacy.plan" ] || return 0
   # a judgement that failed leaves the rules shown: unseen, they would be broken

@@ -912,7 +912,7 @@ function Get-WdgLegacyUnheld([string]$File) {
     $any = $false
     foreach ($d in @($script:WikiSummariesDir, [IO.Path]::Combine($script:WikiRoot, 'docs/second-brain/artifacts/plans'))) {
         if ($any -or -not [IO.Directory]::Exists($d)) { continue }
-        foreach ($f in [IO.Directory]::GetFiles($d, '*', [IO.SearchOption]::AllDirectories)) { try { if ([IO.File]::ReadAllText($f).Contains('Task Ground Rules')) { $any = $true; break } } catch { continue } }
+        foreach ($f in [IO.Directory]::GetFiles($d, '*', [IO.SearchOption]::AllDirectories)) { try { if ((([IO.FileInfo]::new($f)).Length -gt 0) -and [IO.File]::ReadAllText($f).Contains('Task Ground Rules')) { $any = $true; break } } catch { continue } }
     }
     if (-not $any) { return $null }
     $lg = Get-WdgLegacy
@@ -1572,12 +1572,13 @@ function Get-WdgNotices {
         if (($null -ne $p) -and ($p.Key -ceq $script:WtmMe) -and $p.L1 -and $script:WtmStampRe.IsMatch($p.Upd)) { & $add 'focus' $p.Upd 'a focus line waits: team focus --flush on a task branch writes it' } else { & $add 'focus' '0' '' }
     }
     $n = 0; $qd = [IO.Path]::Combine($script:WikiDir, '_improvement-queue')
-    if ([IO.Directory]::Exists($qd)) { foreach ($f in [IO.Directory]::GetFiles($qd, 'IMP-*.md')) { if ([regex]::IsMatch($script:WikiUtf8.GetString([IO.File]::ReadAllBytes($f)), '(?m)^status: pending')) { $n++ } } }
+    if ([IO.Directory]::Exists($qd)) { foreach ($f in [IO.Directory]::GetFiles($qd, 'IMP-*.md')) { if ((([IO.FileInfo]::new($f)).Length -gt 0) -and [regex]::IsMatch($script:WikiUtf8.GetString([IO.File]::ReadAllBytes($f)), '(?m)^status: pending')) { $n++ } } }
     & $add 'evolve' (Get-WdgBand $n) ((Get-WdgPlural $n 'self-improvement signal') + ' pending' + $md + 'review with /evolve')
     $n = 0; $rd = [IO.Path]::Combine($script:WikiRoot, 'docs/second-brain/raw_sources')
     if ([IO.Directory]::Exists($rd)) {
         foreach ($f in [IO.Directory]::GetFiles($rd)) {
             $x = [IO.Path]::GetFileName($f); if ($x.StartsWith('.', $script:WikiOrd) -or ($x -ceq 'README.md')) { continue }
+            if ((([IO.FileInfo]::new($f)).Length -eq 0) -and -not (Test-WikiRegularFile $f)) { continue }
             $k = $x.LastIndexOf([char]'.'); if ($k -ge 0) { $x = $x.Substring(0, $k) }
             if ([IO.File]::Exists([IO.Path]::Combine($script:WikiDir, 'summaries/' + $x + '.md'))) { continue }
             $s = ((ConvertTo-WtLowerAscii $x) -creplace '[\u0001-\u002F\u003A-\u0060\u007B-\u007F]+', '-').Trim('-')

@@ -156,10 +156,12 @@ refuse() { wiki_err "$*"; WIKI_EXITING=true; exit 3; }
 internal_error() { printf 'sumela-wiki: %s failed to run (%s)\n' "${WIKI_SUB:-sumela-wiki}" "$*" >&2; WIKI_EXITING=true; exit 1; }
 
 # Without a process, which costs a few milliseconds here and 20 to 40 in Git Bash:
-# _wiki_cat <file>: the file on stdout, byte for byte (cat reads it when it holds a NUL)
+# _wiki_cat <file>: the file on stdout, byte for byte (cat reads it when it holds a NUL). As cat: not 0
+# for a file that cannot be read, and nothing said when the reader stops early (bash 3.2's printf would)
 _wiki_cat() {
   local _wc_s LC_ALL=C
-  if IFS= read -r -d '' _wc_s < "$1"; then command cat -- "$1"; else printf '%s' "$_wc_s"; fi
+  { [ -f "$1" ] && [ -r "$1" ]; } || { command cat -- "$1"; return; }
+  if IFS= read -r -d '' _wc_s < "$1"; then command cat -- "$1"; else printf '%s' "$_wc_s" 2> /dev/null; fi
 }
 # _wiki_epoch <var>: now, in seconds; _wiki_iso <var> <epoch>: its UTC stamp, YYYY-MM-DDTHH:MM:SSZ
 _wiki_epoch() {
