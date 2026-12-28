@@ -1051,9 +1051,10 @@ was_template() {
 # "<kind><TAB><held><TAB><path>", <path> relative to the install, <held> 1 while HEAD still has the
 # commit's copy. Kinds: F, a fork overwritten: the release's v<to> copy went over a file that was
 # neither release's; R, a release update: v<from>'s copy became v<to>'s (or was it already);
-# The live _SCHEMA.md is judged by the releases' template; one that is an earlier release's template is
-# no fork. ?, anything else (merged, or changed by hand). A v0.20 updater's pass has no F but where the
-# user took upstream's copy. Exit 1 when the clone, one of the releases or a tree cannot be read.
+# ?, anything else (merged, or changed by hand). A v0.20 updater's pass has no F but where the
+# user took upstream's copy. The live _SCHEMA.md is judged by the releases' template; one that is an
+# earlier release's template is no fork. Exit 1 when the clone, one of the releases or a tree cannot
+# be read.
 stamp_copies() {
   local root="$1" c="$2" from="$3" to="$4" clone pc r1 d="$WORK/copies" x p s h b0 b1 tp held
   clone="$(state_get clone 2>/dev/null || true)"

@@ -98,9 +98,11 @@ check can detect a newer upstream via `git ls-remote --tags`.
 - **The upgrade procedure catches more of what an older updater or a merge can lose (v0.20.1).**
   When an older updater's commit raised a v0.20.x install without the procedure, `plan` plans that
   version's steps again and names each changed file it overwrote, with the `--recover-forks`
-  command. `plan` run once in the main checkout after the merge names files the merge itself lost.
-  A release candidate merged by mistake upgrades from the right base. upgrade-07's rollback is safe
-  under later commits and refuses under a later merge. The pull notice no longer suggests a merge
+  command. The live `docs/second-brain/wiki/_SCHEMA.md`, over which an older updater copies its
+  template, counts as one of those files, and `--recover-forks` brings it back too. `plan` run once
+  in the main checkout after the merge names files the merge itself lost. A release candidate merged
+  by mistake upgrades from the right base. upgrade-07's rollback keeps the content of later commits
+  staged, lists those it takes off the branch, and refuses under a later merge. The pull notice no longer suggests a merge
   that would change nothing, `--plan` in the main checkout points to the procedure, and
   `update.ps1 -Help` works. Not detected: a squash merge or cherry-pick of an older updater's
   commit after the branch reached the release.

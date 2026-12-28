@@ -556,7 +556,7 @@ the agent's procedure covers each case (step 8 of the release's
   detected.
 - **Committed, at an older version than this release.** From v0.20.0 on, the agent's
   `plan --source` notices it, plans that version's steps again, and names each file of yours the
-  commit overwrote with the command that brings it back. Below v0.20.0 it is not detected, so
+  commit overwrote (your live `_SCHEMA.md` included) with the command that brings it back. Below v0.20.0 it is not detected, so
   tell the agent about it. When files are named and you want them back, or
   the version was below v0.20.0, the agent runs, before the upgrade's plan is applied,
   `bash <tmp>/scripts/update.sh --source <tmp> --recover-forks` (PowerShell: `-RecoverForks`),
