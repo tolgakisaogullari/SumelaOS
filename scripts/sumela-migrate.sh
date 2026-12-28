@@ -1178,7 +1178,8 @@ canary_ledger() {
 # otherwise, when git merge-file combines O and T over B cleanly into the stamp's very copy, that
 # copy is the branch's own change rebased (the upgrade's own commit rewritten by a rebase), and needs
 # nothing; else both sides changed it, and the user combines them. Without <pre> no path can be
-# sorted (unknown), but one the stamp only updated from release to release (stamp_copies' R) is left out. The newest bringer is taken; paths another one brought wait for a later call.
+# sorted (unknown), but one the stamp only updated from release to release (stamp_copies' R) is left
+# out. The newest bringer is taken; paths another one brought wait for a later call.
 # A squash merge or a cherry-pick leaves no trace of the stamp in the branch's history: not found.
 # Files, relative to the worktree's top: <main checkout>/.sumela/.upgrade/unstamp-restore.txt (O,
 # NUL-separated), unstamp-restore-parent.txt (T), $WORK/unstamp/both, $WORK/unstamp/unknown,

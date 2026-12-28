@@ -1218,7 +1218,8 @@ rc_is "upgrade-01's agent: line is printed there" 0
 
 echo "== t_set_worktree_moves_from"
 UP="$WORK/until-rel" mk_project "$WORK/sf" 0.19.0
-printf '0.20.0\n' > "$WORK/sf/.sumela/VERSION"; fx g -C "$WORK/sf" commit -qam "main at 0.20.0"
+fx mkdir -p "$WORK/sf/.sumela/migrations-applied"; printf 'status: done\n' > "$WORK/sf/.sumela/migrations-applied/upgrade-03@0.20.0"
+printf '0.20.0\n' > "$WORK/sf/.sumela/VERSION"; fx g -C "$WORK/sf" add -A; fx g -C "$WORK/sf" commit -qm "main at 0.20.0, by the procedure"
 fx g -C "$WORK/sf" branch base-0.19 HEAD~1
 m "$WORK/sf" plan --source "$(src_of "$WORK/until-rel")" --scope repo
 has "the plan starts from the main checkout's v0.20.0" "$OUT" "v0.20.0 -> v0.20.1"

@@ -177,6 +177,8 @@
 #   t92  --plan in the main checkout, for a release with a migration procedure, names that procedure
 #   t93  a candidate's conflict markers name its tag; an install a merged canary left upgrades from
 #        the candidate's commit (its committed ledger), unless it was brought to the release since
+#   t94  the runner's command for a stamp below the release: --recover-forks --from <its parent>, from
+#        the newer release's clone, brings the fork back, and the next plan merges it
 # The pty cases need python3 and a Unix pty: skipped otherwise. t28b's shallow part and t32 are
 # skipped on Windows (file:// to an MSYS path), and so is t37's run without Python (a PATH of links).
 #
@@ -3684,6 +3686,24 @@ t92_plan_in_the_main_checkout_names_the_procedure() {
   fx_update "$c-wt" "$up" "$d/l2" --plan; log_has "t92: in a linked worktree, where the procedure applies: the command" "$d/l2" "Apply it:"
 }
 
+# --- t94 ---------------------------------------------------------------------------------
+t94_recover_forks_of_a_stamp_below_the_release() {
+  local d="$WORK/t94" rc from f; local up="$d/up" c="$d/c"
+  base_upstream "$up"; fx_set_line "$up/$A" 25 "alpha 0.20.0"; fx_release "$up" 0.20.0
+  fx_consumer "$c" "$up" v0.19.0; fx_set_line "$c/$A" 5 "alpha local five"; fx_commit "$c" "fork alpha"
+  from="$(git -C "$c" rev-parse HEAD)"
+  for f in "$A" .sumela/VERSION; do git -C "$up" show "v0.20.0:$f" > "$c/$f"; done; fx_commit "$c" "an older updater: 0.20.0"
+  fx_set_line "$up/$A" 15 "alpha 0.20.1"; fx_release "$up" 0.20.1
+  fx_update "$c" "$up" "$d/l1" --recover-forks --from "$from"; rc=$?
+  expect_rc "t94: --recover-forks plans (exit 0)" 0 "$rc" "$d/l1"
+  fx_update "$c" "$up" "$d/l2" --apply-plan; rc=$?; expect_rc "t94: ... and applies" 0 "$rc" "$d/l2"
+  has_line "t94: the fork's line is back" "$c/$A" "alpha local five"
+  has_line "t94: ... beside v0.20.0's" "$c/$A" "alpha 0.20.0"
+  fx_commit "$c" "the fork is back"
+  fx_update "$c" "$up" "$d/l3" --plan; rc=$?; expect_rc "t94: the upgrade then plans" 0 "$rc" "$d/l3"
+  same "t94: ... and merges the fork" merge "$(plan_action "$c" "$A")"
+}
+
 # --- t93 ---------------------------------------------------------------------------------
 t93_candidate_labels_its_markers_and_stays_the_base() {
   local d="$WORK/t93" rc sha rel; local up="$d/up" src="$d/src" c="$d/c" m="$d/merged" clean="$d/clean"
@@ -3759,7 +3779,7 @@ t85_shallow_source_never_installs_a_candidate t86_partial_apply_names_resolve_fi
 t87_verify_applied_names_and_checks_decided_rows t88_help_lists_the_options
 t89_decisions_of_an_earlier_build_never_fail_verify t90_memory_line_only_where_the_plugin_ran
 t91_ignored_file_is_not_called_deleted t92_plan_in_the_main_checkout_names_the_procedure
-t93_candidate_labels_its_markers_and_stays_the_base"
+t93_candidate_labels_its_markers_and_stays_the_base t94_recover_forks_of_a_stamp_below_the_release"
 
 echo "scripts/update.sh three-way merge (R1-04), agent mode, undo and rollback (R1-05)"
 for t in $CASES; do
