@@ -99,6 +99,7 @@ echo "== t_every_awk_reads_bytes"
 left="$(cd "$REPO_ROOT" && LC_ALL=C grep -nE '(^|[^A-Za-z_./"-])awk( |$)' "$TOOL_DIR/sumela-wiki.sh" "$TOOL_DIR"/lib/*.sh scripts/lib/sumela-state.sh |
   LC_ALL=C grep -vE '^[^:]*:[0-9]+:[ ]*#|awk -v BINMODE=3|awk (failed|exit|operand|assignment)' | sed "s|$TOOL_DIR/||")"
 same "every awk of the tool is given -v BINMODE=3" "" "$left"
+same "no \\302-\\337 range: gawk 4.2.1 (RHEL 8) stops at it" "" "$(LC_ALL=C grep -nF '\302-\337' "$TOOL_DIR"/lib/*.sh | LC_ALL=C grep -v ':[0-9]*:#' | sed "s|$TOOL_DIR/||")"
 echo "== t_no_operand_guard_breaks_a_drive_path"
 same "no guard takes an absolute path to start with / alone" "" "$(LC_ALL=C grep -nE 'in /\*\) (;;|[a-z]+=)' "$TOOL_DIR"/lib/*.sh | LC_ALL=C grep -F './$' | sed "s|$TOOL_DIR/||")"
 

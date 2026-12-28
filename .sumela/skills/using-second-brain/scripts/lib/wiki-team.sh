@@ -387,15 +387,10 @@ _WTM_AWK_ISO='function iso(s,   d, r, z, era, doe, yoe, y, doy, mp, dd, mm) {
   dd = doy - int((153 * mp + 2) / 5) + 1; mm = (mp < 10) ? mp + 3 : mp - 9; if (mm <= 2) y++
   return sprintf("%04d-%02d-%02dT%02d:%02d:%02dZ", y, mm, dd, int(r / 3600), int((r % 3600) / 60), r % 60) }'
 _wtm_clock() {
-  local out
   [ -n "$WTM_EPOCH" ] && return 0
-  WTM_EPOCH="$(date +%s)" || internal_error "date failed"
-  case "$WTM_EPOCH" in ''|*[!0123456789]*) internal_error "date +%s printed no number" ;; esac
-  out="$(LC_ALL=C awk -v BINMODE=3 -v e="$WTM_EPOCH" "$_WTM_AWK_ISO"'BEGIN { print iso(e); print iso(e + 86400); print iso(e - 14 * 86400); print iso(e - 30 * 86400) }')" ||
-    internal_error "computing the dates failed"
-  WT_NOW="${out%%"$WIKI_NL"*}"; out="${out#*"$WIKI_NL"}"
-  WT_NOW1="${out%%"$WIKI_NL"*}"; out="${out#*"$WIKI_NL"}"
-  WTM_C14="${out%%"$WIKI_NL"*}"; WTM_C30="${out#*"$WIKI_NL"}"
+  _wiki_epoch WTM_EPOCH || internal_error "date failed"
+  _wiki_iso WT_NOW "$WTM_EPOCH"; _wiki_iso WT_NOW1 $((WTM_EPOCH + 86400))
+  _wiki_iso WTM_C14 $((WTM_EPOCH - 14 * 86400)); _wiki_iso WTM_C30 $((WTM_EPOCH - 30 * 86400))
   WT_TODAY="${WT_NOW%%T*}"
 }
 
@@ -740,7 +735,7 @@ _wtm_here() {
 _wtm_pending_read() {
   local out
   WTM_PFILE="" WTM_P_KEY="" WTM_P_UPD="" WTM_P_L1="" WTM_P_L2=""
-  rm -f -- "$RT/pending.raw"
+  [ ! -e "$RT/pending.raw" ] || rm -f -- "$RT/pending.raw"
   _wtm_state_dir
   [ "$WIKI_STATE_DIR" != - ] || return 0
   WTM_PFILE="$WIKI_STATE_DIR/team-focus-pending"
@@ -1240,9 +1235,13 @@ EOF
   for r in $WTM_TEAMREMOTES; do
     case "$WIKI_NL$WIKI_REMOTES" in *"$WIKI_NL$r$WIKI_NL"*) WTM_FEEDS="$WTM_FEEDS$r$WIKI_NL" ;; esac
   done
-  WTM_FEEDS="$(printf '%s' "$WTM_FEEDS" | LC_ALL=C awk -v BINMODE=3 'NF && !s[$0]++')"
+  r="$WTM_FEEDS" WTM_FEEDS=""                # each once, in order
+  while [ -n "$r" ]; do
+    best="${r%%"$WIKI_NL"*}"; r="${r#*"$WIKI_NL"}"
+    case "$WIKI_NL$WTM_FEEDS$WIKI_NL" in *"$WIKI_NL$best$WIKI_NL"*) ;; *) WTM_FEEDS="$WTM_FEEDS${WTM_FEEDS:+$WIKI_NL}$best" ;; esac
+  done
   if [ -n "$WTM_FEEDS" ]; then
-    names="$(_wtm_say 60 "$(printf '%s' "$WTM_FEEDS" | tr '\n' ' ' | sed 's/ $//')")"
+    names="$(_wtm_say 60 "${WTM_FEEDS//"$WIKI_NL"/ }")"
     if [ "$WTM_PULLREFS" = true ]; then names="pushed branches and pull requests of $names"; else names="pushed branches of $names"; fi
     WTM_HDR="as of base @ $WTM_FETCH; $names included, unauthenticated; local work is invisible"
     WTM_SHDR="team: as of base; $names, unauthenticated; local work is invisible"
@@ -1472,7 +1471,7 @@ _wtm_stat_files() {
 # focus (header: Sources); $RT/rows.local ("L" marks after the parsed rows)
 _wtm_local_rows() {
   local wt br d dirs=() me="$WTM_ME" sc="" sf="" fl="" w0="" f a
-  : > "$RT/rows.local"; : > "$RT/loc.marks"; : > "$RT/loc.meta"; : > "$RT/loc.miss0"; : > "$RT/loc.w"; rm -f -- "$RT/loc.all" "$RT/loc.done"
+  : > "$RT/rows.local"; : > "$RT/loc.marks"; : > "$RT/loc.meta"; : > "$RT/loc.miss0"; : > "$RT/loc.w"; if [ -e "$RT/loc.all" ] || [ -e "$RT/loc.done" ]; then rm -f -- "$RT/loc.all" "$RT/loc.done"; fi
   [ -n "$me" ] || return 0
   _wtm_worktree_list
   : > "$RT/loc.wt"
@@ -1568,8 +1567,8 @@ _wtm_local_rows() {
     _wtm_frame "$RT/loc.meta" "the worktrees' records" > "$RT/loc.framed"
     _wtm_parse "$RT/loc.meta" "$RT/loc.framed" "$RT/rows.local"
   fi
-  if [ -s "$RT/loc.marks" ]; then cat "$RT/loc.marks" >> "$RT/rows.local" || internal_error "reading the worktrees' records failed"; fi
-  if [ -s "$RT/loc.w" ]; then cat "$RT/loc.w" >> "$RT/rows.local" || internal_error "reading the worktrees' records failed"; fi
+  if [ -s "$RT/loc.marks" ]; then _wiki_cat "$RT/loc.marks" >> "$RT/rows.local" || internal_error "reading the worktrees' records failed"; fi
+  if [ -s "$RT/loc.w" ]; then _wiki_cat "$RT/loc.w" >> "$RT/rows.local" || internal_error "reading the worktrees' records failed"; fi
   return 0
 }
 
@@ -1788,7 +1787,7 @@ _wtm_fetch_time() {
       case "$g" in gnu) s="$(stat -c '%Y' -- "$f" 2>/dev/null)" || s="" ;; bsd) s="$(stat -f '%m' -- "$f" 2>/dev/null)" || s="" ;; *) s="" ;; esac
       case "$s" in ''|*[!0123456789]*) s="" ;; *) break ;; esac
     done
-    [ -z "$s" ] || WTM_FETCH="$(LC_ALL=C awk -v BINMODE=3 -v e="$s" "$_WTM_AWK_ISO"'BEGIN { print iso(e) }')"
+    [ -z "$s" ] || _wiki_iso WTM_FETCH "$s"
   fi
 }
 
@@ -1872,8 +1871,8 @@ wiki_team_text() {
   _wtm_view "$RT/rows" "$mode" > "$RT/view.out" || internal_error "rendering the team view failed"
   _wtm_held_out
   if [ "$mode" = section ]; then
-    [ "$(LC_ALL=C wc -c < "$RT/view.out" | tr -d ' ')" -le "$WTM_SECTION_CAP" ] || internal_error "the team section broke its bound ($WTM_SECTION_CAP B)"
-    cat "$RT/view.out"
+    [ $(( $(LC_ALL=C wc -c < "$RT/view.out") )) -le "$WTM_SECTION_CAP" ] || internal_error "the team section broke its bound ($WTM_SECTION_CAP B)"
+    _wiki_cat "$RT/view.out"
     return 0
   fi
   wiki_budget cap wiki-output digest-team

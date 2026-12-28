@@ -246,7 +246,7 @@
 # <name>:<cap>:<keep: the renderer's bound must hold | cut: its first lines are kept>
 WDG_SECTIONS="header:300:keep notices:380:keep wip:2900:keep current:3040:keep catalog:450:cut team:400:cut landed:200:cut log:120:cut health:120:cut"
 WDG_INT_MAX=20 WDG_INT_DAYS=180 WDG_INT_KEEP=2000
-WDG_PF_N=0 WDG_PF_KEY=() WDG_OUT=/dev/null
+WDG_PF_N=0 WDG_PF_KEY=() WDG_PF_FILE=() WDG_OUT=/dev/null
 WDG_GIT=false WDG_INT=false WDG_HEAD="" WDG_HAVE_WIKI=false WDG_TASKBR=false WDG_ONBR=false WDG_STALE="" WDG_CONFLICT=false
 WDG_MAIN="" WDG_HOME="" WDG_PICKED="" WT_BRANCH="" WT_TASKBR=false WTM_ME_RAW=""
 WT_VIEW_KIND="" WT_VIEW_WHERE="" WT_VIEW_N=0
@@ -271,12 +271,30 @@ _wdg_answer() {  # <key> <status> [<line>]: an answer another call's output give
   WDG_PF_N=$i; WDG_PF_KEY[$i]="$1"
   : > "$RT/pf.$i.err"; printf '%s' "${3:+$3$WIKI_NL}" > "$RT/pf.$i.out"; echo "$2" > "$RT/pf.$i.rc"
 }
+_wdg_alias() {  # <key> <another key>: the same call answers both
+  local i=$((WDG_PF_N + 1)) k=1
+  while [ "${WDG_PF_KEY[$k]}" != "$1" ]; do k=$((k + 1)); done
+  WDG_PF_N=$i; WDG_PF_KEY[$i]="$2"; WDG_PF_FILE[$i]=$k
+}
+_wdg_split() {  # the call "both": its first two lines answer the install's place, the rest the git directories
+  local i=$((WDG_PF_N + 1)) j=$((WDG_PF_N + 2)) n=0 l
+  _wdg_find both any || return 0
+  WDG_PF_N=$j; WDG_PF_KEY[$i]="plain -C $WIKI_ROOT rev-parse --show-toplevel --show-prefix"
+  WDG_PF_KEY[$j]="rev-parse --path-format=absolute --git-common-dir --git-path sumela-wiki"
+  : > "$RT/pf.$i.out"; : > "$RT/pf.$j.out"
+  while IFS= read -r l; do n=$((n + 1)); if [ "$n" -le 2 ]; then printf '%s\n' "$l" >> "$RT/pf.$i.out"; else printf '%s\n' "$l" >> "$RT/pf.$j.out"; fi; done < "$RT/pf.$WDG_AT.out"
+  for l in $i $j; do _wiki_cat "$RT/pf.$WDG_AT.err" > "$RT/pf.$l.err"; [ ! -s "$RT/pf.$WDG_AT.rc" ] || _wiki_cat "$RT/pf.$WDG_AT.rc" > "$RT/pf.$l.rc"; done
+}
 _wdg_join() { wait; }
 _wdg_find() {  # <key> [any]: sets WDG_AT, its number (any: a call that did not finish too); 1 when there is none
   local i=1
   WDG_AT=0
   while [ "$i" -le "$WDG_PF_N" ]; do
-    [ "${WDG_PF_KEY[$i]}" = "$1" ] && { [ -n "${2:-}" ] || [ -s "$RT/pf.$i.rc" ]; } && { WDG_AT=$i; return 0; }
+    if [ "${WDG_PF_KEY[$i]}" = "$1" ]; then
+      WDG_AT="${WDG_PF_FILE[$i]:-$i}"
+      if [ -n "${2:-}" ] || [ -s "$RT/pf.$WDG_AT.rc" ]; then return 0; fi
+      WDG_AT=0
+    fi
     i=$((i + 1))
   done
   return 1
@@ -284,8 +302,8 @@ _wdg_find() {  # <key> [any]: sets WDG_AT, its number (any: a call that did not 
 _wdg_hit() {
   local rc
   _wdg_find "$1" || return 99
-  [ ! -s "$RT/pf.$WDG_AT.err" ] || cat "$RT/pf.$WDG_AT.err" >&2
-  [ ! -s "$RT/pf.$WDG_AT.out" ] || cat "$RT/pf.$WDG_AT.out"
+  [ ! -s "$RT/pf.$WDG_AT.err" ] || _wiki_cat "$RT/pf.$WDG_AT.err" >&2
+  [ ! -s "$RT/pf.$WDG_AT.out" ] || _wiki_cat "$RT/pf.$WDG_AT.out"
   IFS= read -r rc < "$RT/pf.$WDG_AT.rc"
   return "$rc"
 }
@@ -298,7 +316,7 @@ _wdg_out() {
   { IFS= read -r rc < "$RT/pf.$WDG_AT.rc"; } 2> /dev/null || rc=""
   if [ "$rc" = 0 ]; then WDG_OUT="$RT/pf.$WDG_AT.out"; return 0; fi
   [ -n "${2:-}" ] || return 1
-  [ ! -s "$RT/pf.$WDG_AT.err" ] || cat "$RT/pf.$WDG_AT.err" >&2
+  [ ! -s "$RT/pf.$WDG_AT.err" ] || _wiki_cat "$RT/pf.$WDG_AT.err" >&2
   internal_error "$2 (git's message is above)"
 }
 
@@ -398,10 +416,10 @@ _wdg_repo_here() {
 # directory's), and for a worktree added under another case of its path; every helper compares the
 # two [R1-21 review: A6]. No entry that can be this one: the list stays, and HEAD is asked of git.
 _wdg_worktree_self() {
-  local main="" f
+  local main="" f l
   _wdg_find "worktree list --porcelain" || return 0
   f="$RT/pf.$WDG_AT.out"
-  ! LC_ALL=C grep -qxF "worktree $WIKI_TOP" "$f" || return 0
+  while IFS= read -r l; do [ "$l" != "worktree $WIKI_TOP" ] || return 0; done < "$f"
   [ "$WTM_GITPATH" != "$WTM_COMMON/sumela-wiki" ] || main=1
   WDG_TOP="$WIKI_TOP" WDG_M="$main" LC_ALL=C awk -v BINMODE=3 '
     { L[NR] = $0 } /^worktree / { n++; at[n] = NR; p[n] = substr($0, 10) }
@@ -416,16 +434,18 @@ _wdg_worktree_self() {
 # pages in $RT/page.<n> (_wdg_pages)
 _wdg_inputs() {
   local l cur="" nm=""
-  _wdg_start "plain -C $WIKI_ROOT rev-parse --show-toplevel --show-prefix" "$WIKI_ROOT" rev-parse --show-toplevel --show-prefix
+  # one git for two answers, twice (each start costs more than what it asks): the install's place and the git
+  # directories, split below; the settings of the bases and of the developer, whose readers each skip the
+  # other's keys
+  _wdg_start both "$WIKI_ROOT" rev-parse --show-toplevel --show-prefix --path-format=absolute --git-common-dir --git-path sumela-wiki
   [ -d "$WIKI_DIR" ] && _wdg_start "plain -C $WIKI_DIR rev-parse --show-toplevel --show-prefix" "$WIKI_DIR" rev-parse --show-toplevel --show-prefix
   # these answer alike from anywhere in the work tree
-  l='^(sumela\.baserefs|init\.defaultbranch|remote\..+\.url|remote\..+\.promisor|extensions\.partialclone)$'
-  _wdg_start "config --show-scope --get-regexp $l" "$WIKI_ROOT" config --show-scope --get-regexp "$l"
-  l='^sumela\.(devkey|devkeyclaimed|teamremotes|teampullrefs)$'
-  _wdg_start "config --show-scope --get-regexp $l" "$WIKI_ROOT" config --show-scope --get-regexp "$l"
+  _wdg_start settings "$WIKI_ROOT" config --show-scope --get-regexp '^(sumela\.(baserefs|devkey|devkeyclaimed|teamremotes|teampullrefs)|init\.defaultbranch|remote\..+\.url|remote\..+\.promisor|extensions\.partialclone)$'
+  _wdg_alias settings 'config --show-scope --get-regexp ^(sumela\.baserefs|init\.defaultbranch|remote\..+\.url|remote\..+\.promisor|extensions\.partialclone)$'
+  _wdg_alias settings 'config --show-scope --get-regexp ^sumela\.(devkey|devkeyclaimed|teamremotes|teampullrefs)$'
   _wdg_start "worktree list --porcelain" "$WIKI_ROOT" worktree list --porcelain
-  _wdg_start "rev-parse --path-format=absolute --git-common-dir --git-path sumela-wiki" "$WIKI_ROOT" rev-parse --path-format=absolute --git-common-dir --git-path sumela-wiki
   _wdg_join
+  _wdg_split
   if ! wiki_work_tree; then
     _wdg_repo_here || return 0
     _wdg_find "plain -C $WIKI_ROOT rev-parse --show-toplevel --show-prefix" any && l="$(head -1 "$RT/pf.$WDG_AT.err" 2> /dev/null)" || l=""
@@ -995,7 +1015,8 @@ _wdg_work() {
       # a merge in progress left the record in conflict (git status: UU, AA and the like; when git
       # status failed, a conflict marker in the record)
       if _wdg_out wdg-status; then
-        LC_ALL=C tr '\000' '\n' < "$WDG_OUT" | LC_ALL=C grep -E '^(DD|AU|UD|UA|DU|AA|UU) ' | LC_ALL=C cut -c4- | LC_ALL=C grep -qxF "$(_wt_rel "$key")" && WDG_CONFLICT=true
+        n="$(_wt_rel "$key")"
+        while IFS= read -r -d '' f; do case "$f" in "DD $n"|"AU $n"|"UD $n"|"UA $n"|"DU $n"|"AA $n"|"UU $n") WDG_CONFLICT=true; break ;; esac; done < "$WDG_OUT"
       elif LC_ALL=C grep -q '^<<<<<<< ' "$file"; then WDG_CONFLICT=true; fi
     elif [ -n "$stamp" ] && [ "$flag" = A ]; then
       n="${wd:-$WIKI_TOP}"
@@ -1503,19 +1524,23 @@ _wdg_steps() {  # the pending developer steps of the installed release (scripts/
   if [ "${n:-0}" -gt 0 ]; then _wdg_note steps "$ver:$(_wdg_band "$n")" "SumelaOS $ver: $n setup step$([ "$n" = 1 ] || printf s) for you $MDASH_ I can walk you through them (scripts/sumela-migrate.sh plan)"; else _wdg_note steps 0 ""; fi
 }
 
+_wdg_wn() {  # <code>: 0 when the helpers left such a notice
+  local l
+  while IFS= read -r l; do case "$l" in "$1$WIKI_TAB"*) return 0 ;; esac; done < "$RT/wn"
+  return 1
+}
 _wdg_notices() {
   local n f k stem slug l c t legacy=false
   : > "$RT/notes"; : > "$RT/shown"
   if [ "$WDG_GIT" = true ]; then _wtm_state_dir; else WIKI_STATE_DIR=-; fi
   # the losses, those of the task shown first
-  LC_ALL=C grep "^record ${WDG_MAIN:-*} " "$RT/int.lines" > "$RT/int.main"
-  LC_ALL=C grep -v "^record ${WDG_MAIN:-*} " "$RT/int.lines" >> "$RT/int.main"
-  while IFS= read -r l; do _wdg_note loss ! "$l"; done < "$RT/int.main"
+  while IFS= read -r l; do case "$l" in "record ${WDG_MAIN:-*} "*) _wdg_note loss ! "$l" ;; esac; done < "$RT/int.lines"
+  while IFS= read -r l; do case "$l" in "record ${WDG_MAIN:-*} "*) ;; *) _wdg_note loss ! "$l" ;; esac; done < "$RT/int.lines"
   # the record shown, in conflict (a merge not finished: --resolve joins its two sides) or with an ID twice
   # (--repair), once [R1-21 review: A12]
   if [ -n "$WDG_MAIN" ]; then
     if [ "$WDG_CONFLICT" = true ]; then _wdg_note dup ! "record $WDG_MAIN is in conflict, a merge is not finished: before anything else, task merge --resolve --task $WDG_MAIN"
-    elif LC_ALL=C grep -q "^task-dup$WIKI_TAB" "$RT/wn"; then _wdg_note dup ! "record $WDG_MAIN holds an ID twice $MDASH_ task merge --repair $WDG_MAIN$WDG_THERE"; fi
+    elif _wdg_wn task-dup; then _wdg_note dup ! "record $WDG_MAIN holds an ID twice $MDASH_ task merge --repair $WDG_MAIN$WDG_THERE"; fi
   fi
   if [ -n "${WDG_W01:-}" ]; then
     k=3000; while [ "$WDG_W01" -gt $((k * 2)) ]; do k=$((k * 2)); done
@@ -1618,7 +1643,7 @@ _wdg_assemble() {
       n = bytes; for (i = 1; i <= 3; i++) { line = "-- end of wiki digest (" n " B; cut: " cut " sections) --"; n = bytes + length(line) + 1 }
       if (n > total) { print "the digest is " n " B, over its " total " B"; exit 3 }
       print line > out }')" || internal_error "${why:-assembling the digest failed}"
-  cat "$RT/digest.body"
+  _wiki_cat "$RT/digest.body"
 }
 
 _wdg_copy() {  # .sumela/.wiki/digest.md; a copy that cannot be written is said on stderr and is no failure

@@ -506,7 +506,8 @@ wiki_candidate_refs_load() {  # [--all]
   fi
   wiki_bases_load || return 1
   for b in $BASE_REFS; do nm="$nm --no-merged=$b"; done
-  cut=$(( $(date +%s) - 30 * 86400 ))
+  _wiki_epoch cut || internal_error "date failed"
+  cut=$((cut - 30 * 86400))
   # shellcheck disable=SC2086
   out="$(wiki_git for-each-ref --sort=-committerdate --format='%(refname)%09%(committerdate:unix)%09%(symref)%09%(tree)' $nm refs/heads refs/remotes)" ||
     { wiki_err "git for-each-ref failed (listing the refs merged into no base)"; return 1; }

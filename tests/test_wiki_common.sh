@@ -540,6 +540,13 @@ rm -f "$D/.page.md.sumela-tmp.$$"
 ln -s "$WORK/outside-target" "$D/linked.md"
 printf 'replaced\n' | lib "$D" write_lf "$D/linked.md"
 same "a link at the target itself is replaced, never followed" "outside|regular" "$(cat "$WORK/outside-target")|$( [ ! -L "$D/linked.md" ] && echo regular)"
+# the helpers that spare a process: the same bytes as cat, the same stamps as date
+LC_ALL=C awk 'BEGIN { for (i = 1; i < 256; i++) printf "%c", i; printf "\n\n  x \t\r\n\n" }' > "$WORK/bytes"; printf 'a\000b\n' > "$WORK/nul"; : > "$WORK/none"
+for f in bytes nul none; do lib "$D" _wiki_cat "$WORK/$f" > "$WORK/bytes.out"; if cmp -s "$WORK/$f" "$WORK/bytes.out"; then ok "_wiki_cat $f: byte for byte"; else bad "_wiki_cat $f: byte for byte"; fi; done
+isos() { local e x; for e in "$@"; do _wiki_iso x "$e"; printf '%s ' "$x"; done; }
+same "_wiki_iso: the epoch, leap days, year ends, past 2038" "1970-01-01T00:00:00Z 2000-02-29T00:00:00Z 2024-02-29T23:59:59Z 2024-12-31T23:59:59Z 2025-01-01T00:00:00Z 2100-02-28T23:59:59Z 2100-03-01T00:00:00Z " \
+  "$(lib "$D" isos 0 951782400 1709251199 1735689599 1735689600 4107542399 4107542400)"
+now_() { local e; _wiki_epoch e; echo $(( e - $(date +%s) )); }; n="$(lib "$D" now_)"; case "$n" in 0|-1) ok "_wiki_epoch: now" ;; *) bad "_wiki_epoch: now (off by $n s)" ;; esac
 # A directory in the file's place: mv would move the new file into it, one more at every run.
 mkdir "$D/dir.md"; printf 'x\n' | lib "$D" write_lf "$D/dir.md" 2> "$WORK/w.err"; rc=$?
 same "a directory at the target: refused, nothing in it" "1|" "$rc|$(ls -A "$D/dir.md")"

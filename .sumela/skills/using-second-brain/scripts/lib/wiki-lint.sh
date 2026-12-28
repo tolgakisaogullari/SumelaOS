@@ -491,20 +491,27 @@ _wl_blobs() {
   [ "$st" = "0 0 0" ]
 }
 
+_wl_any() {  # <file> <start>...: 0 when a line of it starts with one of them (a few lines: no process)
+  local f="$1" l s
+  shift
+  while IFS= read -r l; do for s in "$@"; do case "$l" in "$s"*) return 0 ;; esac; done; done < "$f"
+  return 1
+}
 _wl_diff_pages() {
-  local br="" task=0 xidx xact xpag xlog ents
-  LC_ALL=C grep -qE '^(index|active|search|log|reg|page)' "$RT/tab" || return 0
+  local br="" task=0 xidx xact xpag xlog ents today
+  _wl_any "$RT/tab" index active search log reg page || return 0
   _wl_load entry catalog
-  if [ "$WL_BUSY" = false ] && [ -z "$WL_LAND" ] && LC_ALL=C grep -qE "^(index|active)$WIKI_TAB" "$RT/tab"; then
+  if [ "$WL_BUSY" = false ] && [ -z "$WL_LAND" ] && _wl_any "$RT/tab" "index$WIKI_TAB" "active$WIKI_TAB"; then
     _wt_branch_state
     if [ "$WT_TASKBR" = true ]; then task=1 br="$WT_BRANCH"; fi
   fi
   _wl_limit xidx wiki-page _INDEX.md max_line; _wl_limit xact wiki-page active-project-context.md max_line
   _wl_limit xlog wiki-page _LOG.md max_line; _wl_limit xpag wiki-page '*' max_line
   _wl_limit ents wiki-record log-entry bytes
+  _wiki_epoch today && _wiki_iso today "$today" || internal_error "date failed"
   _wl_git --no-literal-pathspecs diff "${WL_DARGS[@]}" -U0 --inter-hunk-context=0 --text --no-renames --src-prefix=a/ --dst-prefix=b/ --no-color --no-ext-diff \
     --no-textconv --ignore-submodules -- "$WL_SPEC" > "$RT/patch" || internal_error "git diff failed (the wiki's added lines)"
-  WL_W="$WIKI_TOP_REL/" WL_SUMP="$(_wl_sump)" WL_RT="$RT" WL_BR="$br" WL_TOP="$WIKI_TOP" LC_ALL=C awk -v BINMODE=3 -v today="$(date -u +%Y-%m-%d)" -v task="$task" -v busy="$( [ "$WL_BUSY" = false ] && [ -z "$WL_LAND" ] || echo true)" \
+  WL_W="$WIKI_TOP_REL/" WL_SUMP="$(_wl_sump)" WL_RT="$RT" WL_BR="$br" WL_TOP="$WIKI_TOP" LC_ALL=C awk -v BINMODE=3 -v today="${today%%T*}" -v task="$task" -v busy="$( [ "$WL_BUSY" = false ] && [ -z "$WL_LAND" ] || echo true)" \
     -v xidx="$xidx" -v xact="$xact" -v xlog="$xlog" -v xpag="$xpag" -v ents="$ents" \
     "$_WIKI_AWK_LOOKUP$_WIKI_AWK_DOC$_WIKI_AWK_ENTRY$_WIKI_AWK_PERART$_WL_AWK$_WL_AWK_TEXT$_WL_AWK_DIFF" "$RT/tab" "$RT/patch" >> "$RT/rows" ||
     internal_error "awk failed reading the wiki's added lines"
@@ -596,7 +603,7 @@ END {
 
 _wl_diff_records() {
   local rec foc hard words mine="" email from
-  LC_ALL=C grep -qE '^(rec|focus)' "$RT/tab" || return 0
+  _wl_any "$RT/tab" rec focus || return 0
   _wl_load task-merge
   _wt_me
   # what a fix names: the commit that holds the text before this change
@@ -631,8 +638,9 @@ _wl_diff_records() {
 _wl_slugs() {
   local t p n b d to fix sev=W rank=50
   case "$WL_MODE" in whole|file) sev=I rank=121 ;; esac
-  LC_ALL=C grep -v "^slug$WIKI_TAB" "$1"
-  LC_ALL=C grep "^slug$WIKI_TAB" "$1" > "$RT/slugs" || return 0
+  : > "$RT/slugs"
+  while IFS= read -r t; do case "$t" in "slug$WIKI_TAB"*) printf '%s\n' "$t" >> "$RT/slugs" ;; *) printf '%s\n' "$t" ;; esac; done < "$1"
+  [ -s "$RT/slugs" ] || return 0
   (
     . "$WIKI_TOOL_DIR/lib/wiki-team.sh" || internal_error "lib/wiki-team.sh cannot be read"
     while IFS="$WIKI_TAB" read -r t p n b; do

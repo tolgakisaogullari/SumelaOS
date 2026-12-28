@@ -449,8 +449,10 @@ EOF
 # u8fix(s): s with each maximal invalid subpart (the Unicode rule .NET's UTF-8 decoder follows:
 # RFC 3629, no overlong form, no surrogate, nothing past U+10FFFF) as one U+FFFD, so both twins
 # print the same bytes for a record that holds invalid UTF-8.
+# (The lead bytes are listed, not given as ranges: gawk 4.2.1, RHEL 8's, stops at \302-\337 with
+# "Invalid range end", under LC_ALL=C too.)
 _WT_AWK_U8='
-function u8init() { U8RE = "^([\001-\177]|[\302-\337][\200-\277]|\340[\240-\277][\200-\277]|[\341-\354\356\357][\200-\277][\200-\277]|\355[\200-\237][\200-\277]|\360[\220-\277][\200-\277][\200-\277]|[\361-\363][\200-\277][\200-\277][\200-\277]|\364[\200-\217][\200-\277][\200-\277])*$" }
+function u8init() { U8RE = "^([\001-\177]|[\302\303\304\305\306\307\310\311\312\313\314\315\316\317\320\321\322\323\324\325\326\327\330\331\332\333\334\335\336\337][\200-\277]|\340[\240-\277][\200-\277]|[\341\342\343\344\345\346\347\350\351\352\353\354\356\357][\200-\277][\200-\277]|\355[\200-\237][\200-\277]|\360[\220-\277][\200-\277][\200-\277]|[\361\362\363][\200-\277][\200-\277][\200-\277]|\364[\200-\217][\200-\277][\200-\277])*$" }
 function u8fix(s,   o, b, i, n, c, d, k, j, lo, hi) {
   if (U8RE == "") u8init()
   if (s ~ U8RE) return s
@@ -921,12 +923,13 @@ END {
 
 _wt_clock() {  # sets WT_NOW (UTC stamp), WT_TODAY and WT_NOW1 (now plus one day) once per run
   [ -n "$WT_NOW" ] && return 0
-  WT_NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)" && WT_TODAY="${WT_NOW%%T*}" || internal_error "date failed"
-  WT_NOW1="$(date -u -d '+1 day' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v+1d +%Y-%m-%dT%H:%M:%SZ)" ||
-    internal_error "date failed"
+  local e
+  _wiki_epoch e || internal_error "date failed"
+  _wiki_iso WT_NOW "$e"; _wiki_iso WT_NOW1 $((e + 86400)); WT_TODAY="${WT_NOW%%T*}"
 }
-_wt_days_ago() {  # <n>: the UTC date n days ago (GNU date, then BSD)
-  date -u -d "-$1 days" +%Y-%m-%d 2>/dev/null || date -u -v-"$1"d +%Y-%m-%d
+_wt_days_ago() {  # <n>: the UTC date n days ago
+  local e t
+  _wiki_epoch e && _wiki_iso t $((e - $1 * 86400)) && printf '%s\n' "${t%%T*}"
 }
 _wt_q() {  # a word for a shell command line: as it is when safe, else single-quoted
   case "$1" in
@@ -1191,7 +1194,7 @@ EOF
 # WT_VIEW_N (copies read), WT_VIEW_KIND, WT_VIEW_WHERE and WT_VIEW_UPD (the skeleton's), WT_VIEW_FILE
 # (its text as read) and WT_VIEW_LOCAL (true when it is this checkout's). Prints the notices.
 _wt_view() {
-  local key="$1" local_f="${2:-}" dir want n pick rel mine
+  local key="$1" local_f="${2:-}" dir want n pick rel mine="" l i
   wiki_rt; _wt_clock
   dir="$RT"; _wiki_abs "$dir" || dir="./$dir"
   WT_VIEW_N=0 WT_VIEW_KIND="" WT_VIEW_WHERE="" WT_VIEW_UPD="" WT_VIEW_FILE="" WT_VIEW_LOCAL=false
@@ -1214,7 +1217,7 @@ _wt_view() {
     cat "$RT/v.cp" >> "$RT/v.framed" || internal_error "reading the copies of $key failed"
   fi
   # one text file per copy, for the fields
-  rm -f "$RT"/v.c.* 2>/dev/null
+  [ ! -e "$RT/v.c.1" ] || rm -f "$RT"/v.c.*
   LC_ALL=C awk -v BINMODE=3 -v dir="$dir" '
     /^@\t/ { if (f != "") close(f); n++; f = dir "/v.c." n; printf "" > f
              k = substr($0, 3); w = k; sub(/\t.*$/, "", k); sub(/^[^\t]*\t/, "", w)
@@ -1236,9 +1239,11 @@ _wt_view() {
       print "C\t" n "\t" KIND[n] "\t" substr($11, 1, 10) "\t" san(u8fix(label(n))) }
     END { print "M\t" mine }' "$RT/v.src" "$RT/v.fields" > "$RT/v.pick" || internal_error "choosing the copy of $key failed"
   while IFS="$WIKI_TAB" read -r n pick; do
-    [ "$n" = N ] && wiki_notice "${pick%%"$WIKI_TAB"*}" "$(wiki_safe "${pick#*"$WIKI_TAB"}")"
+    case "$n" in
+      N) wiki_notice "${pick%%"$WIKI_TAB"*}" "$(wiki_safe "${pick#*"$WIKI_TAB"}")" ;;
+      M) mine="$pick" ;;
+    esac
   done < "$RT/v.pick"
-  mine="$(LC_ALL=C sed -n 's/^M\t//p' "$RT/v.pick")"
   WT_VIEW_TIER=0
   if [ -n "$WT_VIEW_PICK" ]; then
     n="$(WIKI_P="$WT_VIEW_PICK" LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == "C" && $5 == ENVIRON["WIKI_P"] { print $2 }' "$RT/v.pick")"
@@ -1246,19 +1251,23 @@ _wt_view() {
     case "$n" in *"$WIKI_NL"*)
       refuse "task: --copy $(_wt_san_str "$WT_VIEW_PICK"): $(printf '%s\n' "$n" | LC_ALL=C grep -c .) copies of $key print as that name (a ? stands for a character that cannot be printed); --copy cannot choose between them: rename or remove one" ;;
     esac
-    WT_VIEW_TIER=5; mine=""
-    [ "$n" = "$(LC_ALL=C sed -n 's/^M\t//p' "$RT/v.pick")" ] && { mine="$n"; WT_VIEW_TIER=0; }
+    WT_VIEW_TIER=5
+    if [ "$n" = "$mine" ]; then WT_VIEW_TIER=0; else mine=""; fi
   elif [ -n "$mine" ]; then
     n="$mine"
   else
     _wt_tier_pick
     n="${WT_PICKED%%"$WIKI_TAB"*}"; WT_VIEW_TIER="${WT_PICKED#*"$WIKI_TAB"}"
   fi
-  WT_VIEW_KIND="$(LC_ALL=C awk -v BINMODE=3 -F '\t' -v n="$n" '$1 == n { print $2; exit }' "$RT/v.src")"
-  WT_VIEW_WHERE="$(LC_ALL=C awk -v BINMODE=3 -F '\t' -v n="$n" '$1 == n { sub(/^[^\t]*\t[^\t]*\t/, ""); print; exit }' "$RT/v.src")"
+  WT_VIEW_KIND="" WT_VIEW_WHERE="" WT_VIEW_UPD=""
+  while IFS= read -r l; do
+    case "$l" in "$n$WIKI_TAB"*) l="${l#*"$WIKI_TAB"}"; WT_VIEW_KIND="${l%%"$WIKI_TAB"*}" WT_VIEW_WHERE="${l#*"$WIKI_TAB"}"; break ;; esac
+  done < "$RT/v.src"
   [ -n "$mine" ] && WT_VIEW_LOCAL=true
   WT_VIEW_FILE="$RT/v.c.$n"
-  WT_VIEW_UPD="$(LC_ALL=C awk -v BINMODE=3 -F '\t' -v n="$n" '$1 == n { print $6; exit }' < "$RT/v.fields")"
+  while IFS= read -r l; do                       # the sixth field
+    case "$l" in "$n$WIKI_TAB"*) for i in 1 2 3 4 5; do l="${l#*"$WIKI_TAB"}"; done; WT_VIEW_UPD="${l%%"$WIKI_TAB"*}"; break ;; esac
+  done < "$RT/v.fields"
   # the frames again, each with its updated, the skeleton first
   LC_ALL=C awk -v BINMODE=3 -v p="$n" 'FILENAME == ARGV[1] { split($0, f, "\t"); u[f[1]] = f[6]; next }
     /^@\t/ { c++; $0 = "@\t" u[c] "\t" substr($0, 3) } { if (c == p) a = a $0 "\n"; else b = b $0 "\n" } END { printf "%s%s", a, b }' \
@@ -1270,9 +1279,14 @@ _wt_view() {
   while IFS="$WIKI_TAB" read -r n pick; do
     [ -n "$n" ] && wiki_notice "$n" "$(wiki_safe "$pick")"
   done < "$RT/v.notes"
-  WT_VIEW_LABEL="$(LC_ALL=C sed -n 's/^source\t//p' "$RT/v.meta")"
-  WT_VIEW_DIFFN="$(LC_ALL=C sed -n 's/^diffn\t//p' "$RT/v.meta")"
-  WT_VIEW_DIFFERS="$(LC_ALL=C sed -n 's/^differs\t//p' "$RT/v.meta")"
+  WT_VIEW_LABEL="" WT_VIEW_DIFFN="" WT_VIEW_DIFFERS=""
+  while IFS= read -r l; do
+    case "$l" in
+      "source$WIKI_TAB"*) WT_VIEW_LABEL="${l#*"$WIKI_TAB"}" ;;
+      "diffn$WIKI_TAB"*) WT_VIEW_DIFFN="${l#*"$WIKI_TAB"}" ;;
+      "differs$WIKI_TAB"*) WT_VIEW_DIFFERS="${l#*"$WIKI_TAB"}" ;;
+    esac
+  done < "$RT/v.meta"
   return 0
 }
 _wt_san_str() {  # <text>: san()'s output for it, for a message that echoes a value given

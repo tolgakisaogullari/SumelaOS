@@ -155,6 +155,27 @@ usage_error() { wiki_err "$*"; WIKI_EXITING=true; exit 2; }
 refuse() { wiki_err "$*"; WIKI_EXITING=true; exit 3; }
 internal_error() { printf 'sumela-wiki: %s failed to run (%s)\n' "${WIKI_SUB:-sumela-wiki}" "$*" >&2; WIKI_EXITING=true; exit 1; }
 
+# Without a process, which costs a few milliseconds here and 20 to 40 in Git Bash:
+# _wiki_cat <file>: the file on stdout, byte for byte (cat reads it when it holds a NUL)
+_wiki_cat() {
+  local _wc_s LC_ALL=C
+  if IFS= read -r -d '' _wc_s < "$1"; then command cat -- "$1"; else printf '%s' "$_wc_s"; fi
+}
+# _wiki_epoch <var>: now, in seconds; _wiki_iso <var> <epoch>: its UTC stamp, YYYY-MM-DDTHH:MM:SSZ
+_wiki_epoch() {
+  local _we_v="${EPOCHSECONDS:-}"
+  [ "${BASH_VERSINFO[0]}" -ge 5 ] && [ -n "$_we_v" ] || _we_v="$(date +%s)" || return 1
+  case "$_we_v" in ''|*[!0123456789]*) return 1 ;; esac
+  printf -v "$1" '%s' "$_we_v"
+}
+_wiki_iso() {
+  local s="$2" z era doe yoe doy mp d m y
+  z=$((s / 86400 + 719468)); s=$((s % 86400)); era=$((z / 146097)); doe=$((z - era * 146097))
+  yoe=$(((doe - doe / 1460 + doe / 36524 - doe / 146096) / 365)); doy=$((doe - (365 * yoe + yoe / 4 - yoe / 100)))
+  mp=$(((5 * doy + 2) / 153)); d=$((doy - (153 * mp + 2) / 5 + 1)); m=$((mp < 10 ? mp + 3 : mp - 9)); y=$((yoe + era * 400 + (m <= 2 ? 1 : 0)))
+  printf -v "$1" '%04d-%02d-%02dT%02d:%02d:%02dZ' "$y" "$m" "$d" $((s / 3600)) $((s % 3600 / 60)) $((s % 60))
+}
+
 wiki_rt() {  # sets RT: this run's temporary directory (an explicit template: macOS mktemp ignores TMPDIR without one)
   [ -n "$RT" ] && [ -d "$RT" ] && return 0
   RT="$(mktemp -d "${TMPDIR:-/tmp}/sumela-wiki.XXXXXX")" && [ -n "$RT" ] && [ -d "$RT" ] ||

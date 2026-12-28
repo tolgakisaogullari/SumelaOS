@@ -1364,6 +1364,20 @@ timed "digest, 20 refs, a task branch" "$WORK/t20/wt" 2000
 timed "digest, 20 refs, the base checkout" "$WORK/t20/main" 2000
 timed "digest --branch, 20 refs" "$WORK/t20/wt" 1000 --branch
 
+echo "== t_processes_per_run"
+# In Git Bash a process costs 20 to 40 ms, so their number is the digest's time there. A ratchet: lower a
+# number when the count falls; raise one only for something the page needs
+if [ "$ON_WINDOWS" = true ]; then skip "the processes per run (the wrappers are POSIX sh scripts)"
+else
+  mkdir -p "$WORK/count"
+  for x in awk sed grep git cat tr sort cut wc head tail mv cp rm mkdir mktemp date find xargs cmp chmod stat touch; do
+    r="$(command -v "$x")" && printf '#!/bin/sh\necho %s >> "$WDT_COUNT"\nexec "%s" "$@"\n' "$x" "$r" > "$WORK/count/$x"; done
+  chmod +x "$WORK/count/"*
+  procs() { local d="$1" lim="$2" n; shift 2; "$SH" "$TOOL" -C "$d" digest "$@" > /dev/null 2>&1; : > "$WORK/count.log"
+    WDT_COUNT="$WORK/count.log" PATH="$WORK/count:$PATH" "$SH" "$TOOL" -C "$d" digest "$@" > /dev/null 2>&1; n="$(wc -l < "$WORK/count.log" | tr -d ' ')"; le "digest ${*:-(the page)}, 20 refs: processes" "$n" "$lim"; echo "  count  digest $*: $n"; }
+  procs "$WORK/t20/wt" 150; procs "$WORK/t20/main" 115; procs "$WORK/t20/wt" 75 --branch --if-record; procs "$WORK/t20/main" 30 --branch --if-record
+fi
+
 echo "== t_scale_runtime_under_2s"
 if [ -n "${SKIP_SCALE:-}" ]; then skip "SKIP_SCALE is set"
 else
