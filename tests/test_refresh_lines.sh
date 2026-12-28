@@ -77,7 +77,8 @@ for eol in LF CRLF; do
   if cmp -s "$WORK/want" "$D/AGENTS.md"; then ok "AGENTS.md is exactly the old file with the new lines"; else bad "AGENTS.md is exactly the old file with the new lines"; diff "$WORK/want" "$D/AGENTS.md" | head -5; fi
   { echo 'jobs:'; echo '  ours: {}'; block shell-syntax new; block powershell-parse new; echo '      - name: Ours'; } | cr > "$WORK/want"
   if cmp -s "$WORK/want" "$D/.github/workflows/sumela-validate.yml"; then ok "the CI workflow is exactly the old file with the new steps"; else bad "the CI workflow is exactly the old file with the new steps"; fi
-  printf 'ours.png binary\ndocs/second-brain/wiki/** text=auto eol=lf\n' | cr > "$WORK/want"
+  printf 'docs/second-brain/wiki/** text=auto eol=lf\nours.png binary\n' | cr > "$WORK/want"
+  [ "$eol" = CRLF ] || { printf '%s' "$(cat "$WORK/want")" > "$WORK/x"; mv "$WORK/x" "$WORK/want"; }
   if cmp -s "$WORK/want" "$D/.gitattributes"; then ok ".gitattributes gained one line"; else bad ".gitattributes gained one line"; fi
   same "the mode stays" "$M0" "$(mode_of "$D/AGENTS.md")"
   B="$(sum "$D/AGENTS.md")"; r agents-lookup --apply; same "a second --apply: exit 0" 0 "$RC"; same "...changes nothing" "$B" "$(sum "$D/AGENTS.md")"
@@ -90,7 +91,7 @@ for eol in LF CRLF; do
   if [ "$eol" = CRLF ]; then same ".gitattributes is HEAD's again" "$G0" "$(sum "$D/.gitattributes")"
   else same ".gitattributes lost the line" "ours.png binary" "$(cat "$D/.gitattributes")"; fi
   r ci-parse --revert; has "nothing left to put back" "$OUT" "nothing to put back"
-  same "no temporary file is left" "" "$(find "$D" -name '.sumela-refresh.*' -not -path '*/.git/*')"
+  same "no temporary file is left" "" "$(find "$D" -name '*.sumela-tmp.*' -not -path '*/.git/*')"
 done
 
 echo "== CRLF files under an awk that reads text mode unless BINMODE=3 (Git for Windows)"
@@ -142,7 +143,23 @@ g -C "$D" rm -q --cached .gitattributes; g -C "$D" commit -qm "no attributes"; r
 r wiki-eol --apply; same "no .gitattributes: --apply creates it" "docs/second-brain/wiki/** text=auto eol=lf" "$(cat "$D/.gitattributes")"
 r wiki-eol --revert; same "...--revert removes it" no "$([ -e "$D/.gitattributes" ] && echo yes || echo no)"
 printf 'docs/** text eol=lf\n' > "$D/.gitattributes"; r wiki-eol --check; same "a broader LF rule of the project is enough" "0 wiki-eol ok" "$RC $OUT"
-printf '** eol=crlf\n' > "$D/docs/second-brain/wiki/.gitattributes"; r wiki-eol --apply; same "a rule under the wiki that wins: exit 1" 1 "$RC"; has "...says so" "$OUT" "another rule"
+printf '** eol=crlf\n' > "$D/docs/second-brain/wiki/.gitattributes"; r wiki-eol --apply; same "a rule of the project that says otherwise: exit 3" 3 "$RC"; has "...left, and named" "$OUT" "a rule of this project says eol=crlf"; r wiki-eol --plan; has "...--plan says edited" "$OUT" "wiki-eol pending=0 edited=1"; rm "$D/docs/second-brain/wiki/.gitattributes"
+W=docs/second-brain/wiki
+printf '\357\273\277*.pdf binary\r\n*.eml -text\r\n' > "$D/.gitattributes"; r wiki-eol --apply; same "a file with a byte order mark: exit 0" 0 "$RC"
+printf '\357\273\277%s text=auto eol=lf\r\n*.pdf binary\r\n*.eml -text\r\n' "$W/**" > "$WORK/want"
+if cmp -s "$WORK/want" "$D/.gitattributes"; then ok "...the line goes first, after the mark"; else bad "...the line goes first, after the mark"; fi
+same "...the project's binary and -text rules still win" "unset unset auto" "$(cd "$D" && git check-attr text -- $W/b.pdf $W/m.eml $W/p.md | sed 's/.*: //' | tr '\n' ' ' | sed 's/ $//')"
+for x in 'AGENTS.md agents-lookup' '.gitattributes wiki-eol'; do
+  f="${x% *}"; cp "$D/$f" "$WORK/keep"; printf 'keep\000 this\n' >> "$D/$f"; [ "$f" = AGENTS.md ] || printf 'a\000b\n' > "$D/$f"; B="$(sum "$D/$f")"
+  r "${x#* }" --apply; same "$f with a NUL byte: refused" 3 "$RC"; same "...unchanged" "$B" "$(sum "$D/$f")"; cat "$WORK/keep" > "$D/$f"
+done
+mkdir -p "$WORK/a tmp"; SP="$WORK/a CRLF"; g -C "$SP" checkout -q -- .; r2() { OUT="$(TMPDIR="$WORK/a tmp" bash "$SP/scripts/lib/sumela-refresh.sh" "$@" 2>&1)"; RC=$?; }
+r2 agents-lookup --apply; r2 agents-lookup --revert; same "a TMPDIR with a space: --revert works" "0 " "$RC $(g -C "$SP" diff --stat HEAD)"; same "...nothing left there" "" "$(ls -A "$WORK/a tmp")"
+if ln -s "$WORK" "$WORK/probe" 2>/dev/null && [ -L "$WORK/probe" ]; then
+  mkdir "$WORK/out"; mv "$SP/.github/workflows" "$WORK/out/wf"; ln -s "$WORK/out/wf" "$SP/.github/workflows"; B="$(sum "$WORK/out/wf/sumela-validate.yml")"
+  r2 ci-parse --apply; same "a linked directory above the file: refused" 3 "$RC"; same "...the file it leads to is unchanged" "$B" "$(sum "$WORK/out/wf/sumela-validate.yml")"
+else echo "  SKIP  a linked directory (this file system makes none)"; fi
+
 OUT="$(WIKI_PATH='notes [x]' bash "$D/scripts/lib/sumela-refresh.sh" wiki-eol --apply 2>&1)"; same "a wiki path git reads as a pattern is refused" 3 "$?"
 if ln -s target.md "$D/AGENTS.md" 2>/dev/null && [ -L "$D/AGENTS.md" ]; then
   block upgrade-bullet old > "$D/target.md"; B="$(sum "$D/target.md")"

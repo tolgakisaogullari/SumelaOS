@@ -55,39 +55,59 @@ case "$GROUP" in
   wiki-eol) FILE=".gitattributes" ;;
 esac
 
+d="$(dirname "$FILE")"
+while [ "$d" != . ]; do
+  if [ -L "$d" ]; then err "$d is a symbolic link: edit $FILE where it leads by hand. Nothing was changed."; exit 3; fi
+  d="$(dirname "$d")"
+done
 if [ -L "$FILE" ]; then err "$FILE is a symbolic link: edit the file it leads to by hand. Nothing was changed."; exit 3; fi
 if [ -e "$FILE" ] && [ ! -f "$FILE" ]; then err "$FILE is not a regular file. Nothing was changed."; exit 3; fi
+if [ -f "$FILE" ] && [ -n "$(tr -cd '\000' < "$FILE" | tr '\000' x)" ]; then err "$FILE holds NUL bytes (UTF-16?): save it as UTF-8 first. Nothing was changed."; exit 3; fi
 
-TMP=""; trap '[ -z "$TMP" ] || rm -f "$TMP" "$TMP.new"' EXIT; trap 'exit 1' HUP INT TERM
+TMP="" NEXT=""; trap 'rm -f ${TMP:+"$TMP" "$TMP.new"} ${NEXT:+"$NEXT"}' EXIT; trap 'exit 1' HUP INT TERM
 TMP="$(mktemp "${TMPDIR:-/tmp}/sumela-refresh.XXXXXX")" && : > "$TMP.new" || { err "no temporary file"; exit 1; }
 
-# replace_file <new content>: a rename beside FILE, its mode kept
+# replace_file <new content>: a rename beside FILE, its mode kept. A kill can leave only
+# .<name>.sumela-tmp.*, which the managed ignore lines cover.
 replace_file() {
-  local n
-  n="$(mktemp "./$(dirname "$FILE")/.sumela-refresh.XXXXXX")" || { err "cannot write beside $FILE"; exit 1; }
-  if [ -f "$FILE" ]; then cp -p "$FILE" "$n"; else chmod 644 "$n"; fi &&
-    cat "$1" > "$n" && cmp -s "$1" "$n" && mv -f "$n" "$FILE" || { rm -f "$n"; err "$FILE could not be written; it is as it was"; exit 1; }
+  NEXT="$(mktemp "./$(dirname "$FILE")/.$(basename "$FILE").sumela-tmp.XXXXXX")" || { err "cannot write beside $FILE"; exit 1; }
+  if [ -f "$FILE" ]; then cp -p "$FILE" "$NEXT"; else chmod 644 "$NEXT"; fi &&
+    cat "$1" > "$NEXT" && cmp -s "$1" "$NEXT" && mv -f "$NEXT" "$FILE" || { err "$FILE could not be written; it is as it was"; exit 1; }
 }
 
-# --- wiki-eol: one line, judged by what git makes of it -------------------------
+# --- wiki-eol: one line, judged by what git makes of it. It goes first in the file: git takes the
+# last rule that matches, so each rule the project wrote (*.pdf binary, *.md eol=crlf) still wins.
 if [ "$GROUP" = wiki-eol ]; then
   LINE="$WIKI/** text=auto eol=lf"
   # git splits a pattern at blanks, and reads a quote, a "!" or a glob in it.
   case "$WIKI" in ''|/*|*[!A-Za-z0-9._/@+-]*) err "the wiki path '$WIKI' needs a pattern written by hand. Nothing was changed."; exit 3 ;; esac
   git rev-parse --is-inside-work-tree > /dev/null 2>&1 || { err "not a git work tree. Nothing was changed."; exit 3; }
-  eol_ok() { [ "$(git check-attr eol -- "$WIKI/_LOG.md" | sed 's/.*: //')" = lf ]; }
+  eol_is() { git check-attr eol -- "$WIKI/_LOG.md" | sed 's/.*: //'; }
+  eol_ok() { [ "$(eol_is)" = lf ]; }
+  own_rule() {  # the project's own rule decides the wiki's line ends: it stays
+    [ "$(eol_is)" != unspecified ] || return 1
+    echo "a rule of this project says eol=$(eol_is) for $WIKI/_LOG.md (.gitattributes here or under the wiki, or .git/info/attributes): left as it is"
+    echo "wiki-eol pending=0 edited=1"
+  }
   has_line() { tr -d '\r' | grep -qxF -- "$LINE"; }
   case "$MODE" in
     --check|--plan)
       if eol_ok; then echo "wiki-eol ok"; exit 0; fi
-      [ "$MODE" = --check ] || printf 'add to .gitattributes: %s\n' "$LINE"
+      if own_rule; then [ "$MODE" = --plan ]; exit; fi
+      [ "$MODE" = --check ] || printf 'add as the first line of .gitattributes, so every rule below it still wins: %s\n' "$LINE"
       echo "wiki-eol pending=1 edited=0"; [ "$MODE" = --plan ]; exit ;;
     --apply)
       if eol_ok; then echo "wiki-eol ok"; exit 0; fi
-      if [ -f "$FILE" ]; then cat "$FILE" > "$TMP"; [ -z "$(tail -c 1 "$FILE")" ] || echo >> "$TMP"; fi
-      if [ -n "$(tr -cd '\r' < "$TMP")" ]; then printf '%s\r\n' "$LINE" >> "$TMP"; else printf '%s\n' "$LINE" >> "$TMP"; fi
+      if own_rule; then exit 3; fi
+      cr="" skip=1
+      if [ -f "$FILE" ]; then
+        [ -z "$(tr -cd '\r' < "$FILE")" ] || cr="$(printf '\r')"
+        # git reads a UTF-8 byte order mark only at the start: it stays there
+        if [ "$(head -c 3 "$FILE")" = "$(printf '\357\273\277')" ]; then printf '\357\273\277' > "$TMP"; skip=4; fi
+      fi
+      { printf '%s%s\n' "$LINE" "$cr"; [ ! -f "$FILE" ] || tail -c "+$skip" "$FILE"; } >> "$TMP"
       replace_file "$TMP"
-      eol_ok || { err "the line is in .gitattributes, but another rule (a .gitattributes under the wiki, or .git/info/attributes) still decides"; exit 1; }
+      eol_ok || { err "the line is in .gitattributes, but git does not follow it"; exit 1; }
       printf 'added to .gitattributes: %s\nwiki-eol ok\n' "$LINE"; exit 0 ;;
     --revert)
       if [ ! -f "$FILE" ] || ! has_line < "$FILE" || git show "HEAD:./$FILE" 2>/dev/null | has_line; then echo "wiki-eol: nothing to put back"; exit 0; fi
@@ -100,10 +120,10 @@ fi
 # --- the other groups: blocks of sumela-refresh.list ----------------------------
 [ -f "$LIST" ] || { err "$LIST is missing"; exit 1; }
 if [ ! -f "$FILE" ]; then echo "$GROUP absent: no $FILE"; [ "$MODE" != --check ]; exit; fi
-HEADF=/dev/null
+HEADF=/dev/null HEADARG=""
 if [ "$MODE" = --revert ]; then
   git show "HEAD:./$FILE" > "$TMP" 2>/dev/null || { err "HEAD has no $FILE to compare with. Nothing was changed."; exit 3; }
-  HEADF="$TMP"
+  HEADF="$TMP" HEADARG="$TMP"
 fi
 REPORT="$(awk -v BINMODE=3 -v group="$GROUP" -v mode="$MODE" -v out="$TMP.new" -v headf="$HEADF" '
   # n lines of block b starting at line i of the array a (of length m)?
@@ -145,7 +165,7 @@ REPORT="$(awk -v BINMODE=3 -v group="$GROUP" -v mode="$MODE" -v out="$TMP.new" -
     if (mode == "--revert") exit 0
     if (mode == "--apply") p = 0
     if (p + e) print group " pending=" p + 0 " edited=" e + 0; else print group " ok"
-  }' "$LIST" $([ "$MODE" = --revert ] && printf '%s' "$HEADF") "$FILE")" || { err "cannot read $LIST and $FILE"; exit 1; }
+  }' "$LIST" ${HEADARG:+"$HEADARG"} "$FILE")" || { err "cannot read $LIST and $FILE"; exit 1; }
 
 case "$REPORT" in
   *changed*)

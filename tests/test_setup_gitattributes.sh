@@ -135,6 +135,21 @@ EOF
   fi
 fi
 
+echo "== t_setup_keeps_the_projects_own_rules"
+# The wiki's line goes first, so a rule the project had before setup still decides for its files.
+own() {  # own <label> <project> <setup command...>
+  local label="$1" P="$2"; shift 2
+  if ! seed "$P"; then bad "$label: could not seed a project"; return; fi
+  printf '\357\273\277*.pdf binary\n*.eml -text\n' > "$P/.gitattributes"
+  ( cd "$P" && "$@" ) > "$WORK/own.log" 2>&1 || bad "$label exits 0"
+  same "$label: *.pdf binary and *.eml -text still win under the wiki, a page is auto and eol=lf" "unset unset auto lf" \
+    "$(git -C "$P" check-attr text -- docs/second-brain/wiki/b.pdf docs/second-brain/wiki/m.eml docs/second-brain/wiki/p.md | sed 's/.*: //' | tr '\n' ' ')$(attr "$P" docs/second-brain/wiki/p.md)"
+  same "$label: the byte order mark stays first" "efbbbf" "$(head -c 3 "$P/.gitattributes" | od -An -tx1 | tr -d ' \n')"
+}
+own setup.sh "$WORK/own-sh" bash scripts/setup.sh --non-interactive --project-name Demo --ides claude
+if [ -n "$PWSH" ]; then own setup.ps1 "$WORK/own-ps" "$PWSH" -NoProfile -NonInteractive -File scripts/setup.ps1 -NonInteractive -ProjectName Demo -IDEs claude
+else echo "  SKIP  setup.ps1 (no pwsh)"; fi
+
 echo "== t_setup_sh_from_its_own_directory"
 # `cd scripts && bash setup.sh`: setup moves to the install root first; its libraries must still be
 # found beside it.

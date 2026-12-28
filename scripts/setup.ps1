@@ -924,14 +924,27 @@ else {
     Write-Ok ".gitattributes union-merge rule added"
 }
 
-# LF line ends for the wiki (see setup.sh): text=auto, so git leaves an image there as it is.
+# LF line ends for the wiki (see setup.sh): text=auto, so git leaves an image there as it is;
+# the first line, so a rule the project already has still wins.
 $gitAttrWikiLine = "docs/second-brain/wiki/** text=auto eol=lf"
 if (@(Read-Utf8Lines .gitattributes) -ccontains $gitAttrWikiLine) {
     Write-Ok ".gitattributes already keeps the wiki on LF line ends"
 }
 else {
-    if (-not (Read-Utf8Text .gitattributes).EndsWith("`n")) { Add-Utf8Line .gitattributes "" }   # end an unterminated last line first
-    Add-Utf8Line .gitattributes $gitAttrWikiLine
+    $gaPath = Get-SetupPath .gitattributes
+    [byte[]]$gaBytes = [IO.File]::ReadAllBytes($gaPath)
+    if ([Array]::IndexOf($gaBytes, [byte]0) -ge 0) { Add-Utf8Line .gitattributes $gitAttrWikiLine }   # UTF-16: git reads no rule in it
+    else {
+        # git reads a UTF-8 byte order mark only at the start: it stays there
+        $gaBom = 0
+        if ($gaBytes.Length -ge 3 -and $gaBytes[0] -eq 0xEF -and $gaBytes[1] -eq 0xBB -and $gaBytes[2] -eq 0xBF) { $gaBom = 3 }
+        [byte[]]$gaLine = [Text.Encoding]::ASCII.GetBytes($gitAttrWikiLine + "`n")
+        $gaNew = New-Object byte[] ($gaBytes.Length + $gaLine.Length)
+        [Array]::Copy($gaBytes, 0, $gaNew, 0, $gaBom)
+        [Array]::Copy($gaLine, 0, $gaNew, $gaBom, $gaLine.Length)
+        [Array]::Copy($gaBytes, $gaBom, $gaNew, $gaBom + $gaLine.Length, $gaBytes.Length - $gaBom)
+        [IO.File]::WriteAllBytes($gaPath, $gaNew)
+    }
     Write-Ok ".gitattributes keeps the wiki on LF line ends"
 }
 

@@ -988,16 +988,20 @@ fi
 
 # LF line ends for the wiki: a CRLF checkout (Git for Windows' default) would make a tool that
 # compares lines byte for byte miss one. text=auto, not text: git must leave an image saved under
-# the wiki as it is. An existing install gets this line from migration step 0.20.1-02.
+# the wiki as it is. It goes first: git takes the last rule that matches, so a rule the project
+# already has (*.pdf binary) still wins. An existing install gets it from migration step 0.20.1-02.
 GITATTR_WIKI_LINE="docs/second-brain/wiki/** text=auto eol=lf"
 if tr -d '\r' < .gitattributes | grep -qxF -- "$GITATTR_WIKI_LINE"; then
   ok ".gitattributes already keeps the wiki on LF line ends"
 else
-  {
-    [ -z "$(tail -c 1 .gitattributes)" ] || echo ""   # end an unterminated last line first
-    echo "$GITATTR_WIKI_LINE"
-  } >> .gitattributes
-  ok ".gitattributes keeps the wiki on LF line ends"
+  _ga_new="$(mktemp)" || { echo "setup: cannot create a temporary file" >&2; exit 1; }
+  _ga_skip=1
+  # git reads a UTF-8 byte order mark only at the start: it stays there
+  if [ "$(LC_ALL=C head -c 3 .gitattributes)" = "$(printf '\357\273\277')" ]; then printf '\357\273\277' > "$_ga_new"; _ga_skip=4; fi
+  if { echo "$GITATTR_WIKI_LINE"; tail -c "+$_ga_skip" .gitattributes; } >> "$_ga_new"; then
+    cat "$_ga_new" > .gitattributes; ok ".gitattributes keeps the wiki on LF line ends"
+  else warn "the wiki's LF rule was not added to .gitattributes"; fi
+  rm -f "$_ga_new"
 fi
 
 # LF line ends for the framework's own scripts and hooks: a CRLF checkout (Git for Windows'
