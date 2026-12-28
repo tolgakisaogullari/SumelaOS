@@ -105,6 +105,13 @@ check can detect a newer upstream via `git ls-remote --tags`.
   `update.ps1 -Help` works. Not detected: a squash merge or cherry-pick of an older updater's
   commit after the branch reached the release.
 
+- **The wiki tool on Windows and on older Linux systems (v0.20.1).** It reads records checked out with
+  CRLF line ends (Git for Windows' default), writes under a drive path, and prints every path as
+  `D:/...` in both shells, a form Git Bash and PowerShell both take. gawk 4.2.1 (RHEL 8 and its
+  clones) reads the records too. Setup and the upgrade pin the framework's two `.tsv` tables to LF
+  through one command, `scripts/lib/sumela-eol.sh --add-pins` (`.ps1`: `-AddPins`), and the
+  gitignore line for the tool's temporary files is now `*.sumela-tmp.*`.
+
 - **An agent can now upgrade SumelaOS without overwriting your changes (v0.20.0).** The v0.19
   updater compared only your copy with upstream's and took an unanswered prompt as "apply all".
   An agent's shell has no terminal, so a consumer's agent overwrote all 11 of its forked CORE
