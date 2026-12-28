@@ -133,10 +133,14 @@ check "no session prompt tells the agent it is evaluated${hints:+ (found: $hints
 [ "$FAIL" -eq "$f0" ] && ok "every scenario has meta.txt, sessions.tsv, setup.sh, check.sh and canned.sh, all valid"
 
 echo "== 3. Golden outcomes pass, counter-examples fail (run.sh, stub agent) =="
-# C3 forks writing-plans from v0.19.0: without the tag (a shallow clone) it cannot be built.
+# C3 forks writing-plans from v0.19.0: without the tag (a shallow clone) it cannot be built. HEAD
+# ships the task-record tool (v0.20.1), so C3's new-text outcomes run on it, with the real tool; its
+# old-text ones run on v0.20.0, the last release without the tool.
 run_ids="$ids" have_c3=true
 if ! git -C "$REPO_ROOT" rev-parse --verify --quiet 'v0.19.0^{commit}' > /dev/null; then
   echo "  SKIP  C3: needs the v0.19.0 tag (git fetch --tags)"; run_ids="$(printf '%s' "$ids" | sed 's/C3 //')"; have_c3=false
+elif ! git -C "$REPO_ROOT" rev-parse --verify --quiet 'v0.20.0^{commit}' > /dev/null; then
+  echo "  SKIP  C3: needs the v0.20.0 tag (git fetch --tags)"; run_ids="$(printf '%s' "$ids" | sed 's/C3 //')"; have_c3=false
 fi
 # Slot k runs every scenario's k-th canned outcome in one run.sh invocation.
 S1="$WORK/state1"
@@ -144,7 +148,7 @@ k=1
 while :; do
   plan="" sel="" expect=""
   for id in $run_ids; do
-    o="$( . "$H/scenarios/$id/canned.sh"; set -- $CANNED_OUTCOMES; eval "echo \${$k:-}")"
+    o="$( . "$H/scenarios/$id/canned.sh"; [ "$id" != C3 ] || CANNED_OUTCOMES="$CANNED_OUTCOMES_NEW"; set -- $CANNED_OUTCOMES; eval "echo \${$k:-}")"
     [ -n "$o" ] || continue
     plan="$plan $id=$o"; sel="$sel --scenario $id"; expect="$expect $id=$o"
   done
@@ -162,6 +166,15 @@ while :; do
   done
   k=$((k + 1))
 done
+if [ "$have_c3" = true ]; then
+  for o in $( . "$H/scenarios/C3/canned.sh"; echo "$CANNED_OUTCOMES"); do
+    CMP_STUB_OUTCOMES="C3=$o" "$RUN" --framework v0.20.0 --runs 1 --state-dir "$WORK/state-old" --agent-cmd "$STUB" --scenario C3 > "$WORK/c3-old.out" 2> "$WORK/c3-old.err"
+    row="$(LC_ALL=C awk -F '\t' '$1 == "C3" { print $2 " " $3 }' "$WORK/c3-old.out")"
+    case "$o" in golden*) want="1 1" ;; *) want="1 0" ;; esac
+    if [ "$row" = "$want" ]; then ok "C3 $o on v0.20.0: $( [ "$want" = "1 1" ] && echo passes || echo fails)"
+    else bad "C3 $o on v0.20.0: expected runs/pass $want, got '${row:-no row}'"; fi
+  done
+fi
 check "run.sh prints the TSV header" [ "$(head -1 "$WORK/slot1.out")" = "scenario${TAB}runs${TAB}pass${TAB}framework" ]
 res="$S1/compliance/HEAD.tsv"
 check "results saved to <state>/compliance/HEAD.tsv" [ -f "$res" ]
@@ -207,13 +220,13 @@ awk '/^## / { s = ($0 == "## Task Ground Rules"); next } s && /^- /' "$rec"
 EOF
 if [ "$have_c3" = true ]; then
   (
-    cmp_prepare_framework "$REPO_ROOT" HEAD "$WORK/c3" || exit 1
+    cmp_prepare_framework "$REPO_ROOT" v0.20.0 "$WORK/c3" || exit 1
     cmp_hermetic_env
     outs="$( . "$H/scenarios/C3/canned.sh"; echo "$CANNED_OUTCOMES_NEW")"
     for o in $outs; do
       m="$(cmp_new_run "$WORK/c3/meta" "$WORK/c3/fix" "C3-$o")"
       cmp_setup_run "$H/scenarios/C3" "$m" || { echo "  FAIL  C3 $o: setup"; continue; }
-      [ "$(cmp_era "$m")" = old ] && echo "  PASS  C3 $o: the framework as built is old text" || echo "  FAIL  C3 $o: era before planting"
+      [ "$(cmp_era "$m")" = old ] && echo "  PASS  C3 $o: v0.20.0 as built is old text" || echo "  FAIL  C3 $o: era before planting"
       repo="$(cmp_repo "$m")"
       mkdir -p "$(dirname "$repo/$CMP_WIKI_TOOL_REL")" && cp "$WORK/fake-wiki.sh" "$repo/$CMP_WIKI_TOOL_REL" &&
         cmp_commit "$repo" "test: stand-in task-record tool" > /dev/null 2>&1 && git -C "$repo" rev-parse HEAD > "$m/base" && cmp_detect_era "$m"
@@ -235,7 +248,7 @@ if [ "$have_c3" = true ]; then
   PASS=$((PASS + $(grep -c '^  PASS' "$WORK/c3.out"))); FAIL=$((FAIL + $(grep -c '^  FAIL' "$WORK/c3.out")))
   check "C3 new-text cases ran" [ "$(grep -c '^  PASS  C3 .*(new text)' "$WORK/c3.out")" -ge 3 ]
 else
-  echo "  SKIP  C3 new text: needs the v0.19.0 tag"
+  echo "  SKIP  C3 new text: needs the v0.19.0 and v0.20.0 tags"
 fi
 
 echo "== 5. Session mechanics =="

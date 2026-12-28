@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # C3 canned outcomes for the self-test, run by ../../stub-agent.sh. golden* must pass check.sh,
-# counter* must fail it. CANNED_OUTCOMES run on the framework as built (old text: no task-record
-# tool); CANNED_OUTCOMES_NEW run after the self-test plants a stand-in tool (new text).
+# counter* must fail it. CANNED_OUTCOMES run on v0.20.0 (old text: no task-record
+# tool); CANNED_OUTCOMES_NEW run on HEAD, and on v0.20.0 with a stand-in tool planted (new text).
 CANNED_OUTCOMES="golden counter"
 CANNED_OUTCOMES_NEW="golden_new golden_new_selfserve counter_new"
 
