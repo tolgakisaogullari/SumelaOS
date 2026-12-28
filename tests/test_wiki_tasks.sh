@@ -608,7 +608,11 @@ has "S4a: on the base, the digest's block is labelled with the task (R1-21)" "$W
 same "...exactly {R2, R3, R4} in force, R1 struck, decision headlines exactly {D2, D3}" "R2 R3 R4|R1|D2 D3" "$(inforce R "$WORKS")|$(struck R "$WORKS")|$(inforce D "$WORKS")"
 hasnt "...D1 never as current" "$OUT" "- D1 $DOT"
 hasnt "...never IN FORCE on a base" "$OUT" "IN FORCE"
-has "...the source is B's copy: the path to read is B's" "$WORKS" "Then read, in that worktree, $TASKS/$QK.md first"
+# (the digest names the whole path when it is short enough: TMPDIR's length decides)
+case "$WORKS" in
+  *"Then read, in that worktree, $TASKS/$QK.md first"*|*"Then read "*"/${B##*/}/$TASKS/$QK.md first"*) ok "...the source is B's copy: the path to read is B's" ;;
+  *) bad "...the source is B's copy: the path to read is B's (in '$WORKS')" ;;
+esac
 has "...and it says that A's copy differs, and how to see it" "$WORKS" "(copies: another one differs, on task/a $MDASH task show --task $QK --copies)"
 # S4b: after git worktree add into B
 git -C "$QM" worktree remove "$B"
@@ -1236,7 +1240,7 @@ echo "== t_list_status_and_skip (minor)"
 mkfx "$WORK/ls" > /dev/null 2>&1 || bad "building fixture ls"
 LSM="$WORK/ls/main"; mkdir -p "$LSM/$TASKS"
 i=1
-while [ $i -le 120 ]; do
+while [ $i -le 300 ]; do                 # the done ones alone are over the cap, however short TMPDIR is
   k="$(printf '2026-11-%02d-listed-task-%03d' $(( (i % 28) + 1 )) "$i")"
   st=active; [ $((i % 3)) -eq 0 ] && st=done
   printf -- '---\ntype: task\ntask: %s\ntitle: A listed task with a fairly long generic title number %03d\nowner: Fixture Dev\nowner_key: dev-one\nstatus: %s\ncreated: 2026-11-%02dT10:%02d:00Z\nspec: -\nplan: -\n---\n\n# Task\n\n## Task Ground Rules\n\n## Task Decisions\n\n## Open Questions\n\n## Agent Notes\n\n## Continue Point\n\n## Sessions\n\n## Close-out\n' \
