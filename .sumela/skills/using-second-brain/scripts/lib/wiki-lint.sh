@@ -673,7 +673,8 @@ _wl_archives() {
     printf '%s\t%s\t%s:%s/archive/tasks/%s\n' "$side" "$name" "$spec" "$WIKI_TOP_REL" "$name" >> "$RT/arch.q"
   done < "$RT/stubs"
   [ -s "$RT/arch.q" ] || return 0
-  out="$(LC_ALL=C cut -f3 "$RT/arch.q" | _wl_git cat-file --batch-check='%(objectname) %(objecttype)' 2>/dev/null)" || internal_error "git cat-file failed (the task archives)"
+  LC_ALL=C cut -f3 "$RT/arch.q" > "$RT/arch.in" || internal_error "reading the names of the task archives failed"
+  out="$(_wl_git cat-file --batch-check='%(objectname) %(objecttype)' < "$RT/arch.in" 2>/dev/null)" || internal_error "git cat-file failed (the task archives)"
   printf '%s\n' "$out" | LC_ALL=C awk -v BINMODE=3 '$2 == "blob" { print $1 }' | LC_ALL=C sort -u > "$RT/arch.ids"
   if [ -s "$RT/arch.ids" ]; then _wl_blobs "$RT/arch.ids" "$RT/b." || internal_error "git cat-file failed (the task archives)"; fi
   printf '%s\n' "$out" | WL_RT="$RT" LC_ALL=C awk -v BINMODE=3 'NR == FNR { q[++n] = $0; next } { k++; if ($2 == "blob") { split(q[k], f, "\t"); print f[1] "\t" f[2] "\t" ENVIRON["WL_RT"] "/b." $1 } }' "$RT/arch.q" - >> "$RT/arch"
@@ -1055,7 +1056,8 @@ _wl_zombies() {
       if (m[2] == "blob" && m[1] ~ /^100/ && p ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[a-z0-9][a-z0-9-]*\.md$/) { sub(/\.md$/, "", p); print p "\tblob:" m[3] } }' > "$RT/z.list"
   [ "${PIPESTATUS[*]}" = "0 0" ] || internal_error "git ls-tree failed (the task records of the base)"
   [ -s "$RT/z.list" ] || return 0
-  LC_ALL=C sed 's/^.*blob://' "$RT/z.list" | LC_ALL=C sort -u | wiki_git cat-file --batch | LC_ALL=C tr '\000' '\001' > "$RT/z.batch"
+  LC_ALL=C sed 's/^.*blob://' "$RT/z.list" | LC_ALL=C sort -u > "$RT/z.in" || internal_error "ordering the task records of the base failed"
+  wiki_git cat-file --batch < "$RT/z.in" | LC_ALL=C tr '\000' '\001' > "$RT/z.batch"
   _wt_fields "$RT/z.list" "$RT/z.batch" > "$RT/z.rows" ||          # a partial clone: the other checks go on
     { wiki_err "lint: W25 was not checked: this clone cannot read every task record of the base"; return 0; }
   LC_ALL=C awk -v BINMODE=3 -F '\t' -v cut="$cut" '$3 == "active" && $5 != "-" && $6 != "-" && $6 < cut' "$RT/z.rows" > "$RT/z.old"

@@ -610,8 +610,9 @@ _wtm_key_files() {  # <key> [focus]: focus: focus files only (no task records)
     ????????????????????????????????????????????????????????????????) e=6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321 ;;
     *) e=4b825dc642cb6eb9a060e54bf8d69288fbee4904 ;;
   esac
-  printf '%s\n' "$trees" | LC_ALL=C awk -v BINMODE=3 -v e="$e" '$0 != "" { print e " " $0 }' |
-    wiki_git diff-tree --stdin -r --raw --no-relative -- "$WIKI_TOP_REL/_team/$key/" > "$RT/kf.dt" ||
+  printf '%s\n' "$trees" | LC_ALL=C awk -v BINMODE=3 -v e="$e" '$0 != "" { print e " " $0 }' > "$RT/kf.din" ||
+    internal_error "reading the refs' trees failed"
+  wiki_git diff-tree --stdin -r --raw --no-relative -- "$WIKI_TOP_REL/_team/$key/" < "$RT/kf.din" > "$RT/kf.dt" ||
     internal_error "git diff-tree failed (the focus files of $key)"
   LC_ALL=C cut -f1,2 "$RT/refs.tsv" | WTM_P="$WIKI_TOP_REL/_team/$key/" LC_ALL=C awk -v BINMODE=3 -F '\t' "$_WTM_AWK_NAMES"'
     FILENAME == ARGV[1] { if ($0 ~ /^[0-9a-f]+ [0-9a-f]+$/) { split($0, h, " "); t = h[2]; next }
@@ -1204,8 +1205,8 @@ _wtm_frame() {
   local blobs files
   blobs="$(LC_ALL=C awk -v BINMODE=3 -F '\t' '$9 == "-" { print $1 "\t" $6 }' < "$1")" || internal_error "reading $2 failed"
   if [ -n "$blobs" ]; then
-    printf '%s\n' "$blobs" | LC_ALL=C cut -f2 | LC_ALL=C awk -v BINMODE=3 '!s[$0]++' |
-      wiki_git cat-file --batch-check='%(objectname) %(objectsize)' > "$RT/frame.sz" || internal_error "git cat-file --batch-check failed ($2)"
+    printf '%s\n' "$blobs" | LC_ALL=C awk -v BINMODE=3 -F '\t' '!s[$2]++ { print $2 }' > "$RT/frame.in" || internal_error "reading $2 failed"
+    wiki_git cat-file --batch-check='%(objectname) %(objectsize)' < "$RT/frame.in" > "$RT/frame.sz" || internal_error "git cat-file --batch-check failed ($2)"
     blobs="$(LC_ALL=C awk -v BINMODE=3 -F '\t' -v max="$WTM_MAXBLOB" -v ov="$RT/oversize" 'FILENAME == ARGV[1] { split($0, a, " "); if (a[2] ~ /^[0-9]+$/) sz[a[1]] = a[2] + 0; next }
         $9 == "-" { if (($6 in sz) && sz[$6] > max) { if ($3 != "held") print "O\t" $3 "\t" $4 "\t" $5 "\t" sz[$6] >> ov; next } print $1 "\t" $6 }' "$RT/frame.sz" "$1")" ||
       internal_error "reading $2 failed"
@@ -1321,8 +1322,8 @@ _wtm_base() {
   esac
   : > "$RT/rows.base"
   if [ -n "$trees" ]; then
-    printf '%s\n' "$trees" | LC_ALL=C awk -v BINMODE=3 -v e="$e" '{ print e " " $0 }' |
-      wiki_git diff-tree --stdin -r --raw --no-relative --no-renames -- "$WIKI_TOP_REL/_tasks/" "$WIKI_TOP_REL/_team/" > "$RT/base.dt" ||
+    printf '%s\n' "$trees" | LC_ALL=C awk -v BINMODE=3 -v e="$e" '{ print e " " $0 }' > "$RT/base.din" || internal_error "reading the bases' trees failed"
+    wiki_git diff-tree --stdin -r --raw --no-relative --no-renames -- "$WIKI_TOP_REL/_tasks/" "$WIKI_TOP_REL/_team/" < "$RT/base.din" > "$RT/base.dt" ||
       internal_error "git diff-tree failed (the bases' records)"
     : > "$RT/base.dup"
     WIKI_B="$BASE_REFS" WIKI_T="$WIKI_BASES_TREES" WTM_P="$WIKI_TOP_REL/" LC_ALL=C awk -v BINMODE=3 -v dup="$RT/base.dup" "$_WTM_AWK_NAMES"'
@@ -1382,8 +1383,9 @@ _wtm_ref_rows() {
   [ -s "$RT/attr.tsv" ] || [ -s "$RT/held.tr" ] || return 0
   bt="${WIKI_BASES_TREES%% *}"
   LC_ALL=C awk -v BINMODE=3 -F '\t' 'FILENAME == ARGV[1] { t[$1] = $2; next } FILENAME == ARGV[2] { print t[$1]; next } { print $2 }' "$RT/refs.win" "$RT/attr.tsv" "$RT/held.tr" |
-    LC_ALL=C awk -v BINMODE=3 -v b="$bt" '$0 != "" && !s[$0]++ { print b " " $0 }' |
-    wiki_git diff-tree --stdin -r --raw --no-relative --no-renames -- "$WIKI_TOP_REL/_tasks/" "$WIKI_TOP_REL/_team/" > "$RT/ref.dt" ||
+    LC_ALL=C awk -v BINMODE=3 -v b="$bt" '$0 != "" && !s[$0]++ { print b " " $0 }' > "$RT/ref.din" ||
+    internal_error "reading the refs' trees failed"
+  wiki_git diff-tree --stdin -r --raw --no-relative --no-renames -- "$WIKI_TOP_REL/_tasks/" "$WIKI_TOP_REL/_team/" < "$RT/ref.din" > "$RT/ref.dt" ||
     internal_error "git diff-tree failed (the refs' records)"
   WTM_P="$WIKI_TOP_REL/" LC_ALL=C awk -v BINMODE=3 -F '\t' "$_WTM_AWK_NAMES"'
     BEGIN { pre = ENVIRON["WTM_P"] }

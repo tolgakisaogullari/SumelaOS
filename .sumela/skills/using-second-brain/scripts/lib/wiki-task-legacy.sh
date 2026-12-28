@@ -765,8 +765,10 @@ _wtl_lines() {
     LC_ALL=C awk -v BINMODE=3 -F '\t' -v pk="$WTL_PICK" 'FILENAME == ARGV[1] { if ($1 == "D") n++; next } END { m = split(pk, a, /[ ,]+/); for (i = 1; i <= m; i++) { x = a[i]; if (x == "" || x == "newest" || x == "all" || x == "none") continue; if (x !~ /^d[0-9]+$/ || substr(x, 2) + 0 < 1 || substr(x, 2) + 0 > n) { print x; exit 1 } } }' "$RT/l.ent" /dev/null > "$RT/l.badpick" ||
       usage_error "task import-legacy: --pick takes d<n> from --decisions (or newest, all, none); $(_wt_san_str "$(cat "$RT/l.badpick")") is none of them"
   fi
-  WTL_SET="$( { printf '%s\n%s\n%s\n' "$WTL_KEY" "$WTL_TARGET_LABEL" "$WTL_TITLE"
-               LC_ALL=C awk -v BINMODE=3 -F '\t' '{ s = substr($0, length($1) + 2); if (match(s, /^- (~~)?[RD][0-9]+ /)) { p = substr(s, 1, RLENGTH); sub(/[RD][0-9]+ $/, "@ ", p); s = p substr(s, RLENGTH + 1) }; print $1 "\t" s }' "$RT/l.lines"; } | git hash-object --stdin)" ||
+  { printf '%s\n%s\n%s\n' "$WTL_KEY" "$WTL_TARGET_LABEL" "$WTL_TITLE"
+    LC_ALL=C awk -v BINMODE=3 -F '\t' '{ s = substr($0, length($1) + 2); if (match(s, /^- (~~)?[RD][0-9]+ /)) { p = substr(s, 1, RLENGTH); sub(/[RD][0-9]+ $/, "@ ", p); s = p substr(s, RLENGTH + 1) }; print $1 "\t" s }' "$RT/l.lines"; } > "$RT/l.set" ||
+    internal_error "reading the imported entries failed"
+  WTL_SET="$(git hash-object --stdin < "$RT/l.set")" ||
     internal_error "git hash-object failed"
   WTL_SET="$(printf '%s' "$WTL_SET" | cut -c1-12)"
 }

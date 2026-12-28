@@ -951,7 +951,8 @@ _wtm_archives_of() {
   done
   [ -s "$RT/m.ablobs" ] || return 0
   LC_ALL=C awk -v BINMODE=3 '!s[$1]++' "$RT/m.ablobs" > "$RT/m.ablobs1"
-  LC_ALL=C awk -v BINMODE=3 '{ print $1 }' "$RT/m.ablobs1" | wiki_git cat-file --batch | LC_ALL=C tr '\000' '\001' |
+  LC_ALL=C awk -v BINMODE=3 '{ print $1 }' "$RT/m.ablobs1" > "$RT/m.ain" || internal_error "reading the archives of $key failed"
+  wiki_git cat-file --batch < "$RT/m.ain" | LC_ALL=C tr '\000' '\001' |
     WTM_MAP="$RT/m.ablobs1" WTM_FILES="$out.files" WTM_D="$RT" LC_ALL=C awk -v BINMODE=3 '
     BEGIN { while ((r = (getline l < ENVIRON["WTM_MAP"])) > 0) { split(l, a, " "); NM[a[1]] = a[2] }; if (r < 0) exit 1; need = -1 }
     need < 0 { if ($0 ~ /^[0-9a-f]+ blob [0-9]+$/) { split($0, h, " "); id = h[1]; need = h[3] + 1; f = ENVIRON["WTM_D"] "/ab." id; printf "" > f
@@ -960,7 +961,7 @@ _wtm_archives_of() {
     { need -= length($0) + 1; s = $0; if (first) { first = 0; sub(/^\357\273\277/, "", s) }; sub(/\r$/, "", s)
       if (need > 0 || $0 != "") { print s; print s > f }
       if (need <= 0) { need = -1; close(f) } }' >> "$out"
-  [ "${PIPESTATUS[*]}" = "0 0 0 0" ] || internal_error "reading the archives of $key failed"
+  [ "${PIPESTATUS[*]}" = "0 0 0" ] || internal_error "reading the archives of $key failed"
 }
 
 # _wtm_insert_lines <pending> <in> <out>: <in> with each pending line ("<heading><TAB><line>") at

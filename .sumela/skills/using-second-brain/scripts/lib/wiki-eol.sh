@@ -160,9 +160,9 @@ $path
   if [ "$n" -gt 0 ]; then
     # Each file must hash, through the eol rules, to its index entry: anything else is a local
     # change that the checkout would overwrite.
-    LC_ALL=C tr '\0' '\n' < "$RT/eol.paths" | wiki_git hash-object --stdin-paths > "$RT/eol.have" ||
+    LC_ALL=C tr '\0' '\n' < "$RT/eol.paths" > "$RT/eol.names" || internal_error "reading the list of wiki files failed"
+    wiki_git hash-object --stdin-paths < "$RT/eol.names" > "$RT/eol.have" ||
       internal_error "git hash-object failed under $(wiki_safe "$WIKI_REL")"
-    LC_ALL=C tr '\0' '\n' < "$RT/eol.paths" > "$RT/eol.names"
     LC_ALL=C awk -v BINMODE=3 'FILENAME == ARGV[1] { want[FNR] = $0; next } FILENAME == ARGV[2] { have[FNR] = $0; next }
       have[FNR] != want[FNR] { printf "%s%c", $0, 0 }' "$RT/eol.want" "$RT/eol.have" "$RT/eol.names" > "$RT/eol.changed" ||
       internal_error "comparing the wiki files with the index failed"

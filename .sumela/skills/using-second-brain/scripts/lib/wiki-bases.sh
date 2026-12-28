@@ -587,7 +587,7 @@ EOF
 # cannot read makes it die): a tree without its echo is an error, never "no copy". 1 then, with
 # the partial-clone notice in a partial clone.
 _wiki_ref_copies() {  # <path> <"<ref>\t<tree>" rows>
-  local want="$WIKI_TOP_REL/$1" rows="$2" e first res st bad
+  local want="$WIKI_TOP_REL/$1" rows="$2" e first res st bad q
   [ -n "$rows" ] || return 0
   first="${rows#*"$WIKI_TAB"}"; first="${first%%"$WIKI_NL"*}"
   case "${#first}" in
@@ -596,9 +596,14 @@ _wiki_ref_copies() {  # <path> <"<ref>\t<tree>" rows>
   esac
   # The rows, a "--" line, then git's output: one stream (a long row list never travels in the
   # environment, where one value is limited).
+  # git reads a here-document, never a pipe: a git that dies early would make the writer complain too
+  q="$(printf '%s\n' "$rows" | LC_ALL=C awk -v BINMODE=3 -F '\t' -v e="$e" '$2 != "" && !seen[$2]++ { print e " " $2 }')" ||
+    { wiki_err "reading the refs' trees failed"; return 1; }
   res="$( { printf '%s\n--\n' "$rows"
-            printf '%s\n' "$rows" | LC_ALL=C awk -v BINMODE=3 -F '\t' -v e="$e" '$2 != "" && !seen[$2]++ { print e " " $2 }' |
-              wiki_git diff-tree --stdin -r --raw --no-relative -- "$want"; } |
+            [ -z "$q" ] || wiki_git diff-tree --stdin -r --raw --no-relative -- "$want" <<EOF
+$q
+EOF
+          } |
     WIKI_W="$want" LC_ALL=C awk -v BINMODE=3 '
       BEGIN { w = ENVIRON["WIKI_W"]; rows = 1 }
       rows { if ($0 == "--") rows = 0; else r[++n] = $0; next }
@@ -693,12 +698,16 @@ EOF
 # blob was framed already is left out. 1 when git fails or a blob is not in this clone (a partial
 # clone: never fetched here; else missing or damaged).
 _wiki_frame_blobs() {
-  local out st miss
+  local out st miss q
   # The plan ("<ref>\t<blob>" lines), a "--" line, then cat-file's output over the distinct blobs
-  # in the plan's order: one stream, never the environment.
+  # in the plan's order: one stream, never the environment. (git's list: as in _wiki_ref_copies.)
+  q="$(printf '%s\n' "$1" | LC_ALL=C awk -v BINMODE=3 -F '\t' '$2 != "" && !s[$2]++ { print $2 }')" ||
+    { wiki_err "reading the refs' copies failed"; return 1; }
   out="$( { printf '%s\n--\n' "$1"
-            printf '%s\n' "$1" | LC_ALL=C awk -v BINMODE=3 -F '\t' '$2 != "" && !s[$2]++ { print $2 }' |
-              wiki_git cat-file --batch='%(objecttype) %(objectsize)'; } | LC_ALL=C tr '\000' '\001' |
+            [ -z "$q" ] || wiki_git cat-file --batch='%(objecttype) %(objectsize)' <<EOF
+$q
+EOF
+          } | LC_ALL=C tr '\000' '\001' |
     LC_ALL=C awk -v BINMODE=3 -v distinct="${2:+1}" "$_WIKI_AWK_COPY_LINE"'
     BEGIN { need = -1; k = 0; plan = 1 }
     plan {

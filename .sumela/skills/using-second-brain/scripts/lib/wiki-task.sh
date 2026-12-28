@@ -3482,8 +3482,9 @@ _wt_ref_records() {
   esac
   # the first tree against the empty tree, every other one against the first: an entry it shares with
   # the first is a (name, blob) the first gave already, so only what differs is listed
-  LC_ALL=C cut -f2 "$RT/vis.reftree" | LC_ALL=C awk -v BINMODE=3 -v e="$e" '$0 != "" && !s[$0]++ { if (f == "") { f = $0; print e " " $0 } else print f " " $0 }' |
-    wiki_git diff-tree --stdin -r --raw --no-relative -- "$WIKI_TOP_REL/_tasks/" > "$RT/vis.dt" ||
+  LC_ALL=C cut -f2 "$RT/vis.reftree" | LC_ALL=C awk -v BINMODE=3 -v e="$e" '$0 != "" && !s[$0]++ { if (f == "") { f = $0; print e " " $0 } else print f " " $0 }' > "$RT/vis.din" ||
+    { wiki_err "reading the candidate refs' trees failed"; return 1; }
+  wiki_git diff-tree --stdin -r --raw --no-relative -- "$WIKI_TOP_REL/_tasks/" < "$RT/vis.din" > "$RT/vis.dt" ||
     { wiki_err "git diff-tree failed (the candidate refs' records)"; return 1; }
   WIKI_W="$WIKI_TOP_REL/_tasks/" LC_ALL=C awk -v BINMODE=3 '
     /^[0-9a-f]+ [0-9a-f]+$/ { split($0, h, " "); t = h[2]; next }

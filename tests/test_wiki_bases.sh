@@ -626,6 +626,20 @@ for w in "--batch=" "diff-tree" "worktree"; do
   done
 done
 has "…and git's message and the tool's are on stderr" "$(GITW_FAIL=--batch= PATH="$GITW:$PATH" lib "$F" wiki_all_copies "$P" 2>&1 >/dev/null)" "sumela-wiki: git cat-file --batch failed"
+# a git that dies before it reads its list, a list longer than a pipe holds: the program that writes the
+# list must not add its own message to git's line and the tool's (it does where SIGPIPE is ignored, as
+# PowerShell leaves it for the bash it starts; else the signal ends it without a word)
+LC_ALL=C awk 'BEGIN { for (i = 1; i <= 6000; i++) printf "refs/heads/b%d\t%040d\n", i, i }' > "$WORK/longrows"
+early_blobs() { _wiki_frame_blobs "$(cat "$WORK/longrows")"; }
+early_trees() { WIKI_TOP_REL="$WD" WIKI_PARTIAL=false; _wiki_ref_copies "$P" "$(cat "$WORK/longrows")"; }
+for h in "early_blobs|--batch=|git cat-file --batch failed" "early_trees|diff-tree|git diff-tree"; do
+  w="${h#*|}"; w="${w%|*}"
+  for i in 1 2 3; do r="$(trap '' PIPE; GITW_FAIL="$w" PATH="$GITW:$PATH" lib "$F" "${h%%|*}" 2> "$WORK/f.err")"; rc=$?; [ "$(wc -l < "$WORK/f.err" | tr -d ' ')" = 2 ] || break; done
+  same "git dying before it reads ('$w'): exit 1, nothing printed" "1|" "$rc|$r"
+  same "...stderr is git's line and the tool's, no more" "2" "$(wc -l < "$WORK/f.err" | tr -d ' ')"
+  has "...the tool's names the call" "$(tail -1 "$WORK/f.err")" "${h##*|}"
+done
+same "no program of the tool writes to git through a pipe" "" "$(cd "$TOOL_DIR/lib" && LC_ALL=C awk '/^[ \t]*#/ { next } { if ((p ? "|" : "") $0 ~ /(^|[^|])[|][ \t]*(LC_ALL=C )?(wiki_git|_wl_git|_wiki_plain_git|git) /) print FILENAME ":" FNR; p = ($0 ~ /[^|][|][ \t]*$/) }' wiki-*.sh)"
 same "with git failing on --batch, the sources still list (no blob read)" "4" "$(GITW_FAIL=--batch= PATH="$GITW:$PATH" lib "$F" wiki_copy_sources "$P" | wc -l | tr -d ' ')"
 # A partial clone whose remote is gone: the tree names the copy, the blob was never fetched.
 PS0="$WORK/pc-src"; mkrepo "$PS0" || bad "mkrepo"
