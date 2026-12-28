@@ -768,6 +768,12 @@ touch -t 200001010000 "$LK"
 T "$PM" rule --task "$FK" "a rule after another host's old lock"
 same "another host's lock over 2 minutes old: broken, the write lands" 0 "$RC"
 has "...with a notice" "$ERR" "removed a stale lock"
+# writers that take turns: 5 s are for one holder, so the last in a queue longer than that still writes
+rm -rf "$LK"; mkdir -p "$LK"; printf '%s %s turn-0\n' "$$" "$(uname -n)" > "$LK/owner"
+( for i in 1 2 3 4; do sleep 2; printf '%s %s turn-%s\n' "$$" "$(uname -n)" "$i" > "$WORK/turn" && mv -f "$WORK/turn" "$LK/owner"; done; sleep 1; rm -rf "$LK" ) &
+t0="$(ms)"; T "$PM" rule --task "$FK" "a rule after four holders in a row"; t1="$(ms)"; wait
+same "four holders in a row, 9 s in all: waited for, the write lands" 0 "$RC"
+[ $((t1 - t0)) -ge 7000 ] && ok "...it did wait ($((t1 - t0)) ms)" || bad "...it did wait ($((t1 - t0)) ms)"
 # a file in the lock's place: said at once, never waited for
 rm -rf "$LK"; : > "$LK"; t0="$(ms)"; T "$PM" rule --task "$FK" "a rule with a file in the lock's place"; t1="$(ms)"
 same "a file in the lock's place: exit 1, nothing written" "1|0" "$RC|$(grep -c "a file in the lock's place" "$FF")"
