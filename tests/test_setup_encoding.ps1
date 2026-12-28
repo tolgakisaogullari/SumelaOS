@@ -23,7 +23,8 @@
 #                                 the real default applies.
 #   t_existing_files_keep_their_encoding  a .gitignore an earlier setup.ps1 wrote under 5.1 (its
 #                                 markers' em dash as cp1252 0x97) gets no second copy of its
-#                                 blocks, and a UTF-16 .gitattributes is appended to in UTF-16
+#                                 blocks, and a UTF-16 .gitattributes is appended to in UTF-16; the
+#                                 LF pins, which git would not read in it, are not claimed written
 #   t_memory_setup_runs_on_this_host  with a memory plugin selected, setup.ps1 runs
 #                                 setup-memory.ps1 with the PowerShell running setup.ps1 (its
 #                                 edition, from $PSHOME), never a `pwsh` found by name: a machine
@@ -314,9 +315,9 @@ try {
         $t = $u16.GetString($b, 2, $b.Length - 2)
         $okU16 = ($b.Length % 2 -eq 0) -and $t.StartsWith('*.png binary', [StringComparison]::Ordinal) -and
             ($t.IndexOf('docs/second-brain/wiki/_LOG.md merge=union', [StringComparison]::Ordinal) -ge 0) -and
-            ($t.IndexOf('# SumelaOS ' + $EM + ' LF line ends for framework files', [StringComparison]::Ordinal) -ge 0) -and
-            ($t.IndexOf('scripts/update.sh text eol=lf', [StringComparison]::Ordinal) -ge 0) -and ($t.IndexOf([char]0xFFFD) -lt 0)
+            ($t.IndexOf('docs/second-brain/wiki/** text=auto eol=lf', [StringComparison]::Ordinal) -ge 0) -and ($t.IndexOf([char]0xFFFD) -lt 0)
         if ($okU16) { Ok 'a UTF-16 .gitattributes stays UTF-16, the lines appended to it readable' } else { Bad 'a UTF-16 .gitattributes stays UTF-16, the lines appended to it readable' }
+        if ($r.Out.IndexOf('[WARN] the line-ending rules were not added to .gitattributes: refused, nothing was changed: .gitattributes holds NUL bytes (UTF-16?)', [StringComparison]::Ordinal) -ge 0) { Ok '...git reads no rule in it, so setup says the LF pins were not added, and why' } else { Bad '...git reads no rule in it, so setup says the LF pins were not added, and why' }
     }
 
     # -----------------------------------------------------------------------------------------

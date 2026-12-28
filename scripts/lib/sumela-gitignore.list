@@ -10,9 +10,12 @@
 .sumela/.update-check
 .sumela/.last-update.json
 .sumela/.retrieval-cache.json
-# A framework tool's interrupted write (the registry sync, the provenance record) leaves
-# <file>.sumela-tmp.<pid> beside its target: never commit one.
-.sumela/*.sumela-tmp.*
+# A framework tool's write cut short (killed outright, a power cut) leaves <file>.sumela-tmp.<pid>
+# or .<file>.sumela-tmp.<random> beside its target, which can be a wiki page, a script or a file at
+# the root: never commit one. The infix is the framework's own, so no ordinary file matches, and a
+# file git tracks already is never hidden by an ignore line. (v0.20.0 had .sumela/*.sumela-tmp.*;
+# an install that has that line keeps it, and the updater adds this one.)
+*.sumela-tmp.*
 # Per-developer runtime directories (v0.20.0+): the wiki tool's caches, the updater's
 # plan, merge and undo files, and the latest handoff prompt. Never commit them.
 .sumela/.wiki/

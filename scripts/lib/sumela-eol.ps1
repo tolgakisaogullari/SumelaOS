@@ -7,6 +7,15 @@
     Run from the install root. "Pinned": every tracked file under scripts/ and .sumela/ whose eol
     attribute is lf, once .gitattributes holds every line of scripts/lib/sumela-gitattributes.list.
       -Pins          prints "pins ok", or each list line .gitattributes lacks (exit 1).
+      -AddPins       adds to .gitattributes (created when absent) each list line it lacks as a
+                     whole line, in the list's order: at the end of the block under the comment
+                     line sumela-eol.sh calls MARKER, so a rule the project wrote after that block
+                     still wins; with no such line, at the end of the file, below a blank line and
+                     that comment. It uses the file's own line ends (CRLF when most lines have it),
+                     changes no other byte, names each line added, and ends with "pins ok"; a
+                     second run adds nothing. It refuses, changing nothing, when .gitattributes is
+                     a link, not a regular file, read-only or UTF-16 (git reads none of its rules
+                     then). It stages nothing. Setup runs it too.
       -Check         prints "crlf=<n> missing=<m> unreadable=<u> pending=<w>": pinned files
                      holding a CR byte their index entry does not hold, pinned files that are not a
                      regular file in the working tree, pinned files that cannot be read, and (with
@@ -32,7 +41,7 @@
     Dot-sourced (. sumela-eol.ps1), it only defines its functions: tests/test_migration_notes.sh
     calls Complete-Replace that way.
 #>
-param([switch]$Pins, [switch]$Check, [switch]$Recheckout, [switch]$AllWorktrees)
+param([switch]$Pins, [switch]$AddPins, [switch]$Check, [switch]$Recheckout, [switch]$AllWorktrees)
 
 # Native stderr must never stop the run (Windows PowerShell 5.1 turns it into error records).
 $ErrorActionPreference = 'Continue'
@@ -110,12 +119,10 @@ if (($null -ne $sumelaNamed) -and -not [string]::Equals([string]$PSVersionTable.
     exit 1
 }
 
-try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
-$env:GIT_LITERAL_PATHSPECS = '1'
 $nModes = 0
-foreach ($m in @($Pins.IsPresent, $Check.IsPresent, $Recheckout.IsPresent)) { if ($m) { $nModes++ } }
-if ($nModes -ne 1 -or ($Pins.IsPresent -and $AllWorktrees.IsPresent)) {
-    [Console]::Error.WriteLine('usage: sumela-eol.ps1 -Pins | -Check [-AllWorktrees] | -Recheckout [-AllWorktrees]'); exit 2
+foreach ($m in @($Pins.IsPresent, $AddPins.IsPresent, $Check.IsPresent, $Recheckout.IsPresent)) { if ($m) { $nModes++ } }
+if ($nModes -ne 1 -or (($Pins.IsPresent -or $AddPins.IsPresent) -and $AllWorktrees.IsPresent)) {
+    [Console]::Error.WriteLine('usage: sumela-eol.ps1 -Pins | -AddPins | -Check [-AllWorktrees] | -Recheckout [-AllWorktrees]'); exit 2
 }
 
 # The list lines .gitattributes (here) lacks, as whole lines, CRs aside.
@@ -138,6 +145,67 @@ if ($Pins) {
     foreach ($x in $r) { $x }
     exit 1
 }
+
+# -AddPins (header), on the .gitattributes here. The text is read and written as Latin-1, a byte a
+# character, so every byte it does not add stays as it is.
+function Add-Pins {
+    $no = 'refused, nothing was changed: '
+    $f = Get-Full '.gitattributes'
+    $listFile = Get-Full $listRel
+    if (-not [IO.File]::Exists($listFile)) { $no + "$listRel is missing"; $script:rc = 1; return }
+    $attr = -1; try { $attr = [int](New-Object IO.FileInfo $f).Attributes } catch { $attr = -1 }
+    if ($attr -ne -1 -and ($attr -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) { $no + '.gitattributes is a symbolic link, which git does not follow: make it a regular file first'; $script:rc = 1; return }
+    $text = ''
+    $there = [IO.File]::Exists($f)
+    if ([IO.Directory]::Exists($f)) { $no + '.gitattributes is not a regular file'; $script:rc = 1; return }
+    if ($there) {
+        $ok = ($attr -band [int][IO.FileAttributes]::ReadOnly) -eq 0
+        try { $text = $latin1.GetString([IO.File]::ReadAllBytes($f)) } catch { $ok = $false }
+        if (-not $ok) { $no + '.gitattributes is read-only or cannot be read'; $script:rc = 1; return }
+        if ($text.IndexOf([char]0) -ge 0) { $no + '.gitattributes holds NUL bytes (UTF-16?), so git reads no rule in it: save it as UTF-8 first'; $script:rc = 1; return }
+    }
+    $pre = 'missing from .gitattributes: '
+    $miss = @((Get-PinsReport) | ForEach-Object { $_.Substring($pre.Length) })
+    if ($miss.Count -eq 0) { 'pins ok'; return }
+    $lf = [string][char]10; $cr = [string][char]13
+    $marker = $latin1.GetString((New-Object System.Text.UTF8Encoding $false).GetBytes('# SumelaOS ' + [char]0x2014 + ' LF line ends for framework files: bash in WSL, Linux or macOS cannot run them with CRLF'))
+    $listed = @($latin1.GetString([IO.File]::ReadAllBytes($listFile)).Replace($cr, '').Split([char]10) | Where-Object { $_ -notmatch '^\s*(#|$)' })
+    # $end: where the added lines go; the end of the block (the marker and the list lines right below it), else of the file
+    $total = 0; $crs = 0; $end = -1; $on = $false; $p = 0
+    while ($p -lt $text.Length) {
+        $q = $text.IndexOf([char]10, $p); $next = if ($q -lt 0) { $text.Length } else { $q + 1 }
+        $l = $text.Substring($p, $next - $p).TrimEnd([char]10)
+        $total++; if ($l.EndsWith($cr, $ord)) { $crs++; $l = $l.Substring(0, $l.Length - 1) }
+        if ($end -lt 0 -and [string]::Equals($l, $marker, $ord)) { $end = $next; $on = $true }
+        elseif ($on) { if ($listed -ccontains $l) { $end = $next } else { $on = $false } }
+        $p = $next
+    }
+    $nl = $lf; if ($crs * 2 -gt $total) { $nl = $cr + $lf }
+    $add = ''
+    if ($end -lt 0) { $end = $text.Length; if ($text.Length -gt 0) { $add = $nl }; $add += $marker + $nl }
+    foreach ($l in $miss) { $add += $l + $nl }
+    if ($end -gt 0 -and $text[$end - 1] -ne [char]10) { $add = $nl + $add }      # an unterminated last line is ended first
+    $new = $text.Substring(0, $end) + $add + $text.Substring($end)
+    $tmp = $f + '.sumela-tmp.' + $PID
+    try {
+        if ($there) { [IO.File]::Copy($f, $tmp, $true) }                           # mode and attributes
+        [IO.File]::WriteAllBytes($tmp, $latin1.GetBytes($new))
+        if ($there) { [IO.File]::Replace($tmp, $f, [NullString]::Value) } else { [IO.File]::Move($tmp, $f) }
+    } catch {
+        $state = Complete-Replace $f $tmp
+        if ($state -ne 'moved') {
+            if ($state -eq 'stranded') { "refused: .gitattributes could not be replaced; its new text is in $tmp" } else { $no + 'cannot replace .gitattributes' }
+            $script:rc = 1; return
+        }
+    }
+    foreach ($l in $miss) { "added to .gitattributes: $l" }
+    $r = Get-PinsReport
+    if ($r.Count -eq 0) { 'pins ok' } else { foreach ($x in $r) { $x }; $script:rc = 1 }
+}
+if ($AddPins) { $script:rc = 0; Add-Pins; exit $script:rc }
+
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
+$env:GIT_LITERAL_PATHSPECS = '1'
 
 function Get-Pinned {
     $raw = [string]::Join("`n", @(& git -c core.quotepath=off ls-files -z --eol -- scripts .sumela))
@@ -295,7 +363,7 @@ function Invoke-OneTree([string]$Dir, [string]$Label, [bool]$Current) {
         $pr = Get-PinsReport
         if ($pr.Count -gt 0) {
             if ($Current) {
-                'this checkout lacks the LF pins of repo step 0.20.0-02: pull the merged upgrade first'
+                'this checkout lacks the LF pins of repo step 0.20.0-02 (or lines a later release added; -AddPins adds them in the upgrade): pull the merged upgrade first'
                 foreach ($x in $pr) { $x }
                 $script:rc = 1
             } else {

@@ -7,6 +7,14 @@
 # attribute is lf, once .gitattributes holds every line of scripts/lib/sumela-gitattributes.list.
 #
 #   --pins         prints "pins ok", or each list line .gitattributes lacks (exit 1).
+#   --add-pins     adds to .gitattributes (created when absent) each list line it lacks as a whole
+#                  line, in the list's order: at the end of the block under the comment line MARKER,
+#                  so a rule the project wrote after that block still wins; with no such line, at
+#                  the end of the file, below a blank line and MARKER. It uses the file's own line
+#                  ends (CRLF when most lines have it), changes no other byte, names each line
+#                  added, and ends with "pins ok"; a second run adds nothing. It refuses, changing
+#                  nothing, when .gitattributes is a link, not a regular file, read-only or UTF-16
+#                  (git reads none of its rules then). It stages nothing. Setup runs it too.
 #   --check        prints "crlf=<n> missing=<m> unreadable=<u> pending=<w>": pinned files holding a
 #                  CR byte their index entry does not hold, pinned files that are not a regular
 #                  file in the working tree, pinned files that cannot be read, and (with
@@ -36,17 +44,18 @@
 export GIT_LITERAL_PATHSPECS=1
 TAB="$(printf '\t')"
 LIST=scripts/lib/sumela-gitattributes.list
-usage() { echo "usage: sumela-eol.sh --pins | --check [--all-worktrees] | --recheckout [--all-worktrees]" >&2; exit 2; }
+MARKER="# SumelaOS — LF line ends for framework files: bash in WSL, Linux or macOS cannot run them with CRLF"
+usage() { echo "usage: sumela-eol.sh --pins | --add-pins | --check [--all-worktrees] | --recheckout [--all-worktrees]" >&2; exit 2; }
 mode="" all=false
 for arg in "$@"; do
   case "$arg" in
-    --pins|--check|--recheckout) [ -z "$mode" ] || usage; mode="$arg" ;;
+    --pins|--add-pins|--check|--recheckout) [ -z "$mode" ] || usage; mode="$arg" ;;
     --all-worktrees) all=true ;;
     *) usage ;;
   esac
 done
 [ -n "$mode" ] || usage
-[ "$mode" = --pins ] && [ "$all" = true ] && usage
+case "$mode" in --pins|--add-pins) [ "$all" = false ] || usage ;; esac
 
 # pins_report: every list line that .gitattributes (here) lacks, as a whole line, CRs aside.
 pins_report() {
@@ -61,6 +70,64 @@ if [ "$mode" = --pins ]; then
   pins_report && echo "pins ok"
   exit
 fi
+
+tmp=""
+trap '[ -n "$tmp" ] && [ -e "$tmp" ] && rm -f -- "$tmp"' EXIT
+
+# add_pins: --add-pins, on the .gitattributes here (header)
+add_pins() {
+  local f=.gitattributes miss n at=0 total=0 crlf=false head=true blank=false open=false l add
+  no() { echo "refused, nothing was changed: $1"; return 1; }
+  [ -f "$LIST" ] || { no "$LIST is missing"; return 1; }
+  [ ! -L "$f" ] || { no ".gitattributes is a symbolic link, which git does not follow: make it a regular file first"; return 1; }
+  if [ -e "$f" ]; then
+    [ -f "$f" ] || { no ".gitattributes is not a regular file"; return 1; }
+    [ -r "$f" ] && [ -w "$f" ] || { no ".gitattributes is read-only or cannot be read"; return 1; }
+    [ "$(LC_ALL=C tr -cd '\000' < "$f" | wc -c | tr -d ' ')" = 0 ] || { no ".gitattributes holds NUL bytes (UTF-16?), so git reads no rule in it: save it as UTF-8 first"; return 1; }
+  fi
+  miss="$(pins_report | sed -n 's/^missing from \.gitattributes: //p')"
+  [ -n "$miss" ] || { echo "pins ok"; return 0; }
+  if [ -s "$f" ]; then
+    # the number of lines (an unterminated last one included), of those with a CR, and the last line
+    # of the block: MARKER and the list lines right below it
+    read -r total n at <<EOF
+$({ tr -d '\r' < "$LIST"; echo; echo "--"; cat "$f"; } | M="$MARKER" LC_ALL=C awk -v BINMODE=3 '
+      !body && $0 == "--" { body = 1; next }
+      !body { if ($0 !~ /^[ \t]*(#|$)/) L[$0] = 1; next }
+      { t++; if (sub(/\r$/, "")) c++ }
+      $0 == ENVIRON["M"] && !at { at = t; on = 1; next }
+      on { if ($0 in L) at = t; else on = 0 }
+      END { print t + 0, c + 0, at + 0 }')
+EOF
+    [ $((n * 2)) -gt "$total" ] && crlf=true
+    [ -z "$(tail -c 1 "$f")" ] || open=true
+    if [ "$at" -gt 0 ]; then head=false; else at="$total"; blank=true; fi
+  fi
+  add="$( [ "$blank" = true ] && echo; [ "$head" = true ] && printf '%s\n' "$MARKER"; printf '%s\n' "$miss"; echo .)"
+  add="${add%.}"
+  [ "$crlf" = false ] || add="$(printf '%s' "$add" | LC_ALL=C sed "s/\$/$(printf '\r')/"; echo .)"
+  [ "$crlf" = false ] || add="${add%.}"
+  tmp="$f.sumela-tmp.$$"
+  if [ -e "$f" ]; then cp -p -- "$f" "$tmp"; else : > "$tmp"; fi 2>/dev/null || { no "cannot write beside .gitattributes"; return 1; }
+  {
+    if [ "$at" -gt 0 ]; then
+      head -n "$at" "$f"
+      if [ "$open" = true ] && [ "$at" = "$total" ]; then [ "$crlf" = false ] || printf '\r'; echo; fi
+    fi
+    printf '%s' "$add"
+    [ "$at" -ge "$total" ] || tail -n "+$((at + 1))" "$f"
+  } > "$tmp" || { no "cannot write beside .gitattributes"; return 1; }
+  # every byte of the old file is still there: the new one is longer by what was added, no less
+  n=$(( $(wc -c < "$tmp") - $(printf '%s' "$add" | wc -c) - $( [ -e "$f" ] && wc -c < "$f" || echo 0) ))
+  [ "$n" -ge 0 ] && [ "$n" -le 2 ] || { no "the new text did not come out whole"; return 1; }
+  mv -f -- "$tmp" "$f" || { no "cannot replace .gitattributes"; return 1; }
+  tmp=""
+  while IFS= read -r l; do echo "added to .gitattributes: $l"; done <<EOF
+$miss
+EOF
+  pins_report && echo "pins ok"
+}
+if [ "$mode" = --add-pins ]; then add_pins; exit; fi
 
 # load_pinned: paths[] and infos[] ("<i/..> <w/..> <attr/..>"), NUL-separated, any path verbatim
 load_pinned() {
@@ -207,8 +274,6 @@ recheckout_tree() {
   return 0
 }
 
-tmp=""
-trap '[ -n "$tmp" ] && [ -e "$tmp" ] && rm -f -- "$tmp"' EXIT
 top="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "not a git checkout: $(pwd)"; exit 1; }
 prefix="$(git rev-parse --show-prefix 2>/dev/null)"
 here="$(pwd -P)"
@@ -221,7 +286,7 @@ one_tree() {
   cd "$d" 2>/dev/null || { echo "  skipped: cannot enter $d"; [ "$current" = yes ] && rc=1; return; }
   if ! out="$(pins_report)"; then
     if [ "$current" = yes ]; then
-      echo "this checkout lacks the LF pins of repo step 0.20.0-02: pull the merged upgrade first"
+      echo "this checkout lacks the LF pins of repo step 0.20.0-02 (or lines a later release added; --add-pins adds them in the upgrade): pull the merged upgrade first"
       printf '%s\n' "$out"; rc=1
     else
       pending=$((pending + 1))

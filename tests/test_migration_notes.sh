@@ -319,7 +319,7 @@ scripts/lib/sumela-eol.sh
 .sumela/skills/my skill/run.sh
 .sumela/git-hooks/pre-commit"
 same "the marker of 0.20.0-02's agent line is the one setup writes" 1 \
-  "$(LC_ALL=C grep -cF "GITATTR_EOL_MARKER=\"$LF_MARKER\"" "$REPO_ROOT/scripts/setup.sh")"
+  "$(LC_ALL=C grep -cxF "MARKER=\"$LF_MARKER\"" "$REPO_ROOT/scripts/lib/sumela-eol.sh")"
 lf_fixture() {  # <dir>: the CRLF checkout, without the pins
   local d="$1" f
   while IFS= read -r f; do

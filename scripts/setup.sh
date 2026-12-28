@@ -1003,33 +1003,21 @@ fi
 # LF line ends for the framework's own scripts and hooks: a CRLF checkout (Git for Windows'
 # default core.autocrlf=true) leaves bash in WSL, Linux or macOS unable to run them (Git Bash
 # runs them). The lines are the SINGLE SOURCE scripts/lib/sumela-gitattributes.list, written in
-# its order under one marker; setup.ps1 writes the same lines and migration step 0.20.0-02 adds
-# them to an existing install. Each line is matched whole (CRs ignored), so a re-run adds nothing
-# and a line the project already has is not repeated.
-GITATTR_EOL_MARKER="# SumelaOS — LF line ends for framework files: bash in WSL, Linux or macOS cannot run them with CRLF"
+# its order under one marker by scripts/lib/sumela-eol.sh --add-pins, the command migration steps
+# run on an existing install too. A line the project already has is not repeated.
 _ga_list="$SCRIPT_DIR/lib/sumela-gitattributes.list"
-if [ ! -f "$_ga_list" ]; then
-  warn "scripts/lib/sumela-gitattributes.list missing — skipping the line-ending rules"
-else
-  _ga_has() { [ -f .gitattributes ] && tr -d '\r' < .gitattributes | grep -qxF -- "$1"; }
-  _ga_missing="$(tr -d '\r' < "$_ga_list" | { grep -vE '^[[:space:]]*(#|$)' || true; } | while IFS= read -r _ga_l; do
-    _ga_has "$_ga_l" || printf '%s\n' "$_ga_l"
-  done)"
-  if [ -z "$_ga_missing" ]; then
+_ga_tool="$SCRIPT_DIR/lib/sumela-eol.sh"
+if [ ! -f "$_ga_list" ] || [ ! -f "$_ga_tool" ]; then
+  warn "scripts/lib/sumela-gitattributes.list or sumela-eol.sh missing — skipping the line-ending rules"
+elif _ga_out="$(bash "$_ga_tool" --add-pins)"; then
+  _ga_n="$(printf '%s\n' "$_ga_out" | grep -c '^added to ' || true)"
+  if [ "$_ga_n" -eq 0 ]; then
     ok ".gitattributes already pins the framework's scripts and hooks to LF"
   else
-    if _ga_has "$GITATTR_EOL_MARKER"; then _ga_head=false; else _ga_head=true; fi
-    {
-      if [ "$_ga_head" = true ]; then
-        [ -s .gitattributes ] && echo ""
-        echo "$GITATTR_EOL_MARKER"
-      elif [ -n "$(tail -c 1 .gitattributes)" ]; then
-        echo ""   # the file ends without a newline: end its last line first
-      fi
-      printf '%s\n' "$_ga_missing"
-    } >> .gitattributes
-    ok ".gitattributes pins the framework's scripts and hooks to LF ($(printf '%s\n' "$_ga_missing" | wc -l | tr -d ' ') lines added)"
+    ok ".gitattributes pins the framework's scripts and hooks to LF ($_ga_n lines added)"
   fi
+else
+  warn "the line-ending rules were not added to .gitattributes: $_ga_out"
 fi
 
 # =============================================================================

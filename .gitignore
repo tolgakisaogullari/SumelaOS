@@ -44,6 +44,7 @@ docs/second-brain/wiki/
 .sumela/.wiki/
 .sumela/.upgrade/
 .sumela/.handoff/
+*.sumela-tmp.*
 # Code-review panel reports (per-developer evidence; quote the reviewed code)
 .sumela/reviews/
 

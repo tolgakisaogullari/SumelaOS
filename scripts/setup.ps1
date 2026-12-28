@@ -936,31 +936,19 @@ else {
 }
 
 # LF line ends for the framework's own scripts and hooks (see setup.sh): the lines of the single
-# source scripts/lib/sumela-gitattributes.list, in its order, under one marker; each matched as a
-# whole line, so a re-run adds nothing.
-$gitAttrEolMarker = "# SumelaOS $EmDash LF line ends for framework files: bash in WSL, Linux or macOS cannot run them with CRLF"
+# source scripts/lib/sumela-gitattributes.list, written by scripts/lib/sumela-eol.ps1 -AddPins.
 $gaListFile = Join-Path $PSScriptRoot "lib/sumela-gitattributes.list"
-if (-not (Test-SetupPath $gaListFile)) {
-    Write-Warn "scripts/lib/sumela-gitattributes.list missing - skipping the line-ending rules"
+$gaTool = Join-Path $PSScriptRoot "lib/sumela-eol.ps1"
+if (-not (Test-SetupPath $gaListFile) -or -not (Test-SetupPath $gaTool)) {
+    Write-Warn "scripts/lib/sumela-gitattributes.list or sumela-eol.ps1 missing - skipping the line-ending rules"
 }
 else {
-    $gaHave = if (Test-SetupPath .gitattributes) { @(Read-Utf8Lines .gitattributes) } else { @() }
-    $gaMissing = @(Read-Utf8Lines $gaListFile | Where-Object { $_ -notmatch '^\s*(#|$)' } | Where-Object { $gaHave -cnotcontains $_ })
-    if ($gaMissing.Count -eq 0) {
-        Write-Ok ".gitattributes already pins the framework's scripts and hooks to LF"
-    }
-    else {
-        $gaText = if (Test-SetupPath .gitattributes) { Read-Utf8Text .gitattributes } else { "" }
-        if ($gaHave -cnotcontains $gitAttrEolMarker) {
-            if ($gaText.Length -gt 0) { Add-Utf8Line .gitattributes "" }
-            Add-Utf8Line .gitattributes $gitAttrEolMarker
-        }
-        elseif ($gaText.Length -gt 0 -and -not $gaText.EndsWith("`n")) {
-            Add-Utf8Line .gitattributes ""   # the file ends without a newline: end its last line first
-        }
-        foreach ($ln in $gaMissing) { Add-Utf8Line .gitattributes $ln }
-        Write-Ok ".gitattributes pins the framework's scripts and hooks to LF ($($gaMissing.Count) lines added)"
-    }
+    $gaOut = @(& $gaTool -AddPins)
+    $gaRc = $LASTEXITCODE
+    $gaAdded = @($gaOut | Where-Object { ([string]$_).StartsWith('added to ', [StringComparison]::Ordinal) }).Count
+    if ($gaRc -ne 0) { Write-Warn "the line-ending rules were not added to .gitattributes: $($gaOut -join '; ')" }
+    elseif ($gaAdded -eq 0) { Write-Ok ".gitattributes already pins the framework's scripts and hooks to LF" }
+    else { Write-Ok ".gitattributes pins the framework's scripts and hooks to LF ($gaAdded lines added)" }
 }
 
 # =============================================================================

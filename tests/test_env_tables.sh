@@ -200,6 +200,16 @@ for d in $RUNTIME_DIRS; do
   if git -C "$GI" check-ignore -q "${d}x"; then ok "a .gitignore seeded from the list ignores ${d}x"
   else bad "a .gitignore seeded from the list ignores ${d}x"; fi
 done
+# an interrupted write of a framework tool, in any directory; nothing else, and never a tracked file
+for f in docs/second-brain/wiki/.page.md.sumela-tmp.aB3xYz docs/second-brain/wiki/_tasks/.t.md.sumela-tmp.aB3xYz .sumela/SKILL_REGISTRY.md.sumela-tmp.4711 \
+         scripts/update.sh.sumela-tmp.4711 .gitattributes.sumela-tmp.4711; do
+  if git -C "$GI" check-ignore -q "$f"; then ok "a .gitignore seeded from the list ignores $f"; else bad "a .gitignore seeded from the list ignores $f"; fi
+done
+for f in docs/notes.tmp.md src/sumela-tmp/a.txt sumela-tmp.md src/x.sumela-tmp build/sumela.tmp.1; do
+  if git -C "$GI" check-ignore -q "$f"; then bad "a project's own $f is not ignored"; else ok "a project's own $f is not ignored"; fi
+done
+printf 'x\n' > "$GI/kept.sumela-tmp.md"; git -C "$GI" add -f kept.sumela-tmp.md; printf 'y\n' > "$GI/kept.sumela-tmp.md"
+if [ -n "$(git -C "$GI" status --porcelain -- kept.sumela-tmp.md | grep '^AM')" ]; then ok "a tracked file that matches still shows its changes"; else bad "a tracked file that matches still shows its changes"; fi
 if git -C "$GI" check-ignore -q ".sumela/skills/x/SKILL.md"; then
   bad "the runtime entries must not ignore tracked framework files (.sumela/skills/x/SKILL.md is ignored)"
 else ok "the seeded .gitignore still tracks .sumela/skills/"; fi

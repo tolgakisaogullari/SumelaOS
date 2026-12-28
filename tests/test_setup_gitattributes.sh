@@ -23,6 +23,13 @@
 #                                        lines are added, each on a line of its own
 #   t_setup_ps1_writes_the_same_lines    setup.ps1 (with pwsh) writes the same lines in the same
 #                                        order, once, and backfills as setup.sh does
+#   t_add_pins                           scripts/lib/sumela-eol.sh --add-pins (and its PowerShell
+#                                        twin), what migration steps run: only missing lines, at the
+#                                        end of the marker's block, in the file's own line ends,
+#                                        every other byte kept; a second run adds nothing; a
+#                                        project's own later rule still wins; a link, a directory,
+#                                        a read-only or a UTF-16 file is refused, unchanged; both
+#                                        shells write the same bytes
 #   t_notes_name_the_same_marker         migration step 0.20.0-02 names the marker setup writes
 #
 # Run from anywhere:  bash tests/test_setup_gitattributes.sh
@@ -180,8 +187,71 @@ else
   backfill ps1 "$PWSH" -NoProfile -NonInteractive -File scripts/setup.ps1 -NonInteractive -ProjectName Demo -IDEs claude
 fi
 
+echo "== t_add_pins"
+FIRST="$(printf '%s\n' "$LINES" | sed -n 1p)"; REST="$(printf '%s\n' "$LINES" | sed 1d)"
+TSV1=".sumela/skills/using-second-brain/scripts/fold-latin.tsv"; TSV2="scripts/lib/sumela-context-budgets.tsv"
+crlf() { LC_ALL=C awk -v BINMODE=3 '{ printf "%s\r\n", $0 }'; }
+# pin <sh|ps> <dir> <add|check>: OUT, RC
+pin() {
+  if [ "$1" = sh ]; then OUT="$(cd "$2" && bash scripts/lib/sumela-eol.sh "$([ "$3" = add ] && echo --add-pins || echo --pins)" 2>&1)"; RC=$?
+  else OUT="$(cd "$2" && "$PWSH" -NoProfile -NonInteractive -File scripts/lib/sumela-eol.ps1 "$([ "$3" = add ] && echo -AddPins || echo -Pins)" 2>&1 < /dev/null)"; RC=$?; OUT="$(printf '%s' "$OUT" | tr -d '\r')"; fi
+}
+# want <case>: the file each case starts from (absent: none) and the bytes expected, in $WORK/ap.in and $WORK/ap.want
+want() {
+  rm -f "$WORK/ap.in"; : > "$WORK/ap.want"
+  case "$1" in
+    absent) { printf '%s\n' "$MARKER" "$LINES"; } > "$WORK/ap.want" ;;
+    empty) : > "$WORK/ap.in"; printf '%s\n' "$MARKER" "$LINES" > "$WORK/ap.want" ;;
+    own) printf '*.png binary\n' > "$WORK/ap.in"; { cat "$WORK/ap.in"; echo; printf '%s\n' "$MARKER" "$LINES"; } > "$WORK/ap.want" ;;
+    own-open) printf '*.png binary' > "$WORK/ap.in"; { printf '*.png binary\n\n'; printf '%s\n' "$MARKER" "$LINES"; } > "$WORK/ap.want" ;;
+    own-crlf) printf '*.png binary\r\n\r\n# \303\266\r\n' > "$WORK/ap.in"; { cat "$WORK/ap.in"; { echo; printf '%s\n' "$MARKER" "$LINES"; } | crlf; } > "$WORK/ap.want" ;;
+    # a v0.20.0 install: the block lacks the lines v0.20.1 adds, and the project's own rules follow it
+    block) { printf '* text=auto\n\n%s\n' "$MARKER"; printf '%s\n' "$LINES" | grep -v '\.tsv '; printf '\n# ours\n*.tsv text eol=crlf\n*.bin -text'; } > "$WORK/ap.in"
+      { printf '* text=auto\n\n%s\n' "$MARKER"; printf '%s\n' "$LINES"; printf '\n# ours\n*.tsv text eol=crlf\n*.bin -text'; } > "$WORK/ap.want" ;;
+    block-crlf-open) { { printf '%s\n' "$MARKER" | crlf; } ; printf '%s' "$FIRST"; } > "$WORK/ap.in"; { printf '%s\r\n' "$MARKER"; printf '%s\n' "$FIRST" "$REST"; } > "$WORK/ap.want" ;;
+    mixed) { printf 'a -text\r\nb -text\r\nc -text\n'; } > "$WORK/ap.in"; { cat "$WORK/ap.in"; { echo; printf '%s\n' "$MARKER" "$LINES"; } | crlf; } > "$WORK/ap.want" ;;
+    # one of the lines stands in the project's own part: it is not repeated
+    elsewhere) { printf '%s\n' "$FIRST" '*.x -text'; } > "$WORK/ap.in"; { cat "$WORK/ap.in"; echo; printf '%s\n' "$MARKER" "$REST"; } > "$WORK/ap.want" ;;
+  esac
+}
+for sh in sh ps; do
+  if [ $sh = ps ] && [ -z "$PWSH" ]; then echo "  SKIP  pwsh is not on PATH"; continue; fi
+  P="$WORK/ap-$sh"; mkdir -p "$P/scripts/lib"; cp "$LIST" "$REPO_ROOT/scripts/lib/sumela-eol.sh" "$REPO_ROOT/scripts/lib/sumela-eol.ps1" "$P/scripts/lib/"; g init -q "$P"
+  for c in absent empty own own-open own-crlf block block-crlf-open mixed elsewhere; do
+    want "$c"; rm -f "$P/.gitattributes"; [ ! -f "$WORK/ap.in" ] || cp "$WORK/ap.in" "$P/.gitattributes"
+    pin $sh "$P" check; same "[$sh] $c: the check fails first" "1|no" "$RC|$(printf '%s\n' "$OUT" | grep -qx 'pins ok' && echo yes || echo no)"
+    n="$(printf '%s\n' "$OUT" | grep -c '^missing from .gitattributes: ')"
+    pin $sh "$P" add; same "[$sh] $c: exit 0, each missing line named, then pins ok" "0|$n|pins ok" "$RC|$(printf '%s\n' "$OUT" | grep -c '^added to .gitattributes: ')|$(printf '%s\n' "$OUT" | tail -n 1)"
+    if cmp -s "$P/.gitattributes" "$WORK/ap.want"; then ok "[$sh] $c: the file is what it was plus those lines, byte for byte"; else bad "[$sh] $c: the file is what it was plus those lines, byte for byte"; diff <(od -c "$WORK/ap.want") <(od -c "$P/.gitattributes") | head -6 | sed 's/^/        /'; fi
+    pin $sh "$P" check; same "[$sh] $c: the check passes" "0|pins ok" "$RC|$OUT"
+    pin $sh "$P" add; same "[$sh] $c: again: nothing to add" "0|pins ok" "$RC|$OUT"
+    cmp -s "$P/.gitattributes" "$WORK/ap.want" && ok "[$sh] $c: ...and nothing written" || bad "[$sh] $c: ...and nothing written"
+    [ "$c" != block ] || same "[$sh] $c: the project's own rule after the block still wins, for its files and ours" "crlf crlf lf" "$(attr "$P" data/x.tsv "$TSV1" scripts/update.sh)"
+    [ "$c" != own ] || same "[$sh] $c: git reads the new pins, and leaves the project's own .tsv alone" "lf lf unspecified" "$(attr "$P" "$TSV1" "$TSV2" data/x.tsv)"
+  done
+  same "[$sh] no temporary file is left" "" "$(ls -A "$P" | grep sumela-tmp)"
+  # what it must not write to
+  printf 'outside\n' > "$WORK/outside.ga"; rm -f "$P/.gitattributes"
+  if ln -s "$WORK/outside.ga" "$P/.gitattributes" 2> /dev/null && [ -L "$P/.gitattributes" ]; then
+    pin $sh "$P" add; case "$RC|$OUT" in "1|refused, nothing was changed: .gitattributes is a symbolic link"*) ok "[$sh] a link: refused" ;; *) bad "[$sh] a link: refused ($RC|$OUT)" ;; esac
+    same "[$sh] ...the file it leads to is untouched, the link stays" "outside|link" "$(cat "$WORK/outside.ga")|$( [ -L "$P/.gitattributes" ] && echo link)"
+    rm -f "$P/.gitattributes"; ln -s "$WORK/nowhere" "$P/.gitattributes"; pin $sh "$P" add; same "[$sh] a link to nothing: refused, nothing created" "1|no" "$RC|$( [ -e "$WORK/nowhere" ] && echo yes || echo no)"
+  else echo "  SKIP  [$sh] symbolic links"; fi
+  rm -f "$P/.gitattributes"; mkdir "$P/.gitattributes"; pin $sh "$P" add; same "[$sh] a directory: refused, nothing in it" "1|" "$RC|$(ls -A "$P/.gitattributes")"; rmdir "$P/.gitattributes"
+  printf '\377\376*\000.\000p\000\n\000' > "$P/.gitattributes"; cp "$P/.gitattributes" "$WORK/u16"; pin $sh "$P" add
+  same "[$sh] UTF-16: refused, saying so, unchanged" "1|yes|same" "$RC|$(printf '%s' "$OUT" | grep -q 'UTF-16' && echo yes)|$(cmp -s "$WORK/u16" "$P/.gitattributes" && echo same)"
+  printf '*.a -text\n' > "$P/.gitattributes"; chmod 444 "$P/.gitattributes"
+  if [ -w "$P/.gitattributes" ]; then echo "  SKIP  [$sh] a read-only file (this user can write it)"
+  else pin $sh "$P" add; same "[$sh] read-only: refused, unchanged" "1|*.a -text" "$RC|$(cat "$P/.gitattributes")"; fi
+  chmod 644 "$P/.gitattributes"; mv "$P/scripts/lib/sumela-gitattributes.list" "$WORK/list.aside"; pin $sh "$P" add; same "[$sh] no list: exit 1, unchanged" "1|*.a -text" "$RC|$(cat "$P/.gitattributes")"; mv "$WORK/list.aside" "$P/scripts/lib/sumela-gitattributes.list"
+done
+# the way a step runs it, from a CRLF checkout of the helper
+P="$WORK/ap-sh"; crlf < "$REPO_ROOT/scripts/lib/sumela-eol.sh" > "$P/scripts/lib/sumela-eol.sh"; rm -f "$P/.gitattributes"
+OUT="$(cd "$P" && bash -c "$(tr -d '\r' < scripts/lib/sumela-eol.sh)" sumela-eol --add-pins)"; same "as a migration step runs it, from a CRLF copy" "0|pins ok|$NLINES" "$?|$(printf '%s\n' "$OUT" | tail -n 1)|$(grep -c 'eol=lf$' "$P/.gitattributes")"
+bash "$REPO_ROOT/scripts/lib/sumela-eol.sh" --add-pins --all-worktrees > /dev/null 2>&1; same "--add-pins takes no other option: exit 2" 2 "$?"
+
 echo "== t_notes_name_the_same_marker"
-same "setup.sh writes the marker this test expects" 1 "$(LC_ALL=C grep -cF "GITATTR_EOL_MARKER=\"$MARKER\"" "$REPO_ROOT/scripts/setup.sh")"
+same "sumela-eol.sh, which setup runs, writes the marker this test expects" 1 "$(LC_ALL=C grep -cxF "MARKER=\"$MARKER\"" "$REPO_ROOT/scripts/lib/sumela-eol.sh")"
 same "migration step 0.20.0-02 names that marker" 1 "$(LC_ALL=C grep -cF "\`$MARKER\`" "$REPO_ROOT/scripts/sumela-migrations/0.20.0.md")"
 
 echo ""
