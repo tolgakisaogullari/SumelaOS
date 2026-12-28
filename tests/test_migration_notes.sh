@@ -792,6 +792,9 @@ local V="$1" TEMPLATE="$2" f
 mkdir -p "$TEMPLATE"
 g init -q "$TEMPLATE"
 g -C "$REPO_ROOT" -c core.autocrlf=false archive "v$V" | tar -x -C "$TEMPLATE"
+# These two are the framework repository's own, and no install gets them: its .gitignore keeps a
+# generated AGENTS.md out of git, and its CI workflow is not the one setup writes (--ci).
+rm -rf "$TEMPLATE/.gitignore" "$TEMPLATE/.github"
 g -C "$TEMPLATE" add -A && g -C "$TEMPLATE" commit -qm "vendor SumelaOS $V"
 if ( cd "$TEMPLATE" && bash scripts/setup.sh --non-interactive --project-name Demo --project-purpose "a demo fixture" \
       --stacks backend --ides claude --governance solo --ci ) > "$WORK/setup-$V.log" 2>&1; then :; else
@@ -1080,18 +1083,33 @@ if [ -n "$PWSH" ] && [ -f "$REPO_ROOT/scripts/sumela-migrate.ps1" ]; then
   elif [ "$ON_WINDOWS" != true ]; then PS_HOW=ps-gitbash
   fi
 fi
+# The runs share nothing they write (each has its own $WORK/<label>; the candidate's origin is the rc
+# run's alone), so $PAR of them run at a time; each one's output is printed whole, in this order.
+PAR="${SUMELA_NOTES_PAR:-4}"; QUEUE=""; NQ=0
+bg() {  # <heading, or ""> <label> <e2e arguments...>
+  local h="$1" l="$2"; shift
+  ( PASS=0 FAIL=0; [ -z "$h" ] || echo "$h"; e2e "$@"; echo "$PASS $FAIL" > "$WORK/count.$l" ) > "$WORK/out.$l" 2>&1 < /dev/null &
+  QUEUE="$QUEUE $l"; NQ=$((NQ + 1)); [ "$NQ" -lt "$PAR" ] || flush
+}
+flush() {
+  local l p f
+  wait
+  for l in $QUEUE; do
+    cat "$WORK/out.$l"
+    if read -r p f < "$WORK/count.$l"; then PASS=$((PASS + p)); FAIL=$((FAIL + f)); else bad "[$l] the run ended early"; fi
+  done
+  QUEUE=""; NQ=0
+}
 ps_pass() {  # <label> <target>
   case "$PS_HOW" in
-    ps-native) echo "  -- the PowerShell runner, running the steps' PowerShell forms"; e2e "$1" "$2" ps-native ;;
-    ps-gitbash) echo "  -- the PowerShell runner, routed through bash (Restricted execution policy)"; e2e "$1" "$2" ps-gitbash ;;
+    ps-native) bg "  -- the PowerShell runner, running the steps' PowerShell forms" "$1" "$2" ps-native ;;
+    ps-gitbash) bg "  -- the PowerShell runner, routed through bash (Restricted execution policy)" "$1" "$2" ps-gitbash ;;
     *) if [ -z "$PWSH" ] || [ ! -f "$REPO_ROOT/scripts/sumela-migrate.ps1" ]; then echo "  SKIP  the PowerShell runner (pwsh or scripts/sumela-migrate.ps1 unavailable)"
        else echo "  SKIP  the PowerShell runner on Windows before its tools take every parameter (see the NOTE)"; fi ;;
   esac
 }
-echo "== t_e2e_repo_steps_v019_fixture ($MODE)"
-e2e e2e-bash "$TARGET" bash
-echo "  -- every shipped repo rollback, in reverse order, before the merge"
-e2e rollback-bash "$TARGET" bash rollback
+bg "== t_e2e_repo_steps_v019_fixture ($MODE)" e2e-bash "$TARGET" bash
+bg "  -- every shipped repo rollback, in reverse order, before the merge" rollback-bash "$TARGET" bash rollback
 ps_pass e2e-ps "$TARGET"
 if [ -n "$MISSING_PS" ]; then
   if [ "$RELEASED" = true ]; then
@@ -1101,28 +1119,22 @@ if [ -n "$MISSING_PS" ]; then
   fi
 fi
 
-echo "== t_e2e_jump_0_19_to_latest ($MODE)"
 JUMP="$LATEST"; [ "$(vkey "$TARGET")" \> "$(vkey "$JUMP")" ] && JUMP="$TARGET"
 if [ "$JUMP" = "$TARGET" ]; then
-  echo "  NOTE  the newest notes are v$JUMP, the release itself: the jump is the run above with every version's notes in (0.19.0, $JUMP]"
+  echo "  NOTE  t_e2e_jump_0_19_to_latest: the newest notes are v$JUMP, the release itself: the jump is the runs above, with every version's notes in (0.19.0, $JUMP]"
+else
+  bg "== t_e2e_jump_0_19_to_latest ($MODE)" jump-bash "$JUMP" bash
+  ps_pass jump-ps "$JUMP"
 fi
-e2e jump-bash "$JUMP" bash
-ps_pass jump-ps "$JUMP"
-
+bg "== t_e2e_rc_only_release ($MODE)" rc-bash "$TARGET" bash rc
+bg "== t_e2e_after_an_older_updater_committed ($MODE)" stamped-bash "$TARGET" bash stamped
 if [ "$TARGET" != 0.20.0 ]; then
-  echo "== t_e2e_from_0_20_0 ($MODE)"
-  T19="$TEMPLATE"; FROM=0.20.0; TEMPLATE="$WORK/template-20"; make_template 0.20.0 "$TEMPLATE"
-  e2e from20-bash "$TARGET" bash
-  e2e from20-rollback "$TARGET" bash rollback
+  FROM=0.20.0; TEMPLATE="$WORK/template-20"; make_template 0.20.0 "$TEMPLATE"
+  bg "== t_e2e_from_0_20_0 ($MODE)" from20-bash "$TARGET" bash
+  bg "  -- its rollbacks" from20-rollback "$TARGET" bash rollback
   ps_pass from20-ps "$TARGET"
-  FROM=0.19.0; TEMPLATE="$T19"
 fi
-
-echo "== t_e2e_rc_only_release ($MODE)"
-e2e rc-bash "$TARGET" bash rc
-
-echo "== t_e2e_after_an_older_updater_committed ($MODE)"
-e2e stamped-bash "$TARGET" bash stamped
+flush
 
 echo ""
 echo "Result: $PASS passed, $FAIL failed"
