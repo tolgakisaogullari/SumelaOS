@@ -547,8 +547,9 @@ for f in bytes nul none; do lib "$D" _wiki_cat "$WORK/$f" > "$WORK/bytes.out"; i
 rm -f "$WORK/gone"; lib "$D" _wiki_cat "$WORK/gone" > "$WORK/bytes.out" 2> "$WORK/bytes.err"; rc=$?
 if [ "$rc" -ne 0 ] && [ -s "$WORK/bytes.err" ]; then ok "_wiki_cat of a file that is not there: not 0, and it says so"; else bad "_wiki_cat of a file that is not there: not 0, and it says so (exit $rc)"; fi
 LC_ALL=C awk 'BEGIN { for (i = 0; i < 20000; i++) print "worktree /a/long/enough/path/to/fill/a/pipe/" i }' > "$WORK/longlist"
-early() { trap 'echo end' EXIT; trap 'exit 143' TERM; local i; for i in 1 2 3; do _wiki_cat "$1" | { IFS= read -r x; printf '%s\n' "$x"; }; done; }
-same "_wiki_cat to a reader that stops early: nothing on stderr" "" "$( { lib "$D" early "$WORK/longlist" > /dev/null; } 2>&1)"
+# (a script of its own, with the traps the tool sets: there bash 3.2's printf says "Broken pipe")
+printf '%s\n' '. "$1"; trap "echo end" EXIT; trap "exit 143" TERM' 'for i in 1 2 3; do _wiki_cat "$2" | { IFS= read -r x; printf "%s\n" "$x"; }; done' > "$WORK/early.sh"
+same "_wiki_cat to a reader that stops early: nothing on stderr" "" "$("${BASH:-bash}" "$WORK/early.sh" "$TOOL_DIR/lib/wiki-common.sh" "$WORK/longlist" 2>&1 > /dev/null)"
 isos() { local e x; for e in "$@"; do _wiki_iso x "$e"; printf '%s ' "$x"; done; }
 same "_wiki_iso: the epoch, leap days, year ends, past 2038" "1970-01-01T00:00:00Z 2000-02-29T00:00:00Z 2024-02-29T23:59:59Z 2024-12-31T23:59:59Z 2025-01-01T00:00:00Z 2100-02-28T23:59:59Z 2100-03-01T00:00:00Z " \
   "$(lib "$D" isos 0 951782400 1709251199 1735689599 1735689600 4107542399 4107542400)"
