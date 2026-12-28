@@ -717,20 +717,20 @@ function Get-WdgOwn {
             elseif (($null -eq $w) -or (& $better $c $w)) { $w = $c }
         }
         if ($null -eq $w) {
-            if ($null -ne $r) { $o = $r.O; $rows.Add([pscustomobject]@{ G = 2; RDate = $o.RDate; RSec = $o.Sec; Key = $k; Status = $o.Status; Where = 'R'; File = $o.Place; Wt = ''; Br = ''; Fl = 'P'; CpS = '-'; CpB = '-'; CpN = '-'; Title = $o.Title; Blob = $o.Blob; Note = ''; NoteN = 0; PNote = ''; PNoteN = 0 }) }
+            if ($null -ne $r) { $o = $r.O; $rows.Add([pscustomobject]@{ G = 2; RDate = $o.RDate; RSec = $o.Sec; Key = $k; Status = $o.Status; Where = 'R'; File = $o.Place; Wt = ''; Br = ''; Fl = 'P'; CpS = '-'; CpB = '-'; CpN = '-'; Title = $o.Title; Blob = $o.Blob; Note = ''; NoteN = 0; Tie = $false; PNote = ''; PNoteN = 0 }) }
             continue
         }
         # the newest word of a copy here on whether the task is open; a task handed over is not the reader's
         $cl = $w.Cl; foreach ($c in $by[$k]) { if (($c.O.Kind -cne 'r') -and $c.Cl -and ((Compare-WtmCp $c.Up $w.Up) -ge 0)) { $cl = $true } }
         if ($cl -or ($w.O.Owner -cne $me)) { continue }
-        $rd = ''; $sc = [long]0; $ol = ''; $on = 0; $pl = ''; $pn = 0; $here = $false; $so = New-WtmSet
+        $rd = ''; $sc = [long]0; $ol = ''; $on = 0; $pl = ''; $pn = 0; $tie = $false; $here = $false; $so = New-WtmSet
         $nm = { param($o) if ($o.Kind -ceq 'w') { return 'worktree ' + $o.Place }; return ($o.Place -creplace '\Arefs/(heads|remotes)/', '') }
         foreach ($c in $by[$k]) {
             $o = $c.O
             if (($o.Kind -ceq 'h') -and $script:WdgTaskBr -and ($o.Place -ceq ('refs/heads/' + $script:WtBranch))) { $here = $true }
             if (($o.Kind -ceq 'w') -or ($o.Kind -ceq 'h')) { $x = Compare-WtmCp $o.RDate $rd; if ((-not $rd) -or ($x -gt 0) -or (($x -eq 0) -and ($o.Sec -gt $sc))) { $rd = $o.RDate; $sc = $o.Sec } }
             if ([object]::ReferenceEquals($c, $w) -or ($o.Kind -ceq 'r') -or ($o.Blob -ceq $w.O.Blob) -or $so.Contains($o.Blob)) { continue }
-            if ($c.Lv -or ((Compare-WtmCp $o.RDate $w.O.RDate) -ge 0)) { [void]$so.Add($o.Blob); if ($on -eq 0) { $ol = & $nm $o }; $on++ }
+            if ($c.Lv -or ((Compare-WtmCp $o.RDate $w.O.RDate) -ge 0)) { [void]$so.Add($o.Blob); if ($on -eq 0) { $ol = & $nm $o }; $on++; if (((Compare-WtmCp $c.Cs $w.Cs) -eq 0) -and ((Compare-WtmCp $c.Up $w.Up) -eq 0)) { $tie = $true } }
         }
         foreach ($c in $by[$k]) {
             $o = $c.O; if (($o.Kind -cne 'r') -or ($o.Blob -ceq $w.O.Blob) -or $so.Contains($o.Blob) -or ((Compare-WtmCp $c.Up $w.Up) -le 0)) { continue }
@@ -742,7 +742,7 @@ function Get-WdgOwn {
         $b = $o.CpB; if ($b -ceq '-') { $b = '' }
         if ($w.Lv) { $fl = 'A' } elseif (-not $b) { $fl = 'N' } elseif ($held.Contains('refs/heads/' + $b) -or $alive.Contains($b)) { $fl = 'O' } elseif ($pushed.Contains($b)) { $fl = 'P' } elseif ($here) { $fl = 'O' } else { $fl = 'F' }
         $g = 0; if ($fl -ceq 'F') { $g = 1 }
-        $rows.Add([pscustomobject]@{ G = $g; RDate = $rd; RSec = $sc; Key = $k; Status = $o.Status; Where = $wh; File = $f; Wt = $wt; Br = $b; Fl = $fl; CpS = $o.CpS; CpB = $o.CpB; CpN = $o.CpN; Title = $o.Title; Blob = $o.Blob; Note = $ol; NoteN = $on; PNote = $pl; PNoteN = $pn })
+        $rows.Add([pscustomobject]@{ G = $g; RDate = $rd; RSec = $sc; Key = $k; Status = $o.Status; Where = $wh; File = $f; Wt = $wt; Br = $b; Fl = $fl; CpS = $o.CpS; CpB = $o.CpB; CpN = $o.CpN; Title = $o.Title; Blob = $o.Blob; Note = $ol; NoteN = $on; Tie = $tie; PNote = $pl; PNoteN = $pn })
     }
     $a = $rows.ToArray()
     [Array]::Sort($a, [Comparison[object]]{ param($x, $y)
@@ -1000,11 +1000,11 @@ function Get-WdgWork([string]$Variant, [int]$Cap, $Own) {
     # _wdg_work and _WDG_AWK_WORK; $null when there is nothing to print (--if-record)
     $sd = $script:WdgSep; $md = $script:WdgMd
     $script:WdgMain = ''; $script:WdgThere = ''; $script:WdgView = [string[]]@(); $script:WdgLegacy = $null; $script:WdgConflict = $false
-    $key = ''; $file = ''; $label = 'current'; $where = ''; $b = ''; $wd = ''; $flag = ''; $blob = ''; $note = ''; $noteN = 0; $pnote = ''; $pnoteN = 0; $stamp = ''; $cb = ''; $cn = ''; $sm = ''; $stale = ''; $handoff = ''; $root = ''; $oldwork = $false
+    $key = ''; $file = ''; $label = 'current'; $where = ''; $b = ''; $wd = ''; $flag = ''; $blob = ''; $note = ''; $noteN = 0; $tie = $false; $pnote = ''; $pnoteN = 0; $stamp = ''; $cb = ''; $cn = ''; $sm = ''; $stale = ''; $handoff = ''; $root = ''; $oldwork = $false
     if ($script:WdgTaskBr -or ($script:WdgOnBr -and (Test-WdgPick) -and ($script:WtHow -ceq '1'))) { if (Test-WdgPick) { $key = $script:WtKey; $file = $script:WtFile; $where = 'H'; $b = $script:WtBranch; $wd = $script:WikiTop } }
     elseif ($script:WdgHave) {
         $label = 'applies'
-        if (($Own.Count -gt 0) -and ($Own[0].Where -cne 'R')) { $o = $Own[0]; $key = $o.Key; $file = $o.File; $where = $o.Where; $b = $o.Br; $wd = $o.Wt; $flag = $o.Fl; $blob = $o.Blob; $note = $o.Note; $noteN = $o.NoteN; $pnote = $o.PNote; $pnoteN = $o.PNoteN }
+        if (($Own.Count -gt 0) -and ($Own[0].Where -cne 'R')) { $o = $Own[0]; $key = $o.Key; $file = $o.File; $where = $o.Where; $b = $o.Br; $wd = $o.Wt; $flag = $o.Fl; $blob = $o.Blob; $note = $o.Note; $noteN = $o.NoteN; $tie = $o.Tie; $pnote = $o.PNote; $pnoteN = $o.PNoteN }
     }
     else { $label = 'applies'; $flag = 'N'; if ($script:WdgGit -and (Test-WdgPick)) { $key = $script:WtKey; $file = $script:WtFile; $where = 'H' } }
     if ($key) {
@@ -1260,6 +1260,7 @@ function Get-WdgWork([string]$Variant, [int]$Cap, $Own) {
         }
     } elseif ($noteN -gt 0) {
         $tl = 'another one differs, on ' + (& $lab (ConvertTo-WtSan $note)); if ($noteN -gt 1) { $tl += ' and ' + ($noteN - 1) + ' more' }
+        if (-not $tie) { $tl += $md + 'task show --task ' + $key + ' --copies' }      # on a full tie it would mark that other copy as the one that binds
     }
     if ($tl) { & $opt ('(copies: ' + $tl + ')') }
     if (($label -cne 'current') -and ($pnoteN -gt 0)) { $x = ''; if ($pnoteN -gt 1) { $x = ' and ' + ($pnoteN - 1) + ' more' }; & $opt ('(a copy at least as new is on ' + (& $lab (ConvertTo-WtSan $pnote)) + $x + ', pushed, unauthenticated)') }

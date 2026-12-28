@@ -300,6 +300,12 @@ wdf_shapes "$W0/fx" || die shapes
     $p = Compare-Digest 'a directory where the copy goes' (Join-Path $work 'fx/fin/main') @() $null; Has '...said' $p.Err 'digest.md: it is a directory'
     Same '...nothing is left in it or beside it' 0 (@([IO.Directory]::GetFileSystemEntries($x)).Count + @([IO.Directory]::GetFiles((Split-Path -Parent $x), '*sumela-tmp*')).Count)
     [IO.Directory]::Delete($x)
+    # two local copies with one Continue Point line and one update: the other one named, no command that would mark it
+    $m = Join-Path $work 'tie/main'; $k = '2026-10-05-tie'
+    $r = Invoke-BashText (('REPO_ROOT="{0}"; . "$REPO_ROOT/tests/lib/wiki-fixture.sh"; . "$REPO_ROOT/tests/lib/wiki-digest-fixture.sh"; T="$(date -u +%Y-%m-%d)"; W0="{1}"; wdf_repo "$W0/tie" || exit 1; M="$W0/tie/main"' + $LF +
+        'wdf_record "$M" 2026-10-05-tie dev-one active task/tie "$T" 1 0; wdf_commit "$M" r; git -C "$M" worktree add -q -b task/tie "$W0/tie/wt" main; wdf_touch_rule "$(wdf_file "$W0/tie/wt" 2026-10-05-tie)" R5 "$T" "in the worktree"; wdf_touch_rule "$(wdf_file "$M" 2026-10-05-tie)" R4 "$T" "on the base"').Replace('{0}', (P $repoRoot)).Replace('{1}', (P $work)))
+    if ($r.Code -ne 0) { Bad ('the tie fixture: ' + $r.Out + $r.Err) }
+    else { $p = Compare-Digest 'a full tie of two local copies' $m @() $null; Has '...the live copy speaks' $p.Out 'in the worktree'; Has '...the other one named, no command' $p.Out ('(copies: another one differs, on main and 1 more)' + $LF) }
     # what a run killed outright left in the temporary directory: gone after two days, a recent one stays
     $td = Join-Path $work 'sweep'; foreach ($n in @('sumela-wiki.abcdefgh.old', 'sumela-wiki.abcdefgh.new', 'sumela-wiki.old-notes')) { [void][IO.Directory]::CreateDirectory((Join-Path $td $n)); if ($n -cne 'sumela-wiki.abcdefgh.new') { [IO.Directory]::SetLastWriteTimeUtc((Join-Path $td $n), [DateTime]::UtcNow.AddDays(-3)) } }
     $p = Invoke-Child $hostExe @('-NoProfile', '-File', $toolPs, '-C', (Join-Path $work 'fx/fin/main'), 'digest') $work @{ TMPDIR = $td; TEMP = $td; TMP = $td }

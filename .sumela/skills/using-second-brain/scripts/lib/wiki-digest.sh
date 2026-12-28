@@ -124,8 +124,8 @@
 #   one in the worktree, or on the local branch, that this line names; this checkout's, a worktree's, a
 #   base's, a local branch's. So a branch or worktree a merged PR left behind never beats a base's newer copy.
 #   "(copies: another one differs, on ...)" names a local copy with other text whose newest entry is of the
-#   same day or later, or that is alive; with no command: task show's own order can mark another copy than
-#   the one shown here as the one that binds. Known limits: entries carry a day only, so of two copies with one
+#   same day or later, or that is alive; with no command on a full tie (one Continue Point line, one update):
+#   task show --copies would mark that other copy, not the one shown here, as the one that binds. Known limits: entries carry a day only, so of two copies with one
 #   Continue Point line (two of one second count as one) that both changed the same day the one where the
 #   branch is alive speaks, on a further tie the first in the readers' order; and a rule
 #   lifted or added in this checkout is told of only until the branch goes on on a later day: write rules
@@ -760,7 +760,8 @@ _wdg_landed_log() {
 #   base | R a pushed ref only> <the copy: its file | its full refname> <its worktree | -> <its branch, else
 #   the branch of its newest Continue Point line | -> <A the task goes on there | N no branch yet | O that
 #   branch is here, with an older copy | P that branch is only pushed | F merged or gone> <Continue Point
-#   stamp, branch, next> <title> <blob> <another copy as new: where | -> <how many>
+#   stamp, branch, next> <title> <blob> <another copy as new: where | -> <how many> <a pushed copy as new:
+#   where | -> <how many> <1: one of those here ties with this copy in stamp and update>
 # in order: the live ones, then the finished (F), then the pushed-only (R); each the most recently updated
 # first: the newest rank-date of the copies in the worktrees and on the local branches, then that copy's
 # mtime or commit time.
@@ -793,21 +794,21 @@ _wdg_own() {
       if (!($1 in at)) { at[$1] = 1; KEYS[++nk] = $1 }; IX[$1] = IX[$1] " " j }
     END { for (q = 1; q <= nk; q++) { k = KEYS[q]; c = split(substr(IX[k], 2), a, " "); w = 0; r = 0
         for (i = 1; i <= c; i++) { j = a[i]; if (KD[j] == "r") { if (OW[j] == ME && !closed(j) && (!r || better(j, r))) r = j } else if (!w || better(j, w)) w = j }
-        if (!w) { if (r) print 2, RD[r], sprintf("%020d", SC[r]), k, ST[r], "R", PL[r], "-", "-", "P", "-", "-", "-", TI[r], BL[r], "-", 0, "-", 0; continue }
+        if (!w) { if (r) print 2, RD[r], sprintf("%020d", SC[r]), k, ST[r], "R", PL[r], "-", "-", "P", "-", "-", "-", TI[r], BL[r], "-", 0, "-", 0, 0; continue }
         # the newest word of a copy here on whether the task is open; a task handed over is not the reader'"'"'s
         done_ = closed(w); for (i = 1; i <= c; i++) { j = a[i]; if (KD[j] != "r" && closed(j) && !lt(UP[j], UP[w])) done_ = 1 }
         if (done_ || OW[w] != ME) continue
-        rd = ""; sc = 0; ol = "-"; on = 0; pl = "-"; pn = 0; here_ = 0; split("", so)
+        rd = ""; sc = 0; ol = "-"; on = 0; pl = "-"; pn = 0; tie = 0; here_ = 0; split("", so)
         for (i = 1; i <= c; i++) { j = a[i]
           if ((KD[j] == "w" || KD[j] == "h") && (rd == "" || RD[j] > rd || (RD[j] == rd && SC[j] > sc))) { rd = RD[j]; sc = SC[j] }
           if (KD[j] == "h" && PL[j] == HR) here_ = 1
           if (j == w || KD[j] == "r" || BL[j] == BL[w] || (BL[j] in so)) continue
-          if (LV[j] || !(RD[j] < RD[w])) { so[BL[j]] = 1; if (!on++) ol = name(j) } }
+          if (LV[j] || !(RD[j] < RD[w])) { so[BL[j]] = 1; if (!on++) ol = name(j); if (CS[j] == CS[w] && UP[j] == UP[w]) tie = 1 } }
         for (i = 1; i <= c; i++) { j = a[i]; if (KD[j] == "r" && BL[j] != BL[w] && !(BL[j] in so) && lt(UP[w], UP[j])) { so[BL[j]] = 1; if (!pn++) pl = name(j) } }
         if (rd == "") { rd = RD[w]; sc = SC[w] }
         wh = (KD[w] == "w") ? (WT[w] == TOP ? "H" : "W") : (KD[w] == "h") ? "L" : "B"; b = CB[w]
         fl = LV[w] ? "A" : (b == "-") ? "N" : (("refs/heads/" b) in held || (b in alive)) ? "O" : (b in pushed) ? "P" : here_ ? "O" : "F"
-        print (fl == "F") ? 1 : 0, rd, sprintf("%020d", sc), k, ST[w], wh, (KD[w] == "w") ? WT[w] "/" W "/_tasks/" k ".md" : PL[w], (KD[w] == "w") ? WT[w] : "-", b, fl, CS[w], CB[w], CN[w], TI[w], BL[w], ol, on, pl, pn } }' \
+        print (fl == "F") ? 1 : 0, rd, sprintf("%020d", sc), k, ST[w], wh, (KD[w] == "w") ? WT[w] "/" W "/_tasks/" k ".md" : PL[w], (KD[w] == "w") ? WT[w] : "-", b, fl, CS[w], CB[w], CN[w], TI[w], BL[w], ol, on, pl, pn, tie } }' \
     "$RT/loc.wt" "$RT/wt.tsv" "$RT/fer.out" "$RT/own.tsv" > "$RT/own.raw" &&
     LC_ALL=C sort -t "$WIKI_TAB" -k1,1 -k2,2r -k3,3r -k4,4r "$RT/own.raw" > "$RT/own.o" && LC_ALL=C cut -f4- "$RT/own.o" > "$RT/own.sorted" || internal_error "ordering the reader's tasks failed"
 }
@@ -956,14 +957,14 @@ _wdg_one() {
 # _wdg_work <variant: full | branch> <cap>: the section's facts, then its text into $RT/s.wip; WDG_MAIN is
 # the record it shows ("" when none)
 _wdg_work() {
-  local variant="$1" key="" file="" label=current where="" b="" wd="" flag="" ref="" blob="" note=- noten=0 pnote=- pnoten=0 stamp="" cb="" sm="" handoff="" n f root="" legacy=""
+  local variant="$1" key="" file="" label=current where="" b="" wd="" flag="" ref="" blob="" note=- noten=0 pnote=- pnoten=0 tie=0 stamp="" cb="" sm="" handoff="" n f root="" legacy=""
   WDG_MAIN="" WDG_STALE="" WDG_CONFLICT=false WDG_THERE=""
   if [ "$WDG_TASKBR" = true ] || { [ "$WDG_ONBR" = true ] && _wdg_pick && [ "$WT_HOW" = 1 ]; }; then
     if _wdg_pick; then key="$WT_KEY" file="$WT_FILE" where=H b="$WT_BRANCH" wd="$WIKI_TOP"; fi
   elif [ "$WDG_HAVE_WIKI" = true ]; then
     label=applies
-    LC_ALL=C awk -F '\t' 'NR == 1 { print $1; print $3; print $4; print $5; print $6; print $7; print $12; print $13; print $14; print $15; print $16 }' < "$RT/own.sorted" > "$RT/head.own" || internal_error "reading the reader's tasks failed"
-    { IFS= read -r key; IFS= read -r where; IFS= read -r file; IFS= read -r wd; IFS= read -r b; IFS= read -r flag; IFS= read -r blob; IFS= read -r note; IFS= read -r noten; IFS= read -r pnote; IFS= read -r pnoten; } < "$RT/head.own" || key=""
+    LC_ALL=C awk -F '\t' 'NR == 1 { print $1; print $3; print $4; print $5; print $6; print $7; print $12; print $13; print $14; print $15; print $16; print $17 }' < "$RT/own.sorted" > "$RT/head.own" || internal_error "reading the reader's tasks failed"
+    { IFS= read -r key; IFS= read -r where; IFS= read -r file; IFS= read -r wd; IFS= read -r b; IFS= read -r flag; IFS= read -r blob; IFS= read -r note; IFS= read -r noten; IFS= read -r pnote; IFS= read -r pnoten; IFS= read -r tie; } < "$RT/head.own" || key=""
     if [ "$where" = R ]; then key=""; fi
     if [ -n "$key" ]; then
       ref="$file"; [ "$b" != - ] || b=""; [ "$wd" != - ] || wd=""
@@ -1030,7 +1031,7 @@ _wdg_work() {
     WDG_K="$key" LC_ALL=C awk -F '\t' '$1 != ENVIRON["WDG_K"]' < "$RT/own.sorted" > "$RT/others.tsv" || internal_error "reading the reader's tasks failed"
   else : > "$RT/others.tsv"; fi
   _wdg_counts "$RT/others.tsv" 6 > "$RT/others.n"
-  WDG_KEY="$key" WDG_LB="$label" WDG_B="$b" WDG_CO="$WT_BRANCH" WDG_WH="$where" WDG_WT="$wd" WDG_FL="$flag" WDG_FILE="$file" WDG_REF="$ref" WDG_HM="$WDG_HOME" WDG_REL_="$([ -n "$key" ] && _wt_rel "$key")" WDG_NL="$note" WDG_NN="$noten" WDG_PL="$pnote" WDG_PN="$pnoten" \
+  WDG_KEY="$key" WDG_LB="$label" WDG_B="$b" WDG_CO="$WT_BRANCH" WDG_WH="$where" WDG_WT="$wd" WDG_FL="$flag" WDG_FILE="$file" WDG_REF="$ref" WDG_HM="$WDG_HOME" WDG_REL_="$([ -n "$key" ] && _wt_rel "$key")" WDG_NL="$note" WDG_NN="$noten" WDG_PL="$pnote" WDG_PN="$pnoten" WDG_TIE="$tie" \
     WDG_ME="${WTM_ME_RAW:-}" WDG_V="$RT/view.md" WDG_CP="$RT/cp.txt" WDG_ST="$WDG_STALE" WDG_SM="$sm" WDG_HO="$handoff" WDG_O="$RT/others.n" WDG_HOW="$WT_HOW" WDG_HN="$WT_HOW_N" WDG_L1="$WT_HOW_L1B" WDG_L2="$WT_HOW_L2" \
     WDG_LEG="$RT/legacy.txt" WDG_LEGP="$RT/legacy.plan" WDG_LP="$legacy" WDG_SRC4="${WT_SRCT4:-}" WDG_S="${WT_SRC:-}" WDG_DN="${WT_VIEW_DIFFN:-0}" WDG_DO="${WT_DIFFAT:-}" WDG_C7="$(_wt_days_ago 7)" WDG_TB="$WDG_TASKBR" WDG_GT="$WDG_GIT" \
     WDG_CAP="$2" WDG_RCAP="$WDG_RULES" WDG_CUTF="$RT/s.wip.cut" _wdg_awk "$_WDG_AWK_WORK" > "$RT/s.wip" || internal_error "rendering your work failed"
@@ -1160,7 +1161,7 @@ BEGIN {
   if (lb == "current") { src = ENVIRON["WDG_S"]; dn = ENVIRON["WDG_DN"] + 0; na = split(ENVIRON["WDG_DO"], at, "\t")
     if (src != "") tl = "source " lab(src) (ENVIRON["WDG_SRC4"] != "" ? ", an unmerged branch outside this branch'"'"'s line" : "")
     if (dn > 0) tl = tl (tl == "" ? "" : "; ") plural(dn, "difference") " on " lab(at[1]) (na > 1 ? " and " (na - 1) " more" : "") MD "task show --task " key " --copies" }
-  else if (ENVIRON["WDG_NN"] + 0 > 0) tl = "another one differs, on " lab(cl(ENVIRON["WDG_NL"])) (ENVIRON["WDG_NN"] > 1 ? " and " (ENVIRON["WDG_NN"] - 1) " more" : "")
+  else if (ENVIRON["WDG_NN"] + 0 > 0) tl = "another one differs, on " lab(cl(ENVIRON["WDG_NL"])) (ENVIRON["WDG_NN"] > 1 ? " and " (ENVIRON["WDG_NN"] - 1) " more" : "") (ENVIRON["WDG_TIE"] == "1" ? "" : MD "task show --task " key " --copies")
   if (tl != "") putopt("(copies: " tl ")")
   if (lb != "current" && ENVIRON["WDG_PN"] + 0 > 0) putopt("(a copy at least as new is on " lab(cl(ENVIRON["WDG_PL"])) (ENVIRON["WDG_PN"] > 1 ? " and " (ENVIRON["WDG_PN"] - 1) " more" : "") ", pushed, unauthenticated)")
   putopt("Title: " ell(cl(F["title"]), 80) SD ell(cl(F["status"]), 20))
