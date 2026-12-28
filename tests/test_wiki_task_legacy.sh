@@ -18,7 +18,7 @@
 #   t_imported_text_passes_text_safety    a secret or an invisible character in a summary: exit 3
 #                                         naming file and line, never the text; imported text never
 #                                         prints as ? or [redacted]
-#   t_scan_and_legacy_pending_and_decline
+#   t_scan_and_legacy_pending_and_decline, t_a_finished_summary_can_be_declined_or_imported
 # and the review's fix round 1 (D9, D11), each reviewer repro as a case: the set in force is the
 # newest summary's list and the plan lines committed after it (a [CHECKPOINT] never changes it);
 #   t_reimport_after_compaction_holds_everything, t_numbered_under_the_lock,
@@ -378,6 +378,33 @@ T "$SM" import-legacy --plan "$P/$TODAY-base.md" --apply "$(setid)"
 same "...applied: exit 0" 0 "$RC"
 T "$SM" import-legacy --scan
 hasnt "...a plan a record names is no longer listed" "$OUT" "plan $P/$TODAY-base.md"
+
+echo "== t_a_finished_summary_can_be_declined_or_imported"
+# finished work left summaries on the base: rules, this developer, no record and no plan
+mkfx "$WORK/fs" || { echo "FAIL: building a fixture"; exit 1; }
+FM="$WORK/fs/main"
+for x in one two three; do summ "$FM" "$TODAY-$x.md" "$TODAY" "Rule of $x $MDASH why"; done
+git -C "$FM" add -A && git -C "$FM" commit -qm sums && git -C "$FM" push -q origin main && git -C "$FM" fetch -q origin
+T "$FM" import-legacy --scan --mine
+for x in one two three; do has "the scan lists the summary $x, and how to decline it" "$OUT" "summary $S/$TODAY-$x.md $DOT 1 rule line(s) $DOT task import-legacy --summary $S/$TODAY-$x.md (declined: the same with --decline)"; done
+T "$FM" import-legacy --summary "$S/$TODAY-one.md"; has "its proposal names the decline" "$OUT" "If the user declines: task import-legacy --summary $S/$TODAY-one.md --decline"
+T "$FM" import-legacy --summary "$S/$TODAY-one.md" --decline
+same "--summary --decline: exit 0" "0|" "$RC|$ERR"; has "...said" "$OUT" "$S/$TODAY-one.md is recorded as declined"
+same "...no record written" "" "$(git -C "$FM" status --porcelain)"
+T "$FM" import-legacy --scan --mine; hasnt "...no longer listed" "$OUT" "$TODAY-one.md"; has "...the others are" "$OUT" "$TODAY-two.md"
+T "$FM" import-legacy --summary "$S/$TODAY-two.md"; T "$FM" import-legacy --summary "$S/$TODAY-two.md" --apply "$(setid)"; same "the second one imported: exit 0" 0 "$RC"
+T "$FM" import-legacy --scan --mine; hasnt "...an imported one is not listed either" "$OUT" "$TODAY-two.md"
+git -C "$FM" worktree add -q -b other "$WORK/fs/W" main; T "$WORK/fs/W" import-legacy --summary "$S/$TODAY-three.md" --decline; same "declined from another worktree: exit 0" 0 "$RC"
+echo more > "$FM/x"; git -C "$FM" add x; git -C "$FM" commit -qm x; git -C "$FM" push -q origin main; git -C "$FM" fetch -q origin
+T "$FM" list --mine --legacy-pending; same "everything imported or declined: exactly (none), after new commits too" "0|(none)" "$RC|$OUT"
+T "$FM" import-legacy --summary "$S/no-such.md" --decline; same "a summary that is nowhere: exit 3" 3 "$RC"
+T "$FM" import-legacy --summary "$P/x.md" --decline; same "a path that is no summary: exit 3" 3 "$RC"
+T "$FM" import-legacy --plan "$P/x.md" --decline; same "--decline with a plan: usage, exit 2" 2 "$RC"; has "...naming both forms" "$ERR" "--decline goes with --branch <b> or --summary <path>"
+T "$FM" import-legacy --decline; same "--decline alone: exit 2" 2 "$RC"
+# an untracked summary in another worktree, declined by its path
+summ "$WORK/fs/W" "$TODAY-loose.md" "$TODAY" "A loose rule $MDASH why"; T "$FM" import-legacy --scan
+has "an untracked one in another worktree is listed" "$OUT" "worktree summary $S/$TODAY-loose.md"; T "$FM" import-legacy --summary "$S/$TODAY-loose.md" --decline; same "...declined by its path: exit 0" 0 "$RC"
+T "$FM" import-legacy --scan; same "...(none) again" "(none)" "$OUT"
 
 # ---------------------------------------------------------------------------------------------
 # R1-19b review fix round 1 (D9, D11): each reviewer repro as a case

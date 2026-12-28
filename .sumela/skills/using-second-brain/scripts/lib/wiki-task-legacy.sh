@@ -34,8 +34,9 @@
 #      under its own set ID, so this --commit finishes the earlier confirmed write and does not
 #      check the set ID the later --apply gives. There,
 #      --apply needs --commit (else exit 3: the record would vanish with the worktree).
-#   --decline records that the user declined a branch (the developer's state directory), so --scan
-#   and list --legacy-pending stop listing it; writes nothing else.
+#   --decline records that the user declined a branch, or a summary by its path (the developer's state
+#   directory: a pull or another worktree changes nothing about it), so --scan and list
+#   --legacy-pending stop listing it; writes nothing else.
 #   As with R1-19's writes, the record is written under the key's lock, through a temporary file,
 #   checked, renamed and read back; then `sumela-wiki.sh -C <that worktree> task show --task <key>`
 #   must find it before success is reported (else exit 1) [RU-I4].
@@ -46,6 +47,7 @@
 #   import-legacy (--plan <path> | --summary <path>...) [...]   no branch: into this checkout, as an
 #                 untracked record (like task new on a base); --commit does not apply
 #   import-legacy --branch <b> --decline
+#   import-legacy --summary <path>... --decline      a summary the scan lists without a branch
 #   import-legacy --scan [--mine]      the same list as task list --legacy-pending [--mine]
 #   Paths are relative to the install (docs/second-brain/artifacts/plans/<x>.md, the summaries
 #   directory: SUMELA_SUMMARIES_DIR, default <wiki>/session-summaries).
@@ -118,7 +120,9 @@
 #   summary <path> · <n> rules · <date> · task import-legacy --summary <path>
 #       a summary on the first base by this developer (developer: is git user.name) with a
 #       ground-rules block, whose plan no record names
-#   --mine keeps the branches and the summaries by this developer. "(none)" when there is none.
+#   A summary (either kind) that a record names under ## Sessions was imported, and one the user declined
+#   by its path was judged: neither is listed. Each line but a plan's ends with "(declined: the same with
+#   --decline)". --mine keeps the branches and the summaries by this developer. "(none)" when there is none.
 #
 # Exit: 0 done (a proposal, a listing, nothing to do); 1 internal error, a write that did not land, a
 # record that task show cannot find; 2 usage; 3 refused, nothing written.
@@ -798,7 +802,8 @@ _wtl_proposal() {
   echo "  $(_wtl_cmdline) --apply $WTL_SET$( [ "$WTL_TEMP" = true ] && echo " --commit")"
   [ "$WTL_TEMP" = true ] && echo "  ($(_wt_san_str "$WTL_BRANCH") has no worktree: the record goes through a temporary worktree, so --apply needs --commit, the docs(memory) commit, which is the user's consent too)" ||
     { [ -z "$WTL_BRANCH" ] || echo "  (add --commit to make the docs(memory) commit as well, when the user agrees)"; }
-  [ -z "$WTL_BRANCH" ] || echo "  If the user declines: $(_wtl_cmdline) --decline"
+  if [ -n "$WTL_BRANCH" ]; then echo "  If the user declines: task import-legacy --branch $(_wt_q "$WTL_BRANCH") --decline"
+  elif [ -n "$WTL_SUMS" ] && [ -z "$WTL_PLAN" ]; then echo "  If the user declines: task import-legacy$(cat "$RT/l.sumopt") --decline"; fi
 }
 
 _wtl_decisions() {
@@ -989,7 +994,7 @@ _wtl_kept() {
 
 # --- scan ----------------------------------------------------------------------------------------
 
-_wtl_declined() {  # prints the branches the user declined (the developer's state directory)
+_wtl_declined() {  # prints what the user declined (the developer's state directory): a branch, or "summary:<path>" (no branch name holds a ":")
   local lib="$WIKI_TOOL_ROOT/scripts/lib/sumela-state.sh" d
   [ -f "$lib" ] || return 0
   command -v sumela_state_dir > /dev/null 2>&1 || . "$lib" 2>/dev/null || return 0
@@ -1000,15 +1005,37 @@ _wtl_declined() {  # prints the branches the user declined (the developer's stat
 
 _wtl_decline() {
   local lib="$WIKI_TOOL_ROOT/scripts/lib/sumela-state.sh"
-  [ -n "$WTL_BRANCH" ] || usage_error "task import-legacy: --decline goes with --branch <b>"
-  wiki_git rev-parse -q --verify "refs/heads/$WTL_BRANCH^{commit}" > /dev/null || refuse "task import-legacy: no local branch $(_wt_san_str "$WTL_BRANCH"). Nothing was written."
+  local p b
+  [ -n "$WTL_BRANCH$WTL_SUMS" ] && [ -z "$WTL_PLAN" ] || usage_error "task import-legacy: --decline goes with --branch <b> or --summary <path>"
+  [ -z "$WTL_BRANCH" ] || wiki_git rev-parse -q --verify "refs/heads/$WTL_BRANCH^{commit}" > /dev/null || refuse "task import-legacy: no local branch $(_wt_san_str "$WTL_BRANCH"). Nothing was written."
   [ -f "$lib" ] || internal_error "$lib is missing (the developer's state directory records a declined branch)"
   command -v sumela_state_dir > /dev/null 2>&1 || . "$lib" || internal_error "$lib cannot be read"
-  printf '%s\t%s\n' "$WT_NOW" "$WTL_BRANCH" | sumela_state_write --root "$WIKI_ROOT" --append task-legacy-declined ||
-    internal_error "recording the declined branch failed"
-  echo "task import-legacy: $(_wt_san_str "$WTL_BRANCH") is recorded as declined; --scan and task list --legacy-pending leave it out. Nothing else was written."
+  # every summary named is one the scan can list: in a worktree, or on the first base
+  _wtl_paths
+  _wt_worktrees
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    case "$p" in "$WTL_SUMI"/?*.md) ;; *) refuse "task import-legacy: --decline takes a summary of $(_wt_san_str "$WTL_SUMI")/, as --scan prints it, not $(_wt_san_str "$p"). Nothing was written." ;; esac
+    if wiki_regular_file "$WIKI_ROOT/$p" || { [ -n "$FIRST_BASE" ] && wiki_git cat-file -e "$FIRST_BASE:$WIKI_PREFIX$p" 2> /dev/null; }; then continue; fi
+    while IFS="$WIKI_TAB" read -r b _; do wiki_regular_file "$b/$WIKI_PREFIX$p" && continue 2; done < "$RT/wt.tsv"
+    refuse "task import-legacy: there is no summary $(_wt_san_str "$p") here, in another worktree or on the base. Nothing was written."
+  done <<EOF
+$WTL_SUMS
+EOF
+  { [ -z "$WTL_BRANCH" ] || printf '%s\t%s\n' "$WT_NOW" "$WTL_BRANCH"
+    printf '%s' "$WTL_SUMS" | while IFS= read -r p; do printf '%s\tsummary:%s\n' "$WT_NOW" "$p"; done
+  } | sumela_state_write --root "$WIKI_ROOT" --append task-legacy-declined ||
+    internal_error "recording what the user declined failed"
+  { [ -z "$WTL_BRANCH" ] || printf '%s\n' "$WTL_BRANCH"; printf '%s' "$WTL_SUMS"; } | while IFS= read -r p; do
+    echo "task import-legacy: $(_wt_san_str "$p") is recorded as declined; --scan and task list --legacy-pending leave it out. Nothing else was written."
+  done
 }
 
+_wtl_named() {  # record texts on stdin: each plan: value, and each path a "## Sessions" line ends with
+  LC_ALL=C awk -v BINMODE=3 '{ sub(/\r$/, "") }
+    /^plan:/ { sub(/^plan:[ \t]*/, ""); sub(/[ \t]+$/, ""); if ($0 != "") print; next }
+    /^- [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] \302\267 .*\.md$/ { while ((p = index($0, " \302\267 ")) > 0) $0 = substr($0, p + 4); print }'
+}
 # _wtl_scan [--mine]: the candidates (header)
 _wtl_scan() {
   local mine="$1" cut cutd b mb tip wt n dec me f m d rules listed=""
@@ -1045,8 +1072,12 @@ _wtl_scan() {
     fi
     d="$(LC_ALL=C sort -t "$WIKI_TAB" -k1,1n "$RT/l.files" | tail -1 | cut -f2)"
     listed="$listed$b$WIKI_NL"
-    printf 'branch %s %s %s legacy source(s) with %s rule line(s), newest %s %s task import-legacy --branch %s\n' "$b" "$_WT_DOT" "$(LC_ALL=C awk -v BINMODE=3 'END { print NR }' "$RT/l.files")" "$n" "$d" "$_WT_DOT" "$(_wt_q "$b")" >> "$RT/sc.out"
+    printf 'branch %s %s %s legacy source(s) with %s rule line(s), newest %s %s task import-legacy --branch %s (declined: the same with --decline)\n' "$b" "$_WT_DOT" "$(LC_ALL=C awk -v BINMODE=3 'END { print NR }' "$RT/l.files")" "$n" "$d" "$_WT_DOT" "$(_wt_q "$b")" >> "$RT/sc.out"
   done < "$RT/sc.br"
+  # what the records name: their plans, and the summaries under ## Sessions (imported, or of the record's own era)
+  if [ -n "$FIRST_BASE" ]; then _wt_visible > /dev/null 2>&1 || :; fi
+  { [ ! -f "$RT/vis.raw" ] || cat "$RT/vis.raw"
+    for f in "$WIKI_DIR/_tasks/"*.md; do ! wiki_regular_file "$f" || { cat "$f"; echo; }; done; } | _wtl_named > "$RT/sc.named"
   # 2. untracked summaries in other worktrees
   if [ -n "$WTL_SUMG" ]; then
     while IFS="$WIKI_TAB" read -r wt b; do
@@ -1055,22 +1086,21 @@ _wtl_scan() {
       _wt_git_in "$wt" ls-files -o --exclude-standard -- "$WTL_SUMG/" 2>/dev/null | while IFS= read -r f; do
         case "$f" in *.md) ;; *) continue ;; esac
         wiki_regular_file "$wt/$f" || continue
+        printf '%s\n' "$dec" | LC_ALL=C grep -qxF -- "summary:${f#"$WIKI_PREFIX"}" && continue
+        { cat "$RT/sc.named"; for m in "$wt/$WIKI_TOP_REL/_tasks/"*.md; do ! wiki_regular_file "$m" || _wtl_named < "$m"; done; } | LC_ALL=C grep -qxF -- "${f#"$WIKI_PREFIX"}" && continue
         LC_ALL=C awk -v BINMODE=3 "$_WT_AWK_FMTASK"'{ sub(/\r$/, "") } NR == 1 { if ($0 != "---") exit; next } $0 == "---" { exit } /^task:/ { e = (fmtask($0) != ""); exit } END { exit !e }' < "$wt/$f" && continue
         m="$(_wtl_mtime "$wt/$f")" || continue
         [ "$m" -ge "$cut" ] || continue
         n="$(LC_ALL=C awk -v BINMODE=3 '{ sub(/\r$/, "") } /^(##|###) Task Ground Rules/ { r = 1; next } /^(#|##|###) / { r = 0; next } r && /^[-*] / && tolower($0) !~ /^[-*] none\.?[ \t]*$/ { n++ } END { print n + 0 }' < "$wt/$f")"
         [ "$n" -gt 0 ] || continue
         if [ "$mine" = true ]; then LC_ALL=C grep -qxF -- "developer: $me" "$wt/$f" || continue; fi
-        printf 'worktree summary %s (worktree %s) %s %s rule line(s) %s task import-legacy %s --summary %s\n' "${f#"$WIKI_PREFIX"}" "$wt" "$_WT_DOT" "$n" "$_WT_DOT" "$( [ "$b" != - ] && printf -- '--branch %s' "$(_wt_q "${b#refs/heads/}")")" "$(_wt_q "${f#"$WIKI_PREFIX"}")"
+        printf 'worktree summary %s (worktree %s) %s %s rule line(s) %s task import-legacy%s --summary %s (declined: the same with --decline)\n' "${f#"$WIKI_PREFIX"}" "$wt" "$_WT_DOT" "$n" "$_WT_DOT" "$( [ "$b" != - ] && printf -- ' --branch %s' "$(_wt_q "${b#refs/heads/}")")" "$(_wt_q "${f#"$WIKI_PREFIX"}")"
       done
     done < "$RT/wt.tsv" >> "$RT/sc.out"
   fi
   # 3 and 4. plans and summaries on the first base, dated within 30 days, that no record names
   if [ -n "$FIRST_BASE" ]; then
-    wiki_candidate_refs_load || internal_error "cannot list the candidate refs"
-    _wt_visible > /dev/null 2>&1 || :
-    { [ -f "$RT/vis.raw" ] && LC_ALL=C sed -n 's/^plan:[ \t]*//p' "$RT/vis.raw"
-      for f in "$WIKI_DIR/_tasks/"*.md; do wiki_regular_file "$f" && LC_ALL=C sed -n 's/^plan:[ \t]*//p' "$f"; done; } | LC_ALL=C sed 's/[ \t\r]*$//' | LC_ALL=C sort -u > "$RT/sc.named"
+    printf '%s\n' "$dec" | LC_ALL=C sed -n 's/^summary://p' >> "$RT/sc.named"
     set -- "$WTL_PLANG/"
     [ -n "$WTL_SUMG" ] && set -- "$@" "$WTL_SUMG/"
     wiki_git ls-tree -r --name-only "$FIRST_BASE" -- "$@" > "$RT/sc.base" 2>/dev/null || : > "$RT/sc.base"
@@ -1085,8 +1115,8 @@ _wtl_scan() {
         FILENAME == ARGV[2] { K[++nf] = $1; P[nf] = substr($2, length(ENVIRON["WIKI_PRE"]) + 1); next }
         function out(   ok, line) { if (k < 1) return; ok = (rules > 0)
           if (K[k] == "plan") { if (named[P[k]] || ENVIRON["WIKI_MINE"] == "true") ok = 0; line = "plan " P[k] " " ENVIRON["WIKI_DOT"] " " rules " rule line(s) " ENVIRON["WIKI_DOT"] " task import-legacy --plan " P[k] }
-          else { if (era) ok = 0; if (dev != ENVIRON["WIKI_ME"]) ok = 0; if (pa != "" && named[pa]) ok = 0
-            line = "summary " P[k] " " ENVIRON["WIKI_DOT"] " " rules " rule line(s) " ENVIRON["WIKI_DOT"] " task import-legacy --summary " P[k] }
+          else { if (era) ok = 0; if (dev != ENVIRON["WIKI_ME"]) ok = 0; if (pa != "" && named[pa]) ok = 0; if (named[P[k]]) ok = 0
+            line = "summary " P[k] " " ENVIRON["WIKI_DOT"] " " rules " rule line(s) " ENVIRON["WIKI_DOT"] " task import-legacy --summary " P[k] " (declined: the same with --decline)" }
           if (ok) print line }
         /^[0-9a-f]+ blob [0-9]+$/ { out(); k++; rules = 0; r = 0; fm = 0; ln = 0; dev = ""; pa = ""; era = 0; tk = 0; next }
         { s = $0; sub(/\r$/, "", s); ln++ }

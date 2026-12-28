@@ -183,7 +183,7 @@ Before v0.20.1, ground rules lived in the plan and the summaries. `task import-l
 1. `task import-legacy --branch <b>` (or `--plan <path>`) writes nothing: it prints the entries and a set ID. `--decisions` lists the decisions by session; `--pick d1,d3` chooses.
 2. Show the user the whole proposal. The rules in force are the newest summary's list plus the lines added to the plan after it. A rule only in older lists comes in struck, never in force.
 3. On their yes: the same command with `--apply <set ID>`. If the set changed since, it exits 3: show the new one. Add `--commit` when they agree to the commit too; a branch without a worktree needs it.
-4. On their no: `task import-legacy --branch <b> --decline`.
+4. On their no: `task import-legacy --branch <b> --decline`, or `--summary <path> --decline` for a summary listed without a branch.
 
 If the commit fails (a hook, signing), the record is kept, for a branch without a worktree under `<git common dir>/sumela-import/`. Fix the cause and run the same command again; never delete that directory.
 
