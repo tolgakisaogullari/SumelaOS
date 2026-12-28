@@ -68,3 +68,18 @@ A task is **done** when ALL of the following are true:
 - **Refinement:** Refine upcoming stories before sprint start. Every story must have acceptance criteria before entering a sprint.
 - **Retrospective:** Every sprint ends with a retro. Action items from the previous retro are reviewed first.
 - **Carry-Over:** Minimize carry-over. If a story doesn't finish, re-estimate and re-prioritize — don't just roll it over.
+
+## 🧠 SECOND BRAIN RELIABILITY (PROACTIVE MAINTENANCE)
+
+Second Brain is project-critical infrastructure, not optional documentation.
+When delegated to repair or clean up the Second Brain, proactively address ALL
+of the following together — never fix one in isolation:
+- Schema/frontmatter parity (all pages follow _SCHEMA.md)
+- `sumela-wiki.sh lint` findings (each names its fix): one _INDEX.md line per curated page, broken links, duplicate IDs, budgets, task-record integrity
+- _SEARCH_INDEX.md: one row per curated page, key terms current
+- raw_sources/ ↔ wiki/summaries/ parity (un-ingested sources flagged to user)
+- active-project-context.md drift (reflects the team's current state)
+- _LOG.md completeness (no silent commits)
+
+Run `sumela-wiki.sh lint` again and report its findings and their count before
+declaring Second Brain maintenance complete.

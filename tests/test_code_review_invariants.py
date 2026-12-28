@@ -362,6 +362,25 @@ check(
     "CORE_DIRS covers .sumela/rules/templates/, one level BELOW this file, so an "
     "edit here never reaches an existing install unless named explicitly",
 )
+# Two install routes render this rule: init-sumela copies the template above, setup.{sh,ps1} one
+# of the two variants. The wiki maintenance section must be the same whichever route was taken.
+SECTION = "## \U0001F9E0 SECOND BRAIN RELIABILITY (PROACTIVE MAINTENANCE)\n"
+
+
+def maintenance_section(path):
+    body = read(REPO / path).partition(SECTION)[2]
+    return body.split("\n## ")[0].strip()
+
+
+WANT = maintenance_section(TEMPLATE)
+check("the rules template has the wiki maintenance section, with lint in it", "`sumela-wiki.sh lint`" in WANT)
+for variant in ("empty", "best-practice"):
+    check(
+        f"setup's {variant} variant of the rule carries the same section",
+        maintenance_section(f".sumela/rules/templates/operational_excellence_maintenance.md.{variant}") == WANT,
+        "setup renders .sumela/rules/templates/operational_excellence_maintenance.md.<variant>, "
+        "not the template: an edit to the section belongs in all three files",
+    )
 
 print()
 if FAILURES:
