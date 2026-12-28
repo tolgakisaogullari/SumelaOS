@@ -282,7 +282,16 @@ _SKILL_FILES = {
     "skills/systematic-debugging": "SKILL.md condition-based-waiting.md defense-in-depth.md find-polluter.cmd find-polluter.sh root-cause-tracing.md",
     "skills/test-driven-development": "SKILL.md testing-anti-patterns.md",
     "skills/using-git-worktrees": "SKILL.md",
-    "skills/using-second-brain": "SKILL.md task-records.md compaction.md",
+    "skills/using-second-brain": "SKILL.md task-records.md compaction.md scripts/fold-latin.tsv scripts/lib/wiki-bases.ps1 "
+                                 "scripts/lib/wiki-bases.sh scripts/lib/wiki-catalog.ps1 scripts/lib/wiki-catalog.sh "
+                                 "scripts/lib/wiki-common.ps1 scripts/lib/wiki-common.sh scripts/lib/wiki-digest.ps1 "
+                                 "scripts/lib/wiki-digest.sh scripts/lib/wiki-entry.ps1 scripts/lib/wiki-entry.sh "
+                                 "scripts/lib/wiki-eol.ps1 scripts/lib/wiki-eol.sh scripts/lib/wiki-lint.ps1 "
+                                 "scripts/lib/wiki-lint.sh scripts/lib/wiki-lookup.ps1 scripts/lib/wiki-lookup.sh "
+                                 "scripts/lib/wiki-reviewtree.sh scripts/lib/wiki-search.ps1 scripts/lib/wiki-search.sh "
+                                 "scripts/lib/wiki-task-legacy.sh scripts/lib/wiki-task-merge.sh scripts/lib/wiki-task.ps1 "
+                                 "scripts/lib/wiki-task.sh scripts/lib/wiki-team.ps1 scripts/lib/wiki-team.sh "
+                                 "scripts/sumela-wiki.ps1 scripts/sumela-wiki.sh",
     "skills/using-superpowers": "SKILL.md",
     "skills/verification-before-completion": "SKILL.md",
     "skills/writing-plans": "SKILL.md plan-document-reviewer-prompt.md",
