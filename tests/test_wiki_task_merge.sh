@@ -349,23 +349,62 @@ has "...a second --repair: nothing to repair (the loss is held: verify-merge mar
 git -C "$SM" commit -qam "docs(memory): repair $SK"
 
 # ---------------------------------------------------------------------------------------------
-echo "== t_resolve_stopped_midway_says_how_far"
-mkfx "$WORK/md" || { echo "FAIL: building a fixture"; exit 1; }
-MD="$WORK/md/main"; mkdir -p "$MD/$TASKS"
-for x in a b c; do { REC_HEAD 2026-01-01T00:00:00Z | sed "s/2026-01-01-mem/2026-01-01-$x/"; printf '## Task Ground Rules\n- R1 %s 2026-01-02 %s user %s base\n\n## Task Decisions\n\n## Close-out\n' "$DOT" "$DOT" "$DOT"; } > "$(recf "$MD" "2026-01-01-$x")"; done
-commitall "$MD" r; git -C "$MD" checkout -q -b side
-for s in side main; do git -C "$MD" checkout -q "$s"; for x in a b c; do ins "$(recf "$MD" "2026-01-01-$x")" "## Task Ground Rules" "- R2 $DOT 2026-01-03 $DOT user $DOT of $s"; done; commitall "$MD" "$s"; done
-git -C "$MD" merge -q side > /dev/null 2>&1
-same "three records in conflict" 3 "$(git -C "$MD" diff --name-only --diff-filter=U | wc -l | tr -d ' ')"
-# git, but `git add` of the second record fails
-mkdir -p "$WORK/addfail"; printf '#!/bin/sh\ncase " $* " in *" add "*2026-01-01-b.md*) echo "fatal: no index lock" >&2; exit 128 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$WORK/addfail/git"; chmod +x "$WORK/addfail/git"
-OUT="$(PATH="$WORK/addfail:$PATH" "$SH" "$TOOL" -C "$MD" task merge --resolve 2> "$WORK/run.err")"; RC=$?; ERR="$(cat "$WORK/run.err")"
-same "a git add that fails midway: exit 1" 1 "$RC"
-has "...the file it failed on is named" "$ERR" "git add $TASKS/2026-01-01-b.md failed"
-has "...and the record resolved and staged before it, that one alone" "$ERR" "already resolved and staged (they stay so):
-sumela-wiki:   $TASKS/2026-01-01-a.md
-sumela-wiki: the rest is still in conflict"
-same "...as git has it" "$TASKS/2026-01-01-b.md $TASKS/2026-01-01-c.md" "$(git -C "$MD" diff --name-only --diff-filter=U | tr '\n' ' ' | sed 's/ $//')"
+echo "== t_resolve_cut_short_loses_nothing"
+# three records in conflict, two archives' stubs aside, and one key two developers took for two tasks
+mkcut() {  # <dir>: MD, its main, in the middle of the merge
+  mkfx "$1" || return 1
+  MD="$1/main"; mkdir -p "$MD/$TASKS" "$MD/docs/second-brain/wiki/archive/tasks"; local x s
+  for x in a b c; do { REC_HEAD 2026-01-01T00:00:00Z | sed "s/2026-01-01-mem/2026-01-01-$x/"; printf '## Task Ground Rules\n- R1 %s 2026-01-02 %s user %s base\n\n## Task Decisions\n\n## Close-out\n' "$DOT" "$DOT" "$DOT"; } > "$(recf "$MD" "2026-01-01-$x")"; done
+  commitall "$MD" r; git -C "$MD" checkout -q -b side
+  for s in side main; do git -C "$MD" checkout -q "$s"
+    for x in a b c; do ins "$(recf "$MD" "2026-01-01-$x")" "## Task Ground Rules" "- R2 $DOT 2026-01-03 $DOT user $DOT $x of $s"; done
+    mkdir -p "$MD/$TASKS"; { REC_HEAD "2026-01-0$( [ "$s" = side ] && echo 4 || echo 5)T00:00:00Z" | sed "s/2026-01-01-mem/2026-01-01-z/; s/dev-one/dev-$s/"; printf '## Task Ground Rules\n- R1 %s 2026-01-02 %s user %s z of %s\n\n## Task Decisions\n\n## Close-out\n' "$DOT" "$DOT" "$DOT" "$s"; } > "$(recf "$MD" 2026-01-01-z)"
+    commitall "$MD" "$s"; done
+  git -C "$MD" merge -q side > /dev/null 2>&1
+  git -C "$MD" diff --name-only --diff-filter=U | wc -l | tr -d ' ' > "$1/n"
+}
+unmerged() { git -C "$MD" diff --name-only --diff-filter=U | wc -l | tr -d ' '; }
+rules() {  # which of the eight rules the commit <rev> does not hold in force
+  local x s all miss=""
+  all="$(git -C "$MD" grep -h -E "^- R[0-9]+ " "$1" -- "$TASKS")"
+  for x in a b c z; do for s in side main; do case "$all" in *" $x of $s"*) ;; *) miss="$miss [$x of $s]" ;; esac; done; done
+  case "$(git -C "$MD" grep -l -E '^(<<<<<<<|>>>>>>>)' "$1" -- "$TASKS")" in "") ;; *) miss="$miss [conflict markers]" ;; esac
+  printf '%s' "$miss"
+}
+# git, but the <n>th call that writes the index (add, update-index) fails, as an index.lock makes it
+GITX="$(command -v git)"; mkdir -p "$WORK/nth"
+printf '#!/bin/bash\nfor a in "$@"; do case "$a" in add|update-index) n=$(( $(cat "$NTH_AT" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$NTH_AT"; [ "$n" != "$NTH" ] || { echo "fatal: Unable to create index.lock: File exists." >&2; exit 128; } ;; esac; done\nexec "%s" "$@"\n' "$GITX" > "$WORK/nth/git"; chmod +x "$WORK/nth/git"
+for n in 1 2 3 4 5; do
+  mkcut "$WORK/cut$n" || { echo "FAIL: building a fixture"; exit 1; }
+  [ "$n" != 1 ] || same "four records in conflict, one of them two tasks" 4 "$(cat "$WORK/cut1/n")"
+  before="$(cat "$MD/$TASKS"/*.md | git hash-object --stdin)"
+  OUT="$(NTH=$n NTH_AT="$WORK/cut$n/at" PATH="$WORK/nth:$PATH" "$SH" "$TOOL" -C "$MD" task merge --resolve 2> "$WORK/run.err")"; RC=$?; ERR="$(cat "$WORK/run.err")"
+  if [ "$RC" -ne 0 ]; then
+    same "index write $n fails: nothing staged, no file changed" "4|$before" "$(unmerged)|$(cat "$MD/$TASKS"/*.md | git hash-object --stdin)"
+    has "...said, with what to do" "$ERR" "nothing was staged or written"; has "..." "$ERR" "then run task merge --resolve again"
+    T "$MD" merge --resolve; same "...run again: exit 0" "0" "$RC"
+  else ok "index write $n: not one the result needs"; fi
+  same "...no conflict left, the files as staged, nothing untracked" "0|" "$(unmerged)|$(git -C "$MD" status --porcelain | grep -v '^[AM]  ')"
+  git -C "$MD" -c core.editor=true merge --continue > /dev/null 2>&1; same "...git merge --continue: every rule of both sides is in the commit" "0|" "$?|$(rules HEAD)"
+done
+same "the first index write is the one that counts" "1" "$(cat "$WORK/cut1/at")"
+mkcut "$WORK/lock" || { echo "FAIL: building a fixture"; exit 1; }
+: > "$MD/.git/index.lock"; T "$MD" merge --resolve; same "a real index.lock: exit 1, all four still in conflict" "1|4" "$RC|$(unmerged)"
+rm -f "$MD/.git/index.lock"; T "$MD" merge --resolve; same "...gone: exit 0" 0 "$RC"; git -C "$MD" commit -qm m; same "...every rule in the commit" "" "$(rules HEAD)"
+# a file that cannot be written after the index: mv fails for the record b and for theirs of z
+mkdir -p "$WORK/mvfail"; printf '#!/bin/sh\nfor a; do :; done\ncase "$a" in *-b.md|*-z-*.md) exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v mv)" > "$WORK/mvfail/mv"; chmod +x "$WORK/mvfail/mv"
+mkcut "$WORK/wr" || { echo "FAIL: building a fixture"; exit 1; }
+OUT="$(PATH="$WORK/mvfail:$PATH" "$SH" "$TOOL" -C "$MD" task merge --resolve 2> "$WORK/run.err")"; RC=$?; ERR="$(cat "$WORK/run.err")"
+same "a write that fails after the index: exit 1, nothing in conflict" "1|0" "$RC|$(unmerged)"
+has "...what is safe is said" "$ERR" "Nothing is lost: the merged text of every record is staged"; hasnt "...a file that was written is not named" "$ERR" "2026-01-01-a.md"
+git -C "$MD" commit -qm m; same "...a commit now holds every rule of both sides" "" "$(rules HEAD)"
+printf '%s\n' "$ERR" | sed -n 's/^sumela-wiki:   \(git -C .*\)/\1/p' > "$WORK/cmds"; same "...the files left are named, b, c and both of z" 4 "$(wc -l < "$WORK/cmds" | tr -d ' ')"
+bash "$WORK/cmds" > /dev/null 2>&1; same "...and each command, run as printed, puts its file right" "" "$(git -C "$MD" status --porcelain)"
+if [ -w / ] || [ "$ON_WINDOWS" = true ]; then skip "a read-only record (this user can write it)"
+else
+  mkcut "$WORK/ro" || { echo "FAIL: building a fixture"; exit 1; }
+  chmod 444 "$(recf "$MD" 2026-01-01-c)"; T "$MD" merge --resolve; same "a read-only record: exit 3 before anything changes" "3|4" "$RC|$(unmerged)"; chmod 644 "$(recf "$MD" 2026-01-01-c)"
+fi
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_add_add_two_developers_both_kept"

@@ -140,8 +140,12 @@
 #       key while --resolve runs makes it exit 3 before anything is written ("run it again"). A
 #       conflicted archive file (archive/tasks/<key>-<n>.md, two compactions) is resolved to the
 #       union of its two stages. It commits nothing: git merge --continue (or git commit) is the
-#       user's. A run that stops after its first write (exit 1: a git add that failed, say) lists
-#       the files it resolved and staged already; running it again takes the rest.
+#       user's. The merged texts of every record and archive (an add/add's other task under its new
+#       key too) enter the index in ONE git update-index, before any file is written: when it fails (an
+#       index.lock another program holds), nothing was staged or written, and the same command runs again.
+#       Once it is through, git merge --continue commits every line of both sides, whatever happens to
+#       the files: a write that fails then exits 1, names the files that still hold the old text and the
+#       git checkout that puts the staged text there.
 #       A documented limit: the IDs a renumbering gives are chosen while the merge is computed,
 #       before the locks are taken (only an add/add's new key is checked again under its lock). A
 #       write in another worktree at that moment can take the same ID, so one ID means two
@@ -1161,15 +1165,26 @@ $WTM_HELD
 EOF
   WTM_HELD="" WT_LOCK="" WT_LOCK_ME=""
 }
-_wtm_held_exit() {  # the EXIT trap while the locks are held; --resolve cut short after its first write says how far it came
+# _wtm_stage_all <list: "<mode><TAB><path><TAB><its text>" a line>: every text into the index at its path,
+# in one update-index (all of them, or none), through the filters git add uses; the hashes into <list>.sha
+_wtm_stage_all() {
+  local mode p f sha
+  : > "$1.info"; : > "$1.sha"
+  while IFS="$WIKI_TAB" read -r mode p f; do
+    sha="$(wiki_git -c core.safecrlf=false hash-object -w --path="$p" --stdin < "$f")" && [ -n "$sha" ] || return 1
+    printf '0 %s\t%s\0%s %s\t%s\0' "${sha//?/0}" "$p" "$mode" "$sha" "$p" >> "$1.info"      # mode 0: every stage of it goes
+    printf '%s\n' "$sha" >> "$1.sha"
+  done < "$1"
+  wiki_git update-index -z --index-info < "$1.info"
+}
+_wtm_held_exit() {  # the EXIT trap while the locks are held; --resolve cut short after it staged says what is left
   local rc=$? p
   _wtm_unlock_held
-  if [ "$rc" -ne 0 ] && [ -n "${WTM_RESOLVED:-}" ]; then
-    wiki_err "task merge --resolve stopped partway; already resolved and staged (they stay so):"
-    while IFS= read -r p; do [ -z "$p" ] || wiki_err "  $(_wt_san_str "$p")"; done <<EOF
-$WTM_RESOLVED
+  if [ "$rc" -ne 0 ] && [ -n "${WTM_LEFT:-}" ]; then
+    wiki_err "task merge --resolve stopped partway. Nothing is lost: the merged text of every record is staged, and git merge --continue (or git commit; in a rebase: git rebase --continue) commits both sides' lines. The files below still hold the text from before: do not git add them; each command puts the staged text there (look at git diff first if you edited one):"
+    while IFS= read -r p; do [ -z "$p" ] || wiki_err "  git -C $(_wt_q "$WIKI_TOP") checkout -- $(_wt_q "$p")"; done <<EOF
+$WTM_LEFT
 EOF
-    wiki_err "the rest is still in conflict or not staged (git status): remove what stopped it (above), then run task merge --resolve again"
   fi
   (exit "$rc"); _wt_on_exit
 }
@@ -1186,8 +1201,8 @@ _wtm_save_other() {
     WT_KEY="$nk"
     _wtm_held_use "$nk"
     # only a write that bypasses the lock can get here: say exactly what holds
-    [ ! -e "$WIKI_DIR/_tasks/$nk.md" ] && [ ! -L "$WIKI_DIR/_tasks/$nk.md" ] ||
-      internal_error "task $cmd: $(wiki_safe "$(_wt_rel "$nk")") appeared while this run held its lock (a write outside the tool?): ours is written and staged, and $where was not written; it is still in the commit being merged (git show MERGE_HEAD:<its path>; in a rebase REBASE_HEAD, in a cherry-pick CHERRY_PICK_HEAD)"
+    [ ! -e "$WIKI_DIR/_tasks/$nk.md" ] && [ ! -L "$WIKI_DIR/_tasks/$nk.md" ] || { _wtm_left_drop "$(_wt_rel "$nk")"
+      internal_error "task $cmd: $(wiki_safe "$(_wt_rel "$nk")") appeared while this run held its lock (a write outside the tool?): $where is staged under that name (git show :$(wiki_safe "$(_wt_rel "$nk")")), and the file there was left as it is"; }
   else
     _wt_unlock
     _wtm_newkey "$key" "$own"
@@ -1296,7 +1311,7 @@ EOF
 # and archive/tasks/ (git ls-files -u -z)
 _wtm_resolve_list() {
   wiki_git ls-files -u -z -- "$WIKI_TOP_REL/_tasks/" "$(_wtm_arch_top)/" | LC_ALL=C tr '\000' '\n' |
-    LC_ALL=C awk -v BINMODE=3 '{ t = index($0, "\t"); if (!t) next; split(substr($0, 1, t - 1), m, " "); print substr($0, t + 1) "\t" m[3] "\t" m[2] }' > "$1" ||
+    LC_ALL=C awk -v BINMODE=3 '{ t = index($0, "\t"); if (!t) next; split(substr($0, 1, t - 1), m, " "); print substr($0, t + 1) "\t" m[3] "\t" m[2] "\t" m[1] }' > "$1" ||
     internal_error "git ls-files -u failed"
 }
 _wtm_stage_file() {  # <path> <stage>: the file holding that stage's text ("" when it has none)
@@ -1369,9 +1384,13 @@ _wtm_hand_check() {
       print sec "\t" s > third; print n "\t" id "\t" tx > list }' < "$hand"
 }
 
+_wtm_left_drop() {  # <path>: its file is written
+  local l="$WIKI_NL$WTM_LEFT"
+  l="${l%%"$WIKI_NL$1$WIKI_NL"*}$WIKI_NL${l#*"$WIKI_NL$1$WIKI_NL"}"; WTM_LEFT="${l#"$WIKI_NL"}"
+}
 _wtm_cmd_resolve() {
-  local key="$1" kind k p b1 b2 b3 s1 s2 s3 i=0 created2 created3 f4 f5 f6 f7 l bad ours nm nks=""
-  WTM_RESOLVED=""
+  local key="$1" kind k p b1 b2 b3 s1 s2 s3 i=0 created2 created3 f4 f5 f6 f7 l bad ours nm nks="" x
+  WTM_LEFT=""
   _wt_need_git
   [ -n "$WIKI_TOP_REL" ] || refuse "task merge --resolve: the wiki is not inside this work tree, so git holds no conflict in it. Nothing was written."
   wiki_budgets_load; wiki_rt; _wt_clock
@@ -1472,30 +1491,49 @@ _wtm_cmd_resolve() {
   while IFS="$WIKI_TAB" read -r kind k p f4 f5 f6 f7; do
     strip_cr "$WIKI_TOP/$p" 2>/dev/null | cmp -s - "$f5" ||
       refuse "task merge --resolve: $(_wt_san_str "$p") changed while --resolve ran; nothing was written. Run it again."
+    # what would stop the write below stops it here, before the index changes
+    if IFS= read -r -d '' x < "$WIKI_TOP/$p"; then internal_error "$(_wt_san_str "$p") holds a NUL byte; a write would lose the rest of that line, so nothing was written: remove it by hand"; fi
+    [ -w "$WIKI_TOP/$p" ] && [ -w "$WIKI_TOP/${p%/*}" ] ||
+      refuse "task merge --resolve: $(_wt_san_str "$p") or its directory is read-only. Nothing was written."
+    if [ "$kind" = arch ]; then _wt_no_links "$WIKI_TOP" "$p"; else WT_FILE_TOP="" _wt_no_links_here "$k"; fi
   done < "$RT/r.todo"
-  # 3. the writes, under the locks taken above (released when the run ends)
+  # 3. the index, all of it at once [R1-32 review]: from here on a commit holds both sides' lines
+  : > "$RT/r.idx"
+  while IFS="$WIKI_TAB" read -r kind k p f4 f5 f6 f7; do
+    x="$(WIKI_P="$p" LC_ALL=C awk -v BINMODE=3 -F '\t' '$1 == ENVIRON["WIKI_P"] && $2 == 2 { print $4; exit }' "$RT/r.u")"
+    case "$x" in 100644|100755) ;; *) refuse "task merge --resolve: $(_wt_san_str "$p") is no regular file in the index (mode ${x:-none}); resolve it by hand. Nothing was written." ;; esac
+    printf '%s\t%s\t%s\n' "$x" "$p" "$f4" >> "$RT/r.idx"
+    WTM_LEFT="$WTM_LEFT$p$WIKI_NL"
+    [ "$kind" = addadd ] || continue
+    _wt_x_fm "$f6" "$RT/r.oth.$f7" task "$f7" || internal_error "rewriting the other task's key failed"
+    printf '100644\t%s\t%s\n' "$(_wt_rel "$f7")" "$RT/r.oth.$f7" >> "$RT/r.idx"
+    WTM_LEFT="$WTM_LEFT$(_wt_rel "$f7")$WIKI_NL"
+  done < "$RT/r.todo"
+  x="$WTM_LEFT"; WTM_LEFT=""
+  _wtm_stage_all "$RT/r.idx" ||
+    internal_error "staging the merged records failed (git's message is above); nothing was staged or written. Remove what stopped it (an index.lock another program holds goes by itself), then run task merge --resolve again"
+  WTM_LEFT="$x"
+  # 4. the files, under the locks taken above (released when the run ends)
   while IFS="$WIKI_TAB" read -r kind k p f4 f5 f6 f7; do
     WT_KEY="$k" WT_FILE="$WIKI_TOP/$p"; nm="$(_wt_san_str "$p")"
     case "$kind" in
       arch)
         _wtm_held_use "$k"
         _wt_no_links "$WIKI_TOP" "$p"
-        strip_cr "$WT_FILE" | cmp -s - "$f5" || internal_error "$nm changed while --resolve ran"
+        strip_cr "$WT_FILE" | cmp -s - "$f5" || { _wtm_left_drop "$p"; internal_error "$nm changed while --resolve ran: its file was left as it is, and the merged text is staged (git diff shows the two)"; }
         _wiki_write_tmp "$WT_FILE" < "$f4" && _wiki_rename_tmp "$WT_FILE" || internal_error "writing $nm failed"
         set --; while IFS= read -r l; do [ -n "$l" ] && set -- "$@" "$l"; done < "$f4"
         wiki_reread_check "$WT_FILE" "$@" || internal_error "$nm was written, but reading it back misses a line (above)"
-        wiki_git add -- "$p" || internal_error "git add $nm failed"
         WT_LOCK="" WT_LOCK_ME=""
-        WTM_RESOLVED="$WTM_RESOLVED$p$WIKI_NL"
+        _wtm_left_drop "$p"
         echo "resolved $nm: the archive holds both sides' lines; staged" ;;
       rec)
         _wtm_held_use "$k"
         WTM_CONFLICTED=1 _wt_begin_write
-        cmp -s -- "$RT/w.0" "$f5" || internal_error "$nm changed while --resolve ran"
+        cmp -s -- "$RT/w.0" "$f5" || { _wtm_left_drop "$p"; internal_error "$nm changed while --resolve ran: its file was left as it is, and the merged text is staged (git diff shows the two)"; }
         _wtm_put_record "$f4"
-        wiki_git add -- "$p" || internal_error "git add $nm failed"
         WT_LOCK="" WT_LOCK_ME=""
-        WTM_RESOLVED="$WTM_RESOLVED$p$WIKI_NL"
+        _wtm_left_drop "$p"
         if [ "$f7" != - ]; then
           echo "resolved $nm: both sides merged, with the entry lines written by hand into the conflicted file; staged"
           echo "  written by hand, now entries: $(LC_ALL=C awk -v BINMODE=3 -F '\t' '{ o = o (o == "" ? "" : ", ") $2 " (its line " $1 ")" } END { print o }' "$f7")"
@@ -1505,23 +1543,22 @@ _wtm_cmd_resolve() {
       addadd)
         _wtm_held_use "$k"
         WTM_CONFLICTED=1 _wt_begin_write
-        cmp -s -- "$RT/w.0" "$f5" || internal_error "$nm changed while --resolve ran"
+        cmp -s -- "$RT/w.0" "$f5" || { _wtm_left_drop "$p"; internal_error "$nm changed while --resolve ran: its file was left as it is, and the merged text is staged (git diff shows the two)"; }
         _wtm_put_record "$f4"
-        wiki_git add -- "$p" || internal_error "git add $nm failed"
         WT_LOCK="" WT_LOCK_ME=""
+        _wtm_left_drop "$p"
         _wtm_save_other "$f6" "$k" "stage :3: (theirs) of $nm" "merge --resolve" "$f7"
-        wiki_git add -- "$(_wt_rel "$WTM_SAVED")" || internal_error "git add $(wiki_safe "$(_wt_rel "$WTM_SAVED")") failed"
-        WTM_RESOLVED="$WTM_RESOLVED$p$WIKI_NL"
+        _wtm_left_drop "$(_wt_rel "$WTM_SAVED")"
         echo "resolved $nm: two tasks share the key (their created differ): ours stays, theirs is $(_wt_rel "$WTM_SAVED") (task: $WTM_SAVED); both staged" ;;
     esac
   done < "$RT/r.todo"
   _wtm_unlock_held
   trap '_wt_on_exit' EXIT
-  printf '%s' "$WTM_RESOLVED" > "$RT/r.done"
-  while IFS= read -r p; do
-    [ -n "$p" ] || continue
-    [ -z "$(wiki_git ls-files -u -- "$p")" ] || internal_error "$(wiki_safe "$p") is still in conflict after --resolve (git ls-files -u)"
-  done < "$RT/r.done"
+  # each file is what the index holds, and git status need not read them again (a busy index: it will)
+  LC_ALL=C cut -f2 "$RT/r.idx" > "$RT/r.done"
+  wiki_git -c core.safecrlf=false hash-object --stdin-paths < "$RT/r.done" > "$RT/r.have" && cmp -s -- "$RT/r.have" "$RT/r.idx.sha" ||
+    internal_error "a file differs from its staged text after --resolve (git diff names it); the staged text holds both sides' lines"
+  wiki_git update-index -q --refresh > /dev/null 2>&1 || :
   echo "next: git merge --continue (or git commit; in a rebase: git rebase --continue)"
   return 0
 }
