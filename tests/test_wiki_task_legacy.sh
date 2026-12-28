@@ -169,7 +169,8 @@ git -C "$X" checkout -q -- "$P/2026-11-01-feature.md"
 fmtcase() {  # fmtcase <description> <the plan's new text, printf format and its arguments...>
   local d="$1"; shift
   printf "$@" > "$X/$P/2026-11-01-feature.md"
-  git -C "$X" add -A && at 6 -C "$X" commit -qm "plan reformatted"
+  # autocrlf off: with it (a Git for Windows default) a CRLF file is no change, and the reset below would drop another commit
+  git -C "$X" -c core.autocrlf=false add -A && at 6 -C "$X" -c core.autocrlf=false commit -qm "plan reformatted" || { bad "$d: no commit"; return; }
   T "$M" import-legacy --branch feature/one
   hasnt "$d: no plan line counts as added" "$OUT" "line(s) of the plan's block added after it"
   has "...the rule s4 dropped stays retired" "$OUT" "Old rule A $MDASH gone in s4~~ $MDASH retired before import"

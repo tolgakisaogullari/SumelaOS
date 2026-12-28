@@ -1045,6 +1045,8 @@ same "...a decision too" "$did_: confirmed" "$(printf '%s\n' "$OUT" | head -1)"
 echo "== t_writes_refuse_links (I4)"
 mkfx "$WORK/ln" > /dev/null 2>&1 || bad "building fixture ln"
 LM="$WORK/ln/main"; mkdir -p "$WORK/ln/outside"
+LINKS=true; ln -s "$WORK/ln/outside" "$WORK/ln/probe" && [ -L "$WORK/ln/probe" ] || LINKS=false      # Git Bash's ln -s makes a copy
+if [ "$LINKS" = true ]; then
 ln -s "$WORK/ln/outside" "$LM/$TASKS"
 T "$LM" new "Through a link" --key 2026-12-01-link
 same "new with _tasks/ a symbolic link: exit 3" 3 "$RC"
@@ -1062,6 +1064,7 @@ T "$LM" attach --task 2026-12-01-link --worktree "$WORK/ln/X"
 same "attach to a worktree whose _tasks/ is a link: exit 3" 3 "$RC"
 [ -f "$(recf "$LM" 2026-12-01-link)" ] && ok "...the source stays" || bad "...the source stays"
 same "...nothing moved outside" "x" "$(cat "$WORK/ln/outside/2026-12-01-link.md")"
+else skip "writes through links (ln -s makes a copy here)"; T "$LM" new "Through a link" --key 2026-12-01-link; fi
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_strike_within_its_section (I5)"
@@ -1568,6 +1571,7 @@ done
 echo "== t_symlinked_wiki_dir_refused (R1-19 review 2)"
 mkfx "$WORK/sl" > /dev/null 2>&1 || bad "building fixture sl"
 SLM="$WORK/sl/main"
+if [ "$LINKS" = true ]; then
 mv "$SLM/docs/second-brain/wiki" "$SLM/docs/real-wiki" && ln -s ../real-wiki "$SLM/docs/second-brain/wiki"
 T "$SLM" new "Through the wiki link" --key 2026-12-01-wlink
 same "the wiki directory a link inside the work tree: exit 3" 3 "$RC"
@@ -1577,6 +1581,7 @@ rm "$SLM/docs/second-brain/wiki"; mkdir -p "$WORK/sl/outside-wiki"; ln -s "$WORK
 T "$SLM" new "Through the wiki link" --key 2026-12-01-wlink
 same "the wiki directory a link out of the work tree: exit 3" 3 "$RC"
 same "...nothing written outside" "" "$(ls -A "$WORK/sl/outside-wiki")"
+else skip "a linked wiki directory (ln -s makes a copy here)"; fi
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_reinstate_is_the_agents (R1-19 review 2)"

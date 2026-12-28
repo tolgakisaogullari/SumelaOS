@@ -433,7 +433,7 @@ printf 'x\r\n' > "$MONO/svc/a/docs/second-brain/wiki/page.md"; printf 'y\r\n' > 
 git -C "$MONO" add -A && GIT_AUTHOR_NAME=F GIT_AUTHOR_EMAIL=f@example.com GIT_COMMITTER_NAME=F GIT_COMMITTER_EMAIL=f@example.com git -C "$MONO" commit -qm mono
 topinfo() { wiki_work_tree; printf '%s|%s|%s|%s' "$WIKI_TOP" "$WIKI_PREFIX" "$WIKI_TOP_REL" "$(wiki_git ls-files -- "$WIKI_TOP_REL" | tr '\n' ' ')"; }
 same "an install in a subdirectory: WIKI_TOP, WIKI_PREFIX and WIKI_TOP_REL, and wiki_git lists its wiki" \
-  "$MONO|svc/a/|svc/a/docs/second-brain/wiki|svc/a/docs/second-brain/wiki/page.md " "$(lib "$MONO/svc/a/src" topinfo)"
+  "$(gp "$MONO")|svc/a/|svc/a/docs/second-brain/wiki|svc/a/docs/second-brain/wiki/page.md " "$(lib "$MONO/svc/a/src" topinfo)"
 same "…eol --check counts its wiki only" "crlf=1" "$(bash "$TOOL" -C "$MONO/svc/a/src" eol --check 2>&1)"
 topvars() { wiki_work_tree; printf '%s|%s|%s' "$WIKI_ROOT" "$WIKI_TOP" "$WIKI_TOP_REL"; }
 same "outside any work tree: WIKI_TOP and WIKI_TOP_REL are empty" "$P||" "$(GIT_CEILING_DIRECTORIES="$WORK" lib "$P" topvars)"
@@ -489,7 +489,8 @@ same "…ends an unterminated last line with LF" "$(printf 'a\nb\n' | od -An -tx
 same "…and keeps a CR inside a line" "$(printf 'a\rb\n' | od -An -tx1)" "$(printf 'a\rb\r\n' | lib "$P" strip_cr | od -An -tx1)"
 R="$WORK/crlf/record.md"; mkdir -p "$WORK/crlf/.sumela"
 printf -- '---\r\ntype: task\r\n---\r\n\r\n## Task Ground Rules\r\n\r\n- R1 · keep it LF\r\n' > "$R"
-same "a heading match on a CRLF record fails without strip_cr (the defect)" 0 "$(LC_ALL=C grep -cx '## Task Ground Rules' "$R")"
+if [ "$ON_WINDOWS" = true ]; then skip "a heading match on a CRLF record fails without strip_cr (the grep of Git Bash drops the CR itself)"
+else same "a heading match on a CRLF record fails without strip_cr (the defect)" 0 "$(LC_ALL=C grep -cx '## Task Ground Rules' "$R")"; fi
 same "…and matches with it" 1 "$(lib "$WORK/crlf" strip_cr "$R" | LC_ALL=C grep -cx '## Task Ground Rules')"
 chmod 755 "$R"
 printf -- '---\r\ntype: task\r\n---\r\n\r\n## Task Ground Rules\r\n\r\n- R1 · keep it LF\r\n- R2 · ş, İ and ı unchanged\r\n' | lib "$WORK/crlf" write_lf "$R"; rc=$?
@@ -835,7 +836,7 @@ printf 'docs/second-brain/wiki/** text eol=lf\n' > "$E3/.gitattributes"; git -C 
 before3="$(snap "$E3")"; beforeO="$(snap "$OTHER")"
 ( cd "$E3" && WIKI_PATH="$OTHER/docs/second-brain/wiki" bash "$TOOL" eol --recheckout ) > "$WORK/e.out" 2> "$WORK/e.err"; rc=$?
 same "WIKI_PATH naming another checkout's wiki: refused (exit 3)" 3 "$rc"
-has "…saying the wiki is not in this install's work tree" "$(cat "$WORK/e.err")" "is not in this install's work tree ($E3) but in $OTHER"
+has "…saying the wiki is not in this install's work tree" "$(cat "$WORK/e.err")" "is not in this install's work tree ($(gp "$E3")) but in $(gp "$OTHER")"
 same "…--check refuses the same way" 3 "$(cd "$E3" && WIKI_PATH="$OTHER/docs/second-brain/wiki" bash "$TOOL" eol --check > /dev/null 2>&1; echo $?)"
 same "…neither checkout changed" "$before3|$beforeO" "$(snap "$E3")|$(snap "$OTHER")"
 if [ "$ON_WINDOWS" = true ]; then skip "a wiki reached through a link into another checkout (links need privileges on Windows)"
@@ -848,7 +849,7 @@ fi
 NEST="$WORK/eol-nested"; mkinstall "$NEST" || bad "the nested install could not be built"
 git init -q -b main "$NEST/docs/second-brain/wiki" 2>/dev/null
 same "a wiki directory that is a repository of its own: refused (exit 3)" 3 "$(cd "$NEST" && bash "$TOOL" eol --check > /dev/null 2> "$WORK/e.err"; echo $?)"
-has "…naming it" "$(cat "$WORK/e.err")" "but in $NEST/docs/second-brain/wiki"
+has "…naming it" "$(cat "$WORK/e.err")" "but in $(gp "$NEST")/docs/second-brain/wiki"
 NGE="$WORK/nogit-eol"; mkdir -p "$NGE/.sumela" "$NGE/docs/second-brain/wiki"
 same "not a git work tree: exit 3" 3 "$( (cd "$NGE" && GIT_CEILING_DIRECTORIES="$WORK" bash "$TOOL" eol --check) > /dev/null 2> "$WORK/e.err"; echo $?)"
 has "…said" "$(cat "$WORK/e.err")" "sumela-wiki: eol: $(gp "$NGE") is not in a git work tree"

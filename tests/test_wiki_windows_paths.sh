@@ -84,7 +84,7 @@ here() { local d="$1"; shift; OUT="$(cd "$W" && "${BASH:-bash}" "$TOOL_DIR/sumel
 win() {
   if [ "$ON_WINDOWS" = true ]; then here "$@"; return; fi
   local d="$1"; shift
-  OUT="$( cd "$W" && BASH_ENV="$W/pwd.sh" PATH="$W/bin:$PATH" OSTYPE=msys TMPDIR="${WIN_TMPDIR:-C:$TMPDIR}" "${BASH:-bash}" "$TOOL_DIR/sumela-wiki.sh" -C "C:$d" "$@" 2> "$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"
+  OUT="$( cd "$W" && BASH_ENV="$W/pwd.sh" PATH="$W/bin:$PATH" OSTYPE="${WIN_OSTYPE:-msys}" TMPDIR="${WIN_TMPDIR:-C:$TMPDIR}" "${BASH:-bash}" "$TOOL_DIR/sumela-wiki.sh" -C "C:$d" "$@" 2> "$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"
 }
 # (the digest shortens the tool's path to a width and counts its own bytes: those two are compared apart)
 undrive() { printf '%s' "$1" | sed -e 's|C:/|/|g' -e 's/^\(tool[ :(]\).*/\1/' -e 's/^\(-- end of wiki digest (\)[0-9]* B/\1/'; }
@@ -96,6 +96,10 @@ both() {
   if [ "$r" = "$RC" ] && [ "$(undrive "$o")" = "$(undrive "$OUT")" ] && [ "$(undrive "$e")" = "$(undrive "$ERR")" ]; then ok "$label (exit $RC)"
   else bad "$label: here exit $r, there $RC; the first lines that differ:"; diff <(undrive "$o"; echo; undrive "$e"; echo) <(undrive "$OUT"; echo; undrive "$ERR"; echo) | head -6 | sed 's/^/        /'; fi
 }
+
+echo "== t_both_names_of_git_bash"
+mkdir -p "$WORK/none"; for x in msys cygwin; do WIN_OSTYPE=$x win "$WORK/none" eol --check; if [ "$ON_WINDOWS" = true ]; then d="$(cygpath -m "$WORK/none")"; else d="C:$WORK/none"; fi
+  has "OSTYPE $x: a path in the drive form" "$ERR" "at or above $d"; done
 
 echo "== t_every_awk_reads_bytes"
 left="$(cd "$REPO_ROOT" && LC_ALL=C grep -nE '(^|[^A-Za-z_./"-])awk( |$)' "$TOOL_DIR/sumela-wiki.sh" "$TOOL_DIR"/lib/*.sh scripts/lib/sumela-state.sh |

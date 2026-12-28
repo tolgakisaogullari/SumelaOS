@@ -594,10 +594,12 @@ printf 'nul\000wt\nend' > "$F/$WD/_tasks/nul.md"
 same "a NUL in a worktree file reads as \\001, as in a blob" "$(printf 'nul\001wt\nend')" "$(lib "$F" wiki_all_copies _tasks/nul.md)"
 # Symbolic links: a link file in a worktree, a linked directory in another, a link blob on a ref.
 mkdir -p "$WORK/outside" && printf 'outside the wiki\n' > "$WORK/outside/x.md"
-ln -s "$WORK/outside/x.md" "$F/$WD/_tasks/link.md" && mkdir -p "$FG/$WD" && ln -s "$WORK/outside" "$FG/$WD/_lnk" &&
-  put_blob "$F" refs/remotes/origin/feature/beta-export "$WD/_tasks/linkblob.md" '../../../../outside/x.md' 120000 || bad "the links"
-same "a link file in a worktree is no copy" "" "$(lib "$F" wiki_copy_sources _tasks/link.md)"
-same "a file under a linked directory is no copy" "" "$(lib "$F" wiki_copy_sources _lnk/x.md)$(lib "$F" wiki_all_copies _lnk/x.md)"
+if ln -s "$WORK/outside/x.md" "$F/$WD/_tasks/link.md" && [ -L "$F/$WD/_tasks/link.md" ]; then
+  mkdir -p "$FG/$WD" && ln -s "$WORK/outside" "$FG/$WD/_lnk" || bad "the links"
+  same "a link file in a worktree is no copy" "" "$(lib "$F" wiki_copy_sources _tasks/link.md)"
+  same "a file under a linked directory is no copy" "" "$(lib "$F" wiki_copy_sources _lnk/x.md)$(lib "$F" wiki_all_copies _lnk/x.md)"
+else rm -f "$F/$WD/_tasks/link.md"; skip "links in a worktree (ln -s makes a copy here)"; fi
+put_blob "$F" refs/remotes/origin/feature/beta-export "$WD/_tasks/linkblob.md" '../../../../outside/x.md' 120000 || bad "the link blob"
 same "a link blob (mode 120000) on a ref is no copy" "" "$(lib "$F" wiki_copy_sources _tasks/linkblob.md)$(lib "$F" wiki_all_copies _tasks/linkblob.md)"
 hasnt "…and its target is never printed" "$(lib "$F" wiki_copies_framed _tasks/linkblob.md)" "outside"
 # Paths that are not plain paths under the wiki.

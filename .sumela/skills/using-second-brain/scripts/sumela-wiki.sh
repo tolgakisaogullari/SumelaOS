@@ -136,9 +136,10 @@ WIKI_SHIPS="${WIKI_SPEC##*:}"
 wiki_start_fail() { printf 'sumela-wiki: %s failed to run (%s)\n' "$WIKI_SUB" "$1" >&2; WIKI_EXITING=true; exit 1; }
 # On Windows a path is spelled as the PowerShell twin and git spell it, D:/a/b: Git Bash's own `pwd -W`
 # prints that form (no process), it works in both shells, and the twins' output stays the same. TMPDIR can
-# arrive with backslashes there, which awk -v would read as escapes.
+# arrive with backslashes there, which awk -v would read as escapes. Git Bash's OSTYPE is msys, or cygwin
+# in newer releases; Cygwin's own bash has no -W and keeps its form.
 WIKI_PWD=-P
-case "${OSTYPE:-}" in msys*)
+case "${OSTYPE:-}" in msys*|cygwin*)
   pwd -W > /dev/null 2>&1 && WIKI_PWD=-W
   case "${TMPDIR:-}" in *\\*) TMPDIR="${TMPDIR//\\//}"; export TMPDIR ;; esac ;;
 esac
