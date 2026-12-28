@@ -15,6 +15,7 @@
 #   t_ps_contract_lines             the two PowerShell lines of the contract's STEP 2, as they stand
 #   t_ps_usage_and_failure          exit 2 and 1, nothing on stdout
 #   t_ps_copy                       .sumela/.wiki/digest.md
+#   t_ps_no_module_loaded           the runs every session makes load no PowerShell module
 #   t_ps_runtime_under_2s, t_ps_scale_runtime_under_2s   best of 3, the start of pwsh included, and
 #                                   at most 25 git calls; where an empty pwsh takes 150 to 250 ms to
 #                                   start the limit grows by that ratio, beyond it is not judged
@@ -434,6 +435,19 @@ wdf_shapes "$W0/fx" || die shapes
         }
         Write-Host "  time  ${label}: $best ms (the first run $tf ms), git calls: $n"
     }
+    Write-Host '== t_ps_no_module_loaded'
+    # the first cmdlet of the Utility or Management module (New-Object, Get-Location) loads it: 0.1 s and more
+    if ($PSVersionTable.PSEdition -ceq 'Desktop') { Skip 'which modules a run loads (Windows PowerShell loads its own)' }
+    else {
+        $q1 = $toolPs.Replace("'", "''"); $q2 = (Join-Path $work 'rich/wt').Replace("'", "''")
+        foreach ($c in @('digest', 'digest --branch', 'task show', 'team show', 'bases --show', 'search parser', 'catalog summaries')) {
+            $q = "`$null = & '$q1' -C '$q2' $c; [Console]::Error.Write('[' + [string]::Join(',', @((Get-Module).Name)) + ']')"
+            $p = Invoke-Child $hostExe @('-NoProfile', '-Command', $q) $work $null
+            Same ($c + ': no module is loaded') '[]' $p.Err.Substring([Math]::Max(0, $p.Err.LastIndexOf([char]'[')))
+        }
+    }
+
+    # ------------------------------------------------------------------------------------------
     Write-Host '== t_ps_runtime_under_2s'
     Measure-Digest 'digest, 20 refs, a task branch' (Join-Path $work 't20/wt') 2000 @()
     Measure-Digest 'digest, 20 refs, the base checkout' (Join-Path $work 't20/main') 2000 @()
