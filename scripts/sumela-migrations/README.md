@@ -160,7 +160,10 @@ project's checkout (the runner finds the main checkout and the upgrade worktree 
      same steps wait for them; a file among them with uncommitted changes waits until those are
      committed or set aside. A file both the upgrade and the base changed before that commit is
      put back by no line: the note shows both copies for the user to combine, and no step waits for
-     it, nor for the files of a rebase whose branch reflog is gone (`core.logAllRefUpdates=false`).
+     it, nor for the files of a rebase whose branch reflog is gone (`core.logAllRefUpdates=false`;
+     the note leaves out those the commit only took from one release's copy to the next). When a
+     rebase put such a commit under the upgrade's own, made before its ledgers were committed, no
+     revert is printed: the files are put back first, then the ledgers are committed.
      While a note holds the repo steps back (an undo, a ledgers commit or a put-back), a `plan`
      with every repo step recorded ends with `not ready to merge: settle the note above first`
      instead of the line that has the upgrade pull request merged; a note that only names files
@@ -175,11 +178,28 @@ project's checkout (the runner finds the main checkout and the upgrade worktree 
      subjects of the first-parent commits from the one that last carried upgrade-06's ledger to
      HEAD, so neither an undo nor a commit made mid-procedure can pass for the upgrade's; when a
      commit since upgrade-06 took every change, upgrade-07's commit is made with `--allow-empty`;
-   - committed, at an older version, below this release: that pass is not detected. Before
+   - committed, at v0.20.0 or later but below this release: `plan --source` notices the commit
+     that raised VERSION without that version's ledger and plans the repo steps from the version
+     before it (that version's own repo steps may not have run; they are safe to run again).
+     Nothing is undone. A project first set up at that version has no such commit. Only when the
+     release's copies still stand over files the project had changed, by the release clone's two
+     tags, an `ATTENTION:` line names them, and `set`, `plan` and `show upgrade-02` print the
+     `--recover-forks` command to run in the upgrade worktree before upgrade-02. No step waits
+     for it: the user may have chosen the release's copies;
+   - committed on the base while the upgrade's pull request was open, and never merged into the
+     upgrade branch: the merge keeps that commit's copy of every file the upgrade had left alone,
+     forks among them, and no line shows it. So run `plan` in the main checkout once the merge is
+     there: before it completes the upgrade it names those files, with the same recovery command
+     for a new branch;
+   - committed, at an older version, below v0.20.0: that pass is not detected. Before
      step 2, `bash <tmp>/scripts/update.sh --source <tmp> --recover-forks` (PowerShell: the same
      with `-RecoverForks`) plans bringing the overwritten forks back: show the plan, apply it
      with `--apply-plan` once the user agrees (settle any file that waits with `--resolve`), and
      commit.
+   A canary branch merged by mistake is no older updater, but it too leaves an install that says
+   vX.Y.Z and is not the release: upgrade-03's committed ledger names the candidate. `plan
+   --source` says so, and `update.sh` merges from that candidate's commit where the install still
+   has its files, on any machine.
 9. **Rollback:**
    - before the merge, in the upgrade worktree: `rollback <id> --confirmed-by-user` for each
      step with a `rollback:` line, in reverse order. It removes the step's ledger entry, runs the
@@ -189,7 +209,9 @@ project's checkout (the runner finds the main checkout and the upgrade worktree 
      request: note its commit before the rollback, then close the pull request and, on the
      user's yes, delete the remote branch only while it is still that commit
      (`git push --force-with-lease=refs/heads/<branch>:<commit> origin :refs/heads/<branch>`,
-     as upgrade-01's `agent:` line says). `upgrade-03`'s is `--undo-plan`;
+     as upgrade-01's `agent:` line says). `upgrade-03`'s is `--undo-plan`. `upgrade-07`'s undoes
+     the upgrade commit and what was committed on it since, keeping the changes staged; it
+     refuses when a merge sits on it (undoing that would drop what the merge brought in);
    - after the merge: `git revert -m 1 <merge>` undoes every repo step, their ledger entries
      included. Once the main checkout has the merge (its committed VERSION reached the target
      and the target's ledger is there; a VERSION commit without one leaves the upgrade open),
@@ -261,7 +283,8 @@ both forms of an updater line run one updater.
   step is listed only while `--source` is given; without it, `plan` names it on a line of its
   own while it is unrecorded.
 - Developer scope: every developer step of the installed notes with a version ≤ the installed
-  VERSION, without a ledger entry and not moot (`until` ≤ the installed VERSION). A teammate who
+  VERSION, without a ledger entry, not moot (`until` ≤ the installed VERSION) and not for another
+  platform (`#@ platform: windows` off Windows). A teammate who
   pulls an upgrade therefore sees the developer steps of every version they skipped.
 - A declined step stays listed (as declined), whatever the version range, until it is redone.
 - Order: the `when` phase (`pre-update`, `update`, `post-update`, `finalize`, `quiet-window`,
@@ -295,6 +318,12 @@ One fenced `sumela-step` block per step, made of `key: value` lines. Full-line `
 allowed; inline comments are not, because a value is a verbatim command. Blanks around a value
 are dropped. Prose outside the blocks is ignored.
 
+A key added after v0.20.0 is written on a `#@` line (`#@ platform: windows`). A v0.20.0 runner
+refuses notes with a key it does not know (exit 4, nothing runs from them), but skips a `#`
+line, so it still reads the step, only without that key; later runners ignore a `#@` key they
+do not know. So a `#@` key must be one a runner may miss without harm. `lint` refuses an
+unknown one, a plain `platform:`, and an older key on a `#@` line.
+
 | Key | Value |
 |---|---|
 | `id` | `<X.Y.Z>-<NN>` in `<X.Y.Z>.md`, `upgrade-<NN>` in `upgrade.md` (required) |
@@ -311,6 +340,7 @@ are dropped. Prose outside the blocks is ignored.
 | `agent` | the instruction for the agent: required when `run` is `-` |
 | `ledger` | `none` for a procedural step that leaves no ledger entry |
 | `until` | `<X.Y.Z>`: the step is moot once the release (repo) or the install (developer) reaches it |
+| `#@ platform` | `windows`: a developer step only a Windows checkout needs. Elsewhere the runner does not list, count or run it (`show` says why), whatever its ledger says. Windows is what the runner runs under: Git Bash, MSYS2 or Cygwin for bash, `OS=Windows_NT` for PowerShell; WSL is Linux |
 
 **Placeholders.** `{SRC}`, `{ROOT}` and `{TARGET}` are the only substitutions. In commands,
 `{SRC}` and `{ROOT}` become `${SUMELA_MIGRATE_SRC}` and `${SUMELA_MIGRATE_ROOT}`

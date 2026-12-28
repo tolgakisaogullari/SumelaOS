@@ -315,7 +315,7 @@ ledger: none
 run: -
 verify: git -C "{ROOT}" log --first-parent --format=%s "$(git -C "{ROOT}" log -1 --first-parent --format=%H -- ".sumela/migrations-applied/upgrade-06@{TARGET}")^..HEAD"
 expect: match:upgrade to v{TARGET}
-rollback: git -C "{ROOT}" reset --soft HEAD~1
+rollback: s="$(git -C "{ROOT}" log -1 --first-parent --format=%H -- ".sumela/migrations-applied/upgrade-06@{TARGET}")" && c="$(git -C "{ROOT}" log --first-parent --format="%H %s" "$s^..HEAD" | grep -F "upgrade to v{TARGET}" | tail -n 1 | cut -d " " -f 1)" && if [ -z "$c" ]; then echo "no commit since upgrade-06 names the upgrade to v{TARGET}: nothing to undo" >&2; exit 1; elif [ -n "$(git -C "{ROOT}" rev-list --first-parent --merges "$c^..HEAD")" ]; then echo "a merge sits on the upgrade commit: undoing that commit would drop what the merge brought in. Discard the merge first if the user agrees, or fix forward" >&2; exit 1; else git -C "{ROOT}" reset --soft "$c^"; fi
 agent: commit with a subject containing upgrade to v{TARGET}
 ```
 '@
@@ -2622,7 +2622,7 @@ exit 1
     # The worktree commits between upgrade-03's run and its record (its ledgers left out), then
     # rebases onto origin/main (an unrelated teammate commit): the rewritten commit reads as one
     # brought in. With upgrade-03 not recorded, the other reading is recording it: record upgrade-03
-    # done goes through (its verify sees the apply that ran); the ledgers commit is then the other
+    # done goes through (its verify sees the apply that ran); the ledgers commit is then the only
     # reading, and once it is made the replayed commit is the upgrade's own change: upgrade-04 runs.
     New-Project "$work/st34" '0.19.0' '' "$work/relst"
     $p = "$work/st34"; $wt = "$work/st34-upgrade"; $mate = "$work/st34-mate"; $origin34 = "$work/st34-origin.git"
@@ -2643,7 +2643,8 @@ exit 1
     Has 'the rebased commit, upgrade-03 not recorded: the other reading records upgrade-03' $script:out 'if the upgrade worktree made it after upgrade-03 (the apply) ran (a rebase of the upgrade branch rewrote it), never undo it: record upgrade-03 done'
     Invoke-Mig $p @('record', 'upgrade-03', 'done'); RcIs '...record upgrade-03 done goes through the gate: the apply ran (exit 0)' 0
     Invoke-Mig $p @('show', 'upgrade-04')
-    Has '...then the other reading is the ledgers commit' $script:out 'commit the ledgers the worktree holds uncommitted instead (git add -- .sumela/migrations-applied/, then a commit)'
+    Has '...then the reflog shows the branch at the target before the rebase: the ledgers commit' $script:out 'Undo nothing: a revert would take the upgrade back'
+    Lacks '...and no revert' $script:out '--no-commit -X no-renames'
     tgit -C $wt add -- .sumela/migrations-applied/; tgit -C $wt commit -qm 'chore(sumela): ledgers of the upgrade steps so far (v0.20.0)'
     Invoke-Mig $p @('show', 'upgrade-04')
     Lacks '...once it is made, nothing waits' $script:out 'waiting for:'
@@ -2985,6 +2986,187 @@ exit 1
     Has '...so upgrade-07 is pending again' (Get-PendingIds) 'upgrade-07'
     Lacks '...and no longer listed as recorded' $script:out 'recorded: upgrade-07'
     Lacks '...and plan does not call the repo steps done' $script:out 'every repo step is recorded'
+
+    # --- R1-32 (v0.20.1): platform steps, upgrade-07's rollback, stamps and canaries of an earlier version ---
+    Write-Host '== t_platform_windows_step'
+    $pfFull = "id: 0.21.0-01`ntitle: T`nscope: developer`nwhen: first-session`nconsent: confirm`nrun: bash scripts/x.sh`nverify: bash scripts/x.sh --check`nexpect: exit0"
+    $pfd = "$work/pf-lint"
+    function Test-PfLint([string]$label, [int]$want, [string]$text, [string]$line, [string]$full = $pfFull) {
+        Write-Text "$pfd/0.21.0.md" (Get-Block ($full + "`n" + $line))
+        Invoke-Mig $repoRoot @('lint', "$pfd/0.21.0.md"); RcIs "$label -> exit $want" $want; Has '...saying so' $script:out $text
+    }
+    Test-PfLint '#@ platform: windows lints clean' 0 '0.21.0.md: ok (1 step)' '#@ platform: windows'
+    Test-PfLint 'a plain platform: key' 4 'write platform as #@ platform: windows' 'platform: windows'
+    Test-PfLint 'another platform' 4 'platform takes only windows, not darwin' '#@ platform: darwin'
+    Test-PfLint 'an unknown #@ key' 4 'unknown key #@ flavour' '#@ flavour: x'
+    Test-PfLint 'an older key on a #@ line' 4 'until is written without #@' '#@ until: 0.22.0'
+    Test-PfLint 'platform on a repo step' 4 'platform is for developer steps only' '#@ platform: windows' ($pfFull.Replace('scope: developer', 'scope: repo').Replace('when: first-session', 'when: post-update'))
+    Write-Text "$work/pf-notes/0.20.0.md" ((Get-StepBlock '0.20.0-01' 'developer' 'first-session' @('#@ platform: windows', '#@ a-later-key: x')) + (Get-StepBlock '0.20.0-02' 'developer' 'first-session'))
+    New-Project "$work/pf" '0.20.0' "$work/pf-notes"
+    if ($onWindows) { Skip 'the step off Windows' }
+    else {
+        Invoke-Mig "$work/pf" @('plan', '-Scope', 'developer')
+        RcIs 'off Windows: plan reads the notes, a #@ key it does not know included' 0
+        Same '...the Windows step is not listed' '0.20.0-02' (Get-PendingIds)
+        Invoke-Mig "$work/pf" @('status', '-Scope', 'developer'); Same '...nor counted' 'pending_developer=1' $script:out
+        Invoke-Mig "$work/pf" @('show', '0.20.0-01'); Has '...show says why' $script:out 'status: not for this machine (platform windows'
+        Invoke-Mig "$work/pf" @('run', '0.20.0-01'); RcIs '...run refuses it' 1; Has '...with the reason' $script:out 'is not for this machine'
+    }
+    $envWin = @{}; if (-not $onWindows) { $envWin = @{ OS = 'Windows_NT'; LOCALAPPDATA = "$work/pf-lad" }; [void][IO.Directory]::CreateDirectory("$work/pf-lad") }
+    Invoke-Mig "$work/pf" @('status', '-Scope', 'developer') $envWin; Same 'on Windows it is counted' 'pending_developer=2' $script:out
+    Invoke-Mig "$work/pf" @('show', '0.20.0-01') $envWin; Has '...and pending' $script:out 'status: pending'
+
+    # A release history of three versions: scripts/fork.sh and scripts/plain.sh change in each (see
+    # the bash suite). The project forks fork.sh at v0.19.0.
+    function Write-Rel3([string]$dir, [string]$v) {
+        Write-Text "$dir/.sumela/VERSION" "$v`n"; Write-Text "$dir/scripts/fork.sh" "fork.sh of $v`n"; Write-Text "$dir/scripts/plain.sh" "plain.sh of $v`n"
+    }
+    function Save-All([string]$dir, [string]$msg) { tgit -C $dir add -A; tgit -C $dir commit -qm $msg }
+    $u3 = "$work/rel3"; [void][IO.Directory]::CreateDirectory($u3); tgit init -q $u3
+    Write-Tools $u3; Write-Text "$u3/.gitattributes" "*.sh text eol=lf`n*.ps1 text eol=lf`n"
+    foreach ($v in @('0.19.0', '0.20.0', '0.20.1')) {
+        Write-Rel3 $u3 $v
+        if ($v -ceq '0.20.1') {
+            Write-Generic "$u3/scripts/sumela-migrations"
+            Write-Text "$u3/scripts/sumela-migrations/0.20.0.md" (Get-StepBlock '0.20.0-01' 'repo' 'post-update')
+            Write-Text "$u3/scripts/sumela-migrations/0.20.1.md" (Get-StepBlock '0.20.1-01' 'repo' 'post-update')
+        }
+        Save-All $u3 "release $v"; tgit -C $u3 tag -a -m "release $v" "v$v"
+    }
+    $u3Src = Get-Src $u3
+    function New-Project3([string]$dir) {
+        New-Project $dir '0.19.0' '' $u3
+        Write-Rel3 $dir '0.19.0'; Write-Text "$dir/scripts/fork.sh" "the project fork`n"; Save-All $dir 'SumelaOS 0.19.0 with a fork'
+    }
+    function Add-Worktree3([string]$p) {
+        tgit -C $p worktree add -q --no-track -b sumela/upgrade-0.20.1 "$p-upgrade" main
+        Invoke-Mig $p @('set', 'prefix=sumela/', 'base=main', "worktree=$p-upgrade")
+    }
+
+    Write-Host '== t_stamp_below_the_target'
+    $p = "$work/sb1"; New-Project3 $p; $forked = gitout -C $p rev-parse HEAD
+    Write-Rel3 $p '0.20.0'; Save-All $p 'an older updater: 0.20.0'; $sb = (gitout -C $p rev-parse HEAD).Substring(0, 12)
+    Invoke-Mig $p @('plan', '-Source', $u3Src, '-Scope', 'repo')
+    RcIs 'an install an older updater stamped below the release plans' 0
+    Has '...from the version before that commit' (Get-State $p) 'from=0.19.0'
+    Has '...so that version''s own repo steps are listed' (' ' + (Get-PendingIds) + ' ') ' 0.20.0-01 '
+    Has '...it names the overwritten fork' $script:out "ATTENTION: commit $sb raised VERSION from v0.19.0 to v0.20.0 without this procedure"
+    Has '...by its path only, not the file it just updated' $script:out 'the project had changed: scripts/fork.sh. Those'
+    Add-Worktree3 $p
+    RcIs 'set worktree= goes through' 0
+    Has '...and prints the recovery command, from that commit''s parent' $script:out "-RecoverForks -From $forked"
+    Lacks '...never a revert' $script:out '--no-commit -X no-renames'
+    Has '...the start version stays the one before the commit' (Get-State $p) 'from=0.19.0'
+    Invoke-Mig $p @('show', 'upgrade-02'); Has 'show upgrade-02 repeats it as a note' $script:out "note: commit $sb"
+    Invoke-Mig $p @('record', 'upgrade-01', 'done'); RcIs '...which holds no step back: upgrade-01 records' 0
+    Invoke-Mig $p @('run', 'upgrade-02'); RcIs '...and upgrade-02 runs' 0
+    Write-Text "$p-upgrade/scripts/fork.sh" "the project fork, on 0.20.0`n"; tgit -C "$p-upgrade" add scripts/fork.sh; tgit -C "$p-upgrade" commit -qm 'bring the fork back'
+    Invoke-Mig $p @('plan', '-Scope', 'repo'); Lacks 'once the fork is back, the note is gone' $script:out 'the project had changed'
+
+    Write-Host '== t_no_stamp_below_the_target'
+    [void][IO.Directory]::CreateDirectory("$work/sb2"); tgit init -q "$work/sb2"; Write-Text "$work/sb2/app.txt" "app`n"; Save-All "$work/sb2" 'the project before SumelaOS'
+    Write-Text "$work/sb2/.sumela/upstream.conf" "$u3`n"; Write-Rel3 "$work/sb2" '0.20.0'; Save-All "$work/sb2" 'set up SumelaOS 0.20.0'
+    New-Project3 "$work/sb3"; Write-Rel3 "$work/sb3" '0.20.0'; Write-Text "$work/sb3/.sumela/migrations-applied/upgrade-03@0.20.0" "status: done`n"; Save-All "$work/sb3" 'upgrade to v0.20.0'
+    foreach ($v in @('sb2', 'sb3')) {
+        Invoke-Mig "$work/$v" @('plan', '-Source', $u3Src, '-Scope', 'repo')
+        RcIs "($v) plan exits 0" 0; Has "($v) ...from v0.20.0" (Get-State "$work/$v") 'from=0.20.0'
+        Lacks "($v) ...no warning" $script:out 'ATTENTION'; Lacks "($v) ...no commit outside the procedure" $script:out 'without this procedure'
+        Lacks "($v) ...none of v0.20.0's own repo steps" (' ' + (Get-PendingIds) + ' ') ' 0.20.0-01 '
+        Add-Worktree3 "$work/$v"; Lacks "($v) ...nor from set" $script:out 'ATTENTION'
+    }
+    New-Project3 "$work/sb4"; Write-Rel3 "$work/sb4" '0.20.0'; Write-Text "$work/sb4/scripts/fork.sh" "the project fork`n"; Save-All "$work/sb4" 'update.sh 0.20.0, the fork kept'
+    Invoke-Mig "$work/sb4" @('plan', '-Source', $u3Src, '-Scope', 'repo')
+    Has '(sb4) a pass that kept the fork: v0.20.0''s repo steps are planned' (Get-State "$work/sb4") 'from=0.19.0'
+    Lacks '(sb4) ...and nothing warns' $script:out 'ATTENTION'
+
+    Write-Host '== t_stamp_on_the_base_merged_without_a_pull'
+    foreach ($v in @('lost', 'clean')) {
+        $p = "$work/mg-$v"; New-Project3 $p
+        Invoke-Mig $p @('plan', '-Source', $u3Src, '-Scope', 'repo'); $script:stepLog = ''
+        Invoke-Steps $p "$p-upgrade" '0.20.1' ((Get-PendingIds).Split(' ')); Same "($v) (setup) every step went through" '' $script:stepLog
+        $before = gitout -C $p rev-parse HEAD
+        if ($v -ceq 'lost') { Write-Rel3 $p '0.20.1' } else { Write-Text "$p/.sumela/VERSION" "0.20.1`n" }
+        Save-All $p 'an older updater: 0.20.1'
+        tgit -C $p merge -q --no-edit sumela/upgrade-0.20.1
+        Invoke-Mig $p @('plan', '-Scope', 'repo')
+        Has "($v) plan completes the upgrade" $script:out 'the upgrade to v0.20.1 is complete'
+        if ($v -ceq 'lost') {
+            Has '(lost) ...after naming the fork the merge lost' $script:out 'the project had changed: scripts/fork.sh. Those'
+            Has '(lost) ...with the recovery command' $script:out "-RecoverForks -From $before"
+        } else { Lacks '(clean) ...with no warning where no fork was lost' $script:out 'ATTENTION' }
+    }
+
+    function Add-StampedOrigin([string]$p) {
+        # a teammate's older updater, 0.20.1, on origin/main; then the worktree rebases onto it
+        tgit clone -q "$p-origin.git" "$p-mate"; Write-Rel3 "$p-mate" '0.20.1'; Save-All "$p-mate" 'an older updater: 0.20.1'; tgit -C "$p-mate" push -q origin main
+        tgit -C "$p-upgrade" fetch -q origin; tgit -C "$p-upgrade" rebase -q origin/main
+    }
+    Write-Host '== t_stamp_rebased_under_an_unledgered_commit'
+    $p = "$work/rs"; $wt = "$p-upgrade"; New-Project3 $p
+    tgit init -q --bare "$p-origin.git"; tgit -C $p remote add origin "$p-origin.git"; tgit -C $p push -q origin main
+    Invoke-Mig $p @('plan', '-Source', $u3Src, '-Scope', 'repo'); $script:stepLog = ''
+    Invoke-Steps $p $wt '0.20.1' @('upgrade-01', 'upgrade-02', 'upgrade-03'); Same '(setup) the apply is recorded' '' $script:stepLog
+    tgit -C $wt add -A; tgit -C $wt reset -q -- .sumela/migrations-applied; tgit -C $wt commit -qm 'work in progress'
+    Add-StampedOrigin $p
+    Same '(setup) the rebase took the stamp''s copy of the fork' 'fork.sh of 0.20.1' (Read-Text "$wt/scripts/fork.sh").Trim()
+    Invoke-Mig $p @('show', 'upgrade-04'); Lacks 'no revert is printed' $script:out '--no-commit -X no-renames'
+    Has '...but the checkout of the upgrade''s copies' $script:out 'checkout --no-overlay'
+    Same '...which runs' '' (Invoke-UndoLines $script:out)
+    Same '...and brings the fork back' 'the project fork' (Read-Text "$wt/scripts/fork.sh").Trim()
+    Invoke-Mig $p @('show', 'upgrade-04'); Lacks 'then no revert either' $script:out '--no-commit -X no-renames'
+    Has '...but the commit of the ledgers' $script:out 'Undo nothing: a revert would take the upgrade back'
+    Same '...which runs' '' (Invoke-UndoLines $script:out)
+    Invoke-Mig $p @('run', 'upgrade-04'); RcIs '...and upgrade-04 runs' 0
+    Same '...VERSION is the target''s' '0.20.1' (Read-Text "$wt/.sumela/VERSION").Trim()
+
+    Write-Host '== t_stamp_without_a_reflog_names_only_forks'
+    $p = "$work/nr"; New-Project3 $p; tgit -C $p config core.logAllRefUpdates false
+    tgit init -q --bare "$p-origin.git"; tgit -C $p remote add origin "$p-origin.git"; tgit -C $p push -q origin main
+    Invoke-Mig $p @('plan', '-Source', $u3Src, '-Scope', 'repo'); $script:stepLog = ''
+    Invoke-Steps $p "$p-upgrade" '0.20.1' ((Get-PendingIds).Split(' ')); Same '(setup) every step went through' '' $script:stepLog
+    Add-StampedOrigin $p
+    Invoke-Mig $p @('plan', '-Scope', 'repo')
+    Has 'without a reflog the note names the fork alone, not a file the stamp only updated' $script:out 'cannot tell which of scripts/fork.sh held a fork'
+    Has '...and the command that plans its recovery' $script:out '-RecoverForks -From '
+
+    Write-Host '== t_merged_canary_is_named'
+    function New-Canary([string]$dir, [string]$commit) {
+        New-Project $dir '0.20.0' '' $u3
+        Write-Text "$dir/.sumela/migrations-applied/upgrade-03@0.20.0" "status: done`nat: x`nversion: 0.20.0`nsource: v0.20.0-rc.1 $commit`n"; Save-All $dir 'canary merged'
+    }
+    New-Canary "$work/cn1" '0123456789abcdef0123456789abcdef01234567'; Invoke-Mig "$work/cn1" @('plan', '-Source', $u3Src, '-Scope', 'repo')
+    RcIs 'an upgrade from a merged canary plans' 0; Has '...and names the candidate' $script:out 'came from the release candidate v0.20.0-rc.1'
+    New-Canary "$work/cn2" (gitout -C $u3 rev-parse 'v0.20.0^{commit}'); Invoke-Mig "$work/cn2" @('plan', '-Source', $u3Src, '-Scope', 'repo')
+    RcIs '(the candidate that became the release) plan exits 0' 0; Lacks '...and says nothing' $script:out 'release candidate'
+    Write-Text "$work/cn1/.sumela/upstream.conf" "$work/relst`n"; Save-All "$work/cn1" 'upstream'; [IO.File]::Delete("$work/cn1/.sumela/.upgrade/migrate.state")
+    Invoke-Mig "$work/cn1" @('plan', '-Source', $relstSrc, '-Scope', 'repo')
+    Has 'at the release''s own version: still no repo step' $script:out 'already at v0.20.0'
+    Has '...but the candidate is named, with the command that brings the release''s files' $script:out '-Plan -Force'
+
+    Write-Host '== t_upgrade07_rollback_undoes_the_upgrade_commit'
+    # The line is the shipped one (upgrade.md): the synthetic procedure above copies it.
+    function Get-Rb07([string]$text) { return [regex]::Match($text.Replace("`r", ''), '(?s)\nid: upgrade-07\n.*?\nrollback: ([^\n]*)').Groups[1].Value }
+    Same 'the suite runs the shipped rollback line' (Get-Rb07 (Read-Text "$repoRoot/scripts/sumela-migrations/upgrade.md")) (Get-Rb07 $genericNotes)
+    foreach ($v in @('above', 'merge')) {
+        $p = "$work/r7-$v"; $wt = "$p-upgrade"; New-Project $p '0.19.0' '' "$work/relst"
+        Invoke-Mig $p @('plan', '-Source', $relstSrc, '-Scope', 'repo'); $script:stepLog = ''
+        Invoke-Steps $p $wt '0.20.0' ((Get-PendingIds).Split(' ')); Same "($v) (setup) every step went through" '' $script:stepLog
+        $r7 = gitout -C $wt rev-parse 'HEAD^'
+        if ($v -ceq 'above') { Write-Text "$wt/later.txt" "later`n"; Save-All $wt 'put back a file' }
+        else { Write-Text "$p/base.txt" "base`n"; Save-All $p 'a teammate''s change'; tgit -C $wt merge -q --no-edit main }
+        $tip = gitout -C $wt rev-parse HEAD
+        Invoke-Mig $p @('rollback', 'upgrade-07', '-ConfirmedByUser')
+        if ($v -ceq 'above') {
+            RcIs 'a commit above the upgrade commit: the rollback runs' 0
+            Same '...back to the upgrade commit''s parent' $r7 (gitout -C $wt rev-parse HEAD)
+            Has '...with the later change kept, staged' (gitout -C $wt diff --cached --name-only) 'later.txt'
+        } else {
+            RcIs 'a merge above the upgrade commit: the rollback refuses' 1
+            Has '...saying why' $script:out 'a merge sits on the upgrade commit'
+            Same '...and moves nothing' $tip (gitout -C $wt rev-parse HEAD)
+            Has '...the step stays recorded' (Get-State $p) 'upgrade-07@0.20.0:done'
+        }
+    }
 } catch {
     # A step that throws (a fixture git command, a delete) ends the suite here, reported as a
     # failure with its line, and the result is still printed below.

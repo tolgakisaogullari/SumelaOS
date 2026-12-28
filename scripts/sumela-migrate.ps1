@@ -333,7 +333,8 @@ function Read-Version([string]$root) {
 
 # --- Notes: parse, check, load ---------------------------------------------------------------
 function Read-NotesRows([string[]]$Files) {
-    # B/S/E rows, as parse_notes in the bash runner.
+    # B/S/X/E rows, as parse_notes in the bash runner (X: a `#@ key: value` line, a key added after
+    # v0.20.0, whose runner refuses an unknown key but skips a comment).
     $rows = New-List
     $blk = 0
     foreach ($f in $Files) {
@@ -353,6 +354,8 @@ function Read-NotesRows([string[]]$Files) {
                 continue
             }
             if ($l -cmatch '^```[ \t]*\z') { $inb = $false; continue }
+            $kind = 'S'
+            if ($l -cmatch '^#@[ \t]') { $kind = 'X'; $l = $l.Substring(2).TrimStart([char[]]@([char]32, [char]9)) }
             if ($l -cmatch '^[ \t]*(#|\z)') { continue }
             $p = $l.IndexOf(':')
             if ($p -lt 0) { [void]$rows.Add([pscustomobject]@{ Kind = 'E'; File = $f; Line = $n; Block = $blk; Key = ''; Value = ''; Message = "not a key: value line: $l" }); continue }
@@ -360,7 +363,7 @@ function Read-NotesRows([string[]]$Files) {
             $val = $l.Substring($p + 1).TrimStart([char[]]@([char]32, [char]9)).TrimEnd([char[]]@([char]32, [char]9))
             if (($key.Length -eq 0) -or ($key -cmatch '[ \t]')) { [void]$rows.Add([pscustomobject]@{ Kind = 'E'; File = $f; Line = $n; Block = $blk; Key = ''; Value = ''; Message = "not a key: value line: $l" }); continue }
             if ($val.Contains([string][char]9)) { [void]$rows.Add([pscustomobject]@{ Kind = 'E'; File = $f; Line = $n; Block = $blk; Key = ''; Value = ''; Message = "a value holds a tab character (key $key)" }); continue }
-            [void]$rows.Add([pscustomobject]@{ Kind = 'S'; File = $f; Line = $n; Block = $blk; Key = $key; Value = $val; Message = '' })
+            [void]$rows.Add([pscustomobject]@{ Kind = $kind; File = $f; Line = $n; Block = $blk; Key = $key; Value = $val; Message = '' })
         }
         if ($inb) { [void]$rows.Add([pscustomobject]@{ Kind = 'E'; File = $f; Line = $bs; Block = $blk; Key = ''; Value = ''; Message = 'unterminated sumela-step block (no closing fence)' }) }
     }
@@ -491,10 +494,13 @@ function Test-DoubleQuoted([string]$s, [bool]$isPs) {
     return $true
 }
 
-function Test-NotesRows($Rows, $Report) {
+function Test-NotesRows($Rows, $Report, [bool]$Strict = $true) {
+    # An unknown #@ key is a defect in the lint command only (-Strict): the runner that loads notes
+    # ignores one, so notes with a key it does not know yet still run.
     # -> @{ Defects = list of "file:line: message"; Patterns = list of @(file, line, pattern) }
     $defects = New-List; $patterns = New-List
     $known = ' id title scope when requires consent run run.ps1 verify verify.ps1 expect rollback rollback.ps1 agent ledger until '
+    $ext = ' platform '
     $reqk = @('id', 'title', 'scope', 'when', 'consent', 'run', 'verify', 'expect')
     $order = New-List; $blocks = New-Dict
     $add = { param($f, $l, $m) if ($Report.ContainsKey($f)) { [void]$defects.Add("${f}:${l}: $m") } }
@@ -505,7 +511,14 @@ function Test-NotesRows($Rows, $Report) {
             $blocks[[string]$r.Block] = $b; [void]$order.Add($b); continue
         }
         $b = $blocks[[string]$r.Block]
-        if ($known.IndexOf(' ' + $r.Key + ' ', $ord) -lt 0) { & $add $r.File $r.Line "unknown key $($r.Key)"; continue }
+        $isX = Eq $r.Kind 'X'; $isExt = ($ext.IndexOf(' ' + $r.Key + ' ', $ord) -ge 0); $isKnown = ($known.IndexOf(' ' + $r.Key + ' ', $ord) -ge 0)
+        if ($isX -and -not $isExt) {
+            if ($isKnown) { & $add $r.File $r.Line "$($r.Key) is written without #@ (a #@ line is a comment to a v0.20.0 runner)" }
+            elseif ($Strict) { & $add $r.File $r.Line "unknown key #@ $($r.Key)" }
+            continue
+        }
+        if ($isExt -and -not $isX) { & $add $r.File $r.Line "write $($r.Key) as #@ $($r.Key): $($r.Value) (a v0.20.0 runner refuses the plain key and skips a # line)"; continue }
+        if (-not ($isKnown -or $isExt)) { & $add $r.File $r.Line "unknown key $($r.Key)"; continue }
         if ($b.Val.ContainsKey($r.Key)) { & $add $r.File $r.Line "duplicate key $($r.Key) in one step"; continue }
         if ($r.Value.Length -eq 0) { & $add $r.File $r.Line "empty value for $($r.Key)"; continue }
         $b.Val[$r.Key] = $r.Value; $b.KLine[$r.Key] = $r.Line; [void]$b.Keys.Add($r.Key)
@@ -539,6 +552,11 @@ function Test-NotesRows($Rows, $Report) {
         if ($b.Val.ContainsKey('when') -and ($wh -cnotmatch '^(pre-update|update|post-update|finalize|first-session|quiet-window)\z')) { & $add $f (& $kl $b 'when') "when must be pre-update, update, post-update, finalize, first-session or quiet-window, not $wh" }
         if ($b.Val.ContainsKey('consent') -and ($co -cnotmatch '^(none|confirm|explicit)\z')) { & $add $f (& $kl $b 'consent') "consent must be none, confirm or explicit, not $co" }
         if ($b.Val.ContainsKey('ledger') -and -not (Eq (& $v $b 'ledger') 'none')) { & $add $f (& $kl $b 'ledger') 'ledger takes only none (leave it out for a ledger entry)' }
+        if ($b.Val.ContainsKey('platform')) {
+            $pf = & $v $b 'platform'
+            if (-not (Eq $pf 'windows')) { & $add $f (& $kl $b 'platform') "platform takes only windows, not $pf" }
+            if (-not (Eq $sc 'developer')) { & $add $f (& $kl $b 'platform') 'platform is for developer steps only: a repo step lands in the upgrade pull request, whatever runs it' }
+        }
         if ($b.Val.ContainsKey('until')) {
             $u = & $v $b 'until'
             if ($u -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+\z') { & $add $f (& $kl $b 'until') "until must be a version X.Y.Z, not $u" }
@@ -638,7 +656,7 @@ function Invoke-Lint {
     $rows = $null
     if ($ctx.Count -gt 0) {
         $rows = Read-NotesRows ([string[]]$ctx.ToArray())
-        $chk = Test-NotesRows $rows $report
+        $chk = Test-NotesRows $rows $report $ScanDir
         foreach ($x in $chk.Defects) { [void]$defects.Add($x) }
         foreach ($pt in $chk.Patterns) {
             $pat = ([string]$pt[2]).Replace('{TARGET}', '0\.0\.0')
@@ -711,7 +729,7 @@ function Import-NotesSet {
     $blocks = New-List
     foreach ($r in $rows) {
         if (Eq $r.Kind 'B') { $cur = [pscustomobject]@{ File = $r.File; Line = $r.Line; Keys = (New-List); Map = (New-Dict) }; [void]$blocks.Add($cur); continue }
-        if (Eq $r.Kind 'S') { [void]$cur.Keys.Add($r.Key); $cur.Map[$r.Key] = $r.Value }
+        if ((Eq $r.Kind 'S') -or ((Eq $r.Kind 'X') -and (Eq $r.Key 'platform'))) { [void]$cur.Keys.Add($r.Key); $cur.Map[$r.Key] = $r.Value }
     }
     foreach ($b in $blocks) {
         if (-not (Eq ([string]$b.Map['scope']) $want)) { continue }
@@ -1240,6 +1258,150 @@ function Test-MergedInto([string]$top, [string]$o, [string]$b, [string]$t, [stri
     if ((Invoke-Git -Dir '' -GitArgs @('merge-file', '-q', $files[0], $files[1], $files[2])).ExitCode -ne 0) { return $false }
     return (Eq (Get-GitLine -Dir $top -GitArgs @('hash-object', '--no-filters', '--', $files[0])) $s.Substring(7))
 }
+function Read-RelMap([string]$dir, [string]$commit, $map) {
+    # Fills <map> with path -> object for each file under the framework directories of <commit>'s
+    # tree, relative to <dir>; $false when git cannot list it (rel_keys in the bash runner)
+    $lt = Invoke-CGit -Dir $dir -GitArgs @('ls-tree', '-r', '-z', $commit, '--', '.sumela', 'scripts', 'docs/second-brain/template')
+    if ($lt.ExitCode -ne 0) { return $false }
+    foreach ($e in (Split-Nul $lt)) {
+        $i = $e.IndexOf([char]9)
+        if ($i -le 0) { continue }
+        $meta = $e.Substring(0, $i).Split(' ')
+        if ($meta.Length -ge 3) { $map[$e.Substring($i + 1)] = $meta[2] }
+    }
+    return $true
+}
+function Get-BlobText([string]$dir, [string]$obj) {
+    # The blob's bytes without CRs, one character a byte; '-' for no blob (text_id)
+    if (-not $obj) { return '-' }
+    $f = $script:work + '/copies.blob'
+    if (-not (Save-GitBlob $dir $obj $f)) { return '-' }
+    return 'b' + [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($f)).Replace("`r", '')
+}
+function Get-StampCopies([string]$root, [string]$c, [string]$from, [string]$to) {
+    # How <c>, which raised VERSION from <from> to <to> without this procedure, treated each
+    # framework file it changed against its first parent (CRs aside, VERSION and the ledgers left
+    # out), judged by the release clone's v<from> and v<to>: { Kind; Held; Path }, Path relative to
+    # the install, Held while HEAD still has the commit's copy. Kinds: F, a fork overwritten; R, a
+    # release update; ?, anything else. $null when the clone, one of the releases or a tree cannot
+    # be read (stamp_copies in the bash runner).
+    $clone = [string](Get-StateValue 'clone')
+    if ((-not $clone) -or -not [IO.Directory]::Exists($clone)) { return $null }
+    $pc = Get-GitLine -Dir $root -GitArgs @('rev-parse', '-q', '--verify', ($c + '^1'))
+    if (-not $pc) { return $null }
+    $r1 = 'refs/tags/v' + $to; if ((Compare-Version $to $script:target) -eq 0) { $r1 = 'HEAD' }
+    $kp = New-Dict; $ks = New-Dict; $kh = New-Dict; $k0 = New-Dict; $k1 = New-Dict
+    if (-not ((Read-RelMap $root $pc $kp) -and (Read-RelMap $root $c $ks) -and (Read-RelMap $root 'HEAD' $kh) -and
+        (Read-RelMap $clone ('refs/tags/v' + $from) $k0) -and (Read-RelMap $clone $r1 $k1))) { return $null }
+    $out = New-Object System.Collections.Generic.List[object]
+    $paths = New-Object System.Collections.Generic.List[string]
+    foreach ($x in $kp.Keys) { $paths.Add([string]$x) }
+    $sorted = $paths.ToArray(); [Array]::Sort($sorted, [StringComparer]::Ordinal)
+    foreach ($x in $sorted) {
+        if ((Eq $x '.sumela/VERSION') -or $x.StartsWith('.sumela/migrations-applied/', $ord)) { continue }
+        $p = Get-TreeKey $kp $x; $s = Get-TreeKey $ks $x; $b0 = Get-TreeKey $k0 $x; $b1 = Get-TreeKey $k1 $x
+        if ((-not $s) -or (Eq $s $p)) { continue }
+        $held = Eq (Get-TreeKey $kh $x) $s
+        $kind = 'F'
+        if ((-not (Eq $s $b1)) -and ((-not $b1) -or -not (Eq (Get-BlobText $root $s) (Get-BlobText $clone $b1)))) { $kind = '?' }
+        elseif (Eq $p $b0) { $kind = 'R' }
+        else {
+            $tp = Get-BlobText $root $p
+            if ((Eq $tp (Get-BlobText $clone $b0)) -or (Eq $tp (Get-BlobText $clone $b1))) { $kind = 'R' }
+        }
+        $out.Add([pscustomobject]@{ Kind = $kind; Held = $held; Path = $x })
+    }
+    return ,$out
+}
+function Get-RecoverCmd([string]$root, [string]$c) {
+    # The update.ps1 line that plans bringing back the forks <c> overwrote (recover_cmd)
+    $pc = [string](Get-GitLine -Dir $root -GitArgs @('rev-parse', '-q', '--verify', ($c + '^1')))
+    $src = [string](Get-StateValue 'clone'); if ((-not $src) -or -not [IO.Directory]::Exists($src)) { $src = '<release clone>' }
+    $h = 'pwsh'; if ($script:onWindows) { $h = 'powershell' }
+    return "$h -NoProfile -File $(Get-Sq ($src + '/scripts/update.ps1')) -SourceDir $(Get-Sq $src) -RecoverForks -From $pc"
+}
+function Get-LostForks([string]$root, [string]$c, [string]$from, [string]$to) {
+    # When HEAD of <root> still has the release's copies which <c> put over the project's changed
+    # files (kind F), their sentence; also when that cannot be told; '' when there is none (lost_forks)
+    $lead = "commit $($c.Substring(0, [Math]::Min(12, $c.Length))) raised VERSION from v$from to v$to without this procedure (no .sumela/migrations-applied/*@$to)"
+    $copies = Get-StampCopies $root $c $from $to
+    if ($null -eq $copies) { return "$lead, and the release clone cannot tell whether it overwrote files the project had changed (the clone is missing, or lacks the tag v$from or v$to)." }
+    $lost = New-Object System.Collections.Generic.List[string]
+    foreach ($x in $copies) { if ((Eq $x.Kind 'F') -and $x.Held) { $lost.Add($x.Path) } }
+    if ($lost.Count -eq 0) { return '' }
+    $more = ''; if ($lost.Count -gt 8) { $more = " (+$($lost.Count - 8) more)" }
+    return "$lead, as an older SumelaOS updater does, and put the release's copy over file(s) the project had changed: $([string]::Join(', ', $lost.GetRange(0, [Math]::Min(8, $lost.Count)).ToArray()))$more. Those changes are only in its parent now."
+}
+function Get-StampedBelow([string]$root) {
+    # { Commit; From; Version } when <root>'s committed VERSION is below the target but at v0.20.0 or
+    # above, and Get-StampedOutside finds the commit that raised it without this procedure: that
+    # version's own repo steps never ran; $null otherwise. Versions below v0.20.0 never had ledgers
+    # (stamped_below).
+    $v = Get-HeadVersion $root
+    if (-not ((Test-Version $v) -and ((Compare-Version $v '0.20.0') -ge 0) -and ((Compare-Version $v $script:target) -lt 0))) { return $null }
+    $st = Get-StampedOutside $root $v
+    if ($null -eq $st) { return $null }
+    return [pscustomobject]@{ Commit = [string]$st.Commit; From = [string]$st.From; Version = $v }
+}
+function Get-BelowNote([string]$root) {
+    # In the upgrade worktree, before upgrade-03 is recorded, the text that has the forks such a
+    # commit overwrote brought back first; '' when there is none. It holds no step back: the user
+    # may have chosen the release's copies (below_note).
+    if ([IO.File]::Exists($root + '/.sumela/migrations-applied/upgrade-03@' + $script:target)) { return '' }
+    $st = Get-StampedBelow $root
+    if ($null -eq $st) { return '' }
+    $t = Get-LostForks $root $st.Commit $st.From $st.Version
+    if (-not $t) { return '' }
+    return "$t Before upgrade-02, show the user this and, on their yes, plan bringing them back, from $(Get-Sq $root): $(Get-RecoverCmd $root $st.Commit). Show that plan, apply it with the command it prints once they agree (settle what waits with -Resolve), commit. If they chose the release's copies then, leave them: no step waits for this."
+}
+function Get-MergedStamps([string]$root) {
+    # For the main checkout once it holds the upgrade: each commit since start that raised VERSION to
+    # the target from below without a ledger (a teammate's older updater, on the base while the
+    # upgrade's pull request was open) and whose release copies over the project's changed files are
+    # still there after the merge, one text each, LF-joined; '' when there is none (merged_stamps).
+    $sc = [string](Get-StateValue 'start')
+    if ((-not $sc) -or ((Invoke-Git -Dir $root -GitArgs @('merge-base', '--is-ancestor', $sc, 'HEAD')).ExitCode -ne 0)) { return '' }
+    $t = $script:target
+    $texts = New-Object System.Collections.Generic.List[string]
+    $log = Invoke-Git -Dir $root -GitArgs @('log', '--full-history', '--no-merges', '--format=%H', '-n', '100', ($sc + '..HEAD'), '--', '.sumela/VERSION')
+    if ($log.ExitCode -ne 0) { return '' }
+    foreach ($c in @($log.Lines)) {
+        $c = [string]$c
+        if (-not $c) { continue }
+        $vc = Get-GitShowValue $root ($c + ':./.sumela/VERSION')
+        if (-not ((Test-Version $vc) -and ((Compare-Version $vc $t) -eq 0))) { continue }
+        $pc = Get-GitLine -Dir $root -GitArgs @('rev-parse', '-q', '--verify', ($c + '^1'))
+        if (-not $pc) { continue }
+        $p = Get-GitShowValue $root ($pc + ':./.sumela/VERSION')
+        if (-not ((Test-Version $p) -and ((Compare-Version $p $t) -lt 0))) { continue }
+        if (Test-UpgradeLedgersIn $root $c $t) { continue }
+        $x = Get-LostForks $root $c $p $t
+        if (-not $x) { continue }
+        $texts.Add("$x It reached the base while the upgrade was under way, and the merge kept its copies. Show the user this and, on their yes, in a new worktree on a branch cut from the base, plan bringing them back: $(Get-RecoverCmd $root $c). Show that plan, apply it with the command it prints once they agree, commit, and open a pull request. If they chose the release's copies, leave them.")
+    }
+    return [string]::Join("`n", $texts.ToArray())
+}
+function Complete-State([string]$why) {
+    # Remove-State, after what the merge brought in (finish_state)
+    $t = Get-MergedStamps $script:mainRoot
+    if ($t) { Warn "ATTENTION: $t" }
+    Remove-State $why
+}
+function Get-CanaryLedger([string]$root, [string]$v) {
+    # { Tag; Commit } when the committed ledger of upgrade-03 for <v> says a release candidate was
+    # installed whose commit is not the release's (a canary branch merged by mistake); $null
+    # otherwise. The release's commit comes from the clone (canary_ledger).
+    $r = Invoke-Git -Dir $root -GitArgs @('show', ('HEAD:./.sumela/migrations-applied/upgrade-03@' + $v))
+    if ($r.ExitCode -ne 0) { return $null }
+    $src = ''
+    foreach ($l in @($r.Lines)) { if (([string]$l).StartsWith('source: ', $ord)) { $src = ([string]$l).Substring(8); break } }
+    $w = $src.Split(' ')
+    if ($w.Length -ne 2) { return $null }
+    if (-not (($w[0].StartsWith("v$v-rc.", $ord)) -and ($w[1] -cmatch '^[0-9a-f]{40,64}\z'))) { return $null }
+    $rel = Get-CGitLine -Dir $script:cloneTop -GitArgs @('rev-parse', '-q', '--verify', ('refs/tags/v' + $v + '^{commit}'))
+    if ((-not $rel) -or (Eq $rel $w[1])) { return $null }
+    return [pscustomobject]@{ Tag = $w[0]; Commit = $w[1] }
+}
 function Get-LateStamp([string]$root, [string]$t) {
     # An older updater's stamp in the upgrade branch's history since start (a commit that raised
     # VERSION from <From>, below <t>, to <t> against its first parent, holds no ledger of <t>
@@ -1253,7 +1415,8 @@ function Get-LateStamp([string]$root, [string]$t) {
     # three copies, O at <Pre>, T at the stamp's parent, B at their merge base: O equal to the stamp's
     # copy needs nothing; T equal to B, or O equal to T, puts O back; O equal to B puts T back;
     # otherwise a clean git merge-file of O and T over B that gives the stamp's very copy needs
-    # nothing (the branch's own change rebased), else both changed it (Both). Without <Pre>: Unknown.
+    # nothing (the branch's own change rebased), else both changed it (Both). Without <Pre>: Unknown,
+    # but for a file the stamp only updated from release to release (Get-StampCopies' R).
     # The newest bringer is taken (late_stamp in the bash runner). Returns $null when there is none,
     # else { Commit; From; Pre; How; Bringer; Code; Why; Restore; RestoreParent; Dirty; Both;
     # Unknown; MirrorsKept }: Code 0 when a path is put back (Restore from Pre, RestoreParent from the
@@ -1333,7 +1496,11 @@ function Get-LateStamp([string]$root, [string]$t) {
         # O, T, both (git merge-file decides) or unknown (no <Pre>), per path.
         $sorted = New-Object System.Collections.Generic.List[object]
         if (Eq $pre '-') {
-            foreach ($x in $group) { $sorted.Add(@('U', $x)) }
+            # A file the stamp only brought from the release's v<from> copy to the target's held no fork.
+            $upd = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+            $copies = Get-StampCopies $root $c $p $t
+            if ($null -ne $copies) { foreach ($e in $copies) { if (Eq $e.Kind 'R') { [void]$upd.Add($pp + $e.Path) } } }
+            foreach ($x in $group) { if (-not $upd.Contains($x)) { $sorted.Add(@('U', $x)) } }
         } else {
             $mb = Get-GitLine -Dir $top -GitArgs @('merge-base', $pre, $xp)
             $ko = New-Dict; $kt = New-Dict; $kb = New-Dict
@@ -1565,11 +1732,16 @@ function Get-StampNote([string]$root, $sel = $null) {
     $msg0 = "   (if the repository's commit-message rules require another form, keep that form)"
     $mirrorText = { param($kept) " The IDE mirror(s) $([string]::Join(', ', @($kept))) keep that commit's change, which reaches past their marked block: if the commit is refused because they drifted from .sumela/sumela-prompt.md, regenerate them with the worktree's scripts/sync-mirrors.sh (or .ps1), run from $(Get-Sq $root), git add them, then commit." }
     $st = Get-StampedOutside $root $t
-    $own = $false; $maybe = ''; $late = $false; $c = ''; $from = ''
+    $own = $false; $under = $false; $maybe = ''; $late = $false; $c = ''; $from = ''
     if ($null -ne $st) {
         $c = [string]$st.Commit; $from = [string]$st.From
         $own = Test-UpgradeCommitUnledgered $root $c
         $maybe = $script:unledgeredMaybe; $late = $script:unledgeredLate
+        # The branch was at the target, with upgrade-03 recorded, before a rebase put <c> under it: its
+        # own VERSION commit came first, whether <c> is that one rewritten or a stamp below it. A
+        # revert would take the upgrade back: Get-LateStamp puts back what a stamp overwrote, and the
+        # ledgers are committed.
+        if ((-not $own) -and $late -and (Eq $maybe 'merged') -and (Get-ReflogBefore $root $c ([string](Get-StateValue 'branch')) $t)) { $own = $true; $under = $true }
     }
     $top = Slash (ConvertTo-NativePath ([string](Get-GitLine -Dir $root -GitArgs @('rev-parse', '--show-toplevel'))))
     if (($null -ne $st) -and -not $own) {
@@ -1622,7 +1794,7 @@ function Get-StampNote([string]$root, $sel = $null) {
         }
         $bt = ''; $ut = ''; $mk = ''
         if (@($ls.Both).Count -gt 0) { $bt = " Both the upgrade and the base changed $([string]::Join(', ', @($ls.Both))) before that commit, so no line puts them back: for each, show the user git -C $q --literal-pathspecs diff $lc $pre -- <path> (the upgrade's copy against that commit's) and git -C $q --literal-pathspecs diff $lc $xp -- <path> (the base's copy before that commit against it), and on their yes combine them as they choose, then commit. If that commit is this upgrade's own, rewritten by a rebase, its copies are the upgrade's: keep them. The steps do not wait for these." }
-        if (@($ls.Unknown).Count -gt 0) { $ut = " The runner cannot tell which of $([string]::Join(', ', @($ls.Unknown))) held a fork the upgrade kept (the branch's reflog does not show the branch before that commit): show the user git -C $q show --stat $lc, and for each of those files that upgrade-02's plan kept or merged as the project's, on their yes put back its copy from before that commit (git -C $q --literal-pathspecs checkout $xp -- <path>) or combine both, then commit. If that commit is this upgrade's own, rewritten by a rebase, keep its copies. The steps do not wait for these." }
+        if (@($ls.Unknown).Count -gt 0) { $ut = " The runner cannot tell which of $([string]::Join(', ', @($ls.Unknown))) held a fork the upgrade kept (the branch's reflog does not show the branch before that commit): show the user git -C $q show --stat $lc, and for each of those files that upgrade-02's plan kept or merged as the project's, on their yes put back its copy from before that commit (git -C $q --literal-pathspecs checkout $xp -- <path>) or combine both, then commit ($(Get-RecoverCmd $root $lc) plans that for all of them). If that commit is this upgrade's own, rewritten by a rebase, keep its copies. The steps do not wait for these." }
         if (@($ls.MirrorsKept).Count -gt 0) { $mk = (& $mirrorText $ls.MirrorsKept) }
         if ($ls.Code -eq 3) {
             # Only the user can decide these: the branch's own commit without its ledgers still waits.
@@ -1663,7 +1835,8 @@ function Get-StampNote([string]$root, $sel = $null) {
     $tl = Get-LedgersTail $sel
     if ($tl.StartsWith('Then push', $ord)) { $subj = "chore(sumela): ledgers of the upgrade to v$t" }
     else { $subj = "chore(sumela): ledgers of the upgrade steps so far (v$t)"; $msg = $msg0 }
-    $lines.Add("the upgrade worktree's VERSION v$t came from commit $c12, which holds no ledger of this upgrade (.sumela/migrations-applied/*@$t) while the worktree holds them uncommitted: the upgrade worktree made that commit without its ledgers (git add -- .sumela/migrations-applied/ left out), so it is this procedure's own. Never undo it. Show the user git -C $q status --short -- .sumela/migrations-applied, and on their yes commit the ledgers:")
+    if ($under) { $lines.Add("the upgrade branch was at v$t, with upgrade-03 recorded done, before a rebase or a fast-forward put commit $c12 on it (its reflog shows so), and no ledger of this upgrade (.sumela/migrations-applied/*@$t) is committed. Undo nothing: a revert would take the upgrade back. Show the user git -C $q status --short -- .sumela/migrations-applied, and on their yes commit the ledgers:") }
+    else { $lines.Add("the upgrade worktree's VERSION v$t came from commit $c12, which holds no ledger of this upgrade (.sumela/migrations-applied/*@$t) while the worktree holds them uncommitted: the upgrade worktree made that commit without its ledgers (git add -- .sumela/migrations-applied/ left out), so it is this procedure's own. Never undo it. Show the user git -C $q status --short -- .sumela/migrations-applied, and on their yes commit the ledgers:") }
     $lines.Add("  git -C $q add -- .sumela/migrations-applied/")
     $lines.Add("  git -C $q commit -m `"$subj`"")
     $lines.Add($msg)
@@ -1899,7 +2072,7 @@ function Get-Recorded([string]$scope) {
     return ,$map
 }
 function Select-Steps([string]$scope) {
-    # -> @{ Pending = ordered ids; Declined = ids; Why = id -> recorded|moot|out-of-range|unlisted; Status = id -> recorded status }
+    # -> @{ Pending = ordered ids; Declined = ids; Why = id -> recorded|moot|platform|out-of-range|unlisted; Status = id -> recorded status }
     $set = 'dev'; if (Eq $scope 'repo') { $set = 'repo' }
     $rec = Get-Recorded $scope
     $rank = New-Dict; for ($i = 0; $i -lt $script:phases.Length; $i++) { $rank[$script:phases[$i]] = $i + 1 }
@@ -1913,6 +2086,7 @@ function Select-Steps([string]$scope) {
         $id = $st.Id; $v = $st.Version; if (Eq $st.Origin 'generic') { $v = $tgt }
         $u = Get-Field $st 'until'
         if ($u -and ([string]::CompareOrdinal((Get-VKey $u), (Get-VKey $top)) -le 0)) { $why[$id] = 'moot'; continue }
+        if ((Eq (Get-Field $st 'platform') 'windows') -and -not $script:onWindows) { $why[$id] = 'platform'; continue }
         $name = $id; if ((Eq $set 'repo') -and (Eq $st.Origin 'generic')) { $name = $id + '@' + $tgt }
         $r = 0; if ($rank.ContainsKey((Get-Field $st 'when'))) { $r = $rank[(Get-Field $st 'when')] }
         $key[$id] = [string]::Format($invariant, '{0}|{1}|{2}', $r, (Get-VKey $v), $id)
@@ -2033,7 +2207,7 @@ function Initialize-PlanState {
             return 0
         }
         $script:target = $old
-        if ((Test-Version $old) -and (Test-MainAtTarget)) { Remove-State "the main checkout is at v$(Get-HeadVersion $script:mainRoot)" }
+        if ((Test-Version $old) -and (Test-MainAtTarget)) { Complete-State "the main checkout is at v$(Get-HeadVersion $script:mainRoot)" }
         elseif ($wt -and [IO.Directory]::Exists($wt)) { Die "an upgrade to v$old is in progress in $wt ($($script:stateFile)): finish it (plan), or abandon it (rollback upgrade-01 --confirmed-by-user removes its worktree and branch); once its pull request is merged, update the main checkout and run plan --source again" }
         else {
             Say "replacing the state of the earlier upgrade to v$old (its worktree is gone)"
@@ -2068,13 +2242,34 @@ function Initialize-PlanState {
     $c = Compare-Version $v $script:cloneTarget
     if ($c -eq 0) {
         $st = Get-StampedOutside $script:localRoot $script:cloneTarget
+        if ($null -eq $st) {
+            $cl = Get-CanaryLedger $script:localRoot $v
+            if ($null -ne $cl) {
+                $psHost2 = 'pwsh'; if ($script:onWindows) { $psHost2 = 'powershell' }
+                Warn "ATTENTION: this install came from the release candidate $($cl.Tag) (commit $($cl.Commit.Substring(0, 12))), by its committed ledger, not from the release v${v}: a canary branch was merged. Unless it was brought to the release since, tell the user, and on their yes, in a new worktree on a branch cut from the base, plan the release's files: $psHost2 -NoProfile -File $(Get-Sq ($clonePath + '/scripts/update.ps1')) -SourceDir $(Get-Sq $clonePath) -Plan -Force (its Base: line names the candidate), then -ApplyPlan, commit and open a pull request."
+            }
+        }
         if ($null -eq $st) { Say "this install is already at v${v}: no repo steps (a teammate runs the developer steps: plan --scope developer)"; return 2 }
         Say "this checkout's VERSION v$v came from commit $(([string]$st.Commit).Substring(0, 12)) without this procedure (no .sumela/migrations-applied/*@$($script:cloneTarget)): the repo steps run from v$($st.From), the version before that commit. If the upgrade worktree's base holds that commit too, the runner has it undone there first, after upgrade-01."
         $v = [string]$st.From
     }
     if ($c -gt 0) { Die "the release clone (v$($script:cloneTarget)) is older than this install (v$v): refusing (a downgrade is update.sh --rollback-to)" }
+    $below = $null
+    if ($c -lt 0) {
+        $cl = Get-CanaryLedger $script:localRoot $v
+        if ($null -ne $cl) { Say "this install's v$v came from the release candidate $($cl.Tag), by its committed ledger (a canary branch was merged): upgrade-02's dry run merges from that candidate's files where the install still has them (its Base: line says which)" }
+        $below = Get-StampedBelow $script:localRoot
+        if ($null -ne $below) {
+            Say "this checkout's VERSION v$v came from commit $($below.Commit.Substring(0, 12)) without this procedure (no .sumela/migrations-applied/*@$v), so v$v's own repo steps may not have run: the repo steps run from v$($below.From), the version before it. Nothing is undone."
+            $v = $below.From
+        }
+    }
     Write-State @("from=$v", "target=$($script:cloneTarget)", "tag=$($script:cloneTag)", "commit=$($script:cloneHead)", "clone=$clonePath", "url=$($script:cloneUrl)")
     Say "recorded the upgrade v$v -> v$($script:cloneTarget) in $($script:stateFile)"
+    if ($null -ne $below) {
+        $lt = Get-LostForks $script:localRoot $below.Commit $below.From $below.Version
+        if ($lt) { Warn "ATTENTION: $lt After upgrade-01, set (and plan, and show upgrade-02) print the command that brings them back in the upgrade worktree, before upgrade-02." }
+    }
     return 0
 }
 
@@ -2136,6 +2331,7 @@ function Get-StateText {
         if (Eq $script:stepScope 'repo') { return "moot (until $(Get-Field $st 'until'); the release is v$($script:target))" }
         return "moot (until $(Get-Field $st 'until'); this install is at v$($script:installed))"
     }
+    if (Eq $script:stepState 'platform') { return 'not for this machine (platform windows: only a Windows checkout needs it)' }
     if (Eq $script:stepState 'out-of-range') {
         if (Eq $script:stepScope 'repo') { return "not selected (v$($st.Version) is not in (v$($script:from), v$($script:target)])" }
         return "not selected (v$($st.Version) is above the installed v$($script:installed))"
@@ -2404,6 +2600,7 @@ function Invoke-Plan {
             if ($script:repoNote) { Out-Line "  note:  $($script:repoNote)" }
             $gated = $false
             if ($script:wtOk) { $note = Get-StampNote $script:runRoot $s; if ($null -ne $note) { Out-Line ('  note:  ' + $note); $gated = $script:stampGate } }
+            if ($script:wtOk) { $bn = Get-BelowNote $script:runRoot; if ($bn) { Out-Line ('  note:  ' + $bn) } }
             Out-Line "  pending ($repoN, in order):"
             Write-Pending 'repo' $s
             $recd = New-Object System.Collections.Generic.List[string]
@@ -2419,11 +2616,11 @@ function Invoke-Plan {
             # branch as it is, and the merged upgrade retires the state that note needs.
             if (($repoN -eq 0) -and ($unl.Count -eq 0) -and ($s.Declined.Count -eq 0)) {
                 if ($script:wtOk -and $gated) { Out-Line '  not ready to merge: settle the note above first, then run plan again' }
-                elseif ($script:wtOk) { Out-Line "  every repo step is recorded: merge the upgrade pull request, then update the main checkout (until then, $($script:stateFile) stays for the rollbacks)" }
+                elseif ($script:wtOk) { Out-Line "  every repo step is recorded: merge the upgrade pull request, then update the main checkout and run plan there once more, which checks what the merge brought in (until then, $($script:stateFile) stays for the rollbacks)" }
                 else { Remove-State 'every repo step is recorded and the upgrade worktree is gone' }
             }
         } else {
-            if ($script:repoDone) { Remove-State $script:repoDone }
+            if ($script:repoDone) { Complete-State $script:repoDone }
             Out-Line "Repo steps: $($script:repoNote)"
         }
     }
@@ -2550,9 +2747,16 @@ function Invoke-Set {
         else { $keepStart = ($sameWt -and ((Invoke-Git -Dir $newWt -GitArgs @('merge-base', '--is-ancestor', $oldStart, $newStart)).ExitCode -eq 0)) }
         if (-not $keepStart) { $pairs.Add('start=' + $newStart) }
     }
+    # The worktree's VERSION is the version the upgrade starts from, or, when a commit outside the
+    # procedure raised it (Get-StampedBelow), the version before that commit.
+    if ($newFrom) {
+        $script:target = $t
+        $sb = Get-StampedBelow (Join-Root $wtTop $script:prefix)
+        if ($null -ne $sb) { $newFrom = $sb.From }
+    }
     if ($newFrom -and (Test-Version $newFrom) -and -not (Eq $newFrom ([string](Get-StateValue 'from')))) {
         $cv = Compare-Version $newFrom $t
-        if ($cv -lt 0) { $pairs.Add('from=' + $newFrom); Say "the worktree is at v${newFrom}: the upgrade now starts from v$newFrom" }
+        if ($cv -lt 0) { $pairs.Add('from=' + $newFrom); Say "the upgrade now starts from v$newFrom (the worktree's version, or the one before a commit outside this procedure)" }
         elseif ($cv -eq 0) {
             $st = Get-StampedOutside (Join-Root $wtTop $script:prefix) $t
             if ($null -ne $st) {
@@ -2582,6 +2786,8 @@ function Invoke-Set {
         $script:target = $t
         $note = Get-StampNote (Join-Root $newWt $script:prefix)
         if ($null -ne $note) { foreach ($l in $note.Split([char]10)) { Out-Line $l } }
+        $bn = Get-BelowNote (Join-Root $newWt $script:prefix)
+        if ($bn) { Out-Line ('ATTENTION: ' + $bn) }
     }
 }
 function Invoke-Show([string]$id) {
@@ -2592,6 +2798,7 @@ function Invoke-Show([string]$id) {
     if ((Eq $script:stepScope 'repo') -and -not (Eq $id 'upgrade-01') -and $script:wtOk) {
         $note = Get-StampNote $script:runRoot $script:sel
         if ($null -ne $note) { if ($script:stampGate) { Out-Line ('waiting for: ' + $note) } else { Out-Line ('note: ' + $note) } }
+        if (Eq $id 'upgrade-02') { $bn = Get-BelowNote $script:runRoot; if ($bn) { Out-Line ('note: ' + $bn) } }
     }
     $rootNote = ''; if ((Eq $script:stepScope 'repo') -and -not $script:wtOk) { $rootNote = ' (no upgrade worktree yet: only upgrade-01 and verify work here)' }
     Out-Line "root: $($script:stepRoot)$rootNote"

@@ -86,6 +86,14 @@
 #     (late_stamp); a file only the user can decide is named in a note that holds no step back.
 #     Uncommitted SumelaOS writes in the main checkout are a warning only: the upgrade runs from
 #     what is committed;
+#   - a commit that raised VERSION without its ledger to a version from v0.20.0 up to below the target
+#     (stamped_below) has that version's repo steps planned too, and nothing undone; where it left the
+#     release's copies over files the project had changed (stamp_copies, by the clone's tags), plan,
+#     set and show upgrade-02 print the update.sh --recover-forks line that plans bringing them back
+#     (below_note), which holds no step back. Before plan retires the state, the main checkout is
+#     checked the same way for such a commit that reached the base while the upgrade was under way
+#     (merged_stamps);
+#   - a `#@ platform: windows` developer step is neither listed, counted nor run off Windows;
 #   - a state recorded from a release candidate never continues under another tag (plan --source
 #     refuses while its worktree exists, and starts afresh once it is gone); a rollback that
 #     removes the worktree, or set worktree= naming another one, clears the procedural entries.
@@ -332,6 +340,8 @@ function dq_ok(s, isps,   i, n, c, st, sp, stk) {
 # parse_notes <file>... -> rows, file order:
 #   B<TAB>file<TAB>line<TAB>block              a ```sumela-step fence
 #   S<TAB>file<TAB>line<TAB>block<TAB>key<TAB>value
+#   X<TAB>file<TAB>line<TAB>block<TAB>key<TAB>value   a `#@ key: value` line: a key added after v0.20.0,
+#                                              whose runner refuses an unknown key but skips a comment
 #   E<TAB>file<TAB>line<TAB>message            a malformed line
 parse_notes() {
   LC_ALL=C awk '
@@ -339,6 +349,8 @@ parse_notes() {
     { l = $0; sub(/\r$/, "", l) }
     !inb && l ~ /^```sumela-step[ \t]*$/ { inb = 1; blk++; bs = FNR; print "B\t" FILENAME "\t" FNR "\t" blk; next }
     inb && l ~ /^```[ \t]*$/ { inb = 0; next }
+    { kind = "S" }
+    inb && l ~ /^#@[ \t]/ { kind = "X"; sub(/^#@[ \t]+/, "", l) }
     inb && l ~ /^[ \t]*(#|$)/ { next }
     inb {
       p = index(l, ":")
@@ -346,15 +358,17 @@ parse_notes() {
       key = substr(l, 1, p - 1); val = substr(l, p + 1); sub(/^[ \t]+/, "", val); sub(/[ \t]+$/, "", val)
       if (key == "" || key ~ /[ \t]/) { print "E\t" FILENAME "\t" FNR "\tnot a key: value line: " l; next }
       if (index(val, "\t")) { print "E\t" FILENAME "\t" FNR "\ta value holds a tab character (key " key ")"; next }
-      print "S\t" FILENAME "\t" FNR "\t" blk "\t" key "\t" val
+      print kind "\t" FILENAME "\t" FNR "\t" blk "\t" key "\t" val
     }
     END { if (inb) print "E\t" pf "\t" bs "\tunterminated sumela-step block (no closing fence)" }' "$@"
 }
 
 # check_rows <report-list-file> < rows -> "D<TAB>file<TAB>line<TAB>message" defects for the files
-# the list names, and "M<TAB>file<TAB>line<TAB>pattern" for each match: pattern to compile.
+# the list names, and "M<TAB>file<TAB>line<TAB>pattern" for each match: pattern to compile. An unknown
+# #@ key is a defect in the lint command only: the runner that loads notes ignores one, so notes
+# with a key it does not know yet still run (a #@ key must be safe to ignore).
 check_rows() {
-  MIG_REPORT="$1" LC_ALL=C awk "$AWK_LIB"'
+  MIG_REPORT="$1" MIG_STRICT="$LINT_SCAN_DIR" LC_ALL=C awk "$AWK_LIB"'
     function defect(f, l, m) { if (f in report) print "D\t" f "\t" l "\t" m }
     function ph(s, f, l, k, iscmd, isdev,   rest, name, pre) {
       rest = s
@@ -374,14 +388,21 @@ check_rows() {
       RO_SH = "bash <script.sh> [--source <dir>] with one of --plan, --plan-check, --status, --check, --verify-applied or --has-baseline <name>; bash <path>/validate-structure.sh; or git [-C <dir>] config [--local] --get <key>, in plain words and whole double-quoted strings of [A-Za-z0-9_./:=@%+-]"
       RO_PS = "powershell -NoProfile -File <script.ps1> [-SourceDir <dir>] with one of -Plan, -PlanCheck, -Status, -Check, -VerifyApplied or -HasBaseline <name>; or git [-C <dir>] config [--local] --get <key>, in plain words and whole double-quoted strings of [A-Za-z0-9_./:=@%+-]"
       known = " id title scope when requires consent run run.ps1 verify verify.ps1 expect rollback rollback.ps1 agent ledger until "
+      ext = " platform "
       nreq = split("id title scope when consent run verify expect", reqk, " ")
       while ((getline line < ENVIRON["MIG_REPORT"]) > 0) report[line] = 1
     }
     $1 == "E" { defect($2, $3, $4); next }
     $1 == "B" { b = $4; nb++; order[nb] = b; bf[b] = $2; bl[b] = $3; next }
-    $1 == "S" {
+    $1 == "X" && index(ext, " " $5 " ") == 0 {
+      if (index(known, " " $5 " ")) defect($2, $3, $5 " is written without #@ (a #@ line is a comment to a v0.20.0 runner)")
+      else if (ENVIRON["MIG_STRICT"] == "true") defect($2, $3, "unknown key #@ " $5)
+      next
+    }
+    $1 == "S" || $1 == "X" {
       b = $4; k = $5; v = $6
-      if (index(known, " " k " ") == 0) { defect($2, $3, "unknown key " k); next }
+      if ($1 == "S" && index(ext, " " k " ")) { defect($2, $3, "write " k " as #@ " k ": " v " (a v0.20.0 runner refuses the plain key and skips a # line)"); next }
+      if ($1 == "S" && index(known, " " k " ") == 0) { defect($2, $3, "unknown key " k); next }
       if ((b, k) in val) { defect($2, $3, "duplicate key " k " in one step"); next }
       if (v == "") { defect($2, $3, "empty value for " k); next }
       val[b, k] = v; kl[b, k] = $3; keys[b] = keys[b] " " k
@@ -409,6 +430,10 @@ check_rows() {
         if ((b, "when") in val && wh !~ /^(pre-update|update|post-update|finalize|first-session|quiet-window)$/) defect(f, kl[b, "when"], "when must be pre-update, update, post-update, finalize, first-session or quiet-window, not " wh)
         if ((b, "consent") in val && co !~ /^(none|confirm|explicit)$/) defect(f, kl[b, "consent"], "consent must be none, confirm or explicit, not " co)
         if ((b, "ledger") in val && val[b, "ledger"] != "none") defect(f, kl[b, "ledger"], "ledger takes only none (leave it out for a ledger entry)")
+        if ((b, "platform") in val) {
+          if (val[b, "platform"] != "windows") defect(f, kl[b, "platform"], "platform takes only windows, not " val[b, "platform"])
+          if (sc != "developer") defect(f, kl[b, "platform"], "platform is for developer steps only: a repo step lands in the upgrade pull request, whatever runs it")
+        }
         if ((b, "until") in val) {
           u = val[b, "until"]
           if (u !~ /^[0-9]+\.[0-9]+\.[0-9]+$/) defect(f, kl[b, "until"], "until must be a version X.Y.Z, not " u)
@@ -570,7 +595,8 @@ EOF
   parse_notes "${files[@]}" | LC_ALL=C awk -v set="$set" -v want="$want" "$AWK_LIB"'
     BEGIN { FS = "\t" }
     $1 == "B" { b = $4; nb++; order[nb] = b; bf[b] = $2; bl[b] = $3; next }
-    $1 == "S" { b = $4; n[b]++; k[b, n[b]] = $5; v[b, n[b]] = $6; if ($5 == "id") id[b] = $6; if ($5 == "scope") sc[b] = $6; next }
+    $1 == "X" && $5 != "platform" { next }
+    $1 == "S" || $1 == "X" { b = $4; n[b]++; k[b, n[b]] = $5; v[b, n[b]] = $6; if ($5 == "id") id[b] = $6; if ($5 == "scope") sc[b] = $6; next }
     END {
       for (i = 1; i <= nb; i++) {
         b = order[i]; if (sc[b] != want) continue
@@ -1002,6 +1028,138 @@ tree_keys() {
   git -C "$1" ls-tree -r --full-tree -z "$2" 2>/dev/null | tr '\000' '\n' |
     LC_ALL=C awk '{ i = index($0, "\t"); if (!i) next; m = substr($0, 1, i - 1); split(m, f, " "); print f[1] " " f[3] "\t" substr($0, i + 1) }' > "$3"
 }
+# rel_keys <dir> <commit> <out>: "<object><TAB><path>" per file under the framework directories of
+# <commit>'s tree, relative to <dir> (exit 1 when git cannot list it)
+rel_keys() {
+  cgit -C "$1" ls-tree -r -z "$2" -- .sumela scripts docs/second-brain/template > "$3.z" 2>/dev/null || return 1
+  tr '\000' '\n' < "$3.z" | LC_ALL=C awk '{ i = index($0, "\t"); if (!i) next; split(substr($0, 1, i - 1), f, " "); print f[3] "\t" substr($0, i + 1) }' > "$3"
+}
+# text_id <dir> <object>: the id of that blob's bytes without CRs ("-" stays "-")
+text_id() { if [ "$2" = - ]; then printf -- -; else git -C "$1" cat-file blob "$2" 2>/dev/null | tr -d '\r' | git hash-object --stdin; fi; }
+# stamp_copies <root> <commit> <from> <to>: how <commit>, which raised VERSION from <from> to <to>
+# without this procedure, treated each framework file it changed against its first parent (CRs
+# aside, VERSION and the ledgers left out), judged by the release clone's v<from> and v<to>: rows
+# "<kind><TAB><held><TAB><path>", <path> relative to the install, <held> 1 while HEAD still has the
+# commit's copy. Kinds: F, a fork overwritten: the release's v<to> copy went over a file that was
+# neither release's; R, a release update: v<from>'s copy became v<to>'s (or was it already);
+# ?, anything else (merged, or changed by hand). A v0.20 updater's pass has no F but where the
+# user took upstream's copy. Exit 1 when the clone, one of the releases or a tree cannot be read.
+stamp_copies() {
+  local root="$1" c="$2" from="$3" to="$4" clone pc r1 d="$WORK/copies" x p s h b0 b1 tp held
+  clone="$(state_get clone 2>/dev/null || true)"
+  [ -n "$clone" ] && [ -d "$clone" ] || return 1
+  pc="$(git -C "$root" rev-parse -q --verify "$c^1" 2>/dev/null)" || return 1
+  if [ "$(vcmp "$to" "$TARGET")" = 0 ]; then r1=HEAD; else r1="refs/tags/v$to"; fi
+  mkdir -p "$d" || return 1
+  rel_keys "$root" "${pc%$'\r'}" "$d/p" && rel_keys "$root" "$c" "$d/s" && rel_keys "$root" HEAD "$d/h" &&
+    rel_keys "$clone" "refs/tags/v$from" "$d/b0" && rel_keys "$clone" "$r1" "$d/b1" || return 1
+  LC_ALL=C awk -F'\t' '
+    function k(i, x) { return ((i, x) in o) ? o[i, x] : "-" }
+    FNR == 1 { while (FILENAME != ARGV[++n]) ; }
+    { x = $0; sub(/^[^\t]*\t/, "", x); o[n, x] = $1; if (n == 1) ord[++m] = x }
+    END { for (i = 1; i <= m; i++) { x = ord[i]
+      if (x == ".sumela/VERSION" || index(x, ".sumela/migrations-applied/") == 1 || k(2, x) == "-" || k(2, x) == k(1, x)) continue
+      print x "\t" k(1, x) "\t" k(2, x) "\t" k(3, x) "\t" k(4, x) "\t" k(5, x) } }' \
+    "$d/p" "$d/s" "$d/h" "$d/b0" "$d/b1" > "$d/rows" || return 1
+  while IFS="$TAB" read -r x p s h b0 b1; do
+    held=0; [ "$h" != "$s" ] || held=1
+    if [ "$s" != "$b1" ] && { [ "$b1" = - ] || [ "$(text_id "$root" "$s")" != "$(text_id "$clone" "$b1")" ]; }; then printf '?\t%s\t%s\n' "$held" "$x"; continue; fi
+    if [ "$p" = "$b0" ]; then printf 'R\t%s\t%s\n' "$held" "$x"; continue; fi
+    tp="$(text_id "$root" "$p")"
+    if [ "$tp" = "$(text_id "$clone" "$b0")" ] || [ "$tp" = "$(text_id "$clone" "$b1")" ]; then printf 'R\t%s\t%s\n' "$held" "$x"
+    else printf 'F\t%s\t%s\n' "$held" "$x"; fi
+  done < "$d/rows"
+}
+# cap_line <file>: its first 8 lines joined by ", ", then "(+<n> more)"
+cap_line() { LC_ALL=C awk 'NR <= 8 { printf "%s%s", s, $0; s = ", " } END { if (NR > 8) printf " (+%d more)", NR - 8 }' "$1"; }
+# recover_cmd <root> <commit>: the update.sh line that plans bringing back the forks <commit> overwrote
+recover_cmd() {
+  local pc src
+  pc="$(git -C "$1" rev-parse -q --verify "$2^1" 2>/dev/null | tr -d '\r')"
+  src="$(state_get clone 2>/dev/null || true)"; { [ -n "$src" ] && [ -d "$src" ]; } || src="<release clone>"
+  printf 'bash %s --source %s --recover-forks --from %s' "$(dq "$src/scripts/update.sh")" "$(dq "$src")" "$pc"
+}
+# lost_forks <root> <commit> <from> <to>: when HEAD of <root> still has the release's copies which
+# <commit> put over the project's changed files (stamp_copies' F), their sentence; also when that
+# cannot be told (no clone, no such tag there). Exit 1 when there is none.
+lost_forks() {
+  local d="$WORK/copies" lead
+  lead="commit ${2:0:12} raised VERSION from v$3 to v$4 without this procedure (no .sumela/migrations-applied/*@$4)"
+  mkdir -p "$d" || return 1
+  if ! stamp_copies "$1" "$2" "$3" "$4" > "$d/out"; then
+    printf '%s' "$lead, and the release clone cannot tell whether it overwrote files the project had changed (the clone is missing, or lacks the tag v$3 or v$4)."
+    return 0
+  fi
+  LC_ALL=C awk -F'\t' '$1 == "F" && $2 == 1 { print $3 }' "$d/out" > "$d/lost"
+  [ -s "$d/lost" ] || return 1
+  printf '%s' "$lead, as an older SumelaOS updater does, and put the release's copy over file(s) the project had changed: $(cap_line "$d/lost"). Those changes are only in its parent now."
+}
+# stamped_below <root>: prints "<commit> <from> <version>" when <root>'s committed VERSION is below
+# the target but at v0.20.0 or above, and stamped_outside finds the commit that raised it without
+# this procedure: that version's own repo steps never ran. Versions below v0.20.0 never had ledgers.
+stamped_below() {
+  local v st
+  v="$(head_version "$1")"
+  valid_version "$v" && [ "$(vcmp "$v" 0.20.0)" != -1 ] && [ "$(vcmp "$v" "$TARGET")" = -1 ] || return 1
+  st="$(stamped_outside "$1" "$v")" || return 1
+  printf '%s %s\n' "$st" "$v"
+}
+# below_note <root>: in the upgrade worktree, before upgrade-03 is recorded, the text that has the
+# forks such a commit overwrote brought back first; exit 1 when there is none. It holds no step
+# back: the user may have chosen the release's copies.
+below_note() {
+  local st c from v t
+  [ ! -f "$1/.sumela/migrations-applied/upgrade-03@$TARGET" ] || return 1
+  st="$(stamped_below "$1")" || return 1
+  read -r c from v <<EOF
+$st
+EOF
+  t="$(lost_forks "$1" "$c" "$from" "$v")" || return 1
+  printf '%s\n' "$t Before upgrade-02, show the user this and, on their yes, plan bringing them back, from $(dq "$1"): $(recover_cmd "$1" "$c"). Show that plan, apply it with the command it prints once they agree (settle what waits with --resolve), commit. If they chose the release's copies then, leave them: no step waits for this."
+}
+# merged_stamps <root>: for the main checkout once it holds the upgrade: each commit since start that
+# raised VERSION to the target from below without a ledger (a teammate's older updater, on the base
+# while the upgrade's pull request was open) and whose release copies over the project's changed
+# files are still there after the merge, one text each; exit 1 when there is none.
+merged_stamps() {
+  local root="$1" sc c vc pc p t any=1
+  sc="$(state_get start 2>/dev/null)" && [ -n "$sc" ] || return 1
+  git -C "$root" merge-base --is-ancestor "$sc" HEAD 2>/dev/null || return 1
+  while IFS= read -r c; do
+    c="${c%$'\r'}"; [ -n "$c" ] || continue
+    vc="$(git -C "$root" show "$c:./.sumela/VERSION" 2>/dev/null | tr -d ' \t\r\n')"
+    valid_version "$vc" && [ "$(vcmp "$vc" "$TARGET")" = 0 ] || continue
+    pc="$(git -C "$root" rev-parse -q --verify "$c^1" 2>/dev/null)" || continue
+    p="$(git -C "$root" show "${pc%$'\r'}:./.sumela/VERSION" 2>/dev/null | tr -d ' \t\r\n')"
+    valid_version "$p" && [ "$(vcmp "$p" "$TARGET")" = -1 ] || continue
+    upgrade_ledgers_in "$root" "$c" "$TARGET" && continue
+    t="$(lost_forks "$root" "$c" "$p" "$TARGET")" || continue
+    any=0
+    printf '%s\n' "$t It reached the base while the upgrade was under way, and the merge kept its copies. Show the user this and, on their yes, in a new worktree on a branch cut from the base, plan bringing them back: $(recover_cmd "$root" "$c"). Show that plan, apply it with the command it prints once they agree, commit, and open a pull request. If they chose the release's copies, leave them."
+  done <<EOF
+$(git -C "$root" log --full-history --no-merges --format=%H -n 100 "$sc..HEAD" -- .sumela/VERSION 2>/dev/null)
+EOF
+  return "$any"
+}
+# finish_state <why>: retire_state, after what the merge brought in (merged_stamps)
+finish_state() {
+  local t
+  if t="$(merged_stamps "$MAIN_ROOT")"; then warn "ATTENTION: $t"; fi
+  retire_state "$1"
+}
+# canary_ledger <root> <version>: prints "<tag> <commit>" when the committed ledger of upgrade-03 for
+# <version> says a release candidate was installed whose commit is not the release's (a canary
+# branch merged by mistake); exit 1 otherwise. The release's commit comes from the clone.
+canary_ledger() {
+  local l t c r
+  l="$(git -C "$1" show "HEAD:./.sumela/migrations-applied/upgrade-03@$2" 2>/dev/null | tr -d '\r' | LC_ALL=C sed -n 's/^source: //p' | head -1)"
+  t="${l%% *}"; c="${l##* }"
+  case "$t" in "v$2-rc."*) ;; *) return 1 ;; esac
+  printf '%s' "$c" | LC_ALL=C grep -Eq '^[0-9a-f]{40,64}$' || return 1
+  r="$(cgit -C "$CLONE_TOP" rev-parse -q --verify "refs/tags/v$2^{commit}" 2>/dev/null | tr -d '\r')"
+  [ -n "$r" ] && [ "$r" != "$c" ] || return 1
+  printf '%s %s\n' "$t" "$c"
+}
 # late_stamp <root> <target>: prints "<commit> <from> <pre|-> <how> <bringer>" when an older updater's
 # stamp in the upgrade branch's history since start (a commit that raised VERSION from <from>,
 # below <target>, to <target> against its first parent, holds no ledger of <target>
@@ -1020,7 +1178,7 @@ tree_keys() {
 # otherwise, when git merge-file combines O and T over B cleanly into the stamp's very copy, that
 # copy is the branch's own change rebased (the upgrade's own commit rewritten by a rebase), and needs
 # nothing; else both sides changed it, and the user combines them. Without <pre> no path can be
-# sorted (unknown). The newest bringer is taken; paths another one brought wait for a later call.
+# sorted (unknown), but one the stamp only updated from release to release (stamp_copies' R) is left out. The newest bringer is taken; paths another one brought wait for a later call.
 # A squash merge or a cherry-pick leaves no trace of the stamp in the branch's history: not found.
 # Files, relative to the worktree's top: <main checkout>/.sumela/.upgrade/unstamp-restore.txt (O,
 # NUL-separated), unstamp-restore-parent.txt (T), $WORK/unstamp/both, $WORK/unstamp/unknown,
@@ -1085,7 +1243,10 @@ late_stamp() {
     fi
     # O, T, both (M: git merge-file decides) or U (no <pre>), per path.
     if [ "$pre" = - ]; then
-      LC_ALL=C awk '{ print "U\t" $0 }' "$d/l-group" > "$d/l-sorted"
+      # A file the stamp only brought from the release's v<from> copy to the target's held no fork.
+      stamp_copies "$root" "$c" "$p" "$t" > "$d/l-copies" || : > "$d/l-copies"
+      MIG_PP="$pp" LC_ALL=C awk -F'\t' 'FILENAME == ARGV[1] { if ($1 == "R") r[ENVIRON["MIG_PP"] $3] = 1; next } !($0 in r) { print "U\t" $0 }' \
+        "$d/l-copies" "$d/l-group" > "$d/l-sorted"
     else
       mb="$(git -C "$top" merge-base "$pre" "$xp" 2>/dev/null | tr -d '\r' | head -n 1)"
       tree_keys "$top" "$pre" "$d/k-o" && tree_keys "$top" "$xp" "$d/k-t" && tree_keys "$top" "${mb:--}" "$d/k-b" || continue
@@ -1306,13 +1467,19 @@ list_line() { LC_ALL=C awk '{ printf "%s%s", s, $0; s = ", " }' "$1"; }
 # record do not wait for those. Every pathspec it prints is literal (--literal-pathspecs): a project
 # path may hold * ? [.
 stamp_note() {
-  local root="$1" st="" c="" from="" own=false maybe="" late=false top m="" keep q lead mk="" tail msg msg0 ls rc pre how b xp parts bt="" ut="" n3="" subj tl d="$WORK/unstamp"
+  local root="$1" st="" c="" from="" own=false under=false maybe="" late=false top m="" keep q lead mk="" tail msg msg0 ls rc pre how b xp parts bt="" ut="" n3="" subj tl d="$WORK/unstamp"
   msg="   (if the repository's commit-message rules require another form, keep that form and keep upgrade to v$TARGET in the subject)"
   msg0="   (if the repository's commit-message rules require another form, keep that form)"
   if st="$(stamped_outside "$root" "$TARGET")"; then
     c="${st%% *}"; from="${st#* }"
     if upgrade_commit_unledgered "$root" "$c"; then own=true; fi
     maybe="$UNLEDGERED_MAYBE"; late="$UNLEDGERED_LATE"
+    # The branch was at the target, with upgrade-03 recorded, before a rebase put <commit> under it:
+    # its own VERSION commit came first, whether <commit> is that one rewritten or a stamp below it.
+    # A revert would take the upgrade back: late_stamp puts back what a stamp overwrote, and the
+    # ledgers are committed.
+    if [ "$own" = false ] && [ "$maybe:$late" = merged:true ] &&
+       reflog_before "$root" "$c" "$(state_get branch 2>/dev/null || true)" "$TARGET" > /dev/null; then own=true; under=true; fi
   else st=""; fi
   top="$(git -C "$root" rev-parse --show-toplevel 2>/dev/null | tr -d '\r')"; top="$(native_path "$top")"
   if [ -n "$st" ] && [ "$own" = false ]; then
@@ -1365,7 +1532,7 @@ EOF
       return 0
     fi
     [ ! -s "$d/both" ] || bt=" Both the upgrade and the base changed $(list_line "$d/both") before that commit, so no line puts them back: for each, show the user git -C $q --literal-pathspecs diff $c $pre -- <path> (the upgrade's copy against that commit's) and git -C $q --literal-pathspecs diff $c $xp -- <path> (the base's copy before that commit against it), and on their yes combine them as they choose, then commit. If that commit is this upgrade's own, rewritten by a rebase, its copies are the upgrade's: keep them. The steps do not wait for these."
-    [ ! -s "$d/unknown" ] || ut=" The runner cannot tell which of $(list_line "$d/unknown") held a fork the upgrade kept (the branch's reflog does not show the branch before that commit): show the user git -C $q show --stat $c, and for each of those files that upgrade-02's plan kept or merged as the project's, on their yes put back its copy from before that commit (git -C $q --literal-pathspecs checkout $xp -- <path>) or combine both, then commit. If that commit is this upgrade's own, rewritten by a rebase, keep its copies. The steps do not wait for these."
+    [ ! -s "$d/unknown" ] || ut=" The runner cannot tell which of $(list_line "$d/unknown") held a fork the upgrade kept (the branch's reflog does not show the branch before that commit): show the user git -C $q show --stat $c, and for each of those files that upgrade-02's plan kept or merged as the project's, on their yes put back its copy from before that commit (git -C $q --literal-pathspecs checkout $xp -- <path>) or combine both, then commit ($(recover_cmd "$root" "$c") plans that for all of them). If that commit is this upgrade's own, rewritten by a rebase, keep its copies. The steps do not wait for these."
     [ ! -s "$d/mirror-kept" ] || mk=" The IDE mirror(s) $(list_line "$d/mirror-kept") keep that commit's change, which reaches past their marked block: if the commit is refused because they drifted from .sumela/sumela-prompt.md, regenerate them with the worktree's scripts/sync-mirrors.sh (or .ps1), run from $(dq "$root"), git add them, then commit."
     if [ "$rc" = 3 ]; then
       # Only the user can decide these: the branch's own commit without its ledgers still waits.
@@ -1408,7 +1575,11 @@ EOF
     "Then push"*) subj="chore(sumela): ledgers of the upgrade to v$TARGET" ;;
     *) subj="chore(sumela): ledgers of the upgrade steps so far (v$TARGET)"; msg="$msg0" ;;
   esac
+  if [ "$under" = true ]; then
+    printf '%s\n' "the upgrade branch was at v$TARGET, with upgrade-03 recorded done, before a rebase or a fast-forward put commit ${c:0:12} on it (its reflog shows so), and no ledger of this upgrade (.sumela/migrations-applied/*@$TARGET) is committed. Undo nothing: a revert would take the upgrade back. Show the user git -C $q status --short -- .sumela/migrations-applied, and on their yes commit the ledgers:"
+  else
   printf '%s\n' "the upgrade worktree's VERSION v$TARGET came from commit ${c:0:12}, which holds no ledger of this upgrade (.sumela/migrations-applied/*@$TARGET) while the worktree holds them uncommitted: the upgrade worktree made that commit without its ledgers (git add -- .sumela/migrations-applied/ left out), so it is this procedure's own. Never undo it. Show the user git -C $q status --short -- .sumela/migrations-applied, and on their yes commit the ledgers:"
+  fi
   printf '%s\n' "  git -C $q add -- .sumela/migrations-applied/"
   printf '%s\n' "  git -C $q commit -m \"$subj\""
   printf '%s\n' "$msg"
@@ -1622,13 +1793,14 @@ recorded_list() {
   return 0
 }
 # select_steps <scope> -> "P<TAB>id" rows for the pending steps, in run order, then "D<TAB>id"
-# for the declined ones, then "X<TAB>id<TAB>reason<TAB>status" rows (recorded, moot,
-# out-of-range, unlisted) for the rest of the scope.
+# for the declined ones, then "X<TAB>id<TAB>reason<TAB>status" rows (recorded, moot, platform,
+# out-of-range, unlisted) for the rest of the scope. platform: a Windows-only developer step elsewhere,
+# never counted, whatever its ledger says.
 select_steps() {
   local set=dev; [ "$1" = repo ] && set=repo
   recorded_list "$1" > "$WORK/recorded.list"
   MIG_REC="$WORK/recorded.list" LC_ALL=C awk -v set="$set" -v from="${FROM:-0.0.0}" -v target="${TARGET:-0.0.0}" \
-      -v installed="${INSTALLED:-0.0.0}" -v withsrc="$WITH_SOURCE" "$AWK_LIB"'
+      -v installed="${INSTALLED:-0.0.0}" -v withsrc="$WITH_SOURCE" -v win="$ON_WINDOWS" "$AWK_LIB"'
     BEGIN {
       FS = "\t"
       while ((getline line < ENVIRON["MIG_REC"]) > 0) { sub(/\r$/, "", line); t = index(line, "\t"); if (t > 1) rec[substr(line, 1, t - 1)] = substr(line, t + 1) }
@@ -1642,6 +1814,7 @@ select_steps() {
         id = ids[i]; v = (origin[id] == "generic") ? target : ver[id]; u = kv[id, "until"]
         top = (set == "repo") ? target : installed
         if (u != "" && vkey(u) <= vkey(top)) { why[id] = "moot"; continue }
+        if (kv[id, "platform"] == "windows" && win != "true") { why[id] = "platform"; continue }
         name = (set == "repo" && origin[id] == "generic") ? id "@" target : id
         st = (name in rec) ? rec[name] : ""
         key[id] = sprintf("%d|%s|%s", rank[kv[id, "when"]], vkey(v), id)
@@ -1740,7 +1913,7 @@ setup_repo() {
 # plan_repo_state: plan --source writes or refreshes the state, once the clone and its notes have
 # been verified. Returns 0, or 2 when the install is already at the release.
 plan_repo_state() {
-  local old_target old_commit old_tag wt v wv st rec_ok=false
+  local old_target old_commit old_tag wt v wv st rec_ok=false below=""
   if [ -f "$STATE_FILE" ]; then
     old_target="$(state_get target || true)"; old_commit="$(state_get commit || true)"
     old_tag="$(state_get tag || true)"; wt="$(state_get worktree || true)"
@@ -1766,7 +1939,7 @@ plan_repo_state() {
     fi
     TARGET="$old_target"
     if valid_version "$old_target" && main_at_target; then
-      retire_state "the main checkout is at v$(head_version "$MAIN_ROOT")"
+      finish_state "the main checkout is at v$(head_version "$MAIN_ROOT")"
     elif [ -n "$wt" ] && [ -d "$wt" ]; then
       die "an upgrade to v$old_target is in progress in $wt ($STATE_FILE): finish it (plan), or abandon it (rollback upgrade-01 --confirmed-by-user removes its worktree and branch); once its pull request is merged, update the main checkout and run plan --source again"
     else
@@ -1796,13 +1969,28 @@ plan_repo_state() {
          say "this checkout's VERSION v$v came from commit ${st:0:12} without this procedure (no .sumela/migrations-applied/*@$CLONE_TARGET): the repo steps run from v${st#* }, the version before that commit. If the upgrade worktree's base holds that commit too, the runner has it undone there first, after upgrade-01."
          v="${st#* }"
        else
+         if st="$(canary_ledger "$LOCAL_ROOT" "$v")"; then
+           warn "ATTENTION: this install came from the release candidate ${st% *} (commit $(printf '%s' "${st#* }" | cut -c1-12)), by its committed ledger, not from the release v$v: a canary branch was merged. Unless it was brought to the release since, tell the user, and on their yes, in a new worktree on a branch cut from the base, plan the release's files: bash $(dq "$CLONE_TOP/scripts/update.sh") --source $(dq "$CLONE_TOP") --plan --force (its Base: line names the candidate), then --apply-plan, commit and open a pull request."
+         fi
          say "this install is already at v$v: no repo steps (a teammate runs the developer steps: plan --scope developer)"
          return 2
        fi ;;
+    -1) if st="$(canary_ledger "$LOCAL_ROOT" "$v")"; then
+          say "this install's v$v came from the release candidate ${st% *}, by its committed ledger (a canary branch was merged): upgrade-02's dry run merges from that candidate's files where the install still has them (its Base: line says which)"
+        fi
+        below=""
+        if st="$(stamped_below "$LOCAL_ROOT")"; then
+          below="${st%% *}"; st="${st#* }"
+          say "this checkout's VERSION v$v came from commit ${below:0:12} without this procedure (no .sumela/migrations-applied/*@$v), so v$v's own repo steps may not have run: the repo steps run from v${st%% *}, the version before it. Nothing is undone."
+          v="${st%% *}"
+        fi ;;
     1) die "the release clone (v$CLONE_TARGET) is older than this install (v$v): refusing (a downgrade is update.sh --rollback-to)" ;;
   esac
   state_write "from=$v" "target=$CLONE_TARGET" "tag=$CLONE_TAG" "commit=$CLONE_HEAD" "clone=$(native_path "$CLONE_TOP")" "url=$CLONE_URL"
   say "recorded the upgrade v$v -> v$CLONE_TARGET in $STATE_FILE"
+  if [ -n "$below" ] && st="$(lost_forks "$LOCAL_ROOT" "$below" "$v" "$(head_version "$LOCAL_ROOT")")"; then
+    warn "ATTENTION: $st After upgrade-01, set (and plan, and show upgrade-02) print the command that brings them back in the upgrade worktree, before upgrade-02."
+  fi
 }
 
 # --- Resolving one step --------------------------------------------------------------------------
@@ -1855,6 +2043,7 @@ explain_state() {  # human text for STEP_STATE
     recorded) printf 'recorded: %s' "$(ledger_status "$STEP_ID")" ;;
     moot) if [ "$STEP_SCOPE" = repo ]; then printf 'moot (until %s; the release is v%s)' "$(field "$STEP_ID" until)" "$TARGET"
           else printf 'moot (until %s; this install is at v%s)' "$(field "$STEP_ID" until)" "$INSTALLED"; fi ;;
+    platform) printf 'not for this machine (platform windows: only a Windows checkout needs it)' ;;
     out-of-range)
       v="$(meta "$STEP_ID" version)"
       if [ "$STEP_SCOPE" = repo ]; then printf 'not selected (v%s is not in (v%s, v%s])' "$v" "$FROM" "$TARGET"
@@ -2027,6 +2216,7 @@ cmd_plan() {
       if [ "$WT_OK" = true ]; then
         line="$(stamp_note "$RUN_ROOT" "$WORK/sel-repo.tsv")"; sn=$?
         case $sn in 0|3) printf '  note:  %s\n' "$line" ;; esac
+        if line="$(below_note "$RUN_ROOT")"; then printf '  note:  %s\n' "$line"; fi
       fi
       echo "  pending ($repo_n, in order):"
       print_pending repo "$WORK/sel-repo.tsv"
@@ -2043,13 +2233,13 @@ cmd_plan() {
         if [ "$WT_OK" = true ] && [ "$sn" = 0 ]; then
           echo "  not ready to merge: settle the note above first, then run plan again"
         elif [ "$WT_OK" = true ]; then
-          echo "  every repo step is recorded: merge the upgrade pull request, then update the main checkout (until then, $STATE_FILE stays for the rollbacks)"
+          echo "  every repo step is recorded: merge the upgrade pull request, then update the main checkout and run plan there once more, which checks what the merge brought in (until then, $STATE_FILE stays for the rollbacks)"
         else
           retire_state "every repo step is recorded and the upgrade worktree is gone"
         fi
       fi
     else
-      [ -n "$REPO_DONE" ] && retire_state "$REPO_DONE"
+      [ -n "$REPO_DONE" ] && finish_state "$REPO_DONE"
       echo "Repo steps: $REPO_NOTE"
     fi
   fi
@@ -2183,10 +2373,15 @@ cmd_set() {
     elif [ "$same_wt" = true ] && git -C "$new_wt" merge-base --is-ancestor "$old_start" "$new_start" 2>/dev/null; then :
     else pairs+=("start=$new_start"); fi
   fi
-  # The worktree is cut from the base: its VERSION is the version the upgrade starts from.
+  # The worktree is cut from the base: its VERSION is the version the upgrade starts from, or, when a
+  # commit outside the procedure raised it (stamped_below), the version before that commit.
+  if [ -n "$new_from" ]; then
+    TARGET="$t"
+    if st="$(stamped_below "$(join_root "$top" "$PREFIX")")"; then st="${st#* }"; new_from="${st%% *}"; fi
+  fi
   if [ -n "$new_from" ] && valid_version "$new_from" && [ "$new_from" != "$(state_get from)" ]; then
     case "$(vcmp "$new_from" "$t")" in
-      -1) pairs+=("from=$new_from"); say "the worktree is at v$new_from: the upgrade now starts from v$new_from" ;;
+      -1) pairs+=("from=$new_from"); say "the upgrade now starts from v$new_from (the worktree's version, or the one before a commit outside this procedure)" ;;
       0) TARGET="$t"
          if st="$(stamped_outside "$(join_root "$top" "$PREFIX")" "$t")"; then
            # A VERSION commit made outside the procedure: undone in the worktree, the upgrade runs from before it.
@@ -2215,6 +2410,7 @@ cmd_set() {
   if [ -n "$new_wt" ]; then
     TARGET="$t"
     note="$(stamp_note "$(join_root "$new_wt" "$PREFIX")")"; case $? in 0|3) printf '%s\n' "$note" ;; esac
+    if note="$(below_note "$(join_root "$new_wt" "$PREFIX")")"; then printf '%s\n' "ATTENTION: $note"; fi
   fi
 }
 
@@ -2226,6 +2422,7 @@ cmd_show() {
   if [ "$STEP_SCOPE" = repo ] && [ "$id" != upgrade-01 ] && [ "$WT_OK" = true ]; then
     line="$(stamp_note "$RUN_ROOT" "$WORK/sel.tsv")"
     case $? in 0) printf 'waiting for: %s\n' "$line" ;; 3) printf 'note: %s\n' "$line" ;; esac
+    if [ "$id" = upgrade-02 ] && line="$(below_note "$RUN_ROOT")"; then printf 'note: %s\n' "$line"; fi
   fi
   echo "root: $STEP_ROOT$([ "$STEP_SCOPE" = repo ] && [ "$WT_OK" != true ] && printf ' (no upgrade worktree yet: only upgrade-01 and verify work here)')"
   print_env

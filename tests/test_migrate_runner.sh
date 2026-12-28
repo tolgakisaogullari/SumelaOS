@@ -76,7 +76,14 @@
 #     release; a candidate's state never continues under another tag, and a rollback of
 #     upgrade-01 or set worktree= (another path, or a worktree made again at the same one) clears
 #     the procedural steps; every repo ledger records its
-#     source tag and commit.
+#     source tag and commit;
+#   - since v0.20.1 (R1-32): a `#@ platform: windows` developer step counts on Windows only, and lint
+#     keeps such keys on #@ lines; upgrade-07's rollback undoes the upgrade commit, never a merge
+#     above it; a stamp at v0.20.0 below the target plans v0.20.0's repo steps and names the forks it
+#     overwrote with their recovery command, a project set up there, upgraded there or whose fork
+#     was kept gets no warning; plan in the main checkout names a fork the merge lost to a stamp on
+#     the base; a stamp rebased under an unledgered VERSION commit gets no revert; a rebase without
+#     a reflog names only forks; a merged canary is named by its ledger.
 #
 # Every fixture lives under one temporary directory; the state directory is redirected there.
 # A fixture step that fails stops the suite at once, naming it (fx), instead of a cascade.
@@ -300,7 +307,7 @@ ledger: none
 run: -
 verify: git -C "{ROOT}" log --first-parent --format=%s "$(git -C "{ROOT}" log -1 --first-parent --format=%H -- ".sumela/migrations-applied/upgrade-06@{TARGET}")^..HEAD"
 expect: match:upgrade to v{TARGET}
-rollback: git -C "{ROOT}" reset --soft HEAD~1
+rollback: s="$(git -C "{ROOT}" log -1 --first-parent --format=%H -- ".sumela/migrations-applied/upgrade-06@{TARGET}")" && c="$(git -C "{ROOT}" log --first-parent --format="%H %s" "$s^..HEAD" | grep -F "upgrade to v{TARGET}" | tail -n 1 | cut -d " " -f 1)" && if [ -z "$c" ]; then echo "no commit since upgrade-06 names the upgrade to v{TARGET}: nothing to undo" >&2; exit 1; elif [ -n "$(git -C "{ROOT}" rev-list --first-parent --merges "$c^..HEAD")" ]; then echo "a merge sits on the upgrade commit: undoing that commit would drop what the merge brought in. Discard the merge first if the user agrees, or fix forward" >&2; exit 1; else git -C "{ROOT}" reset --soft "$c^"; fi
 agent: commit with a subject containing upgrade to v{TARGET}
 ```
 EOF
@@ -2709,7 +2716,7 @@ echo "== t_rebased_before_upgrade03_recorded_names_both_readings"
 # The worktree commits between upgrade-03's run and its record (its ledgers left out), then rebases
 # onto origin/main (an unrelated teammate commit): the rewritten commit reads as one brought in. With
 # upgrade-03 not recorded, the other reading is recording it: record upgrade-03 done goes through
-# (its verify sees the apply that ran); the ledgers commit is then the other reading, and once it is
+# (its verify sees the apply that ran); the ledgers commit is then the only reading, and once it is
 # made the replayed commit is the upgrade's own change: upgrade-04 runs.
 UP="$WORK/relst" mk_project "$WORK/st34" 0.19.0
 P="$WORK/st34"; WT="$WORK/st34-upgrade"; MATE="$WORK/st34-mate"; TGT=0.20.0; STEP_LOG=""
@@ -2729,7 +2736,8 @@ m "$P" show upgrade-03
 has "the rebased commit, upgrade-03 not recorded: the other reading records upgrade-03" "$OUT" "if the upgrade worktree made it after upgrade-03 (the apply) ran (a rebase of the upgrade branch rewrote it), never undo it: record upgrade-03 done"
 m "$P" record upgrade-03 done; rc_is "...record upgrade-03 done goes through the gate: the apply ran (exit 0)" 0
 m "$P" show upgrade-04
-has "...then the other reading is the ledgers commit" "$OUT" "commit the ledgers the worktree holds uncommitted instead (git add -- .sumela/migrations-applied/, then a commit)"
+has "...then the reflog shows the branch at the target before the rebase: the ledgers commit" "$OUT" "Undo nothing: a revert would take the upgrade back"
+lacks "...and no revert" "$OUT" "--no-commit -X no-renames"
 (fx cd "$WT" && fx g add -- .sumela/migrations-applied/ && fx g commit -qm "chore(sumela): ledgers of the upgrade steps so far (v$TGT)") >/dev/null
 m "$P" show upgrade-04
 lacks "...once it is made, nothing waits" "$OUT" "waiting for:"
@@ -3070,6 +3078,208 @@ m "$P" plan --source "$RELST_SRC" --scope repo
 has "...so upgrade-07 is pending again" "$(pending_ids)" "upgrade-07"
 lacks "...and no longer listed as recorded" "$OUT" "recorded: upgrade-07"
 lacks "...and plan does not call the repo steps done" "$OUT" "every repo step is recorded"
+
+# --- R1-32 (v0.20.1): platform steps, upgrade-07's rollback, stamps and canaries of an earlier version ---
+echo "== t_platform_windows_step"
+# A `#@ platform: windows` developer step is listed, counted and run on Windows only (simulated
+# elsewhere: uname says MINGW64). The #@ form is a comment to a v0.20.0 runner, which refuses an
+# unknown key; `lint` holds the notes to it, while a loading runner skips a #@ key it does not know.
+PF_FULL='id: 0.21.0-01
+title: T
+scope: developer
+when: first-session
+consent: confirm
+run: bash scripts/x.sh
+verify: bash scripts/x.sh --check
+expect: exit0'
+PFD="$WORK/pf-lint"; fx mkdir -p "$PFD"
+pf_lint() {  # <label> <exit> <message> <line>: the step above with <line> added
+  { printf '```sumela-step\n%s\n%s\n```\n' "$PF_FULL" "$4"; } > "$PFD/0.21.0.md"
+  m "$REPO_ROOT" lint "$PFD/0.21.0.md"; rc_is "$1 → exit $2" "$2"; has "...saying so" "$OUT" "$3"
+}
+pf_lint "#@ platform: windows lints clean" 0 "0.21.0.md: ok (1 step)" "#@ platform: windows"
+pf_lint "a plain platform: key" 4 "write platform as #@ platform: windows" "platform: windows"
+pf_lint "another platform" 4 "platform takes only windows, not darwin" "#@ platform: darwin"
+pf_lint "an unknown #@ key" 4 "unknown key #@ flavour" "#@ flavour: x"
+pf_lint "an older key on a #@ line" 4 "until is written without #@" "#@ until: 0.22.0"
+PF_FULL="$(printf '%s\n' "$PF_FULL" | sed 's/^scope: .*/scope: repo/; s/^when: .*/when: post-update/')"
+pf_lint "platform on a repo step" 4 "platform is for developer steps only" "#@ platform: windows"
+PFN="$WORK/pf-notes"; fx mkdir -p "$PFN"
+{ step_block 0.20.0-01 developer first-session "#@ platform: windows" "#@ a-later-key: x"; step_block 0.20.0-02 developer first-session; } > "$PFN/0.20.0.md"
+mk_project "$WORK/pf" 0.20.0 "$PFN"
+PFB="$WORK/pf-bin"; fx mkdir -p "$PFB" "$WORK/pf-lad"
+printf '#!/bin/sh\nif [ "$1" = -s ]; then echo Darwin; else exec /usr/bin/uname "$@"; fi\n' > "$PFB/uname"; fx chmod +x "$PFB/uname"
+PFW="$WORK/pf-win"; fx mkdir -p "$PFW"
+printf '#!/bin/sh\nif [ "$1" = -s ]; then echo MINGW64_NT-10.0-26100; else exec /usr/bin/uname "$@"; fi\n' > "$PFW/uname"; printf '#!/bin/sh\nfor p in "$@"; do :; done; printf "%%s\\n" "$p"\n' > "$PFW/cygpath"; fx chmod +x "$PFW/uname" "$PFW/cygpath"
+[ "$ON_WINDOWS" != true ] || rm -f "$PFW/cygpath"
+pfm() { local b="$1"; shift; OUT="$(cd "$WORK/pf" && env "PATH=$b:$PATH" "LOCALAPPDATA=${LOCALAPPDATA:-$WORK/pf-lad}" bash "$RUNNER" "$@" 2>&1)"; RC=$?; }   # <uname dir> <args...>
+if [ "$ON_WINDOWS" = true ]; then echo "  SKIP  the step off Windows"; else
+  pfm "$PFB" plan --scope developer
+  rc_is "off Windows: plan reads the notes, a #@ key it does not know included" 0
+  same "...the Windows step is not listed" "0.20.0-02" "$(pending_ids)"
+  pfm "$PFB" status --scope developer; same "...nor counted" "pending_developer=1" "$OUT"
+  pfm "$PFB" show 0.20.0-01; has "...show says why" "$OUT" "status: not for this machine (platform windows"
+  pfm "$PFB" run 0.20.0-01; rc_is "...run refuses it" 1; has "...with the reason" "$OUT" "is not for this machine"
+fi
+pfm "$PFW" status --scope developer; same "on Windows it is counted" "pending_developer=2" "$OUT"
+pfm "$PFW" show 0.20.0-01; has "...and pending" "$OUT" "status: pending"
+
+# A release history of three versions: scripts/fork.sh and scripts/plain.sh change in each, so a
+# stamp's treatment of a file (a fork overwritten, or a plain release update) can be told by the
+# clone's tags. The project forks fork.sh at v0.19.0.
+U3="$WORK/rel3"; fx mkdir -p "$U3/.sumela" "$U3/scripts/sumela-migrations"; fx g init -q "$(np "$U3")"
+write_tools "$U3"; printf '*.sh text eol=lf\n*.ps1 text eol=lf\n' > "$U3/.gitattributes"
+for v in 0.19.0 0.20.0 0.20.1; do
+  printf '%s\n' "$v" > "$U3/.sumela/VERSION"; printf 'fork.sh of %s\n' "$v" > "$U3/scripts/fork.sh"; printf 'plain.sh of %s\n' "$v" > "$U3/scripts/plain.sh"
+  if [ "$v" = 0.20.1 ]; then
+    write_generic "$U3/scripts/sumela-migrations"; step_block 0.20.0-01 repo post-update > "$U3/scripts/sumela-migrations/0.20.0.md"
+    step_block 0.20.1-01 repo post-update > "$U3/scripts/sumela-migrations/0.20.1.md"
+  fi
+  fx g -C "$(np "$U3")" add -A; fx g -C "$(np "$U3")" commit -qm "release $v"; fx g -C "$(np "$U3")" tag -a -m "release $v" "v$v"
+done
+U3_SRC="$(src_of "$U3")" || exit 1
+rel3_files() { printf '%s\n' "$2" > "$1/.sumela/VERSION"; printf 'fork.sh of %s\n' "$2" > "$1/scripts/fork.sh"; printf 'plain.sh of %s\n' "$2" > "$1/scripts/plain.sh"; }   # <checkout> <version>
+ci() { fx g -C "$(np "$1")" add -A; fx g -C "$(np "$1")" commit -qm "$2"; }   # <checkout> <message>
+mk3() {  # <dir>: a project at v0.19.0 whose fork.sh is its own
+  UP="$U3" mk_project "$1" 0.19.0; fx mkdir -p "$1/scripts"; rel3_files "$1" 0.19.0; printf 'the project fork\n' > "$1/scripts/fork.sh"; ci "$1" "SumelaOS 0.19.0 with a fork"
+}
+
+echo "== t_stamp_below_the_target"
+mk3 "$WORK/sb1"; P="$WORK/sb1"; FORKED="$(git -C "$(np "$P")" rev-parse HEAD)"; rel3_files "$P" 0.20.0; ci "$P" "an older updater: 0.20.0"
+SB="$(git -C "$(np "$P")" rev-parse HEAD)"
+m "$P" plan --source "$U3_SRC" --scope repo
+rc_is "an install an older updater stamped below the release plans" 0
+has "...from the version before that commit" "$(state_of "$P")" "from=0.19.0"
+has "...so that version's own repo steps are listed" " $(pending_ids) " " 0.20.0-01 "
+has "...it names the overwritten fork" "$OUT" "ATTENTION: commit ${SB:0:12} raised VERSION from v0.19.0 to v0.20.0 without this procedure"
+has "...by its path only, not the file it just updated" "$OUT" "the project had changed: scripts/fork.sh. Those"
+do_worktree "$P" "$P-upgrade" 0.20.1
+rc_is "set worktree= goes through" 0
+has "...and prints the recovery command, from that commit's parent" "$OUT" "--recover-forks --from $FORKED"
+lacks "...never a revert" "$OUT" "--no-commit -X no-renames"
+has "...the start version stays the one before the commit" "$(state_of "$P")" "from=0.19.0"
+m "$P" show upgrade-02; has "show upgrade-02 repeats it as a note" "$OUT" "note: commit ${SB:0:12}"
+m "$P" record upgrade-01 done; rc_is "...which holds no step back: upgrade-01 records" 0
+m "$P" run upgrade-02; rc_is "...and upgrade-02 runs" 0
+printf 'the project fork, on 0.20.0\n' > "$P-upgrade/scripts/fork.sh"; fx g -C "$(np "$P-upgrade")" add scripts/fork.sh; fx g -C "$(np "$P-upgrade")" commit -qm "bring the fork back"
+m "$P" plan --scope repo; lacks "once the fork is back, the note is gone" "$OUT" "the project had changed"
+
+echo "== t_no_stamp_below_the_target"
+# A project set up at v0.20.0 (its first VERSION), one the procedure upgraded, and one a v0.20
+# updater raised outside it with the fork kept: no undo and no warning.
+UP="$U3"; fx mkdir -p "$WORK/sb2"; fx g init -q "$(np "$WORK/sb2")"; printf 'app\n' > "$WORK/sb2/app.txt"; ci "$WORK/sb2" "the project before SumelaOS"
+fx mkdir -p "$WORK/sb2/.sumela" "$WORK/sb2/scripts"; printf '%s\n' "$U3" > "$WORK/sb2/.sumela/upstream.conf"; rel3_files "$WORK/sb2" 0.20.0; ci "$WORK/sb2" "set up SumelaOS 0.20.0"
+mk3 "$WORK/sb3"; rel3_files "$WORK/sb3" 0.20.0; fx mkdir -p "$WORK/sb3/.sumela/migrations-applied"; printf 'status: done\n' > "$WORK/sb3/.sumela/migrations-applied/upgrade-03@0.20.0"; ci "$WORK/sb3" "upgrade to v0.20.0"
+for v in sb2 sb3; do
+  m "$WORK/$v" plan --source "$U3_SRC" --scope repo
+  rc_is "($v) plan exits 0" 0; has "($v) ...from v0.20.0" "$(state_of "$WORK/$v")" "from=0.20.0"
+  lacks "($v) ...no warning" "$OUT" "ATTENTION"; lacks "($v) ...no commit outside the procedure" "$OUT" "without this procedure"
+  lacks "($v) ...none of v0.20.0's own repo steps" " $(pending_ids) " " 0.20.0-01 "
+  do_worktree "$WORK/$v" "$WORK/$v-upgrade" 0.20.1; lacks "($v) ...nor from set" "$OUT" "ATTENTION"
+done
+mk3 "$WORK/sb4"; rel3_files "$WORK/sb4" 0.20.0; printf 'the project fork\n' > "$WORK/sb4/scripts/fork.sh"; ci "$WORK/sb4" "update.sh 0.20.0, the fork kept"
+m "$WORK/sb4" plan --source "$U3_SRC" --scope repo
+has "(sb4) a pass that kept the fork: v0.20.0's repo steps are planned" "$(state_of "$WORK/sb4")" "from=0.19.0"
+lacks "(sb4) ...and nothing warns" "$OUT" "ATTENTION"
+
+echo "== t_stamp_on_the_base_merged_without_a_pull"
+# The upgrade's commit is made; a teammate's older updater then commits on the base, and the pull
+# request is merged there without the worktree seeing it: git takes the stamp's copy of the fork the
+# upgrade kept. plan in the main checkout names it before it completes the upgrade.
+for v in lost clean; do
+  mk3 "$WORK/mg-$v"; P="$WORK/mg-$v"; WT="$P-upgrade"; TGT=0.20.1; STEP_LOG=""
+  m "$P" plan --source "$U3_SRC" --scope repo; ORDER="$(pending_ids)"
+  # shellcheck disable=SC2086
+  step_through "$P" $ORDER; same "($v) (setup) every step went through" "" "$STEP_LOG"
+  BEFORE="$(git -C "$(np "$P")" rev-parse HEAD)"
+  if [ "$v" = lost ]; then rel3_files "$P" 0.20.1; else printf '0.20.1\n' > "$P/.sumela/VERSION"; fi
+  ci "$P" "an older updater: 0.20.1"
+  fx g -C "$(np "$P")" merge -q --no-edit sumela/upgrade-0.20.1
+  m "$P" plan --scope repo
+  has "($v) plan completes the upgrade" "$OUT" "the upgrade to v0.20.1 is complete"
+  if [ "$v" = lost ]; then
+    has "(lost) ...after naming the fork the merge lost" "$OUT" "the project had changed: scripts/fork.sh. Those"
+    has "(lost) ...with the recovery command" "$OUT" "--recover-forks --from $BEFORE"
+  else lacks "(clean) ...with no warning where no fork was lost" "$OUT" "ATTENTION"; fi
+done
+
+echo "== t_stamp_rebased_under_an_unledgered_commit"
+# upgrade-03 recorded, VERSION committed without the ledgers, then git pull --rebase of a base an
+# older updater stamped: the stamp becomes the newest VERSION commit. The reflog shows the branch at
+# the target before it, so no revert (it would take the upgrade back): the fork is put back, then
+# the ledgers are committed.
+mk3 "$WORK/rs"; P="$WORK/rs"; WT="$P-upgrade"; MATE="$P-mate"; TGT=0.20.1; STEP_LOG=""
+fx g init -q --bare "$(np "$P-origin.git")"; fx g -C "$(np "$P")" remote add origin "$(np "$P-origin.git")"; fx g -C "$(np "$P")" push -q origin main
+m "$P" plan --source "$U3_SRC" --scope repo
+step_through "$P" upgrade-01 upgrade-02 upgrade-03; same "(setup) the apply is recorded" "" "$STEP_LOG"
+(fx cd "$WT" && fx g add -A && fx g reset -q -- .sumela/migrations-applied && fx g commit -qm "work in progress") >/dev/null
+fx g clone -q "$(np "$P-origin.git")" "$(np "$MATE")"; rel3_files "$MATE" 0.20.1; ci "$MATE" "an older updater: 0.20.1"; fx g -C "$(np "$MATE")" push -q origin main
+fx g -C "$(np "$WT")" fetch -q origin; fx g -C "$(np "$WT")" rebase -q origin/main
+same "(setup) the rebase took the stamp's copy of the fork" "fork.sh of 0.20.1" "$(cat "$WT/scripts/fork.sh")"
+m "$P" show upgrade-04; lacks "no revert is printed" "$OUT" "--no-commit -X no-renames"
+has "...but the checkout of the upgrade's copies" "$OUT" "checkout --no-overlay"
+same "...which runs" "" "$(undo_lines "$OUT")"
+same "...and brings the fork back" "the project fork" "$(cat "$WT/scripts/fork.sh")"
+m "$P" show upgrade-04; lacks "then no revert either" "$OUT" "--no-commit -X no-renames"
+has "...but the commit of the ledgers" "$OUT" "Undo nothing: a revert would take the upgrade back"
+same "...which runs" "" "$(undo_lines "$OUT")"
+m "$P" run upgrade-04; rc_is "...and upgrade-04 runs" 0
+same "...VERSION is the target's" 0.20.1 "$(tr -d '\r\n' < "$WT/.sumela/VERSION")"
+
+echo "== t_stamp_without_a_reflog_names_only_forks"
+mk3 "$WORK/nr"; P="$WORK/nr"; WT="$P-upgrade"; MATE="$P-mate"; TGT=0.20.1; STEP_LOG=""
+fx g -C "$(np "$P")" config core.logAllRefUpdates false
+fx g init -q --bare "$(np "$P-origin.git")"; fx g -C "$(np "$P")" remote add origin "$(np "$P-origin.git")"; fx g -C "$(np "$P")" push -q origin main
+m "$P" plan --source "$U3_SRC" --scope repo; ORDER="$(pending_ids)"
+# shellcheck disable=SC2086
+step_through "$P" $ORDER; same "(setup) every step went through" "" "$STEP_LOG"
+fx g clone -q "$(np "$P-origin.git")" "$(np "$MATE")"; rel3_files "$MATE" 0.20.1; ci "$MATE" "an older updater: 0.20.1"; fx g -C "$(np "$MATE")" push -q origin main
+fx g -C "$(np "$WT")" fetch -q origin; fx g -C "$(np "$WT")" rebase -q origin/main
+m "$P" plan --scope repo
+has "without a reflog the note names the fork alone, not a file the stamp only updated" "$OUT" "cannot tell which of scripts/fork.sh held a fork"
+has "...and the command that plans its recovery" "$OUT" "--recover-forks --from "
+
+echo "== t_merged_canary_is_named"
+# upgrade-03's committed ledger names a candidate whose commit is not the release's.
+cn_project() {  # <dir> <commit the ledger names>
+  UP="$U3" mk_project "$1" 0.20.0; fx mkdir -p "$1/.sumela/migrations-applied"
+  printf 'status: done\nat: x\nversion: 0.20.0\nsource: v0.20.0-rc.1 %s\n' "$2" > "$1/.sumela/migrations-applied/upgrade-03@0.20.0"; ci "$1" "canary merged"
+}
+CNX=0123456789abcdef0123456789abcdef01234567
+cn_project "$WORK/cn1" "$CNX"; m "$WORK/cn1" plan --source "$U3_SRC" --scope repo
+rc_is "an upgrade from a merged canary plans" 0; has "...and names the candidate" "$OUT" "came from the release candidate v0.20.0-rc.1"
+cn_project "$WORK/cn2" "$(git -C "$(np "$U3")" rev-parse 'v0.20.0^{commit}')"; m "$WORK/cn2" plan --source "$U3_SRC" --scope repo
+rc_is "(the candidate that became the release) plan exits 0" 0; lacks "...and says nothing" "$OUT" "release candidate"
+printf '%s\n' "$WORK/relst" > "$WORK/cn1/.sumela/upstream.conf"; ci "$WORK/cn1" "upstream"; rm -f "$WORK/cn1/.sumela/.upgrade/migrate.state"
+m "$WORK/cn1" plan --source "$RELST_SRC" --scope repo
+has "at the release's own version: still no repo step" "$OUT" "already at v0.20.0"
+has "...but the candidate is named, with the command that brings the release's files" "$OUT" "--plan --force"
+
+echo "== t_upgrade07_rollback_undoes_the_upgrade_commit"
+# The line is the shipped one (upgrade.md): the synthetic procedure above copies it.
+rb07() { sed -n '/^id: upgrade-07$/,/^```$/s/^rollback: //p' "$1"; }
+same "the suite runs the shipped rollback line" "$(rb07 "$REPO_ROOT/scripts/sumela-migrations/upgrade.md" | tr -d '\r')" "$(rb07 "$GEN/upgrade.md")"
+for v in above merge; do
+  UP="$WORK/relst" mk_project "$WORK/r7-$v" 0.19.0; P="$WORK/r7-$v"; WT="$P-upgrade"; TGT=0.20.0; STEP_LOG=""
+  m "$P" plan --source "$RELST_SRC" --scope repo; ORDER="$(pending_ids)"
+  # shellcheck disable=SC2086
+  step_through "$P" $ORDER; same "($v) (setup) every step went through" "" "$STEP_LOG"
+  R7="$(git -C "$(np "$WT")" rev-parse HEAD^)"
+  if [ "$v" = above ]; then printf 'later\n' > "$WT/later.txt"; ci "$WT" "put back a file"
+  else printf 'base\n' > "$P/base.txt"; ci "$P" "a teammate's change"; fx g -C "$(np "$WT")" merge -q --no-edit main; fi
+  TIP="$(git -C "$(np "$WT")" rev-parse HEAD)"
+  m "$P" rollback upgrade-07 --confirmed-by-user
+  if [ "$v" = above ]; then
+    rc_is "a commit above the upgrade commit: the rollback runs" 0
+    same "...back to the upgrade commit's parent" "$R7" "$(git -C "$(np "$WT")" rev-parse HEAD)"
+    has "...with the later change kept, staged" "$(git -C "$(np "$WT")" diff --cached --name-only)" "later.txt"
+  else
+    rc_is "a merge above the upgrade commit: the rollback refuses" 1
+    has "...saying why" "$OUT" "a merge sits on the upgrade commit"
+    same "...and moves nothing" "$TIP" "$(git -C "$(np "$WT")" rev-parse HEAD)"
+    has "...the step stays recorded" "$(state_of "$P")" "upgrade-07@0.20.0:done"
+  fi
+done
 
 echo ""
 echo "Result: $PASS passed, $FAIL failed"

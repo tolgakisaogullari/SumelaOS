@@ -165,6 +165,33 @@ LC_ALL=C sed 's/"{SRC}\/scripts\/update.sh"/{SRC}\/scripts\/update.sh/' "$NOTES_
 OUT="$(bash "$RUNNER" lint "$WORK/planted/upgrade.md" 2>&1)"; RC=$?
 same "…and on an unquoted {SRC}" 4 "$RC"
 
+echo "== t_v0200_runner_reads_the_shipped_notes"
+# The runner of an installed v0.20.0 may be the one that reads these notes (plan --source from the
+# project's own copy): a key added since must not make it refuse them (exit 4), so it is a #@ line.
+if git -C "$REPO_ROOT" cat-file -e 'v0.20.0^{commit}' 2>/dev/null; then
+  mkdir -p "$WORK/v0200" && git -C "$REPO_ROOT" archive v0.20.0 scripts/sumela-migrate.sh scripts/sumela-migrate.ps1 scripts/lib | tar -xf - -C "$WORK/v0200"
+  OUT="$(bash "$WORK/v0200/scripts/sumela-migrate.sh" lint "$NOTES_DIR"/*.md 2>&1)"; RC=$?
+  same "v0.20.0's runner accepts every shipped notes file" 0 "$RC"
+  [ "$RC" = 0 ] || printf '%s\n' "$OUT" | sed 's/^/        /'
+  if [ -n "$PWSH" ]; then
+    OUT="$("$PWSH" -NoProfile -File "$WORK/v0200/scripts/sumela-migrate.ps1" lint "$NOTES_DIR"/*.md 2>&1)"; RC=$?
+    same "...and so does its PowerShell one" 0 "$RC"
+  fi
+else echo "  SKIP  v0.20.0's runner (no tag v0.20.0 in this clone)"; fi
+
+echo "== t_v0200_developer_steps_that_do_not_apply"
+# 0.20.0.md's developer steps on an install at v0.20.0 and at v0.20.1: 0.20.0-01 is moot from
+# v0.20.1 on (until), 0.20.0-03 is for Windows only.
+DS="$WORK/devsteps"; mkdir -p "$DS/.sumela" "$DS/scripts/sumela-migrations"
+cp "$NOTES_DIR/0.20.0.md" "$NOTES_DIR/upgrade.md" "$DS/scripts/sumela-migrations/"; g init -q "$(npath "$DS")"
+WINSTEP=0; [ "$ON_WINDOWS" != true ] || WINSTEP=1
+for v in 0.20.0 0.20.1; do
+  echo "$v" > "$DS/.sumela/VERSION"; g -C "$(npath "$DS")" add -A; g -C "$(npath "$DS")" commit -qm "$v"
+  n=$WINSTEP; [ "$v" != 0.20.0 ] || n=$((n + 1))
+  same "($v) the pending developer steps of 0.20.0.md" "pending_developer=$n" "$(cd "$DS" && XDG_STATE_HOME="$WORK/ds-state" bash "$RUNNER" status --scope developer 2>&1)"
+  [ -z "$PWSH" ] || same "($v) ...the PowerShell runner counts the same" "pending_developer=$n" "$(cd "$DS" && XDG_STATE_HOME="$WORK/ds-state" "$PWSH" -NoProfile -File "$REPO_ROOT/scripts/sumela-migrate.ps1" status -Scope developer 2>&1 | tr -d '\r')"
+done
+
 # note_line <notes file> <id> <key>: that line of a step, as the runner reads it
 note_line() {
   LC_ALL=C awk -v id="$2" -v k="$3" '
