@@ -110,7 +110,8 @@ check can detect a newer upstream via `git ls-remote --tags`.
 - **The wiki tool on Windows and on older Linux systems (v0.20.1).** It reads records checked out with
   CRLF line ends (Git for Windows' default), writes under a drive path, and prints every path as
   `D:/...` in both shells, a form Git Bash and PowerShell both take. gawk 4.2.1 (RHEL 8 and its
-  clones) reads the records too. Setup and the upgrade pin the framework's two `.tsv` tables to LF
+  clones) and mawk (Debian and Ubuntu) read the records too. A git or a file read that ends early is
+  an error, never a shorter answer. Setup and the upgrade pin the framework's two `.tsv` tables to LF
   through one command, `scripts/lib/sumela-eol.sh --add-pins` (`.ps1`: `-AddPins`), and the
   gitignore line for the tool's temporary files is now `*.sumela-tmp.*`.
 
