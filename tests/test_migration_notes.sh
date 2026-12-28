@@ -974,6 +974,7 @@ EOF
         case "$id" in  # what the agent lines have staged in the upgrade commit
           0.20.1-01|0.20.1-08) staged="$staged AGENTS.md" ;;
           0.20.1-02|0.20.1-10) staged="$staged .gitattributes" ;;
+          0.20.1-11) [ ! -f "$WT/.sumela/rules/operational_excellence_maintenance.md" ] || staged="$staged .sumela/rules/operational_excellence_maintenance.md" ;;
           0.20.1-09) staged="$staged .github/workflows/sumela-validate.yml" ;;
         esac ;;
     esac

@@ -94,6 +94,30 @@ for eol in LF CRLF; do
   same "no temporary file is left" "" "$(find "$D" -name '*.sumela-tmp.*' -not -path '*/.git/*')"
 done
 
+echo "== the maintenance rule, and the .gitattributes pins"
+D="$WORK/a CRLF"; g -C "$D" checkout -q -- .; MR=.sumela/rules/operational_excellence_maintenance.md
+for i in parity-list health-check; do
+  same "$i: new is in the rule's template" yes "$(within "$REPO_ROOT/$MR.template" "$(block "$i" new)")"; same "$i: old is not" no "$(within "$REPO_ROOT/$MR.template" "$(block "$i" old)")"
+done
+r maintenance-rule --check; same "no such rule file: absent, exit 1" "1 maintenance-rule absent: no $MR" "$RC $OUT"
+mkdir -p "$D/.sumela/rules"; { echo '# Ops'; block parity-list old; echo '- _LOG.md completeness (no silent commits)'; echo; block health-check old; echo 'ours'; } > "$D/$MR"; g -C "$D" add "$MR"; g -C "$D" commit -qm rule; B="$(sum "$D/$MR")"
+r maintenance-rule --check; same "the old lines: pending" "maintenance-rule pending=2 edited=0" "$OUT"
+r maintenance-rule --apply; same "--apply: exit 0" 0 "$RC"; { echo '# Ops'; block parity-list new; echo '- _LOG.md completeness (no silent commits)'; echo; block health-check new; echo 'ours'; } > "$WORK/want"
+if cmp -s "$WORK/want" "$D/$MR"; then ok "...exactly the new lines"; else bad "...exactly the new lines"; fi
+g -C "$D" commit -qam new; r maintenance-rule --revert; has "--revert after the commit says why nothing was put back" "$OUT" "HEAD already holds the new text"
+g -C "$D" reset -q --soft HEAD~1; r maintenance-rule --revert; same "...with the commit undone it puts the old text back" "$B" "$(sum "$D/$MR")"; g -C "$D" reset -q --hard
+printf '# Ops
+our own list
+' > "$D/$MR"; r maintenance-rule --check; same "a rule without the section: ok" "0 maintenance-rule ok" "$RC $OUT"; g -C "$D" checkout -q -- .
+cp "$REPO_ROOT/scripts/lib/sumela-eol.sh" "$REPO_ROOT/scripts/lib/sumela-gitattributes.list" "$D/scripts/lib/"
+r lf-pins --plan; same "lf-pins --plan: exit 0" 0 "$RC"; has "...names a missing line" "$OUT" "missing from .gitattributes: scripts/lib/sumela-context-budgets.tsv text eol=lf"
+r lf-pins --check; same "--check: exit 1" 1 "$RC"
+grep -v 'tsv' "$D/scripts/lib/sumela-gitattributes.list" | tr -d '' | sed 's/$/'"$(printf '')"'/' >> "$D/.gitattributes"; g -C "$D" commit -qam pins; G1="$(sum "$D/.gitattributes")"
+r lf-pins --check; same "a v0.20.0 block: two lines to add" "lf-pins pending=2 edited=0" "$OUT"
+r lf-pins --apply; same "--apply: exit 0" 0 "$RC"; has "...ok" "$OUT" "lf-pins ok"; r lf-pins --check; same "...--check agrees" "0 lf-pins ok" "$RC $OUT"
+r lf-pins --revert; same "--revert: HEAD's bytes" "$G1" "$(sum "$D/.gitattributes")"; r lf-pins --revert; has "...a second one: nothing" "$OUT" "nothing to put back"
+g -C "$D" reset -q --hard HEAD~2
+
 echo "== CRLF files under an awk that reads text mode unless BINMODE=3 (Git for Windows)"
 mkdir -p "$WORK/shim"; REAL_AWK="$(command -v awk)"
 cat > "$WORK/shim/awk" <<EOF

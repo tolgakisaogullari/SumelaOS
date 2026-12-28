@@ -87,7 +87,7 @@ check can detect a newer upstream via `git ls-remote --tags`.
 
 - **Upgrading from 0.19 or 0.20.0 (v0.20.1).** `scripts/sumela-migrations/0.20.1.md` holds the
   steps your agent follows. `scripts/lib/sumela-refresh.sh` brings the framework text setup once
-  wrote into your own files (`AGENTS.md`, the CI workflow, `.gitattributes`) up to date, replacing
+  wrote into your own files (`AGENTS.md`, the CI workflow, the maintenance rule, `.gitattributes`) up to date, replacing
   only text that is still exactly as setup wrote it. Merge pins now guard eleven instruction files:
   a clean merge that would drop one of this release's rules, or keep a sentence it retired, waits
   for your decision. A developer step only Windows needs is no longer listed on macOS and Linux.

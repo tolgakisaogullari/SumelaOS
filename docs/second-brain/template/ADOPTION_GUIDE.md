@@ -439,8 +439,9 @@ powershell -NoProfile -File <tmp>/scripts/update.ps1 -SourceDir <tmp> -Plan   # 
   framework's missing `.gitignore` lines (the updater) and copies changed skill descriptions
   into `SKILL_REGISTRY.md`; the v0.20.0 upgrade also adds LF lines for the framework's scripts
   and hooks to `.gitattributes` (migration step 0.20.0-02, not the updater). The v0.20.1 upgrade
-  adds one for the wiki and refreshes the text setup once wrote into `AGENTS.md` and the CI
-  workflow, only where it is still exactly as setup wrote it (steps 0.20.1-01, -02, -08, -09).
+  adds one for the wiki and two for framework tables, and refreshes the framework's text in
+  `AGENTS.md`, the CI workflow and the maintenance rule, only where it is still exactly as the
+  framework wrote it (steps 0.20.1-01, -02, -08 to -11).
 - `update.sh` also offers to refresh your **live** `docs/second-brain/wiki/_SCHEMA.md`
   from the updated template (diff + consent) — no manual copy needed.
 - After an update that added/removed skills or rules, reconcile the registries

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # -----------------------------------------------------------------------------
 # lib/sumela-refresh.sh - bring framework text that setup once wrote into a file the PROJECT owns
-# (AGENTS.md, the CI workflow, .gitattributes) up to this release, for the migration steps of
+# (AGENTS.md, the CI workflow, .gitattributes, the maintenance rule) up to this release, for the migration steps of
 # 0.20.1 (v0.20.1+). No updater touches those files, so without this an agent would edit by hand.
 #
 #   bash scripts/lib/sumela-refresh.sh <group> --check | --plan | --apply | --revert
@@ -10,9 +10,11 @@
 #   agents-lookup    AGENTS.md: the three lines that send a reader to whole index files
 #   agents-upgrade   AGENTS.md: the "Upgrade" bullet that names the project's own updater
 #   ci-parse         .github/workflows/sumela-validate.yml: the two parse steps that skip .sumela/
+#   maintenance-rule .sumela/rules/operational_excellence_maintenance.md: the wiki checks that name whole-file parity
 #   wiki-eol         .gitattributes: LF line ends for the wiki ($WIKI_PATH, default docs/second-brain/wiki)
+#   lf-pins          .gitattributes: the lines of sumela-gitattributes.list, by sumela-eol.sh --pins/--add-pins
 #
-# ONLY TEXT SETUP WROTE IS REPLACED. The old and new text of the first three groups is in
+# ONLY TEXT SETUP WROTE IS REPLACED. The old and new text of the first four groups is in
 # sumela-refresh.list beside this file. An item is
 #   pending   the old text is there, whole and byte for byte (a CR before a line end is ignored):
 #             --apply replaces it, --plan shows it
@@ -24,7 +26,8 @@
 # "<group> pending=<n> edited=<n>" or "<group> absent: no <file>" (exit 1).
 # --plan prints each pending and edited item, then that line, and exits 0.
 # --revert puts back, for each item whose new text is there, the old text, when HEAD's copy of the
-# file has that old text (wiki-eol: takes its line out when HEAD's copy lacks it).
+# file has that old text (wiki-eol, lf-pins: takes out the lines HEAD's copy lacks). Once the new text
+# is committed there is nothing to compare with: it says so, and the commit is undone first.
 #
 # Every other byte of the file stays: order, line ends, a missing newline at the end, the mode. The
 # new content goes to a file beside it and replaces it by a rename. A symbolic link, or anything but
@@ -39,11 +42,11 @@ export LC_ALL=C
 unset CDPATH ${!GIT_@}
 
 err() { printf 'sumela-refresh: %s\n' "$*" >&2; }
-usage() { err "$1"; echo "usage: sumela-refresh.sh agents-lookup|agents-upgrade|ci-parse|wiki-eol --check|--plan|--apply|--revert" >&2; exit 2; }
+usage() { err "$1"; echo "usage: sumela-refresh.sh agents-lookup|agents-upgrade|ci-parse|maintenance-rule|wiki-eol|lf-pins --check|--plan|--apply|--revert" >&2; exit 2; }
 
 [ $# -eq 2 ] || usage "a group and one mode"
 GROUP="$1" MODE="$2"
-case "$GROUP" in agents-lookup|agents-upgrade|ci-parse|wiki-eol) ;; *) usage "unknown group '$GROUP'" ;; esac
+case "$GROUP" in agents-lookup|agents-upgrade|ci-parse|maintenance-rule|wiki-eol|lf-pins) ;; *) usage "unknown group '$GROUP'" ;; esac
 case "$MODE" in --check|--plan|--apply|--revert) ;; *) usage "unknown mode '$MODE'" ;; esac
 
 LIB="$(cd "$(dirname "$0")" && pwd)" && ROOT="$(cd "$LIB/../.." && pwd)" && cd "$ROOT" || exit 1
@@ -52,7 +55,8 @@ WIKI="${WIKI_PATH:-docs/second-brain/wiki}"; WIKI="${WIKI%/}"
 case "$GROUP" in
   agents-*) FILE="AGENTS.md" ;;
   ci-parse) FILE=".github/workflows/sumela-validate.yml" ;;
-  wiki-eol) FILE=".gitattributes" ;;
+  maintenance-rule) FILE=".sumela/rules/operational_excellence_maintenance.md" ;;
+  wiki-eol|lf-pins) FILE=".gitattributes" ;;
 esac
 
 d="$(dirname "$FILE")"
@@ -74,6 +78,45 @@ replace_file() {
   if [ -f "$FILE" ]; then cp -p "$FILE" "$NEXT"; else chmod 644 "$NEXT"; fi &&
     cat "$1" > "$NEXT" && cmp -s "$1" "$NEXT" && mv -f "$NEXT" "$FILE" || { err "$FILE could not be written; it is as it was"; exit 1; }
 }
+
+committed() { echo "$GROUP: HEAD already holds the new text, so nothing was put back. If the upgrade is committed, undo that commit first (rollback upgrade-07), then run this again."; exit 0; }
+
+# --- lf-pins: the framework's own command, with a --revert ----------------------
+if [ "$GROUP" = lf-pins ]; then
+  PINS="$LIB/sumela-gitattributes.list"
+  [ -f "$PINS" ] && [ -f "$LIB/sumela-eol.sh" ] || { err "sumela-gitattributes.list or sumela-eol.sh is missing beside this script"; exit 1; }
+  eol() { bash -c "$(tr -d '\r' < "$LIB/sumela-eol.sh")" sumela-eol "$1"; }
+  if [ "$MODE" != --revert ]; then
+    if out="$(eol --pins)"; then echo "lf-pins ok"; exit 0; fi
+    n="$(printf '%s\n' "$out" | grep -c '^missing from ')"
+    [ "$n" -gt 0 ] || { err "cannot read the pins: $out"; exit 1; }
+    case "$MODE" in
+      --apply) out="$(eol --add-pins)" || { printf '%s\n' "$out" >&2; exit 3; }
+               printf '%s\n' "$out" | grep -v '^pins ok$'; echo "lf-pins ok"; exit 0 ;;
+      --plan) printf '%s\n' "$out"; echo "lf-pins pending=$n edited=0"; exit 0 ;;
+      *) echo "lf-pins pending=$n edited=0"; exit 1 ;;
+    esac
+  fi
+  [ -f "$FILE" ] || { echo "lf-pins: nothing to put back"; exit 0; }
+  # f=1 HEAD's copy, f=2 the list, f=3 the file: a listed line HEAD's copy lacks goes
+  git show "HEAD:./$FILE" 2>/dev/null | awk -v BINMODE=3 -v out="$TMP" '
+    { k = $0; sub(/\r$/, "", k) }
+    f == 1 { h[k] = 1; next }
+    f == 2 { if (k != "" && k !~ /^[ \t]*#/) p[k] = 1; next }
+    (k in p) && !(k in h) { n++; next }
+    # the marker line --add-pins wrote goes too, with the blank line it wrote above it
+    k ~ /^# SumelaOS .*LF line ends for framework files: / && !(k in h) { held = 0; next }
+    held { print blank > out; held = 0 }
+    k == "" { blank = $0; held = 1; next }
+    { print > out }
+    END { if (held) print blank > out; exit !n }' f=1 - f=2 "$PINS" f=3 "$FILE"
+  case $? in
+    0) ;;
+    1) if eol --pins > /dev/null; then committed; fi; echo "lf-pins: nothing to put back"; exit 0 ;;
+    *) err "cannot read $FILE"; exit 1 ;;
+  esac
+  replace_file "$TMP"; echo "lf-pins: the added lines were taken out"; exit 0
+fi
 
 # --- wiki-eol: one line, judged by what git makes of it. It goes first in the file: git takes the
 # last rule that matches, so each rule the project wrote (*.pdf binary, *.md eol=crlf) still wins.
@@ -110,7 +153,8 @@ if [ "$GROUP" = wiki-eol ]; then
       eol_ok || { err "the line is in .gitattributes, but git does not follow it"; exit 1; }
       printf 'added to .gitattributes: %s\nwiki-eol ok\n' "$LINE"; exit 0 ;;
     --revert)
-      if [ ! -f "$FILE" ] || ! has_line < "$FILE" || git show "HEAD:./$FILE" 2>/dev/null | has_line; then echo "wiki-eol: nothing to put back"; exit 0; fi
+      if [ ! -f "$FILE" ] || ! has_line < "$FILE"; then echo "wiki-eol: nothing to put back"; exit 0; fi
+      if git show "HEAD:./$FILE" 2>/dev/null | has_line; then committed; fi
       L="$LINE" awk -v BINMODE=3 '{ l = $0; sub(/\r$/, "", l) } l != ENVIRON["L"] { print }' "$FILE" > "$TMP"
       if [ ! -s "$TMP" ] && ! git cat-file -e "HEAD:./$FILE" 2>/dev/null; then rm -f "$FILE"; else replace_file "$TMP"; fi
       echo "wiki-eol: the line was taken out"; exit 0 ;;
@@ -148,7 +192,7 @@ REPORT="$(awk -v BINMODE=3 -v group="$GROUP" -v mode="$MODE" -v out="$TMP.new" -
     if (!k) { print "bad list"; exit 1 }
     for (i = 1; i <= k; i++) {
       o = i "old"; n = i "new"
-      if (mode == "--revert") { if (count(L, m, n, N[n]) && count(H, h, o, N[o])) { from[++c] = n; to[c] = o; print name[i] ": put back" } continue }
+      if (mode == "--revert") { if (count(L, m, n, N[n]) && count(H, h, o, N[o])) { from[++c] = n; to[c] = o; print name[i] ": put back" } else if (count(L, m, n, N[n]) && count(H, h, n, N[n])) held++; continue }
       if (count(L, m, o, N[o])) { p++; from[++c] = o; to[c] = n; if (mode != "--check") { print name[i] ":"; show("old", o); show("new", n) } }
       else if (!mention(key[i]) && mention(about[i])) { e++; print name[i] ": edited in this project, left as it is"; if (mode != "--check") show("new", n) }
     }
@@ -162,11 +206,12 @@ REPORT="$(awk -v BINMODE=3 -v group="$GROUP" -v mode="$MODE" -v out="$TMP.new" -
       }
       close(out); print "changed"
     }
-    if (mode == "--revert") exit 0
+    if (mode == "--revert") { if (!c && held) print "held"; exit 0 }
     if (mode == "--apply") p = 0
     if (p + e) print group " pending=" p + 0 " edited=" e + 0; else print group " ok"
   }' "$LIST" ${HEADARG:+"$HEADARG"} "$FILE")" || { err "cannot read $LIST and $FILE"; exit 1; }
 
+[ "$REPORT" != held ] || committed
 case "$REPORT" in
   *changed*)
     if printf '%s\n' "$REPORT" | grep -qx changed; then

@@ -2,7 +2,8 @@
 # before 0.20.1 (the same bytes in every release from v0.6.0), new = what it writes now. The format:
 # @@group <group>, @@item <name>, @@about <what the item is about>, @@key <phrase that shows it is up
 # to date>, then the @@old and @@new blocks, verbatim, up to @@end.
-# tests/test_refresh_lines.sh holds each new block to AGENTS.md.template and setup's CI workflow.
+# tests/test_refresh_lines.sh holds each new block to AGENTS.md.template, setup's CI workflow and the
+# maintenance rule's template.
 @@group agents-lookup
 @@item index-row
 @@about `wiki/_INDEX.md`
@@ -87,4 +88,29 @@
             if ($errs) { Write-Host "::error::Parse errors in $file"; $errs | ForEach-Object { Write-Host "  $($_.Extent.StartLineNumber): $($_.Message)" }; $bad = 1 }
           }
           if ($bad) { exit 1 } else { Write-Host "PowerShell scripts parse clean." }
+@@end
+@@group maintenance-rule
+@@item parity-list
+@@about ↔ wiki/
+@@key `sumela-wiki.sh lint` findings
+@@old
+- _INDEX.md ↔ wiki/ file parity (no orphaned pages, no missing entries)
+- _SEARCH_INDEX.md ↔ wiki/summaries/ parity (un-ingested sources flagged to user)
+- _SEARCH_INDEX.md ↔ wiki/ parity (every page has a row, key terms current)
+- active-project-context.md drift (reflects latest sprint state)
+@@new
+- `sumela-wiki.sh lint` findings (each names its fix): one _INDEX.md line per curated page, broken links, duplicate IDs, budgets, task-record integrity
+- _SEARCH_INDEX.md: one row per curated page, key terms current
+- raw_sources/ ↔ wiki/summaries/ parity (un-ingested sources flagged to user)
+- active-project-context.md drift (reflects the team's current state)
+@@end
+@@item health-check
+@@about Run explicit health checks
+@@key Run `sumela-wiki.sh lint` again
+@@old
+Run explicit health checks (list mismatches, report count) before declaring
+Second Brain maintenance complete.
+@@new
+Run `sumela-wiki.sh lint` again and report its findings and their count before
+declaring Second Brain maintenance complete.
 @@end
