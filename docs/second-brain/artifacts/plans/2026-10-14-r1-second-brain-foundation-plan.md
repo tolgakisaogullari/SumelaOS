@@ -2258,7 +2258,7 @@ fi
 - **README:** the scripts tree, plus the second-brain description ("Conflict-free wiki" row: task records, focus files and the derived team view replace the per-developer "Active Work" convention).
 - **CONTRIBUTING:** the `sumela-wiki` modules and twins; CRLF-tolerant readers and verified writes.
 - **Merge pins** [RQ-21]: `scripts/lib/sumela-merge-pins/` rows for every CORE instruction file this release changes (the contract, `using-superpowers`, `context-handoff`, `using-second-brain`, `finishing-a-development-branch`, `executing-plans`, `implementer-prompt.md`, `using-git-worktrees`, `review-report.md`): each `require`s its new key phrase and `forbid`s the phrase it retired (for example `context-handoff`: forbid "Copy every rule from the previous handoff").
-- **Gitignore:** no new entries (added in v0.20.0).
+- **Gitignore:** no new line, but the managed `.sumela/*.sumela-tmp.*` widens to `*.sumela-tmp.*`: the wiki tool writes its temporary files inside the wiki.
 - **Migration notes:** `scripts/sumela-migrations/0.20.1.md` (§5.3); `tests/test_migration_notes.sh` covers 0.19 → 0.20.1 and 0.20.0 → 0.20.1. They must cover, for existing installs:
   - `AGENTS.md`: the lookup lines, and the **Upgrade** bullet with a check of its own;
   - the wiki's LF line as `text=auto eol=lf`, so an image in the wiki stays as it is;
@@ -2266,6 +2266,13 @@ fi
   - an existing CI workflow from setup's template: its corrected parse steps (R1-28), offered with consent;
   - Windows PowerShell under a Restricted policy: the digest's `.ps1` line cannot run, so the session uses the contract's inline PowerShell line (rung 2).
 - **Tag:** `v0.20.1-rc.1` (annotated, pushed, verified). The final tag is pushed in R1-33.
+- **As built** (amendments):
+  - `scripts/lib/sumela-refresh.sh` with its `.list` replaces a project's exact old lines with the release's and refuses edited ones, so no repo step leaves an agent to improvise an edit. It keeps the file's line ends and can revert.
+  - The notes format gained `#@ platform: windows`: the runners, `status` and both digests offer such a step on Windows only. v0.20.0's runner reads the line as a comment.
+  - `scripts/lib/sumela-eol.{sh,ps1}` pin the framework's `.tsv` tables to LF, for setup and the upgrade alike.
+  - The updater, the runner and `--recover-forks` name and bring back files an older updater's commit or a merge overwrote, the live `_SCHEMA.md` included.
+  - CI's Windows jobs are split into 18 lanes; on the first push three single lanes hit the 120-minute limit.
+  - Three independent reviews (data loss, upgrade path, portability) ran on the combined tree.
 - **Acceptance:** the full suite, validate, mirrors, parity 0, the notes lint and end-to-end run, the release gates.
 - **Depends:** R1-16 to R1-30. **Wave:** 6.
 
@@ -2698,6 +2705,8 @@ agent: Say in one sentence that it reads this machine's transcripts for this pro
 
 ### 5.3 `0.20.1.md`
 
+The shipped file is authoritative. It keeps the numbers 01 to 07 below, adds four repo steps (08 to 11) and drops the planned baseline step. IDs are not in running order: the repo steps 01, 02 and 08 to 11 run before the developer steps 03 to 07. Every repo step runs `scripts/lib/sumela-refresh.sh`, not a hand edit.
+
 - **Repo steps** (`when: post-update`; they run between `upgrade-03` and `upgrade-06`):
   - **01** the `AGENTS.md` Tier-3 lines (consent `confirm`; `run: -`). The `agent:` line gives the exact old and new lines from `status`; `verify: grep -c "catalog index" AGENTS.md`, `expect: match:^[1-9]`. When the user declines: `bash scripts/status.sh --decline agents-tier3`, so `status` stops suggesting them. The **Upgrade** bullet needs its own check (R1-32).
   - **02** the wiki line-ending rule [RU-C3] (consent `confirm`; `run: -`). The `agent:` line adds `<wiki path>/** text=auto eol=lf` to `.gitattributes` (the configured wiki path); `verify: git check-attr eol -- docs/second-brain/wiki/_LOG.md`, `expect: match:eol: lf`.
@@ -2722,7 +2731,12 @@ agent: Say in one sentence that it reads this machine's transcripts for this pro
     - `verify: … --has-rule wiki-digest-bash`, `expect: equals:yes`;
     - `rollback: … --remove-rule wiki-digest-bash`.
   - **07** an LF re-checkout of the wiki (Windows with `core.autocrlf=true` only; else not-applicable) [RU-C3]: `run: bash .sumela/skills/using-second-brain/scripts/sumela-wiki.sh eol --recheckout` (refuses while the wiki has staged changes, unmerged entries, or a file it would rewrite with a real local change [R1-16 review]); `verify: … eol --check`, `expect: equals:crlf=0`.
-  - **08** `--save-baseline pre-0.20.2` (canary; `until: 0.20.2`).
+- **Repo steps added in R1-32** (`when: post-update`, consent `confirm`):
+  - **08** the **Upgrade** bullet of `AGENTS.md`, with a check of its own;
+  - **09** the two script-parse steps of the CI workflow setup renders;
+  - **10** the framework's two `.tsv` tables pinned to LF in `.gitattributes`;
+  - **11** the maintenance rule names the wiki lint instead of whole-file parity.
+- **Dropped:** the `--save-baseline pre-0.20.2` developer step. R1-33 saves that baseline on the canary.
 
 ### 5.4 `0.20.2.md`
 
