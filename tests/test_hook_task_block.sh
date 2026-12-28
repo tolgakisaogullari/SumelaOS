@@ -189,17 +189,19 @@ quiet -C "$M" checkout -q -b after keep-b
 hooked "$M" merge -q --ff-only fixed
 same "a loss that arrives with its repair is not reported" "0:" "$RC:$(printf '%s\n' "$OUT" | grep '^sumela:')"
 D="$WORK/b/it is \$(touch pwned) \`id\` & co; x"
-# in Git Bash as C:/...: /c/... with a ; is a list of paths to its argument conversion, which leaves it as it is
-if command -v cygpath > /dev/null 2>&1; then D="$(cygpath -m "$D")"; fi
+# as git needs it: Git Bash gives git /c/... unconverted when the path holds a ' ` or ;
+native() { if command -v cygpath > /dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
+D="$(native "$D")"
 hook_repo "$D" && two_sides "$D/main" || { echo "FAIL: fixture of odd names"; exit 1; }
 hooked "$D/main" merge -q --no-ff -m "Merge a" -X ours side-a
 cmd="$(printf '%s\n' "$OUT" | sed -n 's/^sumela: .* — run: //p')"
+has "a path with blanks and shell characters: the loss is reported" "$cmd" "task merge --repair $K"
 mkdir -p "$WORK/elsewhere"
 ( cd "$WORK/elsewhere" && bash -c "$cmd" ) > "$WORK/repair.log" 2>&1
 same "a path with blanks and shell characters: the command runs" 0 "$?"
 has "it repairs that checkout" "$(cat "$D/main/$TASKS/$K.md")" "added on side-a"
 same "and nothing in the path ran" "" "$(ls -A "$WORK/elsewhere")"
-D="$WORK/b/it's"
+D="$(native "$WORK/b/it's")"
 hook_repo "$D" && two_sides "$D/main" || { echo "FAIL: fixture of a quote"; exit 1; }
 hooked "$D/main" merge -q --no-ff -m "Merge a" -X ours side-a
 has "a path with a quote: the loss, and the repair in words" "$OUT" "lost R2 in $(git -C "$D/main" rev-parse --short HEAD) — run: the wiki tool (sumela-wiki.sh) in this checkout: task merge --repair $K"

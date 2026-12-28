@@ -371,7 +371,7 @@ try {
     $r = Invoke-PsScript ('if (Write-WikiChecked ''' + $v + ''' (''# Task'' + [char]10 + ''## Task Decisions'' + [char]10 + ''- R2 second'' + [char]10) @(''## Task Ground Rules'', ''- R2 second'')) { exit 0 } else { exit 1 }') $work
     Same 'the new text lacks a heading it must have: not written (exit 1)' 1 $r.Code
     Same '...the file is left as it was' $orig ([IO.File]::ReadAllText($v, $utf8))
-    Same '...stderr names only the missing line, and that nothing was written' ('sumela-wiki: ' + $v + ': the new text is missing a line: ## Task Ground Rules' + $LF + 'sumela-wiki: ' + $v + ' was not written' + $LF) $r.Err
+    Same '...stderr names only the missing line, and that nothing was written' ('sumela-wiki: ' + $v.Replace('\', '/') + ': the new text is missing a line: ## Task Ground Rules' + $LF + 'sumela-wiki: ' + $v.Replace('\', '/') + ' was not written' + $LF) $r.Err
     Same '...no temporary file is left' 'ps.md record.md sh.md task.md' ([string]::Join(' ', @([IO.Directory]::GetFiles($d) | ForEach-Object { [IO.Path]::GetFileName($_) } | Sort-Object)))
     $ok = Write-WikiChecked $v ('# Task' + $CR + $LF + '## Task Ground Rules' + $CR + $LF + '- R2 second' + $CR + $LF) @('## Task Ground Rules', '- R2 second')
     Same 'CRLF text with every line it must have: written' $true $ok

@@ -751,7 +751,8 @@ _sumela_tool_find() {
   [ -n "${SUMELA_INSTALL_ROOT:-}" ] || return 1
   _st_tool="$SUMELA_INSTALL_ROOT/.sumela/skills/using-second-brain/scripts/sumela-wiki.sh"
   [ -f "$_st_tool" ] || return 1
-  prefix="$(git -C "$SUMELA_INSTALL_ROOT" rev-parse --show-prefix)" || return 1
+  # cd, not git -C: Git Bash does not turn /c/x into C:/x for git when the path holds a ' ` or ;
+  prefix="$(cd "$SUMELA_INSTALL_ROOT" && git rev-parse --show-prefix)" || return 1
   _st_at="$PWD${prefix:+/${prefix%/}}"
   [ -d "$_st_at/.sumela" ] || return 1
   for p in rebase-merge rebase-apply; do

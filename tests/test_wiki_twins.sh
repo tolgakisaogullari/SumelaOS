@@ -69,6 +69,8 @@ fi
 SH="${BASH:-bash}"
 gp() { if [ "$ON_WINDOWS" = true ]; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
 
+# Git Bash would hand pwsh C:/Program Files/Git/etc/hosts for the page name /etc/hosts
+export MSYS2_ARG_CONV_EXCL=/etc/hosts
 EXERCISED=" "
 # twin <dir> <args>...: both twins with -C <dir>; the same stdout, stderr and exit code
 twin() {

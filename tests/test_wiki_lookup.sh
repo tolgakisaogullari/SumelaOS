@@ -123,6 +123,8 @@ SH="${BASH:-bash}"
 TF=1; [ -z "${CI:-}" ] || TF=2; [ "$ON_WINDOWS" != true ] || TF=4
 gp() { if [ "$ON_WINDOWS" = true ]; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
 PWSH="$(command -v pwsh 2>/dev/null || true)"
+# Git Bash would hand pwsh C:/Program Files/Git/etc/hosts for the page name /etc/hosts
+export MSYS2_ARG_CONV_EXCL=/etc/hosts
 
 # runrc <tool args>...: the bash twin; sets OUT (stdout, a final newline dropped), ERR and RC
 runrc() { "$SH" "$TOOL" "$@" > "$WORK/rr.out" 2> "$WORK/rr.err"; RC=$?; OUT="$(cat "$WORK/rr.out")"; ERR="$(cat "$WORK/rr.err")"; }
@@ -143,6 +145,8 @@ twin() {
     diff "$WORK/rr.err" "$WORK/ps.err" | sed 's/^/      err /' | head -10
   fi
 }
+# notices: the file of the recorded notices, in the state directory (LOCALAPPDATA on Windows)
+notices() { find "$WORK" -name wiki-notices | head -1; }
 line() { printf '%s\n' "$2" | sed -n "${1}p"; }
 nlines() { printf '%s' "$1" | awk 'END { print NR }'; }
 bytes() { printf '%s' "$1" | LC_ALL=C wc -c | tr -d ' '; }
@@ -269,8 +273,8 @@ same "both entries, verbatim, one blank line apart" "## TD-02: Café menu export
 Two branches allocated TD-02 in the same week." "$OUT"
 same "…exit 0" 0 "$RC"
 same "…and a W10 notice naming their lines" "sumela-wiki: notice: W10 duplicate ID: tech-debt-and-known-issues.md holds 2 entries with the ID TD-02 (L14, L18); all are printed above. Give the newer one the next free ID (entry tech-debt-and-known-issues --next-id)" "$ERR"
-if grep -q "^W10	W10 duplicate ID: tech-debt-and-known-issues.md" "$(find "$WORK/state" -name wiki-notices | head -1)" 2>/dev/null; then ok "…recorded once in the state directory"; else bad "the W10 notice was not recorded"; fi
-same "…once, however often it is printed" 1 "$(cat "$(find "$WORK/state" -name wiki-notices | head -1)" | grep -c '^W10')"
+if grep -q "^W10	W10 duplicate ID: tech-debt-and-known-issues.md" "$(notices)" 2>/dev/null; then ok "…recorded once in the state directory"; else bad "the W10 notice was not recorded"; fi
+same "…once, however often it is printed" 1 "$(cat "$(notices)" | grep -c '^W10')"
 twin "entry td-2 (case and leading zeros ignored)" -C "$F" entry tech-debt-and-known-issues td-2
 has "td-2 finds TD-02" "$OUT" "## TD-02: Duplicate number given on another branch"
 
@@ -432,8 +436,15 @@ EOF
 chmod +x "$GITW/git"
 # git cat-file failing too: wiki_all_copies returns non-zero on any git failure (R1-17 review), so
 # --next-id never prints an ID from a partial read [R1-18 review: a hard assertion now].
+# twin_gitw <subcommand that fails> <label> <tool args>...: twin with that git. Bash alone on Windows: a program
+# there has an .exe or .cmd name; PowerShell does not run a script named git, and the CI job hung there.
+twin_gitw() {
+  local g="$1" PWSH="$PWSH"; shift
+  [ "$ON_WINDOWS" != true ] || PWSH=""
+  GITW_FAIL="$g" PATH="$GITW:$PATH" twin "$@"
+}
 for g in for-each-ref worktree cat-file; do
-  GITW_FAIL=$g PATH="$GITW:$PATH" twin "git $g fails" -C "$F" entry architecture-decisions --next-id
+  twin_gitw "$g" "git $g fails" -C "$F" entry architecture-decisions --next-id
   same "git $g fails: exit 1" 1 "$RC"
   same "…no ID printed" "" "$OUT"
   same "…the one-line error ends stderr" "sumela-wiki: entry failed to run (cannot read the copies of architecture-decisions.md on the visible refs)" "$(printf '%s\n' "$ERR" | tail -1)"
@@ -673,10 +684,10 @@ same "every ref merged into no base counts, however old (--all): AD-21" "AD-21" 
 git -C "$F" update-ref -d refs/heads/feature/lower; git -C "$F" update-ref -d refs/heads/feature/old
 
 echo "== t_next_id_git_unreadable [C3]"
-GITW_FAIL=rev-parse PATH="$GITW:$PATH" twin "git rev-parse refused inside a repository" -C "$F" entry architecture-decisions --next-id
+twin_gitw rev-parse "git rev-parse refused inside a repository" -C "$F" entry architecture-decisions --next-id
 same "exit 1, no ID" "1|" "$RC|$OUT"
 same "git's message, then the tool's line" "fatal: simulated failure (rev-parse)
-sumela-wiki: entry failed to run (git cannot read the repository of $F (its message is above): --next-id reads every copy of architecture-decisions.md)" "$ERR"
+sumela-wiki: entry failed to run (git cannot read the repository of $(gp "$F") (its message is above): --next-id reads every copy of architecture-decisions.md)" "$ERR"
 
 echo "== t_links_out_of_the_wiki [C4]"
 LK="$WORK/lk"; mkinstall "$LK"; OUTS="$WORK/outside"
@@ -724,7 +735,7 @@ echo "== t_template_index_is_not_legacy [M1]"
 TI="$WORK/tindex"; mkinstall "$TI"
 sed 's/{{project_name}}/fixture/g' "$REPO_ROOT/docs/second-brain/template/wiki/_INDEX.md.template" > "$TI/docs/second-brain/wiki/_INDEX.md"
 twin "catalog index (the shipped template)" -C "$TI" catalog index
-same "the template's index prints whole: a link in a comment is no per-artifact line" "$(cat "$TI/docs/second-brain/wiki/_INDEX.md")" "$OUT"
+same "the template's index prints whole: a link in a comment is no per-artifact line" "$(tr -d '\r' < "$TI/docs/second-brain/wiki/_INDEX.md")" "$OUT"
 
 echo "== t_struck_ranks_below_live [M3]"
 twin "search poll" -C "$F" search poll
@@ -763,9 +774,9 @@ has "a 500 KB non-ASCII line is searched (o-umlaut folded)" "$OUT" "long.md · o
 le "…within $((2 * TF)) s, folding linear (ms)" "$((t1 - t0))" $((2000 * TF))
 
 echo "== t_absolute_page_path [M10]"
-twin "entry <absolute path inside the wiki>" -C "$F" entry "$W/architecture-decisions.md" --list
+twin "entry <absolute path inside the wiki>" -C "$F" entry "$(gp "$W")/architecture-decisions.md" --list
 same "an absolute path inside the wiki is the page" "$(runrc -C "$F" entry architecture-decisions --list; printf '%s' "$OUT")" "$(runrc -C "$F" entry "$W/architecture-decisions.md" --list; printf '%s' "$OUT")"
-twin "entry <absolute path outside the wiki>" -C "$F" entry "$WORK/outside/specs/2026-01-01-out.md" --list
+twin "entry <absolute path outside the wiki>" -C "$F" entry "$(gp "$WORK")/outside/specs/2026-01-01-out.md" --list
 same "…outside it: refused" 3 "$RC"
 
 echo "== t_prefix_validation_whole_string [M11]"

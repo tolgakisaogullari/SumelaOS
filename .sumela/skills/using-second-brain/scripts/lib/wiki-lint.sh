@@ -403,12 +403,13 @@ function sig_branch(s,   p, u, b, e) { if (BRANCH == "") return 0
 # _wl_git <args>...: git as wiki_git runs it, but with the caller's index (a hook's
 # GIT_INDEX_FILE: the index git commit -a and git commit <paths> build), and writing nothing: no
 # optional lock, and no index refresh after a git diff of the working tree (that one takes the lock
-# whatever GIT_OPTIONAL_LOCKS says)
+# whatever GIT_OPTIONAL_LOCKS says); and without git's line-ending warnings, which core.autocrlf=true gives
+# for every changed page
 _wl_git() {
   ( unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_PREFIX GIT_CONFIG
     [ "$WL_MODE" = staged ] && [ -n "${GIT_INDEX_FILE:-}" ] || unset GIT_INDEX_FILE
     GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_LITERAL_PATHSPECS=1 exec git -C "$WIKI_TOP" \
-      -c core.hooksPath=/dev/null/sumela-wiki-no-hooks -c core.fsmonitor=false -c core.quotepath=off -c diff.autoRefreshIndex=false "$@" )
+      -c core.hooksPath=/dev/null/sumela-wiki-no-hooks -c core.fsmonitor=false -c core.quotepath=off -c core.safecrlf=false -c diff.autoRefreshIndex=false "$@" )
 }
 
 # _wl_diff: the change as $RT/raw (git diff --raw) and $RT/tab (kind, status, old blob, new blob, new
