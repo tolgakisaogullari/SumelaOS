@@ -337,6 +337,10 @@ else echo "  SKIP  the terminal cases need python3"; fi
 
 echo "== t_checkout_time =="
 ms() { python3 -I -c 'import time; print(int(time.time() * 1000))'; }
+# the time the block may add: as written on a developer's machine, twice that on a shared CI runner, four times
+# on Windows, where starting a process costs more (R1-32 measured 2.0 and 2.9 s for the block there)
+TF=1; [ -z "${CI:-}" ] || TF=2
+case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) TF=4 ;; esac
 if [ -n "${SKIP_SCALE:-}" ] || ! command -v python3 > /dev/null 2>&1; then echo "  SKIP  the scale fixture"
 elif ! wsf_build "$WORK/wsf" > "$WORK/wsf.log" 2>&1 || ! wdf_scale "$WSF_MAIN" "$WSF_DIR" || ! wf_install_tool "$WSF_MAIN"; then bad "the scale fixture"; tail -5 "$WORK/wsf.log"
 else
@@ -354,10 +358,10 @@ else
   git -C "$WSF_MAIN" config sumela.checkoutDigest false
   timed "post-checkout, the block off" "$T" 0 post-checkout "$P" "$H" 1; base=$BEST
   git -C "$WSF_MAIN" config --unset sumela.checkoutDigest
-  timed "post-checkout, a branch with a record" "$T" $((base + 1000)) post-checkout "$P" "$H" 1
+  timed "post-checkout, a branch with a record" "$T" $((base + 1000 * TF)) post-checkout "$P" "$H" 1
   has "the block was printed" "$(cat "$WORK/timed.out")" "-- end of wiki digest ("
   H="$(git -C "$WSF_MAIN" rev-parse HEAD)"; P="$(git -C "$WSF_MAIN" rev-parse HEAD~1)"
-  timed "post-checkout, the base branch" "$WSF_MAIN" $((base + 1000)) post-checkout "$P" "$H" 1
+  timed "post-checkout, the base branch" "$WSF_MAIN" $((base + 1000 * TF)) post-checkout "$P" "$H" 1
   git -C "$WSF_MAIN" update-ref ORIG_HEAD "$P"
   timed "post-merge, $(git -C "$WSF_MAIN" rev-list --merges --count "$P..$H") merges" "$WSF_MAIN" 0 post-merge 0
   cat "$WORK/timed.out"
