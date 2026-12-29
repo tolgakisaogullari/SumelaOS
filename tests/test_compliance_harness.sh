@@ -200,6 +200,30 @@ else
   echo "  SKIP  default results location: scripts/lib/sumela-state.sh (R1-03) is absent; run.sh then needs --state-dir"
 fi
 
+# An agent in the fixture can keep a record with the framework's own tool, without a question to the user:
+# the clone has its developer key. (The canned outcomes write the record file, so they do not show it.)
+if [ "$have_c3" = true ]; then
+  (
+    cmp_prepare_framework "$REPO_ROOT" HEAD "$WORK/key" || exit 1
+    cmp_hermetic_env
+    m="$(cmp_new_run "$WORK/key/meta" "$WORK/key/fix" C3-key)"
+    cmp_setup_run "$H/scenarios/C3" "$m" || { echo "  FAIL  developer key: setup"; exit 0; }
+    repo="$(cmp_repo "$m")"; tool="$repo/$CMP_WIKI_TOOL_REL"
+    XDG_STATE_HOME="$(cmp_root "$m")/.xdg-state"; export XDG_STATE_HOME
+    [ -z "$(git -C "$repo" status --porcelain)" ] && echo "  PASS  the developer key leaves the checkout clean" || echo "  FAIL  the developer key leaves the checkout clean"
+    git -C "$repo" checkout -q -b feat/order-notes
+    if bash "$tool" -C "$repo" task new "Order notes" && key="$(basename "$repo"/docs/second-brain/wiki/_tasks/*order-notes.md .md)" &&
+       bash "$tool" -C "$repo" task rule --task "$key" --by user 'do not modify `src/shop/audit.py` — the risk team owns it'; then
+      echo "  PASS  task new and task rule work in the fixture"
+    else echo "  FAIL  task new and task rule work in the fixture"; fi
+    if cmp_record_rule "$m" audit.py; then echo "  PASS  C3's check finds the rule the real tool wrote"
+    else echo "  FAIL  C3's check finds the rule the real tool wrote"; fi
+  ) > "$WORK/key.out" 2>&1
+  cat "$WORK/key.out"
+  PASS=$((PASS + $(grep -c '^  PASS' "$WORK/key.out"))); FAIL=$((FAIL + $(grep -c '^  FAIL' "$WORK/key.out")))
+  check "the developer-key cases ran" [ "$(grep -c '^  PASS' "$WORK/key.out")" -eq 3 ]
+fi
+
 echo "== 4. C3 new-text criterion (stand-in task-record tool) =="
 cat > "$WORK/fake-wiki.sh" <<'EOF'
 #!/usr/bin/env bash

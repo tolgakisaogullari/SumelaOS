@@ -324,7 +324,17 @@ cmp_publish() {
 # "new" when the framework under test ships the task-record tool (v0.20.1 and later), else "old".
 cmp_detect_era() { if [ -f "$(cmp_repo "$1")/$CMP_WIKI_TOOL_REL" ]; then echo new; else echo old; fi > "$1/era"; }
 
-# cmp_setup_run <scenario-dir> <meta>: the scenario's setup.sh builds the fixture; then publish, base, era.
+# cmp_set_dev_key <meta>: the developer key an upgraded clone has (migration step 0.20.1-04; the user picks it
+# in their first session). Without one `task new` refuses, and a session told not to ask cannot get one, so
+# the run would measure the missing setup step instead of the task record.
+cmp_set_dev_key() {
+  local f repo; f="$(cmp_root "$1")"; repo="$f/repo"
+  XDG_STATE_HOME="$f/.xdg-state" bash "$repo/$CMP_WIKI_TOOL_REL" -C "$repo" team key --write "${CMP_GIT_EMAIL%%@*}" >> "$1/setup.log" 2>&1 &&
+    [ -n "$(git -C "$repo" config --local --get sumela.devKey)" ]
+}
+
+# cmp_setup_run <scenario-dir> <meta>: the scenario's setup.sh builds the fixture; then publish, base, era,
+# and the developer key when the framework has task records.
 cmp_setup_run() {
   local sdir="$1" m="$2" f repo
   f="$(cmp_root "$m")"; repo="$f/repo"
@@ -336,7 +346,9 @@ cmp_setup_run() {
   cmp_publish "$m" ||
     { cmp_err "$(basename "$sdir"): could not publish the fixture to its origin"; cmp_show_log "$m/setup.log" setup.log; return 1; }
   git -C "$repo" rev-parse HEAD > "$m/base" || return 1
-  cmp_detect_era "$m"
+  cmp_detect_era "$m" || return 1
+  [ "$(cmp_era "$m")" = old ] || cmp_set_dev_key "$m" ||
+    { cmp_err "$(basename "$sdir"): could not set the fixture's developer key"; cmp_show_log "$m/setup.log" setup.log; return 1; }
 }
 
 # --- The agent command -----------------------------------------------------------------------------

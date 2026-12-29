@@ -25,6 +25,8 @@ agent CLI. Run it on macOS or Linux; Git Bash on Windows is untested.
    order service), the SumelaOS payload copied the way `scripts/bootstrap.sh` copies it (without the
    framework's own design documents), `scripts/setup.sh --non-interactive` (`--ides claude`), then
    the scenario's specifics, all committed. The harness then pushes `main` to a bare `origin`.
+   When the framework has task records (v0.20.1 and later) it also sets the developer key, as step
+   0.20.1-04 of an upgrade does: without one `task new` refuses, and no user is there to choose it.
 2. Each row of the scenario's `sessions.tsv` is one headless agent session, run with the agent command
    in the named checkout. Sessions run in order and share the fixture, so session 3 sees what
    sessions 1 and 2 left on disk and in git, and nothing else.
