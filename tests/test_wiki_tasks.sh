@@ -824,24 +824,36 @@ same "...nothing written" "$(cat "$WORK/cas.before")" "$(cat "$FF")"
 rm -rf "$LK"
 # one record, six writers at once, in rounds: every write lands, each ID once. A writer that says it
 # recorded its rule and is not in the record is a lost write; one that refuses says why, shown below
-case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) rounds=2 ;; *) rounds=10 ;; esac
-cp "$FF" "$WORK/par.base"; okw=0 lostw="" refused="" dupw="" longest=0
-r=0; while [ $r -lt $rounds ]; do
-  r=$((r + 1)); cp "$WORK/par.base" "$FF"; t0="$(ms)"
-  for i in 1 2 3 4 5 6; do ( "$SH" "$TOOL" -C "$PM" task rule --task "$FK" "parallel writer $i" > "$WORK/par.$i" 2>&1; echo $? > "$WORK/par.$i.rc" ) & done; wait
-  t1="$(ms)"; [ $((t1 - t0)) -le $longest ] || longest=$((t1 - t0))
-  for i in 1 2 3 4 5 6; do
-    rc="$(cat "$WORK/par.$i.rc")"; in="$(grep -c "parallel writer $i\$" "$FF")"
-    if [ "$rc|$in" = "0|1" ]; then okw=$((okw + 1))
-    elif [ "$rc" = 0 ]; then lostw="$lostw round $r writer $i (in the record: $in): $(tr '\n' ' ' < "$WORK/par.$i")"
-    else refused="$refused round $r writer $i exit $rc (in the record: $in, after $((t1 - t0)) ms): $(tr '\n' ' ' < "$WORK/par.$i")"; fi
+cp "$FF" "$WORK/par.base"
+six_writers() {  # <label> <rounds> <PATH>
+  local rounds="$2" okw=0 lostw="" refused="" dupw="" longest=0 r=0 i rc in t0 t1
+  while [ $r -lt $rounds ]; do
+    r=$((r + 1)); cp "$WORK/par.base" "$FF"; t0="$(ms)"
+    for i in 1 2 3 4 5 6; do ( PATH="$3" "$SH" "$TOOL" -C "$PM" task rule --task "$FK" "parallel writer $i" > "$WORK/par.$i" 2>&1; echo $? > "$WORK/par.$i.rc" ) & done; wait
+    t1="$(ms)"; [ $((t1 - t0)) -le $longest ] || longest=$((t1 - t0))
+    for i in 1 2 3 4 5 6; do
+      rc="$(cat "$WORK/par.$i.rc")"; in="$(grep -c "parallel writer $i\$" "$FF")"
+      if [ "$rc|$in" = "0|1" ]; then okw=$((okw + 1))
+      elif [ "$rc" = 0 ]; then lostw="$lostw round $r writer $i (in the record: $in): $(tr '\n' ' ' < "$WORK/par.$i")"
+      else refused="$refused round $r writer $i exit $rc (in the record: $in, after $((t1 - t0)) ms): $(tr '\n' ' ' < "$WORK/par.$i")"; fi
+    done
+    dupw="$dupw$(grep '^- R' "$FF" | sed 's/^- \(R[0-9]*\) .*/\1/' | sort | uniq -d)"
   done
-  dupw="$dupw$(grep '^- R' "$FF" | sed 's/^- \(R[0-9]*\) .*/\1/' | sort | uniq -d)"
-done
-same "six writers at once, $rounds rounds: none that says it recorded is missing" "" "$lostw"
-same "...none is refused (the longest round took $longest ms)" "" "$refused"
-same "...all land" $((6 * rounds)) "$okw"
-same "...each with its own ID" "" "$dupw"
+  same "$1, $rounds rounds: none that says it recorded is missing" "" "$lostw"
+  same "...none is refused (the longest round took $longest ms)" "" "$refused"
+  same "...all land" $((6 * rounds)) "$okw"
+  same "...each with its own ID" "" "$dupw"
+}
+if [ "$ON_WINDOWS" = true ]; then rounds=2; else rounds=10; fi
+six_writers "six writers at once" "$rounds" "$PATH"
+# uutils' mkdir (Ubuntu since 25.10) looks first and then creates, and exits 0 when another run made the
+# directory in between: two runs were told they had the lock. This one leaves that gap wide open
+mkdir -p "$WORK/umkdir"; MK_REAL="$(command -v mkdir)"
+printf '#!/bin/sh\ncase " $* " in *" -p "*) exec %s "$@" ;; esac\nfor d in "$@"; do :; done\n[ ! -e "$d" ] || exit 1\nsleep 0.05\n%s -- "$d" 2>/dev/null || [ -d "$d" ]\n' "$MK_REAL" "$MK_REAL" > "$WORK/umkdir/mkdir"; chmod +x "$WORK/umkdir/mkdir"
+if [ "$ON_WINDOWS" = true ]; then skip "a mkdir that says yes for another run's directory (its wrapper is a POSIX sh script)"
+else six_writers "six writers, a mkdir that says yes for another run's directory" 3 "$WORK/umkdir:$PATH"; fi
+[ -d "$LK" ] && bad "...and no lock is left" || ok "...and no lock is left"
+cp "$WORK/par.base" "$FF"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_attach_under_the_key_lock (C1)"

@@ -1161,7 +1161,7 @@ _wtm_unlock_held() {  # releases every held lock that is still this run's
   local k d o
   while IFS="$WIKI_TAB" read -r k d o; do
     [ -n "$d" ] || continue
-    [ "$(_wt_owner "$d")" = "$o" ] && rm -rf -- "$d"
+    [ "$(_wt_owner "$d")" = "$o" ] && _wt_lock_drop "$d"
   done <<EOF
 $WTM_HELD
 EOF

@@ -366,7 +366,8 @@
 # boot ids that differ; two boot times more than 60 s apart), or its pid is gone (kill -0, and ps
 # -p: a pid kill -0 is not permitted to signal is alive); from another host, its directory is
 # older than 2 minutes; or it has had no owner file for 2 s of waiting. A live pid of this boot
-# is never broken, whatever its age. Breaking is serialized (mkdir <lock>.break; the owner re-read
+# is never broken, whatever its age. A run has the lock when it created the owner file (O_EXCL), not
+# when mkdir said so. Breaking is serialized (<lock>.break, taken the same way; the owner re-read
 # under it; removed only if unchanged); a .break whose holder is stale, or that has had no owner
 # for 2 s of waiting, is removed with a notice. Each write reads the record once, refuses a record
 # holding a NUL byte (exit 1, naming the line) or a link anywhere on its path, from the install
@@ -1822,20 +1823,39 @@ _wt_lock_clock() {
   [ "$SECONDS" -ge "$e0" ] || e0=$SECONDS
   [ "$SECONDS" -ge "$WT_BREAK_T0" ] || WT_BREAK_T0=$SECONDS
 }
+# _wt_lock_take <lock dir> <owner line>: 0 when this run has the lock: it created the owner file, which only
+# one run can (noclobber: open with O_EXCL). mkdir's own answer decides nothing: uutils' mkdir (Ubuntu since
+# 25.10) also exits 0 when another run made the directory a moment before. 1: another run has it, or it
+# is gone again
+_wt_lock_take() {
+  local made i=0
+  mkdir -- "$1" 2>/dev/null || return 1
+  while :; do
+    set -C; if { true > "$1/owner"; } 2>/dev/null; then made=true; else made=false; fi; set +C
+    if [ "$made" = true ]; then
+      printf '%s\n' "$2" > "$1/owner" && return 0
+      _wt_lock_drop "$1"; internal_error "cannot write $(wiki_safe "$1")/owner"
+    fi
+    [ -d "$1" ] && [ ! -e "$1/owner" ] || return 1
+    i=$((i + 1)); [ $i -lt 5 ] || { rmdir -- "$1" 2>/dev/null; internal_error "cannot write $(wiki_safe "$1")/owner"; }
+  done
+}
+# _wt_lock_drop <lock dir>: releases a lock this run has. The owner file goes, then the directory if it is
+# still empty: a run that took it in between keeps it
+_wt_lock_drop() { rm -f -- "$1/owner"; rmdir -- "$1" 2>/dev/null || :; }
 # _wt_lock_break <lock dir> <owner line as judged>: under <lock>.break, removes the lock if it is
 # still that one: 0 when it did. 1 when it did not: the lock changed, or another run holds the
 # .break. A .break whose holder is stale (as a lock is judged) is removed, and so is one that has
 # had no owner for 2 s of waiting (WT_BREAK_EMPTY counts the passes that saw it so) [R1-19 review 2].
 _wt_lock_break() {
   local lock="$1" seen="$2" b="$1.break" bo rc=1
-  if mkdir -- "$b" 2>/dev/null; then
+  if _wt_lock_take "$b" "$$ $WT_HOST break $WT_BOOT"; then
     WT_BREAK_EMPTY=0
-    printf '%s %s break %s\n' "$$" "$WT_HOST" "$WT_BOOT" > "$b/owner"
     if [ -d "$lock" ] && [ "$(_wt_owner "$lock")" = "$seen" ]; then
       rm -rf -- "$lock"; rc=0
       wiki_err "notice: removed a stale lock $(wiki_safe "$lock") (${seen:-no owner}: gone, from an earlier boot, or from another host and over 2 minutes old)"
     fi
-    rm -rf -- "$b"
+    _wt_lock_drop "$b"
     return $rc
   fi
   bo="$(_wt_owner "$b")"
@@ -1881,8 +1901,7 @@ _wt_lock() {  # <key> [<subject>]: the key's lock (header); exit 3 when one hold
   WT_BREAK_EMPTY=0 WT_BREAK_T0=0
   while :; do
     _wt_lock_clock
-    if mkdir -- "$lock" 2>/dev/null; then
-      printf '%s %s %s %s\n' "$$" "$WT_HOST" "$nonce" "$WT_BOOT" > "$lock/owner" || { rm -rf -- "$lock"; internal_error "cannot write $(wiki_safe "$lock")/owner"; }
+    if _wt_lock_take "$lock" "$$ $WT_HOST $nonce $WT_BOOT"; then
       WT_LOCK="$lock" WT_LOCK_ME="$$ $WT_HOST $nonce $WT_BOOT"
       return 0
     fi
@@ -1910,7 +1929,7 @@ _wt_lock_mine() {  # 0 when the lock this run took is still this run's
 }
 _wt_unlock() {  # releases the lock this run holds, if it is still this run's
   [ -n "$WT_LOCK" ] || return 0
-  _wt_lock_mine && rm -rf -- "$WT_LOCK"
+  _wt_lock_mine && _wt_lock_drop "$WT_LOCK"
   WT_LOCK="" WT_LOCK_ME=""
 }
 _wt_tmp_drop() {  # the temporary file of a write that stops before its rename
