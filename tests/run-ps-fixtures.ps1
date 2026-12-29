@@ -44,6 +44,9 @@
     replaced by CRLF") are left out of what is shown and counted on one line. The suite itself
     sees its output unchanged. tests/run-gitbash-fixtures.sh prints the same.
 
+    A suite that fails while the day (UTC) changed under it is run once more from the start, and
+    that second run decides; the output says so. tests/run-gitbash-fixtures.sh does the same.
+
     SUMELA_FIXTURE_LOG_DIR=<dir> saves the full log of each failing suite as <dir>/<suite>.log
     (UTF-8; the CI job uploads that directory).
 
@@ -244,6 +247,12 @@ function Invoke-Suite([string]$Path) {
     return Invoke-HostChild @('-NoProfile', '-Command', $command)
 }
 
+# Today, UTC. SUMELA_FIXTURE_DAY_FILE=<file>: read from there; for tests/test_fixture_runners.sh.
+function Get-Day {
+    if (([string]$env:SUMELA_FIXTURE_DAY_FILE).Length -gt 0) { return [System.IO.File]::ReadAllText($env:SUMELA_FIXTURE_DAY_FILE).Trim() }
+    return [System.DateTime]::UtcNow.ToString('yyyy-MM-dd', $invariant)
+}
+
 function Get-Noun([int]$Count) {
     if ($Count -eq 1) { return 'line' }
     return 'lines'
@@ -409,7 +418,14 @@ if ($env:OS -ceq 'Windows_NT') { & cmd.exe /d /c 'exit 4' } else { & /bin/sh -c 
 
     # --- The suites ---------------------------------------------------------------------------
     foreach ($name in $suites) {
+        $day = Get-Day
         $result = Invoke-Suite (Join-Path $testsDir $name)
+        if ($result.ExitCode -ne 0 -and (Get-Day) -cne $day) {
+            Write-Host ('  AGAIN ' + $name + ' (exit ' + $result.ExitCode + ', ' + ('{0:0.0} s' -f $result.Seconds) +
+                '): the day changed while it ran, so it runs once more')
+            Save-Log ($name + '.first-run') $result.Output
+            $result = Invoke-Suite (Join-Path $testsDir $name)
+        }
         $took = '{0:0.0} s' -f $result.Seconds
         if (-not $result.Drained) { $took += ', then ' + ($drainMs / 1000) + ' s waiting for output a process it started holds open' }
         if ($result.ExitCode -eq 0) {

@@ -14,7 +14,8 @@
 # 400-line cap on the excerpt, and the full log saved under SUMELA_FIXTURE_LOG_DIR.
 # For --only and --except (-Only and -Except) it checks which suites run, every way a selection
 # is refused, and that the CI job's lanes, by the gb_args and ps_args in
-# .github/workflows/sumela-validate.yml, run every suite of their set exactly once.
+# .github/workflows/sumela-validate.yml, run every suite of their set exactly once. A suite that
+# fails while the day (UTC) changes under it must run once more, and only once, in both runners.
 #
 # Needs bash and git. The PowerShell half needs pwsh (SKIP without it) and runs outside Windows,
 # where LC_ALL selects the culture. On Windows the CI job relies on the runner's own self-check.
@@ -622,6 +623,51 @@ if command -v timeout >/dev/null 2>&1; then
   has "...ended at the limit, said after its last lines" "$log" "FAIL  ended after 2 s"
   has "...which the log shows" "$log" "== t_before"
 else echo "  SKIP  no timeout command here: the suite limit is not tried"; fi
+
+# --- A suite that fails while the day changes under it runs once more; the second run decides ---
+# "turn" fails its first run, the day changing under it; "both" fails so every time; "same" fails within a day.
+D="$WORK/day/tests"; mkdir -p "$D"; cp "$GB_RUNNER" "$PS_RUNNER" "$D/"
+cat >"$D/test_wiki_a_turn.sh" <<'EOF'
+printf x >>"$DAYS/turn"
+if [ "$(cat "$DAYS/turn")" = x ]; then echo 2026-01-02 >"$SUMELA_FIXTURE_DAY_FILE"; exit 1; fi
+EOF
+cat >"$D/test_wiki_b_both.sh" <<'EOF'
+printf x >>"$DAYS/both"; echo "2026-02 $(cat "$DAYS/both")" >"$SUMELA_FIXTURE_DAY_FILE"; exit 1
+EOF
+cat >"$D/test_wiki_c_same.sh" <<'EOF'
+printf x >>"$DAYS/same"; exit 1
+EOF
+cat >"$D/test_a_turn.ps1" <<'EOF'
+[System.IO.File]::AppendAllText("$env:DAYS/turn", 'x')
+if ([System.IO.File]::ReadAllText("$env:DAYS/turn") -ceq 'x') { [System.IO.File]::WriteAllText($env:SUMELA_FIXTURE_DAY_FILE, '2026-01-02'); exit 1 }
+EOF
+cat >"$D/test_b_both.ps1" <<'EOF'
+[System.IO.File]::AppendAllText("$env:DAYS/both", 'x')
+[System.IO.File]::WriteAllText($env:SUMELA_FIXTURE_DAY_FILE, '2026-02 ' + [System.IO.File]::ReadAllText("$env:DAYS/both")); exit 1
+EOF
+cat >"$D/test_c_same.ps1" <<'EOF'
+[System.IO.File]::AppendAllText("$env:DAYS/same", 'x'); exit 1
+EOF
+# day_checks <label> <suite prefix> <suffix> <command...>
+day_checks() {
+  local l="$1" a="$2" z="$3" log="$WORK/day-$1.log" d="$WORK/day-$1" runs
+  shift 3
+  mkdir -p "$d"; echo 2026-01-01 >"$d/day"
+  run "$log" env DAYS="$d" SUMELA_FIXTURE_DAY_FILE="$d/day" SUMELA_FIXTURE_LOG_DIR="$d/logs" "$@"
+  rc_is "$l, the day changes: a suite that fails again fails the run" 1
+  has   "$l: ...the suite that failed as the day changed is named" "$log" "  AGAIN ${a}a_turn$z (exit 1,"
+  has   "$l: ...and passes on its second run" "$log" "  PASS  ${a}a_turn$z ("
+  has   "$l: ...the log of its first run is kept" "$log" "${a}a_turn$z.first-run.log]"
+  has   "$l: ...one that fails both times is a failure" "$log" "  FAIL  ${a}b_both$z (exit 1,"
+  lacks "$l: ...one that fails within a day does not run again" "$log" "  AGAIN ${a}c_same$z"
+  last_is "$l: ...each counted once" "$log" "3 suites, 2 failed"
+  runs="$(cat "$d/turn") $(cat "$d/both") $(cat "$d/same")"
+  if [ "$runs" = "xx xx x" ]; then ok "$l: ...at most two runs each"; else bad "$l: ...at most two runs each ($runs)"; fi
+}
+day_checks bash test_wiki_ .sh bash "$D/run-gitbash-fixtures.sh"
+if [ -n "$PWSH" ] && [ "$on_windows" -eq 0 ]; then
+  day_checks pwsh test_ .ps1 env -u CI LC_ALL=en_US.UTF-8 "$PWSH" -NoProfile -File "$D/run-ps-fixtures.ps1"
+else skip "a day that changes, in the PowerShell runner"; fi
 
 # --- tests/ci-failure-notes.sh: the failure lines of the logs, as notes on the run's page ---
 N="$WORK/notes logs"; mkdir -p "$N/lane"

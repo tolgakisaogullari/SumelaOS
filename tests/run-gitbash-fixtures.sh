@@ -38,6 +38,10 @@
 # be replaced by CRLF"), which crowd a log under core.autocrlf=true, are left out of what is
 # shown and counted on one line. The suite itself sees its output unchanged.
 #
+# A suite reads today's date once, at its start, and the tool it tests reads the clock at every
+# call. A suite that fails while the day (UTC) changed under it is therefore run once more from the
+# start, and that second run decides; the output says so. One ended at the time limit is not.
+#
 # SUMELA_FIXTURE_LOG_DIR=<dir> saves the full log of each failing suite as <dir>/<suite>.log
 # (the CI job uploads that directory). Under Git Bash a Windows path is accepted.
 #
@@ -150,6 +154,9 @@ run_suite() {
   [ -z "$SUITE_LIMIT" ] || [ "$rc" -ne 124 ] || printf '\n  FAIL  ended after %s s: the suite hung or is too slow; its last lines are above\n' "$SUITE_LIMIT" >>"$2"
   return "$rc"
 }
+
+# day: today, UTC. SUMELA_FIXTURE_DAY_FILE=<file>: read from there; for tests/test_fixture_runners.sh.
+day() { if [ -n "${SUMELA_FIXTURE_DAY_FILE:-}" ]; then cat "$SUMELA_FIXTURE_DAY_FILE"; else date -u +%Y-%m-%d; fi; }
 
 # The excerpt of a log, as the header describes; tests/run-ps-fixtures.ps1 prints the same.
 # POSIX awk (BWK awk, mawk, gawk), run under LC_ALL=C so any bytes pass through unchanged.
@@ -269,11 +276,17 @@ for pattern in "${SUITES[@]}"; do
     runs "$name" || continue                      # --only or --except leaves it out
     log="$WORK/$name.log"
     total=$((total + 1))
-    started=$SECONDS
-    if run_suite "$suite" "$log"; then
+    started=$SECONDS day0="$(day)"
+    run_suite "$suite" "$log"; rc=$?
+    if [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ] && [ "$(day)" != "$day0" ]; then
+      echo "  AGAIN $name (exit $rc, $((SECONDS - started)) s): the day changed while it ran, so it runs once more"
+      save_log "$log" "$name.first-run"
+      started=$SECONDS
+      run_suite "$suite" "$log"; rc=$?
+    fi
+    if [ "$rc" -eq 0 ]; then
       echo "  PASS  $name ($((SECONDS - started)) s)"
     else
-      rc=$?
       failed=$((failed + 1))
       echo "  FAIL  $name (exit $rc, $((SECONDS - started)) s)"
       save_log "$log" "$name"
