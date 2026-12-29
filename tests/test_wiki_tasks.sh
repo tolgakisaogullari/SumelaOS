@@ -822,11 +822,26 @@ same "the lock is no longer this run's at the rename: exit 1" 1 "$RC"
 has "...said so" "$ERR" "is no longer this run's"
 same "...nothing written" "$(cat "$WORK/cas.before")" "$(cat "$FF")"
 rm -rf "$LK"
-# one record, six writers at once: every write lands, each ID once
-for i in 1 2 3 4 5 6; do ( "$SH" "$TOOL" -C "$PM" task rule --task "$FK" "parallel writer $i" > "$WORK/par.$i" 2>&1; echo $? > "$WORK/par.$i.rc" ) & done; wait
-okw=0; for i in 1 2 3 4 5 6; do [ "$(cat "$WORK/par.$i.rc")" = 0 ] && grep -q "parallel writer $i\$" "$FF" && okw=$((okw + 1)); done
-same "six writers at once: all six land" 6 "$okw"
-same "...each with its own ID" "" "$(grep '^- R' "$FF" | sed 's/^- \(R[0-9]*\) .*/\1/' | sort | uniq -d)"
+# one record, six writers at once, in rounds: every write lands, each ID once. A writer that says it
+# recorded its rule and is not in the record is a lost write; one that refuses says why, shown below
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) rounds=2 ;; *) rounds=10 ;; esac
+cp "$FF" "$WORK/par.base"; okw=0 lostw="" refused="" dupw="" longest=0
+r=0; while [ $r -lt $rounds ]; do
+  r=$((r + 1)); cp "$WORK/par.base" "$FF"; t0="$(ms)"
+  for i in 1 2 3 4 5 6; do ( "$SH" "$TOOL" -C "$PM" task rule --task "$FK" "parallel writer $i" > "$WORK/par.$i" 2>&1; echo $? > "$WORK/par.$i.rc" ) & done; wait
+  t1="$(ms)"; [ $((t1 - t0)) -le $longest ] || longest=$((t1 - t0))
+  for i in 1 2 3 4 5 6; do
+    rc="$(cat "$WORK/par.$i.rc")"; in="$(grep -c "parallel writer $i\$" "$FF")"
+    if [ "$rc|$in" = "0|1" ]; then okw=$((okw + 1))
+    elif [ "$rc" = 0 ]; then lostw="$lostw round $r writer $i (in the record: $in): $(tr '\n' ' ' < "$WORK/par.$i")"
+    else refused="$refused round $r writer $i exit $rc (in the record: $in, after $((t1 - t0)) ms): $(tr '\n' ' ' < "$WORK/par.$i")"; fi
+  done
+  dupw="$dupw$(grep '^- R' "$FF" | sed 's/^- \(R[0-9]*\) .*/\1/' | sort | uniq -d)"
+done
+same "six writers at once, $rounds rounds: none that says it recorded is missing" "" "$lostw"
+same "...none is refused (the longest round took $longest ms)" "" "$refused"
+same "...all land" $((6 * rounds)) "$okw"
+same "...each with its own ID" "" "$dupw"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_attach_under_the_key_lock (C1)"
