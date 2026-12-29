@@ -597,6 +597,7 @@ _wiki_ref_copies() {  # <path> <"<ref>\t<tree>" rows>
   # The rows, a "--" line, then git's output: one stream (a long row list never travels in the
   # environment, where one value is limited).
   # git reads a here-document, never a pipe: a git that dies early would make the writer complain too
+  # A line end, never a ";", after it inside $( ): bash 5.2 drops every ";" that follows a here-document there
   q="$(printf '%s\n' "$rows" | LC_ALL=C awk -v BINMODE=3 -F '\t' -v e="$e" '$2 != "" && !seen[$2]++ { print e " " $2 }')" ||
     { wiki_err "reading the refs' trees failed"; return 1; }
   res="$( { printf '%s\n--\n' "$rows"
@@ -619,7 +620,9 @@ EOF
         for (i = 1; i <= n; i++) { split(r[i], f, "\t"); if (f[2] != "" && !(f[2] in hdr)) { print "!" f[1]; bad = 1 } }
         if (bad) exit 3
         for (i = 1; i <= n; i++) { split(r[i], f, "\t"); if (f[2] in blob) print f[1] "\t" blob[f[2]] }
-      }'; st="${PIPESTATUS[*]}"; printf '\n%s' "$st")"
+      }'
+    st="${PIPESTATUS[*]}"
+    printf '\n%s' "$st")"
   st="${res##*"$WIKI_NL"}"; res="${res%"$WIKI_NL"*}"
   case "$st" in
     "0 0") ;;
@@ -683,7 +686,9 @@ EOF
     BEGIN { n = split(ENVIRON["WIKI_SZ"], sz, " "); split(ENVIRON["WIKI_FN"], fn, "\n"); k = 0; tail = ""; live = adv() }
     NR > 1 { lf() }
     { text($0) }
-    END { if (live || tail != "x") exit 2 }'; st="${PIPESTATUS[*]}"; printf '\n%s' "$st")"
+    END { if (live || tail != "x") exit 2 }'
+    st="${PIPESTATUS[*]}"
+    printf '\n%s' "$st")"
   st="${out##*"$WIKI_NL"}"; out="${out%"$WIKI_NL"*}"
   case "$st" in
     "0 0 0") ;;
@@ -739,7 +744,9 @@ EOF
         shown[f[2]] = 1; print "@\tref\t" f[1]
         for (j = 1; j <= cnt[f[2]]; j++) print "|" txt[f[2], j]
       }
-    }'; st="${PIPESTATUS[*]}"; printf '\n%s' "$st")"
+    }'
+    st="${PIPESTATUS[*]}"
+    printf '\n%s' "$st")"
   st="${out##*"$WIKI_NL"}"; out="${out%"$WIKI_NL"*}"
   case "$st" in
     "0 0 0") ;;

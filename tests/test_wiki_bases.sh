@@ -754,6 +754,21 @@ same "…--distinct --all and --all --distinct alike" "$(lib "$DD" wiki_all_copi
 same "…the framed reader is unchanged (every ref framed)" 8 "$(lib "$DD" wiki_copies_framed _tasks/r.md | LC_ALL=C grep -c '^@')"
 
 # ---------------------------------------------------------------------------------------------
+echo "== t_no_separator_bash_5_2_drops"
+# bash 5.2 rebuilds the text of $( ) and drops every ";" that follows a here-document in it: what came
+# after becomes more arguments. Such a $( ) puts each later command on a line of its own. Found here:
+# a line that is only the delimiter while $( is open, then a ";" outside quotes before the closing )"
+semis() { LC_ALL=C awk '
+  /="\$\( *\{/ { open = 1; doc = 0; q = 0 }
+  open && /<<EOF/ { doc = 1 }
+  open && doc { s = $0; if (s == "EOF") { past = 1; next }
+    if (past) { while (length(s)) { c = substr(s, 1, 1); s = substr(s, 2); if (c == "\047") q = !q; else if (c == ";" && !q) print FILENAME ":" FNR } } }
+  open && /\)"$/ && !q { open = past = doc = 0 }' "$@"; }
+printf '%s\n' 'x="$( { a <<EOF' 1 EOF "} | awk '{ a; b }'; st=1)\"" 'y=1; z=2' > "$WORK/semi.sh"
+same "the search finds one (its own check)" "$WORK/semi.sh:4" "$(semis "$WORK/semi.sh")"
+same "none in the tool's scripts" "" "$(semis "$TOOL" "$TOOL_DIR"/lib/*.sh)"
+
+# ---------------------------------------------------------------------------------------------
 echo "== t_usage_and_refusals"
 run -C "$F" bases
 same "no argument: exit 2, nothing on stdout" "2 " "$RC $OUT"

@@ -88,6 +88,24 @@ jobs:
   # or --except lane and none is left out; give it a lane of its own when that one gets slow (at
   # v0.20.1 one lane for all of these ran into the limit). tests/test_fixture_runners.sh checks,
   # from ps_args and gb_args below, that each set of lanes runs every suite exactly once.
+  # The bash that Ubuntu 24.04 and Debian 12 and 13 have, 5.2 with GNU coreutils: it reads a
+  # here-document inside $( ) differently from bash 5.3 (ubuntu-latest) and 3.2 (macOS).
+  validate-bash-5-2:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+
+      - name: Setup smoke test under bash 5.2
+        shell: bash
+        run: |
+          case "$BASH_VERSION" in 5.2.*) ;; *) echo "::error::This job is for bash 5.2; the image has $BASH_VERSION"; exit 1 ;; esac
+          bash tests/smoke.sh 2>&1 | tee "$RUNNER_TEMP/smoke.log"
+
+      - name: Name the failed checks on the run's page
+        if: ${{ failure() }}
+        run: bash tests/ci-failure-notes.sh "$RUNNER_TEMP/smoke.log"
+
   windows:
     name: windows (${{ matrix.lane }})
     runs-on: windows-latest
