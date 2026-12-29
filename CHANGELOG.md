@@ -20,6 +20,8 @@ check can detect a newer upstream via `git ls-remote --tags`.
   script), the contract gives one bounded line per shell instead. The wiki is then read at query
   time: `catalog` lists pages and documents, `search` finds them in any case or accent, and
   `entry <page> <ID>` reads one decision or tech-debt item of a register without loading it.
+  When the entries that match a search exceed the list's budget, the best matches are listed
+  first, so the cut drops the weakest matches and not the end of the page.
 
 - **A task's rules and decisions reach every session of the task (v0.20.1).** They lived in
   handoff prompts and session summaries, so a session that got neither never saw them, and copying

@@ -114,28 +114,61 @@ function Show-WikiEntryList([string]$Path, [string]$Rel, [string[]]$Terms, [bool
     $e = Get-WikiEntryParse $Path $Rel
     $mid = ' ' + [char]0x00B7 + ' '
     $sb = [System.Text.StringBuilder]::new()
-    $ne = $e.ES.Count
+    $ne = $e.ES.Count; $ranked = $false
     if ($ne -eq 0) {
         [void]$sb.Append('no entries in ' + [WikiLookup]::Clean($Rel) + ': an entry is a heading "## <ID>: <title>" (an ID such as AD-12 or TD-3), a bullet line "- <ID>: <title>" or a table row whose first cell is an ID').Append([char]10)
     } else {
-        $shown = 0
+        $shown = 0; $total = 0; $nt = $Terms.Length
+        $df = [int[]]::new($nt)
+        $outLine = [System.Collections.Generic.List[string]]::new()
+        $outHit = [System.Collections.Generic.List[int[]]]::new()
         for ($j = 0; $j -lt $ne; $j++) {
-            if ($Open -and (Test-WikiEntryClosed $e.EST[$j])) { continue }
-            if ($Terms.Length -gt 0) {
-                $ok = $false
-                for ($i = $e.ES[$j]; ($i -le $e.EE[$j]) -and -not $ok; $i++) {
+            $hit = [int[]]::new($nt)
+            if ($nt -gt 0) {
+                # $hit[t]: 2 on the entry line itself, 1 below it; every entry counts for the weights
+                $left = $nt
+                for ($i = $e.ES[$j]; ($i -le $e.EE[$j]) -and ($left -gt 0); $i++) {
                     $s = [WikiLookup]::FoldText($e.A[$i])
-                    foreach ($t in $Terms) { if ([WikiLookup]::Hit($s, $t)) { $ok = $true; break } }
+                    for ($t = 0; $t -lt $nt; $t++) {
+                        if (($hit[$t] -eq 0) -and [WikiLookup]::Hit($s, $Terms[$t])) {
+                            $hit[$t] = 1
+                            if ($i -eq $e.ES[$j]) { $hit[$t] = 2 }
+                            $df[$t]++; $left--
+                        }
+                    }
                 }
-                if (-not $ok) { continue }
+                if ($left -eq $nt) { continue }
             }
+            if ($Open -and (Test-WikiEntryClosed $e.EST[$j])) { continue }
             $ti = [WikiLookup]::Cut([WikiLookup]::Clean($e.ETI[$j]), 120)
             if ($ti.Length -eq 0) { $ti = '(no title)' }
             $st = [WikiLookup]::Cut([WikiLookup]::Clean($e.EST[$j]), 60)
             if ($st.Length -eq 0) { $st = '(none ' + [char]0x2014 + ' in force)' }
-            [void]$sb.Append('L' + ($e.ES[$j] + $e.Off) + $mid + [WikiLookup]::Clean($e.EID[$j]) + $mid + $ti + $mid + 'status: ' + $st).Append([char]10)
+            $line = 'L' + ($e.ES[$j] + $e.Off) + $mid + [WikiLookup]::Clean($e.EID[$j]) + $mid + $ti + $mid + 'status: ' + $st
+            $outLine.Add($line); $outHit.Add($hit)
+            $total += $script:WikiUtf8.GetByteCount($line) + 1
             $shown++
         }
+        $done = [bool[]]::new($shown)
+        if (($nt -gt 0) -and ($total -gt $cap)) {
+            # over the budget: the best matches first, as many as the budget can hold; the rest, which
+            # the cut drops, follows in page order
+            $ranked = $true
+            $sc = [long[]]::new($shown)
+            for ($t = 0; $t -lt $nt; $t++) {
+                $w = [long][Math]::Floor(100 * [Math]::Log(($ne + 1) / ($df[$t] + 0.5)) + 0.5)
+                if ($w -lt 1) { $w = 1 }
+                for ($k = 0; $k -lt $shown; $k++) { $sc[$k] += $w * $outHit[$k][$t] }
+            }
+            for ($used = 0; $used -le $cap; ) {
+                $b = -1
+                for ($k = 0; $k -lt $shown; $k++) { if ((-not $done[$k]) -and (($b -lt 0) -or ($sc[$k] -gt $sc[$b]))) { $b = $k } }
+                $done[$b] = $true
+                [void]$sb.Append($outLine[$b]).Append([char]10)
+                $used += $script:WikiUtf8.GetByteCount($outLine[$b]) + 1
+            }
+        }
+        for ($k = 0; $k -lt $shown; $k++) { if (-not $done[$k]) { [void]$sb.Append($outLine[$k]).Append([char]10) } }
         if ($shown -eq 0) {
             if (($Terms.Length -gt 0) -and $Open) { $by = '--grep and --open' } elseif ($Terms.Length -gt 0) { $by = '--grep' } else { $by = '--open' }
             $all = 'entries'
@@ -144,7 +177,7 @@ function Show-WikiEntryList([string]$Path, [string]$Rel, [string[]]$Terms, [bool
         }
     }
     # the terms shown at most 200 B ("..." when cut), so the marker always fits [R1-18 review 2]
-    if ($Grep.Length -gt 0) { $hint = 'narrow with --grep "' + [WikiLookup]::Bound((ConvertTo-WikiSafe $Grep), 200) + '" (more terms) or --open' }
+    if ($Grep.Length -gt 0) { $hint = 'narrow with --grep "' + [WikiLookup]::Bound((ConvertTo-WikiSafe $Grep), 200) + '" (more terms) or --open'; if ($ranked) { $hint = 'best matches first; ' + $hint } }
     else { $hint = 'narrow with --grep "<terms>" (several synonyms) or --open' }
     $tmp = [IO.Path]::Combine((Get-WikiRT), 'entry.out')
     [IO.File]::WriteAllBytes($tmp, $script:WikiUtf8.GetBytes($sb.ToString()))

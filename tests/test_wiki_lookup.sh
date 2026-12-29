@@ -17,6 +17,9 @@
 #                                             inside a date group; one date larger than a page says so
 #   t_entry_list_cut_and_grep                 a 512 KB register: --list within 8,000 B with the cut
 #                                             marker; --grep finds the one entry; --open drops resolved
+#   t_entry_grep_cut_keeps_the_best_matches   over the budget, --grep lists the best matches first
+#                                             (a rare term, the entry line), so the cut drops the
+#                                             weakest [R1-33]
 #   t_entry_duplicate_id_prints_all           both TD-02 entries, and a W10 notice, recorded
 #   t_legacy_index_skips_per_artifact_lines   the legacy note and the curated lines only; a v0.20.1
 #                                             index whole (CRLF read as LF); an index over the cap cut
@@ -258,6 +261,27 @@ hasnt "--open drops resolved entries" "$OUT" "status: resolved"
 has "…keeps those without a Status line" "$OUT" " · TD-0007 · Generic issue 0007 in module m-07 · status: (none — in force)"
 twin "entry --list --grep module --open" -C "$BR" entry tech-debt-big --list --grep "module" --open
 has "--grep with a cut list names the terms in the marker" "$(printf '%s' "$OUT" | tail -1)" 'narrow with --grep "module" (more terms) or --open]'
+
+# ---------------------------------------------------------------------------------------------
+echo "== t_entry_grep_cut_keeps_the_best_matches"
+# 150 entries that share one common term, then the two that matter at the end of the page.
+RK="$WORK/ranked"; mkinstall "$RK"; rk="$RK/docs/second-brain/wiki/tech-debt-ranked.md"
+{ printf '# Debt\n\n'
+  i=0; while [ $((i += 1)) -le 150 ]; do printf '## TD-%03d: Generic gateway issue with a title long enough to fill the budget\n\n**Status:** open\n\nText.\n\n' "$i"; done
+  printf '## TD-151: Another gateway issue\n\n**Status:** open\n\nThe settlement of a ledger entry.\n\n'
+  printf '## TD-152: Settlement ledger drift\n\n**Status:** resolved\n\nA gateway.\n'; } > "$rk"
+twin "entry --list --grep, over the budget" -C "$RK" entry tech-debt-ranked --list --grep "gateway settlement ledger"
+le "within 8,000 B" "$(bytes "$OUT")" 8000
+has "the best match, last on the page, comes first" "$(line 1 "$OUT")" " · TD-152 · "
+has "…then the one whose body holds the rare terms" "$(line 2 "$OUT")" " · TD-151 · "
+has "…then equal matches in page order" "$(line 3 "$OUT")" " · TD-001 · "
+rk_shown=$(( $(nlines "$OUT") - 1 ))
+same "…the marker counts the rest and says how the list is ordered" "[cut: +$((152 - rk_shown)) lines — best matches first; narrow with --grep \"gateway settlement ledger\" (more terms) or --open]" "$(printf '%s' "$OUT" | tail -1)"
+twin "…with --open" -C "$RK" entry tech-debt-ranked --list --open --grep "gateway settlement ledger"
+has "--open drops the closed entry before the ranking" "$(line 1 "$OUT")" " · TD-151 · "
+twin "entry --list --grep, within the budget" -C "$RK" entry tech-debt-ranked --list --grep "settlement ledger"
+has "a list that fits stays in page order" "$(line 1 "$OUT")" " · TD-151 · "
+hasnt "…without a marker" "$OUT" "[cut:"
 
 # ---------------------------------------------------------------------------------------------
 echo "== t_entry_duplicate_id_prints_all"

@@ -20,13 +20,13 @@ When an agent starts a spec, does the second brain put in front of it the prior 
 It takes the newest N specs merged into a base branch. It rebuilds the second brain as it stood when each spec was written, and queries it with the spec's title alone. It then counts how many of the spec's citations appear among the first 20 candidates.
 
 - **`--path old`** measures the v0.19 read path: the boot files. The v0.20.0 baseline (R1-15) uses it.
-- **`--path new`** measures the v0.20.1 lookups `catalog` and `search`. The v0.20.1 gate (R1-33) uses it.
+- **`--path new`** measures the v0.20.1 lookups `search`, `catalog` and `entry --list`. The v0.20.1 gate (R1-33) uses it.
 
 ### Usage
 
 ```bash
 bash tests/eval/wiki-retrieval-replay.sh --repo <clone> --n 30 --path old|new \
-     [--base <ref>] [--terms-file <f>] [--wiki-dir <path>] [--wiki-tool <path>]
+     [--k <K>] [--base <ref>] [--terms-file <f>] [--wiki-dir <path>] [--wiki-tool <path>]
 ```
 
 | Option | Meaning |
@@ -34,6 +34,7 @@ bash tests/eval/wiki-retrieval-replay.sh --repo <clone> --n 30 --path old|new \
 | `--repo <clone>` | The top level of a full git clone, with a work tree or bare. The harness never writes to it. A subdirectory is refused (exit 2), and so are shallow and partial clones (exit 3). |
 | `--n <N>` | How many of the newest merged specs to replay. Default 30. |
 | `--path old\|new` | Which read path to measure. Default `old`. |
+| `--k <K>` | How many of a path's distinct candidates count. Default 20. Compare two paths only at the same K. |
 | `--base <ref>` | The branch whose first-parent history holds the merged specs. Default `origin/HEAD`, else `HEAD`; in a clone with a work tree, that fallback prints a note, because `HEAD` may be a feature branch whose unmerged specs would count as merged. **Pass a commit SHA** to pin the window, so that an old-path and a new-path run replay exactly the same specs. |
 | `--terms-file <f>` | Extra query terms; see the line formats below. |
 | `--wiki-dir <path>` | The repo-relative wiki directory. Default `$WIKI_PATH`, else `docs/second-brain/wiki`. Specs and plans are read from the sibling `artifacts/` directory. |
@@ -87,18 +88,25 @@ An item counts only if it already existed at P: the file was present, or the ID 
 
 A boot file that is a committed symlink is not read (see "Read-only, private, offline"). A parent commit with no boot file contributes no candidates and is counted: one note on standard error gives the count, and the run is refused (exit 3) when no parent commit has a boot file. A typo in `--wiki-dir`, or a `WIKI_PATH` exported for another project, would otherwise score 0.000 and pass for a weak baseline.
 
-**The new path.** The harness extracts the wiki and the artifacts at P into a temp tree. It runs the tool on that tree with `-C <tree>`, three times: `search "<terms>"`, `catalog specs --match "<terms>"` and `catalog plans --match "<terms>"`. A spec with no terms gets no tool call.
+**The new path.** The harness extracts the wiki and the artifacts at P into a temp tree. It runs the tool on that tree with `-C <tree>`, making the lookups the instructions prescribe:
+
+- `search "<terms>"`, `catalog specs --match "<terms>"` and `catalog plans --match "<terms>"`;
+- `entry architecture-decisions --list`, and again with `--grep "<terms>"` only when that list is cut;
+- `entry tech-debt-and-known-issues --list --grep "<terms>"`.
+
+A register that does not exist at P is not asked for. A spec with no terms gets no tool call.
 
 - It reads R1-18's documented output shapes: catalog lines `<date> · <slug> · <H1>` and search lines `<score> · <path> · <terms> · <first line>`. For a search hit on a wiki page, it takes the IDs from the first matching line.
-- The three lists are interleaved in this order: the first search hit, the first spec, the first plan, then the second of each, and so on.
+- From an `entry` line it takes the ID column alone, never an ID the title names.
+- The lists are interleaved in this order: the first search hit, spec, plan, decision, decision left by `--grep`, and debt left by `--grep`, then the second of each, and so on.
 - If no output line of the whole run parses, the run fails rather than scoring 0.
 - The tool sees only the replay tree. `WIKI_PATH` is set to the replayed wiki directory, and `SUMELA_SUMMARIES_DIR` is unset, so live summaries are never read. `GIT_CEILING_DIRECTORIES` keeps any git repository around the temp directory out of its reach.
 - Its standard error is never dropped. Each distinct line it printed is shown once, prefixed `wiki-retrieval-replay: sumela-wiki.sh:`. If a call fails, the run stops (exit 1) and shows that call's last lines.
 - A parent commit without the wiki directory is counted the way the old path counts missing boot files, with the same note and the same refusal.
 
-> This part was written against the plan's contract, before the tool existed, and has been tested only with a stub. R1-33 must check it against the real tool first.
+> R1-33 checked this part against the real tool. Its first version, written before the tool existed, left out the `entry` lists. Most decisions and debts are found through those, so it measured a path no session takes.
 
-**The scores.** Per spec, recall is the share of its cited set that appears among the path's first 20 distinct candidates. The run reports two figures:
+**The scores.** Per spec, recall is the share of its cited set that appears among the path's first K distinct candidates (`--k`, default 20). The run reports two figures:
 
 - `recall@20` is the mean of that recall over the specs whose cited set is not empty.
 - `crosscut_recall@20` is the same mean, restricted to the cross-cutting ADs, over the specs that cite one.
@@ -110,7 +118,7 @@ Either figure is `n/a` when no spec qualifies.
 Standard output gets exactly one line of aggregates. It names no spec, term, ID, path or branch:
 
 ```text
-recall@20=<x> crosscut_recall@20=<y> specs=<n> path=<old|new>
+recall@<k>=<x> crosscut_recall@<k>=<y> specs=<n> path=<old|new>
 ```
 
 `specs=<n>` is the number of specs replayed. Error messages on standard error may name files or refs of the clone.

@@ -10,11 +10,13 @@
 #                boot files (_INDEX.md, active-project-context.md, _SEARCH_INDEX.md), lines ranked
 #                by how many distinct terms they match; candidates are the spec and plan links and
 #                the AD/TD IDs on the ranked lines.
-#   --path new   (v0.20.1 gate, R1-33): `sumela-wiki.sh catalog specs|plans --match` and
-#                `search`, run against the same extracted tree.
+#   --path new   (v0.20.1 gate, R1-33): the lookups the instructions prescribe, run against the
+#                same extracted tree: `sumela-wiki.sh search`, `catalog specs|plans --match`, and
+#                `entry <register> --list` for the decisions (with --grep only when the list is
+#                cut) and the debt register (always with --grep).
 #
 # It prints one line of aggregates on stdout and nothing else:
-#   recall@20=<x> crosscut_recall@20=<y> specs=<n> path=<old|new>
+#   recall@<k>=<x> crosscut_recall@<k>=<y> specs=<n> path=<old|new>      (k: --k, default 20)
 #
 # Read-only: nothing is written to the clone. Each parent commit's files reach a temp
 # directory through `git archive` (git cat-file fills in what an export-ignore attribute hides;
@@ -31,7 +33,7 @@ PROG="wiki-retrieval-replay"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 SRC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
-K=20               # recall@K: the candidate slots an agent is assumed to follow
+K=20               # recall@K: the candidate slots an agent is assumed to follow (--k)
 CROSSCUT_MIN=3     # an AD cited by at least this many of the N specs is cross-cutting [RQ-22]
 MAX_H1_TERMS=8     # at most this many H1 words per spec
 MIN_TERM_LEN=3     # in characters: shorter words match almost every line
@@ -39,7 +41,8 @@ MIN_TERM_LEN=3     # in characters: shorter words match almost every line
 usage() {
   cat <<'EOF'
 Usage: wiki-retrieval-replay.sh --repo <clone> [--n 30] [--path old|new] [--base <ref>]
-                                [--terms-file <f>] [--wiki-dir <path>] [--wiki-tool <path>]
+                                [--k <K>] [--terms-file <f>] [--wiki-dir <path>]
+                                [--wiki-tool <path>]
 
 Retrieval replay (A14 / Q5). For each of the newest N specs merged into the base, it measures
 how many of the prior specs, plans and AD/TD IDs the spec cites the second brain's read path
@@ -49,7 +52,10 @@ Options
   --repo <clone>      The top level of a full git clone (work tree or bare). Never written to.
   --n <N>             How many of the newest merged specs to replay (default 30).
   --path old|new      old: grep the three boot files (default). new: sumela-wiki.sh
-                      `catalog specs|plans --match` and `search` (v0.20.1 and later).
+                      `search`, `catalog specs|plans --match` and `entry --list` on the
+                      decision and debt registers (v0.20.1 and later).
+  --k <K>             How many of a path's distinct candidates count (default 20). Compare two
+                      paths only at the same K.
   --base <ref>        The base branch whose first-parent history holds the merged specs
                       (default: origin/HEAD; else HEAD, with a note in a non-bare clone, where
                       HEAD may be a feature branch). Pass a commit SHA to pin the window, so an
@@ -82,13 +88,13 @@ What it measures
                U+2E00-2E7F, the CJK punctuation of U+3000-303F, the fullwidth punctuation of
                U+FF01-FF65); at least 3 characters, numbers skipped, at most 8. Then the
                terms file.
-  Recall       Per spec: the share of its cited set among the path's first 20 candidates.
-               recall@20 is the mean over specs with a non-empty cited set; crosscut_recall@20
+  Recall       Per spec: the share of its cited set among the path's first K candidates.
+               recall@K is the mean over specs with a non-empty cited set; crosscut_recall@K
                the mean over specs that cite a cross-cutting AD; n/a when there are none.
                specs=<n> is the number of specs replayed.
 
 Output (stdout): one line, aggregates only; no spec, term, ID, path or branch name.
-  recall@20=<x> crosscut_recall@20=<y> specs=<n> path=<old|new>
+  recall@<k>=<x> crosscut_recall@<k>=<y> specs=<n> path=<old|new>
 
 Notes (stderr): the default base fell back to HEAD; k of n parent commits had no boot file
 (old) or no wiki directory (new); files read past an export-ignore attribute; committed
@@ -126,6 +132,8 @@ while [ $# -gt 0 ]; do
     --repo=*)       REPO="${1#*=}"; shift ;;
     --n)            need_value "$1" $#; NSPEC="$2"; shift 2 ;;
     --n=*)          NSPEC="${1#*=}"; shift ;;
+    --k)            need_value "$1" $#; K="$2"; shift 2 ;;
+    --k=*)          K="${1#*=}"; shift ;;
     --path)         need_value "$1" $#; MODE="$2"; shift 2 ;;
     --path=*)       MODE="${1#*=}"; shift ;;
     --base)         need_value "$1" $#; BASE="$2"; shift 2 ;;
@@ -143,6 +151,8 @@ done
 [ -n "$REPO" ] || die 2 "missing --repo <clone> (see --help)"
 case "$NSPEC" in ''|*[!0-9]*) die 2 "--n must be a positive integer" ;; esac
 [ "$NSPEC" -ge 1 ] 2>/dev/null || die 2 "--n must be a positive integer"
+case "$K" in ''|*[!0-9]*) die 2 "--k must be a positive integer" ;; esac
+[ "$K" -ge 1 ] 2>/dev/null || die 2 "--k must be a positive integer"
 case "$MODE" in old|new) ;; *) die 2 "--path must be old or new" ;; esac
 if [ -n "$TERMS_FILE" ]; then
   [ -f "$TERMS_FILE" ] && [ -r "$TERMS_FILE" ] || die 2 "--terms-file is not a readable file"
@@ -416,8 +426,9 @@ AWK
 cat > "$TMP/newpath.awk" <<'AWK'
 # newpath.awk: the new path's candidates from sumela-wiki.sh output, per R1-18's contract:
 #   catalog: "<date> · <slug> · <H1>"        search: "<score> · <path> · <terms> · <first line>"
-# The three lists interleave (search, catalog specs, catalog plans, then each one's second
-# entry, ...). Lines of any other shape (cut markers, hints) are skipped and counted, so a run
+#   entry:   "L<line> · <ID> · <title> · status: <value>"
+# The lists interleave (search, catalog specs, catalog plans, the decisions, the decisions left by
+# --grep, the debts left by --grep, then each one's second entry, ...). Lines of any other shape (cut markers, hints) are skipped and counted, so a run
 # whose output never parses fails instead of scoring zero.
 BEGIN {
   lib_init()
@@ -428,12 +439,19 @@ BEGIN {
   ns = read_search(ENVIRON["RP_SEARCH"])
   nc = read_catalog(ENVIRON["RP_CAT_SPECS"], "spec", "C1")
   np = read_catalog(ENVIRON["RP_CAT_PLANS"], "plan", "C2")
+  nl = read_entries(ENVIRON["RP_AD_LIST"], "E1")
+  ng = read_entries(ENVIRON["RP_AD_GREP"], "E2")
+  nd = read_entries(ENVIRON["RP_TD_GREP"], "E3")
   max = ns; if (nc > max) max = nc; if (np > max) max = np
+  if (nl > max) max = nl; if (ng > max) max = ng; if (nd > max) max = nd
   out = 0
   for (r = 1; r <= max && out < K; r++) {
     if (r <= ns) emit(L["S", r])
     if (r <= nc) emit(L["C1", r])
     if (r <= np) emit(L["C2", r])
+    if (r <= nl) emit(L["E1", r])
+    if (r <= ng) emit(L["E2", r])
+    if (r <= nd) emit(L["E3", r])
   }
   statf = ENVIRON["RP_STATS"]
   printf "%d %d\n", parsed, other > statf
@@ -459,6 +477,18 @@ function read_catalog(path, kind, tag,    l, f, n, cnt, d) {
       d = substr(f[1], 1, 10)
       parsed++; L[tag, ++cnt] = resolve(kind, name_of(norm(f[2])), d)
     } else other++
+  }
+  close(path)
+  return cnt
+}
+function read_entries(path, tag,    l, f, n, cnt, j) {   # the ID column alone, never one a title names
+  cnt = 0
+  if (path == "") return 0
+  while ((getline l < path) > 0) {
+    sub(/\r$/, "", l); if (l == "") continue
+    n = split(l, f, SEP)
+    if (n >= 4 && f[1] ~ /^L[0-9]+$/) { parsed++; j = scan(norm(f[2]), ""); if (j) L[tag, ++cnt] = KO[1] }
+    else other++
   }
   close(path)
   return cnt
@@ -629,6 +659,17 @@ while IFS="$(printf '\t')" read -r M SPATH <&3; do
       run_tool "$d/search" "$d/tree" search "$q"
       run_tool "$d/cat_specs" "$d/tree" catalog specs --match "$q"
       run_tool "$d/cat_plans" "$d/tree" catalog plans --match "$q"
+      # The registers, as the instructions read them: every decision title, --grep added only when
+      # that list is cut; the debts always with --grep. A register absent at P is not asked for.
+      : > "$d/ad_list"; : > "$d/ad_grep"; : > "$d/td_grep"
+      if [ -f "$d/tree/$WIKI/architecture-decisions.md" ]; then
+        run_tool "$d/ad_list" "$d/tree" entry architecture-decisions --list
+        if grep -q '^\[cut: ' "$d/ad_list"; then run_tool "$d/ad_grep" "$d/tree" entry architecture-decisions --list --grep "$q"; fi
+      fi
+      if [ -f "$d/tree/$WIKI/tech-debt-and-known-issues.md" ]; then
+        run_tool "$d/td_grep" "$d/tree" entry tech-debt-and-known-issues --list --grep "$q"
+      fi
+      RP_AD_LIST="$d/ad_list" RP_AD_GREP="$d/ad_grep" RP_TD_GREP="$d/td_grep" \
       RP_ART_LIST="$d/art" RP_SEARCH="$d/search" RP_CAT_SPECS="$d/cat_specs" RP_CAT_PLANS="$d/cat_plans" \
         RP_STATS="$d/stats" awk -f "$TMP/lib.awk" -f "$TMP/newpath.awk" \
         | tag "$i" t >> "$TMP/agg.tsv" || die 1 "new-path parsing failed"

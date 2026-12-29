@@ -67,7 +67,12 @@
 #             holding only a UTF-8 BOM counts). At most the entry-list budget (8,000 B); when cut,
 #             the last line is "[cut: +N lines — narrow with --grep "<terms>" (several synonyms) or --open]".
 #             --grep keeps the entries any of whose lines matches any term (lib/wiki-lookup.sh:
-#             folded, at a word start). --open drops an entry only when its status is closed:
+#             folded, at a word start). When what --grep keeps is over the budget, the lines are
+#             ordered best match first before the cut, so the entries cut are the weakest matches,
+#             not the last of the page; ties stay in page order, and the marker says "best matches
+#             first" [R1-33]. The score is search's: the sum of the matched terms' IDF weights in
+#             hundredths, over the page's entries, twice for a term on the entry's first line.
+#             A list within the budget stays in page order. --open drops an entry only when its status is closed:
 #             it starts (ASCII case ignored) with superseded, deprecated, resolved, closed, fixed,
 #             done, retired, rejected, withdrawn, obsolete, wontfix or won't, as a whole word, and
 #             holds no "part" (in part, partly, partially) [R1-18 review]: every other entry, and
@@ -392,7 +397,8 @@ wiki_entry_main() {
 _wiki_entry_list() {  # <file> <rel> <page as given> <terms> <open> <grep as given>
   local cap hint g gc
   wiki_budget cap wiki-output entry-list
-  WIKI_TERMS="$4" WIKI_A_f="$1" WIKI_A_rel="$2" WIKI_A_fold_file="$WIKI_FOLD_FILE" LC_ALL=C awk -v BINMODE=3 -v open="$5" \
+  rm -f "$RT/entry.ranked"
+  WIKI_TERMS="$4" WIKI_A_f="$1" WIKI_A_rel="$2" WIKI_A_fold_file="$WIKI_FOLD_FILE" LC_ALL=C awk -v BINMODE=3 -v open="$5" -v cap="$cap" -v ranked="$RT/entry.ranked" \
     'BEGIN { f = ENVIRON["WIKI_A_f"]; rel = ENVIRON["WIKI_A_rel"]; fold_file = ENVIRON["WIKI_A_fold_file"] }'"$_WIKI_AWK_LOOKUP$_WIKI_AWK_DOC$_WIKI_AWK_ENTRY"'
     function closed(s) {
       s = tolower(s)
@@ -407,25 +413,44 @@ _wiki_entry_list() {  # <file> <rel> <page as given> <terms> <open> <grep as giv
         print "no entries in " clean(rel) ": an entry is a heading \"## <ID>: <title>\" (an ID such as AD-12 or TD-3), a bullet line \"- <ID>: <title>\" or a table row whose first cell is an ID"
         exit
       }
-      shown = 0
+      shown = 0; total = 0
       for (j = 1; j <= ne; j++) {
-        if (open == "true" && closed(EST[j])) continue
         if (nt) {
-          ok = 0
-          for (i = ES[j]; i <= EE[j] && !ok; i++) { s = fold(A[i]); for (t = 1; t <= nt && !ok; t++) if (term_hit(s, T[t])) ok = 1 }
-          if (!ok) continue
+          # HIT[j, t]: 2 on the entry line itself, 1 below it; every entry counts for the weights
+          left = nt
+          for (i = ES[j]; i <= EE[j] && left; i++) {
+            s = fold(A[i])
+            for (t = 1; t <= nt; t++) if (!((j, t) in HIT) && term_hit(s, T[t])) { HIT[j, t] = (i == ES[j]) ? 2 : 1; DF[t]++; left-- }
+          }
+          if (left == nt) continue
         }
+        if (open == "true" && closed(EST[j])) continue
         ti = cut(clean(ETI[j]), 120); if (ti == "") ti = "(no title)"
         st = cut(clean(EST[j]), 60); if (st == "") st = "(none \342\200\224 in force)"
-        print "L" LN[ES[j]] " \302\267 " clean(EID[j]) " \302\267 " ti " \302\267 status: " st
-        shown++
+        shown++; OE[shown] = j
+        OL[shown] = "L" LN[ES[j]] " \302\267 " clean(EID[j]) " \302\267 " ti " \302\267 status: " st
+        total += length(OL[shown]) + 1
       }
+      if (nt && total > cap + 0) {
+        # over the budget: the best matches first, as many as the budget can hold; the rest, which
+        # the cut drops, follows in page order
+        for (t = 1; t <= nt; t++) { W[t] = int(100 * log((ne + 1) / (DF[t] + 0.5)) + 0.5); if (W[t] < 1) W[t] = 1 }
+        for (k = 1; k <= shown; k++) { SC[k] = 0; for (t = 1; t <= nt; t++) if ((OE[k], t) in HIT) SC[k] += W[t] * HIT[OE[k], t] }
+        for (used = 0; used <= cap + 0; ) {
+          b = 0
+          for (k = 1; k <= shown; k++) if (!(k in DONE) && (!b || SC[k] > SC[b])) b = k
+          DONE[b] = 1; print OL[b]; used += length(OL[b]) + 1
+        }
+        printf "" > ranked
+      }
+      for (k = 1; k <= shown; k++) if (!(k in DONE)) print OL[k]
       if (!shown) print "no entry in " clean(rel) " is left by " ((nt && open == "true") ? "--grep and --open" : nt ? "--grep" : "--open") " (" ne " entr" (ne == 1 ? "y" : "ies") " in all)"
     }' > "$RT/entry.out" || internal_error "cannot read $(wiki_safe "$2")"
   if [ -n "$6" ]; then
     # the terms shown at most 200 B ("..." when cut), so the marker always fits [R1-18 review 2]
     g="$(wiki_safe "$6")"; gc="$(utf8_cut_str 200 "$g")"; [ "$gc" = "$g" ] || gc="$gc..."
     hint="narrow with --grep \"$gc\" (more terms) or --open"
+    [ ! -e "$RT/entry.ranked" ] || hint="best matches first; $hint"
   else hint='narrow with --grep "<terms>" (several synonyms) or --open'; fi
   cap_section "$RT/entry.out" "$cap" "$hint" || internal_error "cannot print the entries"
 }

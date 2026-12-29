@@ -311,6 +311,12 @@ case "$WIKI_PATH" in */*) art="$dir/${WIKI_PATH%/*}/artifacts" ;; *) art="$dir/a
 case "${1:-}" in
   catalog) [ "${3:-}" = "--match" ] || { echo "stub: catalog without --match" >&2; exit 2; }; q="${4:-}" ;;
   search)  q="${2:-}" ;;
+  entry)
+    [ -f "$wiki/$2.md" ] || { echo "stub: entry on a register that is absent" >&2; exit 3; }
+    [ "${3:-}" = "--list" ] || { echo "stub: entry without --list" >&2; exit 2; }
+    [ $# -eq 3 ] || { [ "${4:-}" = "--grep" ] && [ -n "${5:-}" ]; } || { echo "stub: entry without terms" >&2; exit 7; }
+    grep -n -E '^## (AD|TD)-' "$wiki/$2.md" | tr -d '\r' | sed -E 's/^([0-9]+):## ((AD|TD)-[0-9]+):? ?(.*)$/L\1 · \2 · \4 · status: open/'
+    exit 0 ;;
   *)       exit 2 ;;
 esac
 [ -n "$q" ] || { echo "stub: $1 without terms" >&2; exit 7; }
@@ -689,9 +695,10 @@ echo "== the new path, through stub sumela-wiki.sh tools =="
 run new --repo "$WORK/full" --n 3 --path new --wiki-tool "$STUB"
 expect_line new "new path: each parent's specs, plans and registers reach the tool; recall 1" \
   "recall@20=1.000 crosscut_recall@20=1.000 specs=3 path=new"
-# 3 specs x (search + catalog specs + catalog plans)
-if [ "$(grep -c '' "$STUB_LOG")" -eq 9 ] && grep -q '^catalog specs --match invoice retry design$' "$STUB_LOG"; then
-  ok "new path: three tool calls per spec, the title words passed as one query"
+# 3 specs x (search + catalog specs + catalog plans + the decision list + the debt list by terms)
+if [ "$(grep -c '' "$STUB_LOG")" -eq 15 ] && [ "$(grep -c '^entry architecture-decisions --list$' "$STUB_LOG")" -eq 3 ] \
+   && grep -q '^entry tech-debt-and-known-issues --list --grep invoice retry design$' "$STUB_LOG" && grep -q '^catalog specs --match invoice retry design$' "$STUB_LOG"; then
+  ok "new path: five tool calls per spec, the title words passed as one query, no --grep on a decision list that is whole"
 else bad "new path tool calls: $(tr '\n' '|' < "$STUB_LOG")"; fi
 printf '#!/usr/bin/env bash\necho "something else entirely"\n' > "$WORK/stub/garbage.sh"
 run last --repo "$WORK/full" --n 3 --path new --wiki-tool "$WORK/stub/garbage.sh"
@@ -739,7 +746,7 @@ expect_err warn "new path: the tool's warnings reach stderr, each distinct line 
 cat > "$WORK/stub/rank.sh" <<'EOF'
 #!/usr/bin/env bash
 [ "${1:-}" = "-C" ] && shift 2
-case "${1:-}" in catalog) list="$2"; q="${4:-}" ;; search) list=search; q="${2:-}" ;; *) exit 2 ;; esac
+case "${1:-}" in entry) exit 0 ;; catalog) list="$2"; q="${4:-}" ;; search) list=search; q="${2:-}" ;; *) exit 2 ;; esac
 [ -n "$q" ] || exit 7
 W=docs/second-brain/wiki/notes.md; A=docs/second-brain/artifacts
 ids()   { local x; for x in "$@"; do printf '1.0 · %s · x · %s\n' "$W" "$x"; done; }
@@ -761,6 +768,36 @@ EOF
 run nrank --repo "$WORK/full" --n 3 --base main --path new --wiki-tool "$WORK/stub/rank.sh"
 expect_line nrank "new path: the lists interleave search-first and only the first 20 candidates count" \
   "recall@20=0.822 crosscut_recall@20=1.000 specs=3 path=new"
+
+# The register lists: search and the catalogs print nothing, so every hit comes from entry --list.
+#   The decision list is cut, so its --grep list is read too; the debts come from --grep alone.
+#   Per spec the slots run: AD-900 (list), AD-3 (list by terms), TD-2 (debts), then AD-901, whose
+#   title names AD-1 and AD-2 (only the ID column counts), AD-4, noise.
+cat > "$WORK/stub/entries.sh" <<'EOF'
+#!/usr/bin/env bash
+[ "${1:-}" = "-C" ] && shift 2
+printf '%s\n' "$*" >> "$STUB_LOG"
+e() { printf 'L%s · %s · %s · status: (none — in force)\n' "$1" "$2" "$3"; }
+case "$1 ${2:-} $#" in
+  "entry architecture-decisions 3") e 1 AD-900 x; e 2 AD-901 "after AD-01 and AD-02"; echo "[cut: +9 lines — narrow]" ;;
+  "entry architecture-decisions 5") e 7 AD-03 x; e 8 AD-04 x; echo "[cut: +9 lines — best matches first; narrow]" ;;
+  "entry tech-debt-and-known-issues 5") e 3 TD-02 x; e 4 TD-902 x ;;
+esac
+exit 0
+EOF
+: > "$STUB_LOG"
+run nent --repo "$WORK/full" --n 3 --base main --path new --wiki-tool "$WORK/stub/entries.sh"
+run nent2 --repo "$WORK/full" --n 3 --base main --path new --wiki-tool "$WORK/stub/entries.sh" --k 2
+run nent1 --repo "$WORK/full" --n 3 --base main --path new --wiki-tool "$WORK/stub/entries.sh" --k=1
+#   k 20: S1 {AD-3, TD-2} 2/5, S2 {AD-3, AD-4} 2/4, S3 {AD-3, AD-4} 2/3 -> 0.522
+#   k 2: AD-3 alone, 1/5, 1/4, 1/3 -> 0.261 · k 1: AD-900 alone -> 0
+expect_line nent "new path: the decision and debt lists count, by their ID column only" "recall@20=0.522 crosscut_recall@20=1.000 specs=3 path=new"
+expect_line nent2 "--k 2: the second slot is the decision list by terms" "recall@2=0.261 crosscut_recall@2=1.000 specs=3 path=new"
+expect_line nent1 "--k=1: only the first slot counts" "recall@1=0.000 crosscut_recall@1=0.000 specs=3 path=new"
+if [ "$(grep -c '^entry architecture-decisions --list --grep ' "$STUB_LOG")" -eq 9 ]; then ok "new path: a cut decision list is read again by terms"
+else bad "new path: a cut decision list was not read again by terms"; fi
+run last --repo "$WORK/full" --k 0; expect_exit 2 "--k 0: usage" "--k must be a positive integer"
+run last --repo "$WORK/full" --k x; expect_exit 2 "--k x: usage" "--k must be a positive integer"
 
 echo "== t_never_writes_to_clone =="
 # fresh_marker <path>: a file every later write is -newer than. Linux stamps files with a coarse
